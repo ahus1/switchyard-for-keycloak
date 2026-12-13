@@ -2,89 +2,155 @@
 
 Status: living; a capability file of the living specs (`D-278`).
 
-This is the current contract of what the proxy keeps about itself and what it tells operators: its state file, its start, readiness and shutdown, the status JSON and the status page, the verdicts, the advice, the codes of states, advice and refusals, the versions it reports and the timeline of changes.
-It collects the requirements `R-STA-*` and the `R-PRX-*` of the proxy's state and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md) and [026](../specs/026-durable-replication/spec.md), as they hold now, with the latest restatement of each.
+This is the current contract of what Switchyard keeps about itself and what it tells operators: the controller's state file, the desired state it distributes to the public proxies and their membership, each role's start, readiness and shutdown, the controller's listeners, the status JSON and the status page, the verdicts, the advice, the codes of states, advice and refusals, the versions it reports and the timeline of changes.
+It collects the requirements `R-STA-*` and the `R-PRX-*` of the state, membership and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
-The readiness requirements `R-PRX-49` and `R-PRX-100`, and the status page, also reflect the controller split of [027](../specs/027-proxy-high-availability/spec.md).
+Since 027, one controller keeps the state file, the status and the timeline, and one or more public proxies apply the desired state it distributes (`CA-28`); where a requirement below that 027 did not restate names the proxy as the one that keeps the state, answers the status or records the timeline, it holds for the controller.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-STA-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
 The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.state`: `StateStore`, `FileStateStore` and `InMemoryStateStore` (the state file, and whether the first round of capture reports is done, which is never written to it), `Timeline` (the timeline) and `StateReadiness`; the root package `org.keycloak.switchyard.proxy` holds `StateBeans`, which produces the store, `LifecycleRecorder`, which records the timeline, `StatusResponse` and `Advice` (the status), `StatusPage` and `ReplicationSection` (the HTML views) and `ManagementRoutes`, which hosts the status JSON, the status page and the endpoints of every capability; `StatusCode`, `ClusterVersions` and `Blocker` sit in `….proxy.common`, and `RoutingReadiness` sits in `….proxy.routing` ([code map](../../docs/development/code-map.md)).
 `StateReadiness` checks the controller's state and initial freeze decision together as "controller state ready"; a public proxy checks only its first applied controller configuration, with no separate "write freeze decided" check.
+The split of 027 adds, in `….proxy.state`, `DesiredState`, `ControllerProtocol`, `ControllerState`, `ProxyMembership`, `AppliedState`, `ControllerStatus` and `CaptureBarrier` on the controller's side, and `ControllerClient`, `HttpControllerTransport`, `ProxySnapshot` and `LocalAdmission` on the proxy's; and, in the root package, `RoleStartup`, `RoleRoutes`, `ControllerProtocolRoutes` and `ProxyIdentificationPage`.
 
 ## Goal
 
 An operator sees at a glance, in a browser and without a token, which cluster serves, whether Switchyard records, whether each cluster is fine and what to do next, and finds the details for a script or an incident in the authenticated status JSON, under codes that stay stable across releases.
-A restarted proxy routes to the cluster the operator last chose and tells whether its last stop lost anything, and a load balancer or Kubernetes takes it out of the traffic before it stops.
+A restarted controller keeps the cluster the operator last chose and the proxies it knows, and tells whether its last stop lost anything; a new proxy takes no traffic before it has the controller's state, an isolated one keeps serving, and a load balancer or Kubernetes takes a proxy out of the traffic before it stops.
+The status names each proxy that delays a switch or has lost contact.
 
 Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who follows the advice through a first upgrade, the [on-call SRE](../personas.md#on-call-sre), who reads the verdicts, the timeline and the refusals during an incident, the migration consultant, who needs the diagnostics and authenticated evidence for handover, and the [security reviewer](../personas.md#security-reviewer), who checks what the page shows without credentials.
 
 ## Scope
 
-In scope: the state file and the state store, the initial mode, the start without a state file, the health endpoints and the graceful stop, the warnings at start and stop, the status JSON and its schema version, the bounded list of failed batches, the removal of the reports of gone nodes, the status page with its refresh, logo, verdicts, counters and advice, the option that puts the page behind the secret, the codes of states, advice and refusals, the versions of the proxy and the clusters with the refusal on a mismatch, and the timeline; the outboxes, the routes, the peers and the direct sends in the status.
+In scope: the state file and the state store, the desired state and its long poll, proxy membership, incarnations, counters and departure, the controller's listeners and authentication, the proxy's identification page, the initial mode, the start without a state file, the health endpoints and the graceful stop, the warnings at start and stop, the status JSON and its schema version, the bounded list of failed batches, the removal of the reports of gone nodes, the status page with its refresh, logo, verdicts, counters and advice, the option that puts the page behind the secret, the codes of states, advice and refusals, the versions of the proxy and the clusters with the refusal on a mismatch, the freeze status derived from the proxies' acknowledgements, and the timeline; the outboxes, the routes, the peers and the direct sends in the status.
 
 Out of scope:
 
-- The cutover, its drain, its closing step and the transitions between modes, which [Routing and cutover](routing-and-cutover.md) holds; the timeline here records them.
+- The cutover, its drain, its closing step and the transitions between modes, and the proxies' routing, hold and drain countdown under the applied state (`R-PRX-115`, `R-PRX-116`, `R-PRX-132` … `R-PRX-141`), which [Routing and cutover](routing-and-cutover.md) holds; the timeline here records them.
 - The queue, its counts, its spill and its purge, which [Queue and delivery](queue-and-delivery.md) holds; the status here shows them.
 - The capture state, its adoption and the per-node reports, which [Capture](capture.md) holds (`R-CAP-*`); the status here shows them, and removes the reports of gone nodes (`R-STA-26`).
 - The preflight check and its codes, which [Preflight and hardening](preflight-and-hardening.md) holds; the status page here shows its last result.
 - The classification and refusal of public writes, which [Write freeze](write-freeze.md) holds; the status here counts them.
-- The options of the state file and the status page, which [Configuration](configuration.md) holds (`R-CFG-7`).
+- The options of the state file and the status page, the roles and the custom rules' distribution, which [Configuration](configuration.md) holds (`R-CFG-7`, `R-CFG-18` … `R-CFG-20`).
+- The freeze barrier before recording and the pending start (`R-CAP-23`, `R-CAP-24`), which [Capture](capture.md) holds; the freeze status here derives from the same acknowledgements.
 - The metrics, which [Observability](observability.md) holds.
 
 ## Requirements
 
 ### State file
 
-- **R-PRX-15** WHEN the proxy starts without a state file, or with the state file turned off, THE PROXY SHALL start in the configured initial mode, `switchyard.initial-mode`, `BLUE` by default.
+- **R-PRX-15** (restated, 027) WHEN the controller starts without a state file, or with the state file turned off, THE controller SHALL start in the configured initial mode, `switchyard.initial-mode`, `BLUE` by default.
   (The 001 text started every start in the initial mode; the state file of `R-PRX-28` takes precedence since 004.)
-- **R-PRX-28** WHEN the proxy starts and its state file exists, THE PROXY SHALL take its mode and the desired capture state from the file (`D-64`).
-- **R-PRX-29** WHEN the proxy starts and its state file does not exist, THE PROXY SHALL start in its configured initial mode, and take the desired capture state from the capture records the clusters report (`R-CAP-5`): `RECORDING` as soon as any cluster reports that it records, and `SLEEPING` once every cluster has answered and none records, without sending a capture state to a cluster while the desired one is unknown.
+- **R-PRX-28** (restated, 027) WHEN the controller starts and its state file exists, THE controller SHALL take its mode and desired capture state from the file (`D-64`) and distribute desired state to proxies.
+- **R-PRX-29** (restated, 027) WHEN the controller starts and its state file does not exist, THE controller SHALL start in its configured initial mode, and take the desired capture state from the capture records the clusters report (`R-CAP-5`): `RECORDING` as soon as any cluster reports that it records, and `SLEEPING` once every cluster has answered and none records, without sending a capture state to a cluster while the desired one is unknown.
   Why the asymmetry: a cluster that records and starts later is never put to sleep by an early answer of the other one.
   The status JSON leaves `capture` out and the page shows "unknown" until the state is adopted, and the timeline records the adoption with `by` set to `adoption`.
-- **R-PRX-100** (restated for the controller split of 027) WHEN the controller starts without a state file, THE controller SHALL publish a state that refuses the writes of the freeze ([Write freeze](write-freeze.md), `R-PRX-56`, `R-PRX-57`) and remain unready until each cluster has answered or failed its first capture report, and then follow the capture state it adopted (`R-PRX-29`).
+  A proxy never adopts capture from cluster reports (`R-PRX-122`).
+- **R-PRX-100** (restated, 027; amended in the capability) WHEN the controller starts without a state file, THE controller SHALL publish a state that refuses the writes of the freeze ([Write freeze](write-freeze.md), `R-PRX-56`, `R-PRX-57`) and remain unready until each cluster has answered or failed its first capture report, and then follow the capture state it adopted (`R-PRX-29`).
   While no capture state is adopted after that first round, such as while `BLUE` sleeps and `GREEN` does not exist yet, proxies decide on writes as while Switchyard sleeps; with a state file, the controller takes the capture state from the file and nothing waits.
-  The public proxy SHALL apply the freeze decision from its controller configuration, not decide it independently or wait for cluster reports.
+  The public proxy SHALL apply the freeze decision from its controller configuration, not decide it independently or wait for cluster reports, and remains unready until it has applied its first configuration (`R-PRX-121`).
   Why the freeze: without it, the writes that the freeze refuses passed until the proxy had adopted the clusters' capture state.
   Why the first round and not the adoption (`D-270`): the first round starts at once and ends within the readiness timeout (`switchyard.readiness.timeout`, `2s` by default), and after it the controller knows whether any cluster records; the adoption waits for every cluster's answer unless one records, so before `GREEN` exists a sleeping `BLUE` is never adopted, and the controller would never become ready.
-- **R-PRX-30** IF the state file exists but cannot be read or parsed, or has an unknown format version, THEN THE PROXY SHALL log an `ERROR` that names the file and the cause, and refuse to start.
-- **R-PRX-31** WHEN the proxy changes its mode, the desired capture state, the drain's deadline or the timeline, THE PROXY SHALL first write the state file, as a temporary file in the same directory that it syncs to disk and renames over the old file, and only then act in the new state.
-  (The 004 text named the mode and the capture state; the drain's deadline of `R-PRX-42` and the timeline of `R-STA-16` are written the same way since 009.)
-- **R-PRX-32** IF the proxy cannot write the state file, THEN THE PROXY SHALL log a `WARN` that names the file and the cause, keep its previous state, and answer the request that asked for the change with `503`, the code `STATE_FILE_NOT_WRITABLE`, the cause and the next step (`R-STA-14`).
+- **R-PRX-30** (restated, 027) IF the controller's state file exists but cannot be read or parsed, or has an unknown format version, THEN THE controller SHALL log an `ERROR` that names the file and the cause, and refuse to start.
+- **R-PRX-31** (restated, 027) WHEN the controller changes its mode, desired capture state, drain deadline, timeline, desired-state version, membership, counters or pending barrier intent, THE controller SHALL first write the state file as a temporary file in the same directory that it syncs to disk and renames over the old file, and only then act in the new state.
+  (The 004 text named the mode and the capture state; 009 added the drain's deadline of `R-PRX-42` and the timeline of `R-STA-16`, and 027 the desired state, membership, counters and barriers.)
+  The controller persists membership, counters and barrier intent so a missing proxy stays visible and an old message cannot clear a barrier after a restart (`D-312`).
+- **R-PRX-32** (restated, 027) IF the controller cannot write the state file, THEN THE controller SHALL log a `WARN` that names the file and the cause, keep its previous state, and answer the request that asked for the change with `503`, the code `STATE_FILE_NOT_WRITABLE`, the cause and the next step (`R-STA-14`).
   Routing and delivery go on in the current mode, so a full volume refuses only changes.
-- **R-PRX-33** THE PROXY SHALL write the state file `switchyard-state.json` in format version 2, with the mode, the desired capture state, the time and the source of the last change (for example `cutover` or `capture`), the time the capture state last changed (`R-CAP-18`), the drain's deadline (`R-PRX-42`), whether the proxy runs (`R-STA-22`) and the timeline (`R-STA-16`), and no queue data, no `seqId` and no secret; IT SHALL read a file of format version 1 with an empty timeline and write version 2 at the next change.
-  (The 004 text named the format version, the mode, the capture state and the last change; 009 and 015 added the other fields.)
-- **R-PRX-34** WHEN the proxy starts with the state file enabled, THE PROXY SHALL create the state directory if it does not exist and probe that it can write there (`R-PRX-51`), and IF it cannot create it or cannot write to it, THEN THE PROXY SHALL log an `ERROR` that names the directory and the cause, and refuse to start.
-- **R-PRX-35** WHERE the proxy runs in the Quarkus `dev` or `test` profile, or `switchyard.state.enabled` is `false`, THE PROXY SHALL keep its state only in memory and use no state file; in the `dev` and `test` profiles, `switchyard.state.enabled=true` turns the file on.
-- **R-PRX-51** THE proxy SHALL write its state file through a temporary file whose name is unique to the instance, and probe the state directory at startup with such a name, so that two instances that share the directory do not overwrite or delete each other's temporary file.
-  Why no lock: each write replaces the whole file by an atomic rename, so the last write wins, and a sleeping proxy writes only when an operator changes the mode or capture state; two instances in a rolling update can drop each other's timeline entry (`L-33`).
+- **R-PRX-33** (restated, 027) THE controller SHALL write the state file `switchyard-state.json` in format version 3, with the mode, desired capture state, time and source of the last change (for example `cutover` or `capture`), time capture last changed (`R-CAP-18`), drain deadline (`R-PRX-42`), whether the controller runs (`R-STA-22`), timeline (`R-STA-16`), desired-state version, membership, counters and pending barrier intent, and no queue data, `seqId` or secret.
+  IT SHALL read format version 1 with an empty timeline and version 2 with its timeline on a best-effort basis, using defaults for fields absent from those formats, and write format version 3 at the next change.
+  (The 004 text named the format version, the mode, the capture state and the last change; 009 and 015 added the fields up to the timeline in format version 2; 027 added the rest in format version 3.)
+- **R-PRX-34** (restated, 027) WHEN the controller starts with the state file enabled, THE controller SHALL create the state directory if it does not exist and probe that it can write there (`R-PRX-51`), and IF it cannot create it or cannot write to it, THEN THE controller SHALL log an `ERROR` that names the directory and the cause, and refuse to start.
+- **R-PRX-35** (restated, 027) WHERE the controller runs in the Quarkus `dev` or `test` profile, or `switchyard.state.enabled` is `false`, THE controller SHALL keep its state only in memory and use no state file; in the `dev` and `test` profiles, `switchyard.state.enabled=true` turns the file on.
+- **R-PRX-51** (restated, 027) THE controller SHALL write its state file through a temporary file whose name is unique to the instance, and probe the state directory at startup with such a name, so instances that share the directory do not overwrite or delete each other's temporary file.
+  This is not a controller fencing mechanism; exceptional overlap can still lose timeline entries (`L-33`).
+  Why no lock: each write replaces the whole file by an atomic rename, so the last write wins; since 027 only the single controller writes the file, and the Kubernetes example replaces it with `Recreate` (`R-SBX-30`), so two writers overlap only exceptionally, such as after a node partition or a forced deletion.
+
+### Desired state and proxy membership
+
+- **R-PRX-117** (027) THE controller SHALL distribute desired state to proxies by long polling, using an instance ID and the version each proxy has applied.
+  EACH poll SHALL also report the proxy's in-flight request count per target; IF no state change is available, THE controller SHALL respond within 10 seconds so the proxy can report again (user decision).
+  EACH poll SHALL also report the proxy's local hold, refused-write and unknown-write counts (`R-PRX-21`, `R-PRX-22`, `R-STA-18`).
+  Desired state holds the mode, the capture and freeze state, the drain timing and the custom rules (`R-CFG-20`), with a version to acknowledge.
+- **R-PRX-118** (027) WHEN a proxy receives desired state, THE proxy SHALL apply it before its next poll, which acknowledges the applied version.
+- **R-PRX-119** (027) WHEN a desired-state change requires all proxies to apply it, THE controller SHALL wait for acknowledgements from every known proxy, including one that has just joined, or until an unresponsive proxy is safely gone (user input).
+  A proxy's first configuration can become stale before it becomes ready; the controller considers the newer state applied only when that proxy reports it.
+- **R-PRX-120** (027) BEFORE sending a proxy its first configuration, THE controller SHALL record that proxy's membership so it survives a controller restart.
+- **R-PRX-121** (027) WHEN a proxy starts without desired state, THE proxy SHALL remain unready and receive no public traffic until it has received and applied its first configuration from the controller (user decision).
+  This holds also while Switchyard sleeps, so a new proxy cannot serve while the controller is unreachable.
+- **R-PRX-122** (027) WHEN an established proxy loses contact with the controller, THE proxy SHALL continue serving with its last applied state without a time limit (user decision).
+  It SHALL NOT derive a new desired state from Keycloak capture reports while the controller is unreachable.
+- **R-PRX-123** (027) WHEN an isolated proxy reconnects, THE proxy SHALL apply and acknowledge the controller's current state.
+- **R-PRX-124** (027) WHEN a proxy shuts down gracefully, THE proxy SHALL become unready and keep serving for the existing shutdown delay, then stop accepting new connections, continue receiving and applying controller configuration while waiting for in-flight requests to finish, and then tell the controller it is leaving (user decision).
+- **R-PRX-125** (027) THE controller SHALL remember each known proxy across controller restarts and SHALL NOT exclude it from acknowledgements merely because it has not been heard from (user decision).
+  A proxy is safely gone after a graceful departure or verified external fencing; the means of fencing remain open.
+  Why: an isolated proxy may still serve with stale mode or freeze rules.
+- **R-PRX-126** (027) WHEN an operator has verified that a missing proxy is externally fenced, THE controller SHALL provide an authenticated REST endpoint for the operator to report that proxy as safely gone (user decision).
+  THE operator SHALL ensure that the fenced proxy cannot resume serving stale state (user decision).
+- **R-PRX-127** (027) IN Kubernetes, THE proxy SHALL use its Pod UID as its identity and a new random incarnation ID for each process start.
+  WHEN a proxy restarts in the same Pod, THE controller SHALL recognize the new incarnation and count its state as applied only after it reports that state (user input).
+  A replacement Pod has a different identity and SHALL NOT automatically retire the old Pod.
+  Assumption (027, unnumbered in its spec): a normal container restart in the same Kubernetes Pod terminates the previous container incarnation before the new one serves.
+- **R-PRX-128** (027) THE controller SHALL remember the current incarnation across its own restarts and SHALL reject acknowledgements and departures from recognized earlier incarnations of the same Pod.
+- **R-PRX-129** (027) THE controller SHALL assign monotonically increasing counters per proxy and keep them across controller restarts (user decision).
+  A process SHALL first obtain a counter bound to its incarnation from the controller and then register with that counter; issuing the counter SHALL NOT itself replace the current incarnation.
+  THE controller SHALL accept a different incarnation only with a counter greater than the last accepted registration, while allowing an identical registration to be retried.
+  THE controller SHALL also assign a counter to each state update and require the proxy to echo it after applying the update.
+  Arrival, departure and status updates SHALL use counters as needed so a delayed message cannot undo a later one (user decision).
+  A departure SHALL advance the counter and close that registration, so a delayed retry cannot register the departed incarnation again.
+  A delayed acknowledgement SHALL NOT move the controller's acknowledged counter backwards, and a delayed departure from an earlier incarnation SHALL NOT remove a newer one.
+- **R-PRX-130** (027) THE controller SHALL keep a small history of earlier incarnations for each Pod and SHALL reject their delayed registrations (user decision).
+- **R-PRX-131** (027) THE proxy SHALL keep at most one long poll in flight and retry a failed poll about every second during a drain or its closing step, and outside these steps back off to an interval of at most 10 seconds (user decision).
+  Retries use jitter, and a short connection timeout prevents an unreachable controller from indefinitely delaying the next attempt.
+  The same poll carries configuration and counts, and a failed poll or hold call starts the hold bypass of `R-PRX-135` (`D-316`).
+- **R-STA-35** (027) THE status SHALL derive the freeze as not frozen, freezing or frozen from the desired state and the acknowledgements of known proxies; WHEN every known proxy has applied the freeze or is safely gone, THE controller SHALL report frozen without waiting for requests admitted under the previous rules (user decision).
+  Why: the proxy cannot always tell whether a disconnected request has finished its work in Keycloak.
+- **R-STA-36** (027) WHEN the freeze is released but a known proxy has not applied the release, THE status SHALL warn that the proxy may still enforce it.
+- **R-STA-37** (027) WHEN the controller loses its queue, THE status and operator guidance SHALL identify that queued changes may need a resync; a failed node send follows the existing outbox or logging behaviour of `R-SPI-72`.
+  Why: the queue is not durable, and a slow or unreachable controller is not necessarily a lost one.
+  Recovery follows the existing procedure for a proxy restart, now a controller restart: a crash may leave no record of the affected users or sessions (`L-4`).
+- **R-STA-38** (027) THE status SHALL show the state and acknowledgement of each known proxy and the hash of its installed custom rules, and SHALL identify a proxy that delays a switch or is isolated.
+
+### The controller's listeners
+
+- **R-PRX-142** (027) THE controller's regular HTTP port SHALL serve ingestion, the management API, the status page and proxy-to-controller calls, without serving public Keycloak traffic.
+- **R-PRX-143** (027) THE controller SHALL authenticate machine-to-machine and management calls with the shared secret; the status page retains its existing access policy (`R-STA-12`).
+- **R-PRX-144** (027) EACH role's management port SHALL serve its health checks and metrics; the proxy's management port SHALL NOT serve the controller's API.
+- **R-STA-39** (027) WHEN an operator requests `GET /` on the proxy's management port, THE proxy SHALL answer `200` with an HTML page identifying it as a Switchyard proxy, without requiring the shared secret.
+  The page SHALL show no Switchyard or Keycloak version, operational status or control functions.
+  The proxy SHALL send headers that forbid scripts and framing, and prevent the page from being cached.
+  This identification page is not a status endpoint; status remains on the controller (`C-11`).
 
 ### Lifecycle
 
-- **R-PRX-49** (restated for the controller split of 027) EACH role SHALL offer liveness, readiness and startup endpoints on its management interface, `/q/health/live`, `/q/health/ready` and `/q/health/started`, without the shared secret.
+- **R-PRX-49** (restated, 027) EACH role SHALL offer liveness, readiness and startup endpoints on its management interface, `/q/health/live`, `/q/health/ready` and `/q/health/started`, without the shared secret.
   The controller's readiness SHALL require its state to be read, its initial freeze decision to be complete (`R-PRX-100`), and its endpoints to be serving.
   The public proxy's readiness SHALL require its first controller configuration to be applied and its public routes to be serving, not the clusters to be reachable or ready.
   Why: a cluster that is down must not take the proxy out of its load balancer, as the proxy still routes to the other one.
   Why no separate freeze check at the proxy: the first applied configuration already includes the controller's freeze decision, and no public request is forwarded before that configuration is applied.
-- **R-PRX-50** WHEN the proxy is asked to stop, THE proxy SHALL report not ready and keep serving for a shutdown delay, `quarkus.shutdown.delay`, then stop accepting connections and let the requests in flight finish within a shutdown timeout, `quarkus.shutdown.timeout`, before it stops.
+- **R-PRX-50** (restated, 027) WHEN the proxy is asked to stop, THE proxy SHALL report not ready and keep serving for a shutdown delay, `quarkus.shutdown.delay`, then stop accepting connections and let requests in flight finish within a shutdown timeout, `quarkus.shutdown.timeout`, before it stops.
+  It SHALL continue receiving and applying controller configuration while waiting and notify the controller of departure after its requests finish (`R-PRX-124`).
   Why 5 and 20 seconds (`D-177`): a Kubernetes Service drops the endpoint before the proxy stops accepting, and the requests in flight finish within Kubernetes' default grace period of 30 seconds; the `dev` and `test` profiles set the delay to `0s`.
   Rejected: no delay, which drops requests during a rolling update; longer values, which need a longer grace period.
   Revisit: if other load balancers need more.
-- **R-PRX-52** THE proxy SHALL log a `WARN` line WHEN it shuts down while a cluster records or a queue is not empty, counting the batches it loses per target (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, saying that this is expected only after a restart of the single instance; and WHEN the capture state that the nodes report after its start differs from its state file's, naming the cluster, the nodes and both states, until it has pushed its own state.
-  (As restated by 024; the 009 text named the pending batches it loses.)
-  Why warnings only: a restart of the single instance while recording, for example after a crash, is legitimate, and the proxy cannot tell it from a second instance (`D-60`).
+- **R-PRX-52** (restated, 027) THE controller SHALL log a `WARN` line WHEN it shuts down while a cluster records or a queue is not empty, counting the batches it loses per target (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, saying that this is expected only after a restart of the single controller; and WHEN the capture state that the nodes report after its start differs from its state file's, naming the cluster, the nodes and both states, until it has pushed its own state.
+  (024 restated it for the shutdown's counts; the 009 text named the pending batches it loses; 027 moved it to the controller.)
+  Why warnings only: a restart of the single controller while recording, for example after a crash, is legitimate, and it cannot tell it from a second instance (`D-60`, `L-33`).
 
 ### Status JSON
 
-- **R-STA-1** (restated, 004) WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode, the desired capture state and, for each cluster, its readiness, the Keycloak version it last reported (`R-WIRE-6`, `R-STA-6`) or null if none, its reported capture state with the age of its record and its capture refresh interval, and its queue statistics: pending, delivered, failed and rejected batches, the batches in flight, the oldest pending `seqId` and when the proxy accepted it, the last delivery error, and the list of failed batches, each with `seqId`, `batchId`, realm, source cluster, rejection reason and the resync body for its users and sessions (`R-DLV-16`), without item contents; IF the secret is missing or wrong, THEN THE PROXY SHALL respond `401` (`C-11`).
+- **R-STA-1** (restated, 027) WHEN the controller receives `GET /q/switchyard/status` with a valid secret, THE controller SHALL respond with the desired mode, the desired capture state and, for each cluster, its readiness, the Keycloak version it last reported (`R-WIRE-6`, `R-STA-6`) or null if none, its reported capture state with the age of its record and its capture refresh interval, and its queue statistics: pending, delivered, failed and rejected batches, the batches in flight, the oldest pending `seqId` and when the controller accepted it, the last delivery error, and the list of failed batches, each with `seqId`, `batchId`, realm, source cluster, rejection reason and the resync body for its users and sessions (`R-DLV-16`), without item contents.
+  IF the secret is missing or wrong, THEN THE controller SHALL respond `401` (`C-11`).
+  It also shows the known proxies and their applied state as `R-STA-38` specifies.
   The 001 spec defined the list of failed batches as `R-STA-2` and the `401` as `R-STA-3`; 004 reused both IDs for the status page, so both obligations hold here.
-  The other fields of the status JSON belong to the requirements that add them, such as `R-STA-7`, `R-STA-9`, `R-STA-11`, `R-STA-15`, `R-STA-16`, `R-STA-18`, `R-STA-23`, `R-CAP-16` and `R-PRX-45`; the [reference](../../docs/reference.md#the-status-json) lists them all.
-  Why the Keycloak version: with a long-lived proxy, the clusters keep their colours across upgrades, so the version tells which release each one runs (`D-15`).
+  The other fields of the status JSON belong to the requirements that add them, such as `R-STA-7`, `R-STA-9`, `R-STA-11`, `R-STA-15`, `R-STA-16`, `R-STA-18`, `R-STA-23`, `R-STA-35`, `R-STA-38`, `R-CAP-16` and `R-PRX-45`; the [reference](../../docs/reference.md#the-status-json) lists them all.
+  Why the Keycloak version: with a long-lived proxy, since 027 a long-lived controller, the clusters keep their colours across upgrades, so the version tells which release each one runs (`D-15`).
 - **R-STA-6** WHEN a cluster answers the proxy's read of its capture report, THE SPI SHALL send its Keycloak version in the header `Switchyard-Keycloak-Version`, and THE PROXY SHALL record it for the status, as it does from the headers of an ingestion request and an apply response.
   Why: the proxy learned the version only from batches, so the status named none for a recording cluster before its first login, which a newcomer to the sandbox meets first; the proxy reads the capture report on every readiness tick (`R-DLV-11`), so the header costs no request.
 - **R-STA-7** THE proxy's status JSON SHALL name the proxy's own version, as its build sets it, in a field `proxyVersion`; the status page SHALL not show it.
-  Why: an operator who reports a problem, or follows the release notes, needs the release of the proxy as well as the Keycloak versions; the page shows no versions, so it tells an attacker nothing about the software (`TM-17`).
+  Since 027 the controller serves the status JSON, so `proxyVersion` keeps its name and names the release of the controller's build, which the proxies share outside an update while Switchyard sleeps (`R-PRX-116`).
+  Why: an operator who reports a problem, or follows the release notes, needs the release of Switchyard as well as the Keycloak versions; the page shows no versions, so it tells an attacker nothing about the software (`TM-17`).
 - **R-STA-9** THE SPI SHALL send its own Switchyard version in the header `Switchyard-Version` wherever it sends its Keycloak version (`R-WIRE-6`), and on its capture answers; THE proxy's status JSON SHALL name the version each cluster last reported in `switchyardVersion`, and its status page SHALL give a cluster whose version differs from the proxy's the verdict `Problem`, without naming either version.
   Why: the extension and the proxy come from the same build (`D-70`), and a mismatch otherwise shows only as batches that cannot be parsed or applied (`D-168`).
 - **R-STA-10** WHEN a node reports a Switchyard version other than the proxy's (`R-STA-9`), THE proxy SHALL refuse to wake capture and to start a cutover with `409` and the code `VERSION_MISMATCH`, naming both versions, and SHALL refuse batches from that extension with `409`, so its log names both versions (`D-168`).
@@ -93,9 +159,14 @@ Out of scope:
   A refused write on the public listener is the exception, as its caller learns only that the change is blocked (`R-PRX-59`).
 - **R-STA-15** THE status JSON and every refusal SHALL carry a stable, documented code for each state, piece of advice and refusal reason, and the status JSON a schema version, `schemaVersion`, which rises only when a field is removed or changes meaning, not when a field or a code is added.
   The codes are one enum in the proxy, never renamed or reused, documented on the reference page and checked against it by a unit test (`D-175`).
-- **R-STA-18** THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, with the time of that wake, the keys of the unknown writes with their counts since the proxy started, and the operator's rules in effect, with the file's path, its SHA-256 hash, the time it was loaded and its rules.
+- **R-STA-18** (restated, 027) THE controller's status JSON SHALL show each known proxy's last reported refused-write counts per code since that proxy last applied recording, with the time its counts began, and its unknown-write keys and counts since that proxy started.
+  It SHALL identify each sample as current, stale or unavailable, and show when an available sample was received; a missing sample SHALL NOT be shown as zero.
+  The status JSON SHALL use schema version `2` and remove the former aggregate `writes.refused` and `writes.since` fields rather than combine counts with different start times (user decision).
+  It SHALL show the operator's rules in effect, with the file's path, its SHA-256 hash, the time it was loaded and its rules.
+  It SHALL show each known proxy's applied rules and hash, including a warning while those differ from the desired rules (`R-CFG-20`, `R-STA-38`).
   The unknown keys are bounded, with the writes of further keys counted under `other` (`D-196`).
-  Why in memory (`D-200`): the counts start again with the proxy, as a restart while Switchyard records already records a `START` entry in the timeline (`R-STA-22`), and the counts only guide the operator.
+  The counts are per-incarnation poll samples with their freshness, as `D-319` in the decision log decides for every proxy-owned count, including the hold counts of `R-PRX-21` and `R-PRX-22` and the preflight's unknown writes (`R-PRE-12`).
+  Why in memory (`D-200`): the counts start again with each proxy process, as a restart while Switchyard records already records a `START` entry in the timeline (`R-STA-22`), and the counts only guide the operator.
   Rejected: persisting them in the state file.
   Revisit: if operators need the counts across restarts for a report.
 - **R-STA-23** THE status, the failed batches and the resync SHALL count and act on spilled batches as on those in memory, and the status page and its JSON SHALL show per target whether it spills, its spilled batches and their bytes, whether its cluster is behind its spill, its parked keys and whether a resync of them runs, so an operator without a metrics stack sees what `BACKLOG_SPILLED` waits for.
@@ -113,7 +184,7 @@ Out of scope:
 
 ### Status page
 
-- **R-STA-2** (restated for the controller split and status-page cleanup of 027) WHEN the controller receives `GET /` on its regular HTTP port, THE controller SHALL respond with a minimal HTML page titled "Switchyard", without the secret unless `R-STA-12` asks for it.
+- **R-STA-2** (restated, 027) WHEN the controller receives `GET /` on its regular HTTP port, THE controller SHALL respond with a minimal HTML page titled "Switchyard", without the secret unless `R-STA-12` asks for it.
   The default overview SHALL prioritize the desired mode, the desired capture state, the proxies' acknowledgement and contact summary, the next migration step and its blockers, and a compact comparison of the clusters' readiness, reported capture state, pending batches, nodes and verdicts.
   It SHALL distinguish the controller's desired routing from the state proxies last acknowledged, and not describe either as a probe of public traffic.
   A linked diagnostics view, `/?view=diagnostics`, SHALL retain the cluster URLs and all the detailed status-page fields, commands and explanations required below.
@@ -163,7 +234,7 @@ Out of scope:
   Why: the page is public by default (`D-84`), so an operator can open it in a browser without a token; where the management port is reachable by others, the option hides what the page tells about the deployment.
 - **R-STA-13** THE status page's diagnostics view SHALL show per cluster the pending, delivered, in-flight, failed and rejected batches, the dropped items, the held requests and hold timeouts, and the age of the oldest pending batch, by the time the controller accepted it; it SHALL show no batch, user or node IDs, realms, reasons, errors or versions, and its advice SHALL point to the authenticated status JSON for them.
   Cumulative counters SHALL be labelled separately from unresolved failures, so a historical failure does not read as an open incident.
-- **R-STA-19** (restated for 027) THE controller's status page's diagnostics view SHALL show each known proxy's last reported totals of refused and unknown writes and whether its sample is current, stale or unavailable, with its sample age, and SHALL point to the status JSON for details.
+- **R-STA-19** (restated, 027) THE controller's status page's diagnostics view SHALL show each known proxy's last reported totals of refused and unknown writes and whether its sample is current, stale or unavailable, with its sample age, and SHALL point to the status JSON for details.
   The overview SHALL summarize contact, acknowledgement and sampling completeness without showing proxy identities or implying that a missing report is a zero.
   When every active proxy is connected, has acknowledged the desired state and has a current sample, the overview SHALL use one concise up-to-date count rather than enumerate healthy zero counters; diagnostics SHALL retain the full breakdown.
   Neither view SHALL show write paths, realms or keys (`R-STA-13`).
@@ -171,19 +242,23 @@ Out of scope:
 
 ### Timeline
 
-- **R-STA-16** THE proxy SHALL keep a timeline of each change of mode and capture state with its time, the duration of each drain and the counters at each switch, in its state file and across sleeps and wakes, and the authenticated status JSON SHALL show it; it SHALL keep at most the latest 100 entries and show how many it dropped since the last clearing.
+- **R-STA-16** (restated, 027) THE controller SHALL keep a timeline of each change of mode and capture state with its time, the duration of each drain and the counters at each switch, in its state file and across sleeps and wakes, and the authenticated status JSON SHALL show it; it SHALL keep at most the latest 100 entries and show how many it dropped since the last clearing.
   The entries are of the kinds `MODE`, `CAPTURE`, `DEADLINE`, `CLOSING`, `REFUSED`, `CLEARED`, `RULES`, `START` and `STOP`; the requirements that add a kind say what it holds, such as `R-PRX-42`, `R-PRX-44`, `R-PRX-46`, `R-DLV-13`, `R-STA-21` and `R-STA-22`.
-  Why 100: one upgrade with a rollback adds a few dozen entries at most, and the state file, which the proxy reads at each start, stays at a few tens of kilobytes.
-- **R-STA-17** WHEN an operator clears the timeline through the authenticated management interface, `POST /q/switchyard/timeline/clear`, THE proxy SHALL start a new timeline whose first entry records the clearing with the caller's address, and answer `200` with the new timeline; THE proxy SHALL NOT clear the timeline on its own, also not at the start of a migration.
+  Why 100: one upgrade with a rollback adds a few dozen entries at most, and the state file, which the controller reads at each start, stays at a few tens of kilobytes.
+- **R-STA-17** (restated, 027) WHEN an operator clears the timeline through the controller's authenticated regular interface, `POST /q/switchyard/timeline/clear`, THE controller SHALL start a new timeline whose first entry records the clearing with the caller's address, and answer `200` with the new timeline; THE controller SHALL NOT clear the timeline on its own, also not at the start of a migration.
   Why not at each sleep: the timeline is what an operator analyzes after an upgrade, also after a rollback days later.
 - **R-STA-24** WHEN an operator clears the timeline during a forced drain, THE proxy SHALL keep the drain forced, and the new timeline SHALL show it.
   While the mode drains, the new timeline keeps, after the `CLEARED` entry, the last `MODE` or `DEADLINE` entry of the drain in progress, from which the proxy reads whether the drain is forced (`R-PRX-46`).
   Why (`D-272`): whether a drain is forced is read from that entry, and the new timeline should show the drain it belongs to.
   Rejected: a field `forced` in the state file, as the timeline already records it.
-- **R-STA-21** WHEN the proxy starts with a rules file or uses a reloaded one, and the file's SHA-256 hash differs from the last one in the timeline (`R-STA-16`), THE proxy SHALL record an entry in the timeline with the hash, so the timeline shows which rules applied during an upgrade; WHEN Switchyard starts to record, THE timeline's entry for the change of capture state SHALL hold the file's hash, so the report of an upgrade starts with the rules in effect; WHEN the proxy starts, THE proxy SHALL log an `INFO` line with the file's path and its hash.
-- **R-STA-22** WHEN the proxy starts or stops gracefully while Switchyard records or a drain is open, THE proxy SHALL record an entry in the timeline: at a start with the proxy's version, the rules file's hash and whether its last stop was graceful, and at a stop with the counters of each cluster's queue, so the report of an upgrade shows each restart and the batches it may have lost (`L-4`).
-  Why only then: a proxy that sleeps between upgrades may restart often, and its entries would push the last upgrade's out of the 100 that the timeline keeps.
-  Whether the last stop was graceful is the state file's field `running` (`D-199`), written `true` at every start and `false` at a graceful stop, also while Switchyard sleeps, within format version 2; a file without the field counts as a graceful stop, so the first start after an upgrade of the proxy claims no crash.
+- **R-STA-21** (restated, 027) WHEN the controller starts with a rules file or uses a reloaded one, and the file's SHA-256 hash differs from the last one in the timeline (`R-STA-16`), THE controller SHALL record an entry in the timeline with the hash, so the timeline shows which rules were published during an upgrade.
+  WHEN Switchyard starts to record, THE timeline's entry for the change of capture state SHALL hold the file's hash, so the report of an upgrade starts with the rules in effect.
+  WHEN the controller starts, THE controller SHALL log an `INFO` line with the file's path and its hash.
+  Which rules each proxy has applied is in the status (`R-STA-18`, `R-STA-38`).
+- **R-STA-22** (restated, 027) WHEN the controller starts or stops gracefully while Switchyard records or a drain is open, THE controller SHALL record an entry in the timeline: at a start with its version, the rules file's hash and whether its last stop was graceful, and at a stop with the counters of each cluster's queue, so the report shows each controller restart and the batches it may have lost (`L-4`).
+  A public proxy's restart records no entry, as it has no timeline or state file of its own (`RoleStartup` records start and stop only in the controller role); the status shows its membership (`R-STA-38`).
+  Why only then: a controller that sleeps between upgrades may restart often, and its entries would push the last upgrade's out of the 100 that the timeline keeps.
+  Whether the last stop was graceful is the state file's field `running` (`D-199`), written `true` at every start and `false` at a graceful stop, also while Switchyard sleeps, since format version 2; a file without the field counts as a graceful stop, so the first start after an upgrade claims no crash.
   Why: the `START` entry tells a crash from a graceful stop without a new file.
   Rejected: a separate marker file; a new format version.
   Revisit: with the next change of the state file's format.
@@ -221,12 +296,13 @@ Those that do are under their requirement.
   Why: with a long-lived proxy (`D-14`), `OLD` and `NEW` would require relabelling the active cluster after each upgrade, which means restarting the extension, swapping URLs and changing the meaning of markers in logins in progress; the colours are familiar to operators, and replication is symmetric (`C-9`), so the rename was mechanical.
   Rejected: keeping `OLD` and `NEW`, clear for a single upgrade and wrong afterwards; `A` and `B`, neutral but unfamiliar.
   Revisit: if the colours set expectations of a classic blue-green deployment that Switchyard cannot meet.
-- `D-60` The proxy runs as a single instance while Switchyard records; several proxy instances on shared state are not planned (`A-5`, `L-4`).
+- `D-60` (superseded by `CA-28` in 027) The proxy runs as a single instance while Switchyard records; several proxy instances on shared state are not planned (`A-5`, `L-4`).
+  Since 027, several public proxies may serve while Switchyard records, and the single controller keeps the queue, the sequence and the state file; the single-instance rule now holds for the controller, not for the proxies.
   The proxy is replaced, including by a rolling update (`R-K8S-3` in [Sandbox and tests](sandbox-and-tests.md#kubernetes-example)), only while Switchyard sleeps, when it holds no queue and a new instance reads its mode from its state file (`R-PRX-28`).
   Why: simplicity; sharing the sequencing, the mode and the delivery claims across instances is complex, and the sleeping mode covers updates between migrations.
   Rejected: the multi-instance proxy of the former Milestone 3.
   It amends `CA-1` and the scope of Milestone 3 in `D-18`, and is amended by `D-130` and `D-131`.
-- `D-64` The proxy stores its mode, and since 004 the desired capture state, in a local JSON file instead of in the clusters (`R-PRX-28` … `R-PRX-34`): it reads the file on startup and rewrites it on every change, before it acts in the new state, through a temporary file that it syncs to disk and renames over the old one, so a crash never leaves a partial file; when the file cannot be written, it rejects the change, so it never routes in a mode it has not stored.
+- `D-64` The proxy, since 027 the controller, stores its mode, and since 004 the desired capture state, in a local JSON file instead of in the clusters (`R-PRX-28` … `R-PRX-34`): it reads the file on startup and rewrites it on every change, before it acts in the new state, through a temporary file that it syncs to disk and renames over the old one, so a crash never leaves a partial file; when the file cannot be written, it rejects the change, so it never routes in a mode it has not stored.
   Operators mount the file on a persistent volume if a restarted proxy should keep its mode, and can read it to see the mode.
   Why: simplicity; no extension endpoint and no trust path for the mode, and the startup does not depend on which cluster answers.
   Rejected: the mode stored in `SERVER_CONFIG` of both clusters with an epoch (`D-53`), and taken from whichever cluster answers at startup (`D-59`, superseded by this decision); H2 or another SQL database, which a later version may use together with a persistent queue.
@@ -239,34 +315,47 @@ Those that do are under their requirement.
   Rejected: a single instance at all times as in `D-60`, which makes the proxy a single point of failure also between upgrades, where operators who keep it in place spend most of their time.
   Revisit: if a persistent queue is planned again (`D-206`), or if instances should share a mode.
   It amends `D-60`; two instances that change the state while both run can drop each other's timeline entry (`L-33`, `R-PRX-51`).
-- `D-180` A future idea, not scheduled, adds an authenticated endpoint that marks a proxy instance not ready, so its readiness (`R-PRX-49`) fails while it still serves the requests that reach it, and it stops pushing its capture state; before waking, the operator marks all instances but one not ready and waits until the load balancer sends traffic only to that one, instead of scaling down to one instance (`D-130`).
+  Superseded by 027 (`CA-28`): public proxies may run several at a time also while recording, apply the controller's mode instead of keeping their own, and push no capture state; the scale-down before waking is no longer needed.
+- `D-180` (obsolete since 027) A future idea, not scheduled, adds an authenticated endpoint that marks a proxy instance not ready, so its readiness (`R-PRX-49`) fails while it still serves the requests that reach it, and it stops pushing its capture state; before waking, the operator marks all instances but one not ready and waits until the load balancer sends traffic only to that one, instead of scaling down to one instance (`D-130`).
   Why: the instances stay deployed for a fast return to several once Switchyard sleeps again, and a platform without a scaling step can still follow the procedure.
   Rejected: nothing yet; scaling down to one instance stays the procedure.
   Revisit: with the rolling update of the proxy (`R-K8S-3` in [Sandbox and tests](sandbox-and-tests.md#kubernetes-example)) or when operators run several instances.
+  027 made it unnecessary, as several proxies may serve while recording and none pushes its own capture state.
 
 ## Assumptions
 
-- **A-5** One proxy instance serves all traffic while Switchyard records, because the queue and the `seqId` counter live in that instance's memory (`D-60`); while Switchyard sleeps, several instances may run in the same mode (`D-130`).
+- **A-5** (withdrawn, 027) One proxy instance serves all traffic while Switchyard records, because the queue and the `seqId` counter live in that instance's memory (`D-60`); while Switchyard sleeps, several instances may run in the same mode (`D-130`).
   (The 001 text said one instance serves all traffic, before `D-130` allowed several while asleep.)
+  Since 027, the queue and the `seqId` counter live in the single controller, and several public proxies may serve while recording (`CA-28`, `R-PRX-115`).
 - **A-84** The proxy and every extension run the same Switchyard version (`C-2`), so a changed status or body needs no handling of mixed versions.
+  Since 027, the proxies, the controller and the extensions run the same version, except during an update while Switchyard sleeps (`R-PRX-116`).
 
 ## Verification
 
 | Requirements | Verified by |
 |---|---|
 | `R-PRX-15` | `CutoverTest`, `StateFileTest` |
-| `R-PRX-28` … `R-PRX-35` | `FileStateStoreTest` (atomic write, unreadable file, unknown format, unwritable directory, format version 1 read), `StateFileTest` (Quarkus test with the file enabled), `CaptureAdoptionTest`, `CaptureMonitorTest` (`R-PRX-29`), `OperatingIT` step 5 |
+| `R-PRX-28` … `R-PRX-35` | `FileStateStoreTest` (atomic write, unreadable file, unknown format, unwritable directory, formats 1 and 2 read and migrated to format 3, a malformed format 3 refused, the controller's state persisted, a failed write keeps the previous state), `StateFileTest` (Quarkus test with the file enabled, empty controller state persisted before it acts), `ProxyMembershipTest` (a failed write acknowledges nothing), `CaptureAdoptionTest`, `CaptureMonitorTest` (`R-PRX-29`), `RoleConfigTest` (the proxy creates no state file), `OperatingIT` step 5 |
+| `R-PRX-117` … `R-PRX-123` | `ControllerClientTest` (the long poll, applying before acknowledging, the first configuration, reconnecting), `ProxyMembershipTest` (registration before the first configuration, ordered samples, a new incarnation counts only after it reports), `CaptureBarrierTest` and `CutoverRunTest` (waiting for every known proxy), `ManagementLogTest`, `ProxyHaIT` (`bothProxiesRouteTheSameSessionThroughSwitchAndRollback`, `anIsolatedProxyKeepsServingAndBlocksStoppingAfterReturnUntilItReconnects`, `aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
+| `R-PRX-124` | `ControllerClientTest` (`aDepartureClosesTheRegistrationAndIsRetriedAFewTimes`, `aDepartureThatFailsIsRetriedBoundedlyAndThenGivenUp`, `aDepartureCancelsThePollAndIsSentOnlyAfterItSettled`, `closingStopsPollingWithoutADeparture`), `ProxyMembershipTest` (departures and their ordering against registrations), `LifecycleTest` (`readinessIsDownDuringTheDelayWhileARequestInFlightFinishes`); not covered by a test: that the proxy keeps applying configuration while it waits for requests in flight, the order of the departure after those requests in `RoleStartup`, and a graceful departure end to end |
+| `R-PRX-125` … `R-PRX-130` | `ProxyMembershipTest` (persistent members, counters and incarnations, bounded history, the fence and its conditions), `RoleRoutesTest` (the fence endpoint, its secret, confirmation and log line), `StateFileTest` (a fence that cannot be persisted), `ManagementLogTest` (a fence lets a blocked start finish), `ProxyHaIT` (`aMissingClosingAcknowledgementSurvivesRestartUntilAnOperatorFencesTheProxy`) |
+| `R-PRX-131` | `ControllerClientTest` (one poll in flight, the retry interval per step), `HttpControllerTransportTest` (one HTTP/2 connection or HTTP/1.1 without starving holds, timeouts and cancellation) |
+| `R-STA-35`, `R-STA-36` | `CaptureBarrierTest` (the freeze barrier and the release warning), `StatusResponseTest` (`warnsOfAnUnacknowledgedFreezeReleaseUntilTheProxyAppliesIt`, the unconfirmed freeze of a joining proxy) |
+| `R-STA-37` | `ProxyHaIT` (`aRestartShowsTheLostQueueAndResyncHealsIt`), `FileStateStoreTest` (start and stop entries) |
+| `R-STA-38` | `StatusResponseTest` (each proxy's applied state, rules and hash, the proxies that delay the closing step, a proxy without contact), `ProxyMembershipTest`, `ManagementMetricsTest` (the controller's gauge of active proxies without contact) |
+| `R-PRX-142` … `R-PRX-144` | `RoleRoutesTest` (the protocol routes need the secret and are on the regular listener only), `RoleConfigTest` (the roles, the proxy's own checks and metrics, no control route on the proxy), `ManagementMetricsTest`, `LifecycleTest` |
+| `R-STA-39` | `ProxyIdentificationPageTest`, `RoleConfigTest` |
 | `R-PRX-100` | `CaptureAdoptionTest` (without a state file, the controller freezes and stays unready until each cluster answered or failed, then becomes ready with `GREEN` down), `WriteGateTest` (the public proxy enforces the applied freeze), `RoleConfigTest`, `RoleRoutesTest` (role-specific readiness checks) |
 | `R-PRX-102` | `AdviceTest`, `IngestionTest` (the backlog equals the former computation for pending, in-flight and synchronous batches, spilled ones included) |
-| `R-PRX-49`, `R-PRX-50`, `R-PRX-52` | `LifecycleTest` (health endpoints without the secret, readiness down during the delay, the warnings), `CaptureMonitorTest`, `FileStateStoreTest`, `ShutdownReportTest`, the Kubernetes CI job's rolling update |
+| `R-PRX-49`, `R-PRX-50`, `R-PRX-52` | `LifecycleTest` (health endpoints without the secret, readiness down during the delay, the warnings), `RoleConfigTest` (the proxy's own checks), `CaptureMonitorTest`, `FileStateStoreTest`, `ShutdownReportTest`, `ControllerClientTest` (the departure, `R-PRX-50`), the Kubernetes CI job's rolling update |
 | `R-PRX-51` | `FileStateStoreTest` (two instances on one directory) |
-| `R-STA-1`, `R-STA-7`, `R-STA-18`, `R-STA-23` | `StatusTest`, `StatusWritesTest`; the Keycloak versions: `OperatingIT` |
+| `R-STA-1`, `R-STA-7`, `R-STA-18`, `R-STA-23` | `StatusTest`, `StatusWritesTest` (each proxy's counts, their freshness, no aggregate fields), `ProxyCountersTest` (the bounded keys), `ProxyMembershipTest` (the latest sample per incarnation), `StatusResponseTest` (the applied rules and hash), `ProxyHaIT` (`freezeAndOperatorRulesReachBothProxies`); the Keycloak versions: `OperatingIT` |
 | `R-STA-2` … `R-STA-5`, `R-STA-27`, `R-STA-8`, `R-STA-12`, `R-STA-13`, `R-STA-19`, `R-STA-20` | `StatusPageTest` (no secret needed, the fields, escaped values, the headers, no version, error or control, the refresh, the logo, the verdicts, the minimal page) |
 | `R-STA-6`, `R-STA-9` | `ReadinessTest`, `StatusPageTest`, `OperatingIT` |
 | `R-STA-10` | `PreflightTest` (the refusal), `NodeReporterTest` and `SwitchyardTest` (the version the extension reports is the version of its build, `D-299`) |
 | `R-STA-11` | `AdviceTest` (the advice per state), `StatusPageTest` |
 | `R-STA-14`, `R-STA-15` | `ReferencePageTest` (the codes against the reference page), the refusal tests of each endpoint |
-| `R-STA-16`, `R-STA-17` | `StateFileTest` (timeline, its limit and clearing), `FileStateStoreTest`, `OperatingIT` |
+| `R-STA-16`, `R-STA-17` | `StateFileTest` (timeline, its limit and clearing on the controller), `FileStateStoreTest`, `OperatingIT` |
 | `R-STA-25` | `InMemoryEventStoreTest` (the bound, the order, the omitted count and the total from each source), `StatusTest` (the field and the verdict), `AdviceTest`, `EventStoreEquivalenceTest` |
 | `R-STA-26` | `NodeReportsTest` (the removal on a report, and a summary that changes nothing) |
 | `R-STA-24` | `CutoverTest` (after clearing the timeline during a forced drain, the closing step still skips the pending batches, and the timeline shows the drain) |
@@ -289,4 +378,5 @@ Those that do are under their requirement.
 - A review during 025 corrected how long the first round of `R-PRX-100` takes: within the readiness timeout, not about one capture interval (user input).
 - [026](../specs/026-durable-replication/spec.md) added the outboxes, the routes, the peers and the direct sends to the status (`R-STA-28` to `R-STA-34`), with `D-308`, and restated `R-STA-8` for the outbox.
 - [029](../specs/029-node-departure/spec.md) kept the departing process's final direct-send counts under `R-STA-34`.
-- During [027](../specs/027-proxy-high-availability/spec.md), the readiness refactor folded the initial freeze decision into the controller's state readiness and removed the redundant freeze-readiness check from public proxies (`R-PRX-49`, `R-PRX-100`).
+- [027](../specs/027-proxy-high-availability/spec.md) split the proxy into public proxies and a single controller (`CA-28`): it added desired-state distribution and proxy membership (`R-PRX-117` to `R-PRX-131`), the freeze, release and lost-queue status (`R-STA-35` to `R-STA-38`) and the controller's listeners and the proxy's identification page (`R-PRX-142` to `R-PRX-144`, `R-STA-39`); restated the state file for the controller in format version 3 (`R-PRX-15`, `R-PRX-28` to `R-PRX-35`, `R-PRX-51`, `R-PRX-100`), the lifecycle (`R-PRX-49`, `R-PRX-50`, `R-PRX-52`), the status JSON with schema version 2 and per-proxy write counts (`R-STA-1`, `R-STA-18`), the status page (`R-STA-2`, `R-STA-19`) and the timeline (`R-STA-16`, `R-STA-17`, `R-STA-21`, `R-STA-22`); withdrew `A-5` and the status fields `writes.refused` and `writes.since`, and superseded `D-60`, `D-130` and `D-180`; with `D-312`, `D-316` and `D-319`.
+- During 027, the readiness refactor folded the initial freeze decision into the controller's state readiness and removed the redundant freeze-readiness check from public proxies (`R-PRX-49`, `R-PRX-100`).

@@ -60,20 +60,20 @@ Users see an error, log in again, or see outdated data.
 
 - **L-39** Keycloak's experimental feature `transient-users`, which keeps users who log in through an identity provider only in their session and not in the database, is not supported: Switchyard has no user to send for them, and after a switch their sessions may not work on the other cluster, so they log in again.
   - Source: user decision (`D-209`); status: accepted, not planned; the user docs leave it out, as the feature is experimental, until the community raises it.
-- **L-40** While a cluster is behind its spill, the proxy drops its changes of single-use records, such as the approval of a device code, so they never reach the other cluster (`R-PRX-82`, `D-179`); their removals reach it at once.
+- **L-40** While a cluster is behind its spill, the controller drops its changes of single-use records, such as the approval of a device code, so they never reach the other cluster (`R-PRX-82`, `D-179`); their removals reach it at once.
   In a planned upgrade, nothing calls the unserved cluster, so nothing is lost; a device flow that a client polls on that cluster directly fails after a switch, and the user starts it again.
-  - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted until single-use records can be resynced, as their keys reach the proxy only hashed (roadmap).
+  - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted until single-use records can be resynced, as their keys reach the controller only hashed (roadmap).
 - **L-41** While a cluster is behind its spill, its other changes of users and sessions reach the serving cluster only with the resync of their parked keys after its catch-up, and a change of the same user or session from the serving cluster in the spill overwrites its own, as the last write wins (`R-PRX-82`, `R-RSY-7`).
   Its sign-outs, revokes and deleted users reach the serving cluster at once, so a workflow that deletes users it finds inactive on a cluster hours behind deletes users who logged in meanwhile on the serving cluster (`L-28`).
-  Operators pause Keycloak's workflows on that cluster and keep clients from calling it directly (`R-DOC-53`); the proxy counts these writes and the example alerts warn about them (`R-MET-24`, `R-MET-26`).
+  Operators pause Keycloak's workflows on that cluster and keep clients from calling it directly (`R-DOC-53`); the controller counts these writes and the example alerts warn about them (`R-MET-24`, `R-MET-26`).
   - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted, as in a planned upgrade nothing writes to the unserved cluster (`D-221`).
 
 ## Operators and administrators
 
 Operators plan around a constraint or do extra work.
 
-- **L-1** The proxy applies one user's batches one at a time, in order, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
-  Outside a switch the proxy answers once a batch is queued; while a switch drains, batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies (`R-DLV-8`).
+- **L-1** The controller delivers one user's batches one at a time, in order, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
+  Outside a switch the controller answers once a batch is queued; while a switch drains, batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies (`R-DLV-8`).
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: accepted, inherent in ordered per-user delivery; not planned.
 - **L-44** A client with a secret rotation policy gets its secret's expiry stamped by Keycloak at its first authorization or token request, on the cluster that serves that request, so the expiry of the secret can differ between the clusters, and a secret and its rotated one expire at different moments on each; the proxy cannot refuse it, as Keycloak writes it while it serves a login, and a rotation itself happens only on a client update or a registration, which the freeze refuses (`R-PRX-55`, `D-126`).
   The operator's way around: let every client with a policy authenticate once before the window, so the expiry exists on the cloned database, or leave the policy off during the window.
@@ -87,17 +87,18 @@ Operators plan around a constraint or do extra work.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: a restart that loses the queue accepted, as the spill only saves memory (`D-206`, [018](specs/018-queue-spill/spec.md)); narrowed to the drain and the proxy route by the direct route ([026](specs/026-durable-replication/spec.md)), and to controller restarts by the split roles ([027](specs/027-proxy-high-availability/spec.md)).
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
-- **L-15** One shared secret guards every endpoint of the proxy's `/q/switchyard/` paths and of the extension's `switchyard` paths, such as the ingestion, apply, capture, status, cutover and purge, in both directions and, with the direct route, on the calls between the clusters (`C-11`, `CA-27`), and changing the secret needs a restart of the proxy and of every Keycloak node.
-  Each item's body is encrypted and authenticated end to end, with the batch header and the item's envelope as associated data, so the proxy and a holder of the secret alone can neither read nor forge one (`D-97`); a holder of the secret can still post a recorded item again, switch the traffic, put Switchyard to sleep and purge a queue ([threat model](../docs/threat-model.md) `TM-1`).
+- **L-15** One shared secret guards the controller's `/q/switchyard/` paths and the extension's `switchyard` paths, such as ingestion, apply, capture, status, cutover and purge, as well as proxy-to-controller calls and, with the direct route, calls between clusters (`C-11`, `CA-27`, `CA-28`).
+  Changing the secret needs a restart of the controller, each public proxy and every Keycloak node.
+  Each item's body is encrypted and authenticated end to end, with the batch header and the item's envelope as associated data, so the controller and a holder of the secret alone can neither read nor forge one (`D-97`); a holder of the secret can still post a recorded item again, switch the traffic, put Switchyard to sleep and purge a queue ([threat model](../docs/threat-model.md) `TM-1`).
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; not planned.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
   Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
 - **L-31** A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, so the other cluster misses the change until the operator resyncs the users it touched.
   A dispatch that fails or times out leaves outbox entries on Keycloak 26.7 and later, which the outbox relay sends later, and is logged with the users and sessions to resync on Keycloak 26.6 (`R-SPI-72`, `R-SPI-84`, `R-SPI-12`); a crash leaves neither an entry nor a log line behind.
-  Where the operator cannot tell which users the node touched, they restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as after a crash of the proxy (`L-4`).
+  Where the operator cannot tell which users the node touched, they restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as after a crash of the controller (`L-4`).
   - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not closed by the outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only for a send that fails; revisit with an outbox entry for every change (roadmap).
-- **L-32** After a forced cutover, a batch that the proxy delivers to the new active cluster after the switch can overwrite a change that this cluster made to the same user since.
+- **L-32** After a forced cutover, a batch that the controller delivers to the new active cluster after the switch can overwrite a change that this cluster made to the same user since.
   The forced cutover logs the users and sessions of the pending batches, so the operator can purge the queue and resync them instead (`R-PRX-46`).
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, the price of the emergency path; not planned.
 - **L-33** Two controllers that overlap each write the whole state file, so one can drop the other's timeline entry (`R-PRX-51`).
@@ -110,20 +111,21 @@ Operators plan around a constraint or do extra work.
   The user stays signed in to Keycloak on the new cluster, and the applications not yet reached keep their sessions until the user signs out again.
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, as for an open login, because only a logout longer than the drain is affected; revisit with the replication of authentication sessions (`D-133`).
 - **L-42** A held request that ends before the batch it waits for, because its hold timed out or its client disconnected, frees its slot of `switchyard.hold.max-requests` at once, but leaves a small empty registration on the batch until the batch is delivered, fails after `switchyard.delivery.max-retry-time` or is purged (`R-PRX-98`).
-  The proxy holds requests only while draining; then a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while it is ready (`R-DLV-17`), and clients that retry and disconnect meanwhile add one registration each, so the proxy's memory grows with their requests.
-  If the cluster stays down, operators roll back to end the drain: the proxy then holds no new requests, and the registrations go once the batch is delivered or, with the cluster not ready, purged, which the proxy refuses while draining (`R-PRX-38`).
-  - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as a registration takes a few dozen bytes and Java's `CompletionStage` offers no way to remove one; revisit if the proxy's memory grows while a target is down.
-- **L-43** A batch whose only key is a single-use key, such as a used action token or authorization code, that times out during its apply can still commit after the proxy gave up and delivered a later batch of the same key, because the apply checks its deadline once before the work and locks only the rows of users and sessions (`R-DLV-18`, `D-265`).
+  The proxy holds requests only while draining; then a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while it is ready (`R-DLV-17`), and clients that retry and disconnect meanwhile add one registration each, so the controller's memory grows with their requests.
+  If the cluster stays down, operators roll back to end the drain: the proxy then holds no new requests, and the registrations go once the batch is delivered or, with the cluster not ready, purged, which the controller refuses while draining (`R-PRX-38`).
+  - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as a registration takes a few dozen bytes and Java's `CompletionStage` offers no way to remove one; revisit if the controller's memory grows while a target is down.
+- **L-43** A batch whose only key is a single-use key, such as a used action token or authorization code, that times out during its apply can still commit after the controller gave up and delivered a later batch of the same key, because the apply checks its deadline once before the work and locks only the rows of users and sessions (`R-DLV-18`, `D-265`).
   The batches of that key can then apply out of `seqId` order.
   - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as the window is the time between the check and the commit of a batch that already ran past its timeout; revisit if single-use records need a row lock of their own.
 - **L-46** A sign-out of all of a user's sessions that waits in the outbox reaches the other cluster after newer state, and then also ends the sessions the user started since (`R-SPI-72`, `R-SPI-73`).
-  It happens on the other cluster when a capture whose lock wait timed out writes its entries without the lock, so a later send that takes the lock first goes before them, and on the source cluster while the proxy drains, as the proxy sends the sign-out back to its source without the session snapshots that follow it in the batch.
+  It happens on the other cluster when a capture whose lock wait timed out writes its entries without the lock, so a later send that takes the lock first goes before them, and on the source cluster while the controller drains, as the controller sends the sign-out back to its source without the session snapshots that follow it in the batch.
   Users notice it: they are signed out of sessions they still use and have to sign in again.
   It doesn't weaken security, as it ends more sessions than it should, never fewer: the outbox keeps the sign-out until it is sent, so no session outlives it.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as it is rare and fails to the safe side; revisit with a `USER_LOGOUT` that names the sessions it ends, a change to the wire format.
-- **L-45** While the proxy drains, a send from a node to the proxy that fails leaves an outbox entry that the [hold](../docs/architecture.md#the-hold) does not know of until the outbox relay has sent it, so a request on the drained-to cluster can miss that change until then (`R-SPI-72`, `R-PRX-111`).
-  The status shows the cluster's pending entries, and the drain's closing step waits until both outboxes are empty (`R-PRX-112`), so the change arrives before the switch completes.
-  - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as a send to the proxy fails during the drain only when the proxy is overloaded or unreachable, which also stops the users' traffic; not planned.
+- **L-45** While the controller drains, a send from a node to the controller that fails leaves an outbox entry that the [hold](../docs/architecture.md#the-hold) does not know of until the outbox relay has sent it, so a request on the drained-to cluster can miss that change until then (`R-SPI-72`, `R-PRX-111`).
+  The status shows the cluster's pending entries; an entry that arises during the drain does not delay the switch, and a later switch is refused until the entry is sent or removed (`R-PRX-112`).
+  Public proxies can continue routing with their last configuration while the controller is unreachable.
+  - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, with pending entries visible in status and alerts and blocking a later switch; not planned.
 - **L-47** On Keycloak 26.6, which has no outbox table, a direct send that fails is only logged with the users and sessions to resync, where the proxy route's queue would have kept the batch until the cluster could take it (`R-SPI-84`, `R-SPI-91`).
   The operator who runs a 26.6 cluster with the direct route resyncs the users in the `WARN` lines after the other cluster was down, or keeps the proxy route until both clusters run 26.7 or later.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as 26.6 lacks the table; ends with the support of 26.6.
@@ -132,9 +134,9 @@ Operators plan around a constraint or do extra work.
 - **L-49** A destination that becomes ready and not ready again, without end, never makes an outbox entry a dead letter, as the relay restarts an entry's retry time whenever it finds the destination not ready (`R-SPI-81`).
   The entries then stay pending: the status and the metrics show their number and age, and the cutover refuses while they exist (`R-PRX-112`).
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as a restart of the time is simpler than a pause; not planned.
-- **L-50** While the nodes switch between the routes, a batch that the proxy could not deliver within the forward timeout is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it (`R-PRX-114`).
-  The proxy logs a `WARN` line with the resync body of each such batch; resync those users and sessions.
-  The window lasts from the proxy telling the nodes the new route until every node reports it, usually one capture refresh, and needs the other cluster to take longer than the forward timeout.
+- **L-50** While the nodes switch between the routes, a batch that the controller could not deliver within the forward timeout is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it (`R-PRX-114`).
+  The controller logs a `WARN` line with the resync body of each such batch; resync those users and sessions.
+  The window lasts from the controller telling the nodes the new route until every node reports it, usually one capture refresh, and needs the other cluster to take longer than the forward timeout.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as preventing it needs a version check in the apply; not planned.
 
 ## Removed

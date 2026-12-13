@@ -3,9 +3,9 @@
 Status: living; capability file of the living specs (`D-278`).
 
 This is the current contract of how Switchyard is built, tested and released: the CI on `main` and on pull requests, the scheduled runs, the release, the snapshot and the respin, their artifacts, and what contributors find to report and propose a change.
-It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now.
+It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md).
 The 007 spec is frozen history; 008 keeps requirements of other capabilities and stays as it is, with a note that names what moved.
-The code lives in `.github/` (the workflows, the scripts, `supported-versions.json`, the issue and pull request templates, Dependabot), `dev/ci.sh`, which runs CI's jobs locally, the module `switchyard-dist` and the proxy's Dockerfile, `docs/release-notes/` and `CONTRIBUTING.md`.
+The code lives in `.github/` (the workflows, the scripts, `supported-versions.json`, the issue and pull request templates, Dependabot), `dev/ci.sh`, which runs CI's jobs locally, the module `switchyard-dist` and the Dockerfile of `switchyard-proxy`, which builds the image of both roles, `docs/release-notes/` and `CONTRIBUTING.md`.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CI-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
@@ -116,18 +116,20 @@ Out of scope:
   Why: the release creates the branch `release/<version>` for the commit of `versions:set`, signed off by the GitHub Actions bot, tags it and deletes the branch, so `main` stays unchanged and the sign-off keeps the DCO (`D-149`).
   Rejected: a release without a version commit, whose JARs would carry `999.0.0-SNAPSHOT`.
   Revisit: never.
-- **R-REL-3** THE release SHALL publish a GitHub Release with the extension JAR, the proxy as a standalone JAR, and a distribution ZIP that holds both JARs, a short README with the steps to install them, the licence, the examples ready to run, the helper scripts and the user docs of that release (as amended by [008](../specs/008-adoption/spec.md)).
-  Why the standalone JAR: the proxy is built as an uber-JAR only, and the tests, the sandbox, the image and the release run that file, so operators get one file and CI tests what ships (`D-142`).
+- **R-REL-3** (restated, 027) THE release SHALL publish a GitHub Release with the extension JAR, the executable `switchyard-<version>.jar` for both roles, and a distribution ZIP that holds both JARs, a short README with the steps to install them, the licence, the examples ready to run, the helper scripts and the user docs of that release (as amended by [008](../specs/008-adoption/spec.md)).
+  One neutrally named JAR runs either role, as `D-311` decides for the JAR and the image together; the tests, sandbox, image and release run the same standalone JAR (`D-142`); `switchyard-dist` builds the ZIP (`D-144`).
+  Why the standalone JAR: the module `switchyard-proxy` is built as an uber-JAR only, and the tests, the sandbox, the image and the release run that file, so operators get one file and CI tests what ships (`D-142`).
   Rejected: keeping `fast-jar` for the tests, which would test another layout.
   Revisit: if the uber-JAR's startup time matters.
   Why the module: a module `switchyard-dist` builds the ZIP, so Maven builds every file that a release publishes, and the workflow only uploads them (`D-144`).
   Rejected: zipping in the workflow, untested locally.
   Revisit: if the ZIP goes away.
-- **R-REL-4** THE release SHALL publish the proxy as a container image on `quay.io/ahus1/switchyard`, which is public also while the repository is private, tagged with the version, and move the tag `latest` to it; a snapshot publishes the image with the tag `nightly`.
-- **R-REL-5** THE container image SHALL run the standalone proxy JAR on the Red Hat Hardened Image with the Java 21 runtime, the smallest of them (`registry.access.redhat.com/hi/openjdk:21-runtime`), and the end-to-end tests and the sandbox SHALL build the proxy image from the same image definition, on the same base image, so CI tests what a release ships; as the base image has no shell, the definition SHALL create the proxy's state directory without running a command in it.
-  Why: one Dockerfile, `switchyard-proxy/src/main/docker/Dockerfile`, serves the tests, the sandbox, the release and the respin; the JAR sits at `/opt/switchyard/`, the licence list at `/licenses/`, and the state directory `/home/build/data` comes from `COPY --chown=65532:0` of an empty directory, with `SWITCHYARD_STATE_DIRECTORY` set to it, because the base image has no shell, and one definition keeps the tests and the release in step (`D-143`).
+- **R-REL-4** THE release SHALL publish Switchyard, which runs either the proxy or the controller role, as one container image on `quay.io/ahus1/switchyard`, which is public also while the repository is private, tagged with the version, and move the tag `latest` to it; a snapshot publishes the image with the tag `nightly`.
+- **R-REL-5** (restated, 027) THE container image SHALL run the standalone `switchyard.jar` for either role on the Red Hat Hardened Image with the Java 21 runtime, the smallest of them (`registry.access.redhat.com/hi/openjdk:21-runtime`), and the end-to-end tests and the sandbox SHALL build the image from the same image definition, on the same base image, so CI tests what a release ships.
+  As the base image has no shell, the definition SHALL create the controller's state directory without running a command in it.
+  Why: one Dockerfile, `switchyard-proxy/src/main/docker/Dockerfile`, serves the tests, the sandbox, the release and the respin, and the role is an option of each container (`R-CFG-18`, `D-311`); the JAR sits at `/opt/switchyard/switchyard.jar`, the licence list at `/licenses/`, and the state directory `/home/build/data` comes from `COPY --chown=65532:0` of an empty directory, with `SWITCHYARD_STATE_DIRECTORY` set to it, because the base image has no shell, and one definition keeps the tests and the release in step (`D-143`).
   Rejected: the inline Testcontainers definition, which drifts from the release; Jib or Quarkus's container extensions, since a respin rebuilds from a released JAR without Maven.
-  Revisit: if the base image gains a shell or the proxy moves to a native image.
+  Revisit: if the base image gains a shell or Switchyard moves to a native image.
 - **R-REL-6** THE release and the snapshot SHALL attach a SHA-256 checksum and an SBOM for each file (`D-152`).
 - **R-REL-7** THE release workflow SHALL need no secrets other than the repository's own token and the credentials of a robot account that can push only to `quay.io/ahus1/switchyard`, kept as the secrets `QUAY_USERNAME` and `QUAY_PASSWORD` of the GitHub environment `quay`, which only workflows running from `main` may use.
 - **R-REL-8** THE repository SHALL hold the notes of each coming release in `docs/release-notes/<version>.md`, edited on `main` until the release and started from `docs/development/release-notes-template.md`, which keeps the template out of the directory that the snapshot reads (user input), with the sections in this order: Highlights, each in the order why, what, how: the value for users or operators, the behaviour they observe, and how they start (user input); Upgrading, for what operators must do or know, such as changed settings, which every release has and which says so when no action is needed; Security, only in a release that fixes a vulnerability of Switchyard or a known vulnerability of a bundled dependency that affects Switchyard, each with its advisory ID, severity, affected versions, impact and a link to the advisory, so that operators see the upgrade is urgent, while changes of the security posture, such as a new trust path, stay under Details (user input); Details; Fixes; and Known issues (user input), where Details groups its lines by the personas they concern and links each to the guide that holds the rest, following Progressive Disclosure (user input); WHEN a maintainer starts a release, THE release workflow SHALL refuse it unless that file exists, and use it as the body of the GitHub Release, followed by the supported Keycloak versions and the list of issues closed since the previous release.
@@ -190,7 +192,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - **A-53** Releases and snapshots are rare and cheap to rebuild, so building them without the tests is safe, as long as the commit's CI passed with the same JDK and Maven wrapper.
 - **A-54** A release built from a temporary branch differs from its green commit only in the POM versions, which no test depends on.
 - **A-55** A run from the oldest to the latest 26.8 patch release covers the patch releases in between, and a switch between two clusters on the same Keycloak version, as for a database upgrade or a move to new infrastructure, is covered by the patch release run.
-- **A-56** The standalone proxy JAR runs on the hardened image without a shell or a package manager; the plan verifies this, and falls back to `ubi9/openjdk-21-runtime` if it does not.
+- **A-56** The standalone Switchyard JAR, in either role (`D-311`), runs on the hardened image without a shell or a package manager; the plan verifies this, and falls back to `ubi9/openjdk-21-runtime` if it does not.
 - **A-57** Workflows and templates are verified by running them, on a fork for the release workflow, not by automated tests (`C-15`).
 - **A-58** The `arm64` image runs the same proxy JAR on the same base image as the `amd64` image that CI tests, so it needs no test run of its own.
 - **A-59** Preview users get read access to the repository, so they can download the files of a release; the image needs no access (`D-153`).
@@ -200,9 +202,9 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | Requirements | Verified by |
 |---|---|
 | `R-CI-5`, `R-CI-6`, `D-141` | The full verify locally, and one matrix path locally with the overrides |
-| `R-REL-5`, `R-REL-16`, `R-REL-17`, `A-56` | The full verify with the image from the shared Dockerfile; `SandboxIT`; `podman inspect` of the labels and `/licenses` |
+| `R-REL-5`, `R-REL-16`, `R-REL-17`, `A-56` | The full verify with the image from the shared Dockerfile, which runs both roles; `SandboxIT`; `podman inspect` of the labels and `/licenses` |
 | `R-REL-18` | `check-licenses.sh` in the full verify lists the ZIP and the JARs; `podman inspect` of the image's `/licenses` |
-| `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs |
+| `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs, with `switchyard-<version>.jar` as the one executable for both roles |
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
 | `R-CI-9` … `R-CI-13` | `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-9`, `R-REL-15` | The release workflow on a fork with its own registry repository, then the release of `0.1.0`; `sha256sum -c` of each file |
@@ -220,3 +222,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - [008](../specs/008-adoption/spec.md) amended `R-REL-3`, so the ZIP holds the examples, the helper scripts and the user docs of its release, and added the reference page's check (`R-CI-19`, `D-159`).
 - `D-255` rendered the supported versions and upgrade paths of `.github/supported-versions.json` into `docs/supported-versions.md`, which the release notes include and the operations guide links.
 - [010](../specs/010-public/spec.md) added the license check (`R-CI-20`) and, for what a redistribution must carry, the notices and the secret scan (`R-REL-18` to `R-REL-20`); the 010 spec stays a draft for what is left.
+- [027](../specs/027-proxy-high-availability/spec.md) restated `R-REL-3` and `R-REL-5` for one executable `switchyard-<version>.jar` and one image that run the proxy or the controller role (`R-CFG-18` in [Configuration](configuration.md#roles)), following `D-311`, which stays in the log.
+  In the capability, `R-REL-4` and `A-56` were amended to name the one Switchyard image and JAR that run either role.

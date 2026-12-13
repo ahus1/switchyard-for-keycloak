@@ -1,17 +1,20 @@
 # Routing and cutover
 
-Status: living; moved from the specs 001 to 004, 009, 013, 022 and 023 (`D-278`).
+Status: living; moved from the specs 001 to 004, 009, 013, 022, 023, 026 and 027 (`D-278`).
 
-This is the current contract of how the Switchyard proxy routes public traffic and switches it between `BLUE` and `GREEN`: the routing by mode, the login markers, the forwarded headers, the block of the extension's paths, the hold of a request while draining, and the cutover with its endpoint, its transitions, the entry step, the drain, the closing step and `force`.
-Its code home is the module `switchyard-proxy`, package `org.keycloak.switchyard.proxy.routing`: `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, `Cutover`, `ForcedCutover` and `RoutingReadiness`; `Mode`, `HttpClients` and `KeycloakPath`, shared with the freeze, sit in `….proxy.common`, and the cutover endpoint in `ManagementRoutes` in the root package ([code map](../../docs/development/code-map.md)).
-It collects the routing and cutover requirements (`R-PRX-*`, and `R-DLV-12`, `R-DLV-13` and `R-DLV-19` of the entry step) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [018](../specs/018-queue-spill/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md) and [026](../specs/026-durable-replication/spec.md), as they hold now, with the latest restatement of each.
+This is the current contract of how Switchyard routes public traffic and switches it between `BLUE` and `GREEN`: the routing by mode, the login markers, the forwarded headers, the block of the extension's paths, the hold of a request while draining, the split between the public proxies and the controller, and the cutover with its endpoint, its transitions, the entry step, the drain, the closing step and `force`.
+Since [027](../specs/027-proxy-high-availability/spec.md), one or more public proxies route the traffic, each by the mode it has applied, and one controller decides the mode, runs the cutover and answers the proxies' hold calls (`CA-28`).
+"The proxy" below is a public proxy; a requirement that names the controller holds for the controller.
+A route of replication named `proxy` keeps its name, and goes through the controller.
+Its code home is the module `switchyard-proxy`, package `org.keycloak.switchyard.proxy.routing`: `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `HoldContext`, `ControllerHoldCaller` (the proxy's hold call), `ControllerHold` (the controller's answer), `CutoverCheck`, `CutoverRun`, `CutoverCoordination`, `DesiredStates`, `Cutover`, `ForcedCutover` and `RoutingReadiness`; `ProxySnapshot` and `LocalAdmission` in `….proxy.state` hold a proxy's applied state and its in-flight counts; `Mode`, `Role`, `HttpClients` and `KeycloakPath`, shared with the freeze, sit in `….proxy.common`, and the controller's cutover endpoint in `ManagementRoutes` in the root package ([code map](../../docs/development/code-map.md)).
+It collects the routing and cutover requirements (`R-PRX-*`, and `R-DLV-12`, `R-DLV-13` and `R-DLV-19` of the entry step) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [018](../specs/018-queue-spill/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
 ## Goal
 
-Users keep their sessions, tokens and logins in progress while an operator switches the traffic from one cluster to the other and back, with one request per switch (`C-10`).
+Users keep their sessions, tokens and logins in progress while an operator switches the traffic from one cluster to the other and back, with one request per switch (`C-10`), and the loss or restart of one public proxy does not stop them.
 Before the target gets regular traffic, it holds every change that the other cluster made, and a login that started on the cluster being left finishes there while the switch drains.
 While Switchyard sleeps, the proxy leaves no trace in cookies and codes, so an operator can take it out of the traffic path.
 
@@ -19,19 +22,29 @@ Personas: the [administrator](../personas.md#administrator-new-to-switchyard), w
 
 ## Scope
 
-In scope: the public listener, the routing by mode and while draining, the markers on the `AUTH_SESSION_ID` cookie and the authorization code, the forwarded headers it reads from a trusted proxy and sends to the clusters, the block of the extension's paths, the lifetime of pooled connections, the hold of a request while draining, the cutover endpoint and its body, the transitions, the entry step, the drain, the closing step and the forced cutover; the route of replication, its choice, its switch and its handover to the proxy in a drain.
+In scope: the roles of the proxy and the controller in routing, the public listener, the routing by mode and while draining, the markers on the `AUTH_SESSION_ID` cookie and the authorization code, the forwarded headers it reads from a trusted proxy and sends to the clusters, the block of the extension's paths, the lifetime of pooled connections, the hold of a request while draining and the proxy's call to the controller for it, the cutover endpoint and its body, the transitions, the entry step, the drain with each proxy's local countdown, the closing step with its acknowledgement barrier, the return from a drain and the forced cutover; the route of replication, its choice, its switch and its handover to the controller in a drain.
 
 Out of scope:
 
 - The classification of public writes and their refusal while Switchyard records (`R-PRX-53` … `R-PRX-60`), which [Write freeze](write-freeze.md) holds; that check runs before the routing.
 - The queue, the delivery, its order and retries, the hold's waiter inside the queue and the futures it waits on (`R-DLV-*`, `R-PRX-91` … `R-PRX-99`), which [Queue and delivery](queue-and-delivery.md) holds.
-- The state file, the status JSON and page, the advice, the codes and the timeline (`R-PRX-28` … `R-PRX-35`, `R-STA-*`), which [State and status](state-and-status.md) holds; this file names where a cutover writes to them.
+- The state file, the status JSON and page, the advice, the codes and the timeline (`R-PRX-28` … `R-PRX-35`, `R-STA-*`), and the desired state, its long poll, proxy membership and the controller's listeners (`R-PRX-117` … `R-PRX-131`, `R-PRX-142` … `R-PRX-144`), which [State and status](state-and-status.md) holds; this file names where a cutover writes to them.
 - The ingestion of batches, the readiness of a cluster and the logout rules at ingestion (`R-ING-*`, `R-DLV-11`, `R-PRX-24` … `R-PRX-27`), which [Ingestion and nodes](ingestion-and-nodes.md) holds.
 - The capture state and the refusal of a cutover while a node does not record (`R-CAP-11`), which [Capture](capture.md) holds, and the preflight check's blocks (`R-PRE-2`, `R-PRE-17`), which [Preflight and hardening](preflight-and-hardening.md) holds, as it holds the SAML logout across a switch (`R-SML-2`).
-- The options of the proxy (`R-CFG-*`), which [Configuration](configuration.md) holds.
+- The options of the proxy and the controller and the choice of role (`R-CFG-*`), which [Configuration](configuration.md) holds.
 - A canary that routes chosen traffic to the other cluster (`D-129`), and signed markers (`D-132`), both ideas without a milestone.
 
 ## Requirements
+
+### The proxy and the controller
+
+- **R-PRX-115** (027) THE proxy SHALL route public traffic to `BLUE` and `GREEN`, enforce the freeze and call the controller for the hold; THE controller SHALL run the sequencer, queue, spill, state file and cutover state machine.
+  Several proxies may serve at once, also while Switchyard records, and each routes by the mode it has applied; they can apply a new mode at slightly different times (`CA-28`).
+  The roles run as separate instances of one image (`R-CFG-18`, `D-311`).
+- **R-PRX-116** (027) WHEN a proxy receives state from a controller of a different Switchyard version, THE proxy SHALL assume Switchyard is sleeping and not enforce the freeze.
+  Different versions may overlap only while Switchyard sleeps; other behaviour during a mismatch is undefined.
+- **R-PRX-141** (027) WHILE not draining, loss of controller contact SHALL NOT by itself change the proxy's mode.
+  An established proxy keeps serving with its last applied state (`R-PRX-122`).
 
 ### Public routing and the forwarded headers
 
@@ -48,7 +61,8 @@ Out of scope:
   Such a form comes over HTTP/2 or as chunked HTTP/1.1; the proxy reads what arrives up to `switchyard.token-body-limit`, and past it forwards what it read followed by the rest of the stream, and skips the marker and the hold as for a larger form with a length (`R-PRX-16`).
   Why (`D-274`): HTTP/2 and chunked requests need no length, so refusing them would break clients, and streaming them skipped the hold and left the code marker on the code of a token request; browsers send a length (`A-80`), so a form without one mostly comes from a scripted client.
   Rejected: refusing a form without a length; streaming it unread.
-- **R-PRX-9** THE proxy SHALL expose no Switchyard endpoint on the public listener; its endpoints are on the management interface (`C-11`).
+- **R-PRX-9** (restated, 027) THE proxy SHALL expose no Switchyard endpoint on its public listener; ingestion and control endpoints are on the controller's regular HTTP interface (`C-11`, `R-PRX-142`).
+  Before 027, the proxy's own management interface served them.
 - **R-PRX-17** WHEN the peer of a public connection is a trusted proxy, THE proxy SHALL take the client from the received headers of the type that `switchyard.proxy-headers` sets (`R-CFG-15`), `forwarded` or `xforwarded`:
   - the address is the first `for` or `X-Forwarded-For` value, walking from right to left, that is not a trusted proxy, or the leftmost one if all are;
   - `proto` and `host` come from the same `Forwarded` element, or from the last `X-Forwarded-Proto` and `X-Forwarded-Host` values, with `R-PRX-63`.
@@ -119,13 +133,18 @@ Out of scope:
 
 ### The hold
 
-- **R-PRX-19** WHILE the mode is draining or in its closing step, WHEN a public request names a user or a session that a batch still queued for the request's target cluster also names, THE proxy SHALL hold the request until no such batch is queued or the hold timeout `switchyard.hold.timeout`, 2 seconds by default, expires, and then forward it (`C-5`).
+- **R-PRX-19** (restated, 027) WHILE the proxy's applied mode is draining or in its closing step, WHEN a public request names a user or a session that a batch still queued for the request's target cluster also names, THE proxy SHALL consult the controller and hold the request until no such batch is queued or the hold timeout `switchyard.hold.timeout`, 2 seconds by default, expires, and then forward it (`C-5`).
+  WHEN the controller is known unreachable, the proxy bypasses the hold as `R-PRX-135` specifies.
+  Oversized keys and hold calls follow `R-PRX-132`.
   This removed `L-2`, a request routed to a cluster before a queued batch it depends on.
   The hold orders a request after the batches queued before it; when both clusters change the same user or session at the same moment, the last write wins on each and they disagree until the next change or a resync (`L-37`).
 - **R-PRX-20** THE proxy SHALL take the names from the payload of the `KEYCLOAK_IDENTITY` cookie (`sub`, `sid`), and for token, revocation, introspection and logout requests from the payload of the `refresh_token`, `token` or `id_token_hint` parameter (`sub`, `sid`) in the form body, or for a logout also in the query, without verifying signatures, because they serve only to delay a request (`D-47`, `A-28`).
-- **R-PRX-21** IF the number of requests held for a target reaches `switchyard.hold.max-requests`, 1000 by default, THEN THE proxy SHALL forward further requests without holding them and count them, as `holdOverflows` in the status.
+- **R-PRX-21** (restated, 027) IF the number of requests held for a target at a proxy reaches `switchyard.hold.max-requests`, 1000 by default, THEN THE proxy SHALL forward further requests without holding them and count them as `holdOverflows`.
+  The controller's status JSON and page SHALL show each proxy's last reported count per target, with its sample's availability (`R-STA-18`).
   A held request that ends before its batch, because its hold timed out or its client disconnected, frees its slot at once, but leaves a small registration on the batch until the batch ends (`L-42`, `R-PRX-98`).
-- **R-PRX-22** THE proxy SHALL count held requests, and requests whose hold timed out, per target cluster in the status, as `held` and `holdTimeouts`.
+- **R-PRX-22** (restated, 027) EACH proxy SHALL count held requests and requests whose hold timed out per target cluster, as `held` and `holdTimeouts`.
+  THE controller's status JSON and page SHALL show each proxy's last reported counts per target, with their sample's availability (`R-STA-18`).
+  Before 027, the single proxy showed its own counts in the status.
 - **R-PRX-64** WHILE the mode is draining, WHEN a token request polls with a `device_code`, THE proxy SHALL hold it as `R-PRX-19` does while a batch still queued for the request's target puts or removes the single-use record whose key is `dc.<device_code>`, found by that key's hash in the batch's envelope (`D-97`, `A-72`).
 - **R-PRX-65** WHILE the mode is draining, WHEN a token request has the `grant_type` `urn:openid:params:grant-type:ciba`, THE proxy SHALL hold it as `R-PRX-19` does while a batch still queued for the request's target names the poll's realm, the realm of its path `/realms/{realm}/…`, and puts or removes any single-use record (`A-72`).
   Why a key per realm, `r:` and the realm's name, which the store adds to a batch's hold keys only, and only when the batch has a single-use key: `SwitchyardEventStore.blocking` keeps its signature, so the seam of `C-12` and a later persistent store need nothing new, and batches of one realm still deliver in parallel, as the delivery order keeps the keys of `C-8` (`D-210`).
@@ -143,10 +162,31 @@ Out of scope:
 
 The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to every hold; an ID read from a path or a token is unverified, like the cookie's, so a forged one only delays the request.
 
+- **R-PRX-132** (027) WHILE a drain or its closing step is active, WHEN a public request names keys covered by the hold, THE proxy SHALL ask the controller whether a batch for those keys is still on its way to the request's target, and SHALL wait for the answer within the hold timeout.
+  IF an extracted key exceeds 4 KiB in UTF-8, THE proxy SHALL omit that key, continue the hold for the remaining keys, and log a warning without the key or token.
+  IF the serialized hold call exceeds 1 MiB in UTF-8, THE proxy SHALL forward the request without waiting for the hold and log a warning without keys or tokens.
+  EACH warning SHALL identify the scenario and its consequence, measured size and limit, target cluster, request method and endpoint category, and trace ID when available, without logging keys or tokens.
+  It SHALL include a sanitized path when the endpoint is recognized, replacing request-supplied path segments with placeholders and omitting the query and fragment; otherwise it SHALL omit the path.
+  The warning for an oversized key SHALL also name its source, such as a cookie, token parameter, bearer token or path.
+  The proxy admits requests locally and calls the controller only for the queue-dependent hold, so routing goes on while the controller is lost and the queue keeps its indexes (`D-314`).
+- **R-PRX-133** (027) WHILE the mode is steady, THE proxy SHALL NOT call the controller for the hold, whether replication uses the `proxy` or `direct` route.
+  Why: the hold applies during the drain and closing step, not during steady routing.
+- **R-PRX-134** (027) WHEN a hold call times out, THE proxy SHALL forward the request, as a hold that times out does (`R-PRX-19`).
+- **R-PRX-135** (027) WHILE the proxy has established that the controller is unreachable, THE proxy SHALL forward requests without waiting for a hold call (user decision).
+  AFTER a successful authenticated long poll, THE proxy SHALL apply the received state before resuming holds where that state requires them.
+  A silently dropped connection may take a timeout to detect, and a request forwarded without a hold may see a change that has not yet reached its target.
+  A poll or a hold call that cannot reach the controller establishes the outage: it fails to connect, gets no complete reply in time, gets an invalid reply, or gets a status other than `200`, `400` or `413`.
+  A hold that the controller answers with a timeout while waiting for a batch, a call that it refuses as malformed or too large (`400`, `413`), and a call that the proxy cancels because the request's connection closed or its hold timeout passed say nothing about reachability and establish no outage.
+  A hold call that fails after a poll was applied since the call started establishes no outage either.
+  Only an applied long poll of `R-PRX-131` ends the outage; the proxy sends no separate connectivity check (`D-316`).
+
 ### The cutover endpoint
 
-- **R-PRX-10** (restated, 022) WHEN the proxy receives `POST /q/switchyard/cutover` on the management interface with a valid secret, a mode in its body (`R-PRX-87`) or, until 1.0, in the query parameter `mode` (`R-PRX-89`), and an allowed transition (`R-PRX-11`), THE proxy SHALL switch to that mode for requests arriving afterwards and respond `200` with the `mode` and, when the request starts or moves a drain, the drain's deadline as `drainDeadline` (009).
-  IF the proxy cannot write the new state to its state file, THEN it answers `503` and keeps the mode (`R-PRX-32`).
+Since 027, the controller serves the cutover endpoint and runs the cutover; where the requirements of this section and of the transitions, the entry step, the drain and the route of replication below name the proxy as the one that answers, refuses, waits, delivers or changes the mode, they hold for the controller, and each public proxy follows the mode it has applied.
+
+- **R-PRX-10** (restated, 027) WHEN the controller receives `POST /q/switchyard/cutover` on its regular interface with a valid secret, a mode in its body (`R-PRX-87`) or, until 1.0, in the query parameter `mode` (`R-PRX-89`), and an allowed transition (`R-PRX-11`), THE controller SHALL publish that desired mode to proxies and respond `200` with the `mode` and, when the request starts or moves a drain, its deadline as `drainDeadline`.
+  IF the controller cannot write the new state to its state file, THEN it answers `503` and keeps the mode (`R-PRX-32`).
+  Each proxy routes requests under its applied mode until it applies the new one.
 - **R-PRX-87** WHEN the proxy receives `POST /q/switchyard/cutover` with a body `{"mode": "<mode>", "drain": "<duration>", "force": true}`, of which `drain` and `force` are optional, THE proxy SHALL handle it as it handles the query parameters of the same names, with the same answers and refusals.
   `drain` is a duration as the option `switchyard.drain.time` takes it, such as `0s` or `5m`; `force` is a JSON boolean.
   Why the body: every management call that changes something takes its values as a JSON body, as a REST API does, so operators and scripts write each call the same way (user input).
@@ -165,8 +205,9 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to e
 
 ### Transitions and refusals
 
-- **R-PRX-11** (restated, 009) THE proxy SHALL accept from an operator only a request for `BLUE` or `GREEN`; a request for the other cluster's mode SHALL start a cutover through the entry step (`R-DLV-12`) and the draining mode toward it, a request for the drained-to cluster's mode during the drain or its closing step SHALL move the drain's deadline (`R-PRX-42`), and a request for the mode it came from during the drain or its closing step SHALL return to that mode at once, under the refusals of `R-PRX-12`.
+- **R-PRX-11** (restated, 027) THE controller SHALL accept from an operator only a request for `BLUE` or `GREEN`; a request for the other cluster's mode SHALL start a cutover through the entry step (`R-DLV-12`) and the draining mode toward it, a request for the drained-to cluster's mode during the drain or its closing step SHALL move the drain's deadline (`R-PRX-42`), and a request for the mode it came from during the drain or its closing step SHALL return to that mode at once, under the refusals of `R-PRX-12`.
   The modes and their transitions: `BLUE`→`DRAINING_TO_GREEN`→`GREEN`, `GREEN`→`DRAINING_TO_BLUE`→`BLUE`, and from each draining mode back to the mode it came from.
+  The return ends drain protections immediately and retains the acknowledgement barrier of `R-PRX-140` (027).
 - **R-PRX-43** IF an operator requests a draining mode, THEN THE proxy SHALL respond `400`, naming the cluster's mode to request instead; the draining modes stay states that the status and the timeline show.
   Why: one request per switch, every drain ends through the closing step, and the guides and the advice explain fewer states.
 - **R-PRX-12** (restated, 018) IF a cutover request names a disallowed transition, such as the mode the proxy is in, would route regular traffic to a cluster that is not ready, or, when it starts a cutover, meets a refusal of `R-STA-10`, `R-PRE-17`, `R-CAP-11` or `R-DLV-13`, THEN THE proxy SHALL respond `409` with the reason, the code (`R-STA-15`) and the next step (`R-STA-14`), and keep the current mode; AND IF it starts a cutover while a target has spilled batches, parked keys or a resync of them in progress, THEN THE proxy SHALL respond `409` with the code `BACKLOG_SPILLED`, naming the target, its spilled batches and its parked keys, also for a forced request.
@@ -191,24 +232,52 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to e
 
 ### The drain and the closing step
 
-- **R-PRX-42** WHEN a cutover enters the draining mode, THE proxy SHALL end the drain through the closing step once the drain time has passed, `switchyard.drain.time`, 60 seconds by default; a request MAY name its own drain time, such as `"drain": "300s"`, and a new request for the same target during the drain or its closing step SHALL move the deadline to its own drain time from now, so `"drain": "0s"` ends the drain at once.
-  THE status SHALL show the drain and the time left, the timeline records it, and the state file keeps the deadline, so a restarted proxy resumes the drain, or goes on to the closing step if the deadline has passed (`D-173`).
+- **R-PRX-42** (restated, 027) WHEN a cutover enters the draining mode, THE controller SHALL end the drain through the closing step once the drain time has passed, `switchyard.drain.time`, 60 seconds by default.
+  A request MAY name its own drain time, such as `"drain": "300s"`, and a new request for the same target during the drain or its closing step SHALL move the deadline to its own drain time from now, so `"drain": "0s"` ends the drain at once.
+  THE status SHALL show the drain and the time left, the timeline records it, and the controller's state file keeps the deadline, so a restarted controller resumes the drain or goes on to the closing step if the deadline has passed (`D-173`).
+  Proxies receive the remaining time and enforce the local countdown of `R-PRX-136` to `R-PRX-138`.
   Why a fixed time: it is simple to explain and to show in a demo.
-- **R-PRX-44** WHEN a drain ends, THE proxy SHALL enter the closing step: send no request to the drained-from cluster, also none that a login marker would route back, keep delivering before it answers and keep the per-request hold as while draining, and switch to the target's mode once the requests in flight to the drained-from cluster have finished, the target's queue is empty and the target is ready.
-  Why: the extension dispatches after the commit and Keycloak answers only after the dispatch (`A-63`, `D-176`), and while draining the proxy answers only once the target applied the batch, so once the drained-from cluster's requests in flight have finished, their batches are applied or failed open; the end of a drain then needs no refusal for pending batches and no global hold.
-  The proxy counts a request as in flight at the moment it routes it, so no request reaches the drained-from cluster without being counted (`R-PRX-14`).
+- **R-PRX-44** (restated, 027) WHEN a drain ends, THE controller SHALL enter the closing step and publish it to the proxies.
+  Each proxy SHALL send no new request to the drained-from cluster, also none that a login marker would route back, and SHALL keep the per-request hold as while draining; the controller SHALL keep delivering before it answers.
+  THE controller SHALL switch to the target's mode once the acknowledgements and bounded in-flight wait of `R-PRX-139` are satisfied, the target's queue is empty and the target is ready.
+  WHEN the chosen replication route is `direct`, THE controller SHALL begin the direct-route handover as that closing step ends, without a gap in delivery-before-answer between the drain and the handover (`R-PRX-114`, `D-320`).
+  The handover need not wait for the full timeout when the in-flight counts reach zero sooner.
+  Why: the extension dispatches after the commit and Keycloak answers only after the dispatch (`A-63`, `D-176`), and while draining the controller answers only once the target applied the batch, so once the drained-from cluster's requests in flight have finished, their batches are applied or failed open; the end of a drain then needs no refusal for pending batches and no global hold.
+  Since 027, the wait for those requests is bounded (`R-PRX-139`), so a request that runs longer can still commit on the drained-from cluster after the switch.
+  A proxy counts a request as in flight at the moment it routes it, so no request reaches the drained-from cluster without being counted (`R-PRX-14`).
   A login still open on the drained-from cluster starts again on the target.
   After a switch between Keycloak versions, an Admin Console or Account Console open in a browser can fail to load parts of the other version or have its tokens refused (`L-30`).
 - **R-PRX-45** WHILE the target's queue does not empty in the closing step, such as for a delivery that keeps failing, THE proxy SHALL stay in the closing step without routing to the drained-from cluster, and the status SHALL say what it waits for: requests in flight, pending batches or a target that is not ready; the maximum retry time of `R-DLV-5` ends the wait for a failing batch.
-- **R-PRX-46** WHEN an operator requests a cutover with `force`, THE proxy SHALL skip only the waits and refusals for pending batches toward the target, the entry step (`R-DLV-12`, `R-DLV-13`) and the closing step's wait for the target's queue, drain for the request's drain time, keep delivering the queue in the background, log the users and sessions of the pending batches as a resync body, keep them as `forcedCutover` in the authenticated status JSON, and record the forced cutover with the pending count in the timeline.
-  It still refuses a target that is not ready, a node that does not record and a spilled backlog (`R-PRX-12`), and the closing step still waits for the requests in flight to the drained-from cluster.
+- **R-PRX-46** (restated, 027) WHEN an operator requests a cutover with `force`, THE controller SHALL skip only the waits and refusals for pending batches toward the target, the entry step (`R-DLV-12`, `R-DLV-13`) and the closing step's wait for the target's queue, drain for the request's drain time, keep delivering the queue in the background, log the users and sessions of the pending batches as a resync body, keep them as `forcedCutover` in the authenticated status JSON, and record the forced cutover with the pending count in the timeline.
+  It still refuses a target that is not ready, a node that does not record and a spilled backlog (`R-PRX-12`), and the closing step still observes `R-PRX-139`.
   A forced request for the same target during a drain or its closing step makes that switch forced, and a later request without `force` makes the closing step wait for the queue again.
   Why, though it breaks the guarantee that the target holds all changes before it gets traffic: it is the emergency procedure, and the operator or SRE on duty may have no access to the load balancer to bypass the proxy.
   A batch delivered after the switch can overwrite a change that the target made to the same user since (`L-32`); the operator can purge the queue and resync from the logged body instead.
+- **R-PRX-136** (027) WHILE draining, THE controller SHALL send the remaining drain time with its state updates, and EACH proxy SHALL keep a local countdown from the last update (user decision).
+- **R-PRX-137** (027) WHEN the drain time changes, THE controller SHALL publish the updated time as a new configuration (user decision).
+- **R-PRX-138** (027) WHEN the countdown expires, THE proxy SHALL stop routing new requests to the drained-from cluster, even if the controller is unreachable, and SHALL continue the hold as in the closing step.
+  The controller remains responsible for completing the cutover.
+  Regular requests already go to the drained-to cluster from the start of the drain; the countdown mainly bounds authentication flow continuations routed back to the drained-from cluster.
+- **R-PRX-139** (027) DURING the closing step, THE controller SHALL wait until each known proxy has applied the closing state and reported its in-flight count to the drained-from cluster under that state, or is safely gone, before completing the cutover (user input).
+  It SHALL also wait for those counts to reach zero, but for no longer than the controller's `switchyard.hold.timeout` after the drain deadline, `2s` by default.
+  The timeout does not excuse a missing closing-state acknowledgement or count, even if the proxy is unreachable.
+  A moved drain deadline moves this bound, and a controller restart uses the persisted drain deadline rather than starting the wait again.
+  IF the controller completes the cutover with a nonzero count after that bound, THEN it SHALL log a warning naming the drained-from and drained-to clusters, each reporting proxy and its count, and the risk that a late write may overwrite a newer change.
+  A request can still run and commit on the drained-from cluster after the switch; its batch can arrive after the hold ends and overwrite a newer change on the target, or the clusters can disagree until a later change or resync.
+  If the chosen route is `direct`, the route handover also delivers batches before answering, subject to the forward timeout (`R-PRX-114`); it does not extend the request hold or prevent a later write.
+  As before 027, work may also run in Keycloak after a request is no longer visible to its proxy.
+  The bound reuses the hold timeout rather than adding an option, and the handover carries delivery before the answer without a gap (`D-320`).
+- **R-PRX-140** (027) WHEN an operator returns a drain or its closing step to the mode it came from, THE controller SHALL end drain-time delivery protections immediately and MAY restore the direct route without waiting for all proxies to apply the return (user decision).
+  THE controller SHALL answer that no hold is needed to a proxy that still asks about the ended drain.
+  THE status SHALL warn about each known proxy that has not applied the return, and THE controller SHALL refuse to stop recording until every known proxy has applied it or is safely gone.
+  The operator repairs or fences a missing proxy to make the return effective everywhere.
+  Why (`D-317`): the operator reverses routing promptly, and repairs or fences a stale proxy without silently losing its subsequent changes.
+  Rejected: retaining protections until every proxy reconnects; permitting sleep while an old proxy still routes.
+  Revisit: if operators need a stronger return guarantee.
 
 ### The route of replication
 
-- **R-PRX-110** THE operator SHALL choose the route of replication on the proxy, `proxy`, as today and the default, or `direct`; WHEN the operator chooses `direct`, THE proxy SHALL accept it only when both clusters are ready and the node report shows every node of both reaching the other cluster, and SHALL refuse it otherwise with the nodes that do not (`C-16`); THE proxy SHALL NOT change the chosen route on its own, and SHALL change the route the nodes use only for the drain, to `proxy` when it starts and back to the chosen route when its closing step ends (`R-PRX-111`, `R-PRX-112`), and while it switches them to `direct` (`R-PRX-114`).
+- **R-PRX-110** THE operator SHALL choose the route of replication on the proxy, since 027 the controller, `proxy`, as today and the default, or `direct`; WHEN the operator chooses `direct`, THE proxy SHALL accept it only when both clusters are ready and the node report shows every node of both reaching the other cluster, and SHALL refuse it otherwise with the nodes that do not (`C-16`); THE proxy SHALL NOT change the chosen route on its own, and SHALL change the route the nodes use only for the drain, to `proxy` when it starts and back to the chosen route when its closing step ends (`R-PRX-111`, `R-PRX-112`), and while it switches them to `direct` (`R-PRX-114`).
 - **R-PRX-111** WHEN the operator starts the drain while the route is `direct`, THE proxy SHALL have every node of both clusters send to the proxy, and SHALL start routing users to the drained-to cluster only when the node report shows every node sending to the proxy and the outbox of both clusters is empty; IF this does not hold within the bound of the entry step, THEN THE proxy SHALL refuse the drain with the nodes and the entries it waited for.
   Why: the hold then knows each change in flight from the queue alone, without a list of keys.
 - **R-PRX-112** THE proxy SHALL refuse the start of a cutover, a rollback included, while the outbox of either cluster has an entry, a dead letter included, and the refusal SHALL name the cluster, the number of entries and the calls of `R-APL-33`; THE proxy SHALL NOT make the drain's closing step wait for an outbox entry that arose after the drain started; WHEN the closing step ends, THE proxy SHALL restore the route the operator chose.
@@ -235,6 +304,7 @@ Those that do are under their requirement.
   Rejected at first: completion listeners per key, which `D-257` adopted in a form that runs outside the store's lock.
 - `D-173` A cutover runs as one state machine on the proxy, `CutoverRun`, with an entry step, the drain and a closing step, and only the drain is a mode that the state file keeps, with its deadline (`R-DLV-12`, `R-PRX-42`, `R-PRX-44`).
   Why: a restarted proxy repeats the entry step's checks on the next request, and the closing step follows from the deadline.
+  Since 027, the state machine runs on the controller, and the proxies follow the drain by their applied state and a local countdown (`R-PRX-136`).
   Rejected: persisting every step; keeping the draining modes as operator requests.
   Revisit: if a restart during a cutover confuses operators.
 - `D-129` A future milestone, not scheduled, lets the proxy route chosen traffic to the cluster that does not serve the rest, as a canary: by client IP address, a special cookie, a user ID or chosen session IDs ([012](../specs/012-canary/spec.md)).
@@ -271,6 +341,13 @@ Those that do are under their requirement.
 | `R-PRX-47` | `MarkerTest` |
 | `R-PRX-48` | `RoutingTest`, `DeliveryTest` |
 | `R-PRX-19` … `R-PRX-22` | `HoldTest`, `RequestHoldTest`, `FlowsIT` |
+| `R-PRX-19`, `R-PRX-132` … `R-PRX-135` | `ControllerHoldTest` (UTF-8 key and call limits at and over the boundary, multibyte keys, partial omission, safe warning context and path templates, timeout, bypass), `RoleRoutesTest` (bounded hold body, no hold outside a drain, trace context to the controller), `ControllerClientTest` (the bypass begins with a failed poll or hold call and ends only when a poll is applied), `ProxyHaIT` (bypass while the controller is down and recovery) |
+| `R-PRX-21`, `R-PRX-22` | `RequestHoldTest`, `ControllerHoldTest`, `HttpControllerTransportTest`, `ProxyCountersTest`, `StatusTest`, `StatusPageTest` (per-proxy per-target counts with their availability) |
+| `R-PRX-115`, `R-PRX-9` | `RoleConfigTest`, `RoleRoutesTest` (control functions only on the controller's regular listener, none on the proxy's routes) |
+| `R-PRX-116` | `ControllerClientTest` (a controller of another version makes the proxy assume sleeping without a freeze) |
+| `R-PRX-141` | `ControllerClientTest` (an established proxy keeps its snapshot while isolated), `ProxyHaIT` |
+| `R-PRX-136` … `R-PRX-139`, `R-PRX-42`, `R-PRX-44`, `R-PRX-46` | `CutoverRunTest` (closing barrier, bound at and beyond the hold timeout, missing or stale samples, fencing, deadline moves and restart), `ControllerClientTest` (countdown expiry while isolated), `CutoverTest`, `DrainingIT`, `ProxyHaIT` (drain expiry during controller loss, the bound for a reported in-flight request, a missing closing acknowledgement across a restart) |
+| `R-PRX-140`, `R-PRX-10`, `R-PRX-11` | `CutoverRunTest`, `CutoverTest`, `RouteHandoverTest`, `ProxyHaIT` (an isolated proxy blocks stopping after a return until it reconnects; switch and rollback through both proxies) |
 | `R-PRX-64`, `R-PRX-65`, `A-72` | `RequestHoldTest`, `InMemoryEventStoreTest`, `FlowsIT`, `DrainingIT` |
 | `R-PRX-66`, `R-PRX-67` | `RequestHoldTest`, `FlowsIT`, `DrainingIT` |
 | `R-PRX-10` … `R-PRX-14`, `R-PRX-42` … `R-PRX-46` | `CutoverTest`, `DrainingIT` |
@@ -297,4 +374,5 @@ Those that do are under their requirement.
 - [022](../specs/022-cutover-body/spec.md) moved the cutover's values into a JSON body (`R-PRX-87` to `R-PRX-90`) and restated `R-PRX-10`, with `D-253` and `D-254`.
 - [023](../specs/023-review-findings/spec.md) allowed one cutover request at a time through the entry step and checked the clusters again after the preflight (`R-PRX-101`, `R-PRX-104`), kept delivering before the answer until the drain (`R-DLV-19`), and read forms without a length (`R-PRX-103`), with `D-271`, `D-274` and `A-80`.
 - [026](../specs/026-durable-replication/spec.md) added the route of replication, its handover in a drain, the outbox's refusal of a cutover and the switch between the routes (`R-PRX-110` to `R-PRX-114`).
+- [027](../specs/027-proxy-high-availability/spec.md) split the proxy and the controller: added their roles and the version mismatch (`R-PRX-115`, `R-PRX-116`), the controller's hold call with its limits and bypass (`R-PRX-132` to `R-PRX-135`), the local drain countdown, the closing step's acknowledgement barrier with its bounded in-flight wait, and the return from a drain (`R-PRX-136` to `R-PRX-140`), and the mode kept through a controller loss (`R-PRX-141`); it restated `R-PRX-9`, `R-PRX-10`, `R-PRX-11`, `R-PRX-19`, `R-PRX-21`, `R-PRX-22`, `R-PRX-42`, `R-PRX-44` and `R-PRX-46`, with `D-314`, `D-316`, `D-317` and `D-320` (`CA-28`).
 - [029](../specs/029-node-departure/spec.md) restored the direct-route check for expected members without reports (`R-PRX-110`).

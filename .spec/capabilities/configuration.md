@@ -1,10 +1,10 @@
 # Configuration
 
-Status: living; moved from the specs 001 to 006, 009, 013, 015 and 018 (`D-278`).
+Status: living; moved from the specs 001 to 006, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md) folded in.
 
-This is the current contract of the options operators set for the Switchyard extension and the proxy: their names and defaults, how each component validates them and refuses to start or to run without the ones it needs, how they handle the shared secret and the encryption key, the operator's rules file, and the reference of the options.
-Its code home is `SwitchyardConfig` in the package `org.keycloak.switchyard.spi` of `switchyard-spi`, which reads the extension's Keycloak SPI options and reports the unknown ones, the provider ID in `Switchyard` and the factories that register it, and `SwitchyardConfig`, the `@ConfigMapping` with the prefix `switchyard`, in the package `org.keycloak.switchyard.proxy.common` of `switchyard-proxy`, with the proxy's check of unknown options and its rules file; [the reference](../../docs/reference.md#options-of-the-extension) lists every option for operators.
-It collects the configuration requirements (`R-CFG-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md) and [026](../specs/026-durable-replication/spec.md), as they hold now, with the latest restatement of each.
+This is the current contract of the options operators set for the Switchyard extension and for the proxy and the controller, the two roles of one Switchyard JAR: the role itself, their names and defaults, how each component validates them and refuses to start or to run without the ones it needs, how they handle the shared secret and the encryption key, the operator's rules file, and the reference of the options.
+Its code home is `SwitchyardConfig` in the package `org.keycloak.switchyard.spi` of `switchyard-spi`, which reads the extension's Keycloak SPI options and reports the unknown ones, the provider ID in `Switchyard` and the factories that register it, and `SwitchyardConfig`, the `@ConfigMapping` with the prefix `switchyard`, in the package `org.keycloak.switchyard.proxy.common` of `switchyard-proxy`, with `Role` and `RoleStartup`, which start the services of one role, the check of unknown options, the controller's rules file and the proxy's applied rules in `ProxyRules`; [the reference](../../docs/reference.md#options-of-the-extension) lists every option for operators.
+It collects the configuration requirements (`R-CFG-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CFG-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -12,17 +12,17 @@ A **Why** under a requirement holds the decision that shaped it, with its ID, so
 ## Goal
 
 An operator configures each component once, with options named and validated the same way on every start, and a mistake shows at the start, not during an upgrade: a missing secret, a short secret, a bad encryption key, a misspelt or removed option, or an invalid rules file stops the component or switches it off with a line that names the option.
-The shared secret and the encryption key never leave the components in a log line, the status or an error response, and the proxy compares the secret in constant time.
+The shared secret and the encryption key never leave the components in a log line, the status or an error response, and the proxy and the controller compare the secret in constant time.
 
 Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who sets the options before the first wake and must succeed the first time (`D-128`), the [on-call SRE](../personas.md#on-call-sre), who reads the line that names a wrong option, and the [security reviewer](../personas.md#security-reviewer), who checks how the secret and the key are handled.
 
 ## Scope
 
-In scope: the options of the extension and the proxy, their defaults and validation, the refusal to start on a missing, short or unknown option, the handling of the shared secret and the encryption key, the provider ID of the extension, the seams behind which the proxy keeps its state, the operator's rules file and its reload, and the message of a refusal.
+In scope: the role of each Switchyard process and what each role runs, the options of the extension, the proxy and the controller, their defaults and validation, the refusal to start on a missing, short or unknown option, the handling of the shared secret and the encryption key, the provider ID of the extension, the seams behind which the controller keeps its state, the operator's rules file, its reload and its distribution to the proxies, and the message of a refusal.
 
 Out of scope:
 
-- What the extension does without its secret, cluster name or proxy URL, `R-SPI-16`, which the [capture](capture.md#configuration) holds.
+- What the extension does without its secret, cluster name or controller URL, `R-SPI-16`, which the [capture](capture.md#configuration) holds.
 - What each option controls, such as the hold, the drain, the delivery's retries, the trusted proxies, the queue's spill and the status page, which belong to the proxy's behaviour (`R-PRX-*`, `R-DLV-*`, `R-STA-*`).
 - The classification of writes by the rules and the body of a refusal (`R-PRX-53` … `R-PRX-60`), which belong to the freeze; this file holds only the rules file and the option of the message.
 - The format and the key ID of encrypted items, which [Wire format](wire-format.md) holds (`R-WIRE-*`, `D-97`, `D-108`).
@@ -31,29 +31,43 @@ Out of scope:
 
 ## Requirements
 
-### Proxy options
+### Roles
 
-- **R-CFG-1** (restated, 009) THE proxy SHALL take as configuration the public and management ports, one base URL per cluster and no management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, the token request body limit, the initial mode, the trusted proxy addresses (single addresses and CIDR ranges, none by default), the type of the forwarded headers (`R-CFG-15`), the maximum size of the queue per target (`R-CFG-16`), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
-  Why no management base URL: the proxy derives a cluster's readiness from the extension's capture report it already reads on each tick, so one request answers both questions, and the option `management-url` is removed; the proxy refuses to start with it and names the replacement (`R-CFG-9`, `D-158`).
+- **R-CFG-18** (027) THE deployment SHALL run the proxy and controller as separate instances of one container image, with an explicit `role=proxy|controller` and no default.
+  Why: separate instances exercise the same inter-role protocol in every deployment and let public proxies roll independently of the controller.
+  Why one JAR and image: `D-311` in the [decision log](../decisions.md), which also shapes the JAR and image of `R-REL-3` and `R-REL-5` in [CI and release](ci-and-release.md#release).
+- `R-PRX-115`, what each role runs, lives in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller).
+- **R-CFG-19** (027) THE proxy SHALL read its own `BLUE`, `GREEN` and controller targets from configuration and SHALL NOT need the queue, sequence IDs, spill or a state volume.
+  The options of the other role are read and ignored (the reference's list of the roles).
+- `R-PRX-116`, the proxy's answer to a controller of another version, lives in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller).
+
+### Proxy and controller options
+
+- **R-CFG-1** (restated, 027) THE proxy SHALL take as configuration its public and management ports, one base URL per cluster and no cluster management base URL, the controller base URL, the shared secret, the token request body limit, the trusted proxy addresses (single addresses and CIDR ranges, none by default), the type of the forwarded headers (`R-CFG-15`), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
+  THE controller SHALL take as configuration its regular and management ports, one base URL per cluster and no cluster management base URL, the shared secret, the forward timeout, the hold timeout (`R-PRX-139`), the delivery concurrency limit per target, the initial mode and the maximum size of the queue per target (`R-CFG-16`).
+  Each instance reads its own `switchyard.hold.timeout`; the controller's value bounds its closing wait and a proxy's value bounds its request holds.
+  Why no management base URL: the controller derives a cluster's readiness from the extension's capture report it already reads on each tick, so one request answers both questions, and the option `management-url` is removed; the process refuses to start with it and names the replacement (`R-CFG-9`, `D-158`).
   Rejected: a separate readiness request to the extension; keeping `/health/ready` when a management URL is set.
   Revisit: if a load balancer in front of a cluster cannot exclude unready nodes.
 - **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
-- **R-CFG-7** (restated, 009) THE proxy SHALL take as configuration the state directory, which defaults to `data` relative to the proxy's working directory, whether the state file is enabled, which it is by default, the drain time (`R-PRX-42`), the maximum retry time (`R-DLV-5`), the connections' maximum lifetime (`R-PRX-48`) and whether the status page requires the secret (`R-STA-12`), in addition to `R-CFG-1`; THE extension SHALL take the capture refresh interval and no default capture state.
-  Why no default capture state: the proxy keeps the desired capture state and sets it on each cluster, so the option was a second source of truth.
+- **R-CFG-7** (restated, 027) THE controller SHALL take as configuration the state directory, which defaults to `data` relative to its working directory, whether the state file is enabled, which it is by default, the drain time (`R-PRX-42`), the maximum retry time (`R-DLV-5`) and whether the status page requires the secret (`R-STA-12`), in addition to `R-CFG-1`.
+  THE proxy and controller SHALL take the connections' maximum lifetime (`R-PRX-48`).
+  THE extension SHALL take the capture refresh interval and no default capture state: the controller keeps the desired state and sets it on each cluster.
+  Why no default capture state: the option was a second source of truth next to the controller's desired state.
 - **R-CFG-15** THE proxy SHALL take the type of the forwarded headers, for those it reads from a trusted proxy (`R-PRX-17`) and those it sends (`R-PRX-61`), from the option `switchyard.proxy-headers`, `forwarded` (default) or `xforwarded`, named after Keycloak's `--proxy-headers`, whose value it must match; it replaces `switchyard.trusted-proxy-headers` without an alias, and the proxy SHALL refuse to start with the old option, naming the new one (`R-CFG-9`).
   Why one option: one type for both directions keeps it simple and consistent; whether the proxy reads these headers at all is set by `switchyard.trusted-proxies`, so a proxy that faces the internet lists none, names the peer as the client and still sends the configured type to Keycloak, whose mapping of the type to Quarkus's options `A-71` records (user input).
   Why no alias: Switchyard may still break compatibility in this early phase (user input).
-- **R-CFG-16** THE proxy SHALL take `switchyard.queue.memory-size`, the bytes of the batches in memory per target, `64M` by default and accepting values down to `1K`, so tests force the spill with a few batches; and `switchyard.queue.spill-directory`, `spill` relative to its working directory by default; and `switchyard.queue.max-size` SHALL default to `2G`, up from `64M`.
+- **R-CFG-16** (restated, 027) THE controller SHALL take `switchyard.queue.memory-size`, the bytes of the batches in memory per target, `64M` by default and accepting values down to `1K`, so tests force the spill with a few batches; and `switchyard.queue.spill-directory`, `spill` relative to its working directory by default; and `switchyard.queue.max-size` SHALL default to `2G`, up from `64M`.
   It offers no way to resize the queue at runtime.
   What the maximum bounds, the memory and the spill files together, is the queue's (`D-233`).
 
 ### Extension options
 
-- **R-CFG-3** (restated, 009) THE extension SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the base URL of the proxy's management interface, such as `https://proxy:9000`, to which it adds the path of each endpoint itself, the shared secret, the dispatch timeout, the maximum number of entries in a resync request, and the encryption key, a base64-encoded 256-bit key; it takes no previous key (`D-97`).
+- **R-CFG-3** (restated, 027) THE extension SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the base URL of the controller's regular HTTP interface, such as `https://controller:8080`, to which it adds the path of each endpoint itself, the shared secret, the dispatch timeout, the maximum number of entries in a resync request, and the encryption key, a base64-encoded 256-bit key; it takes no previous key (`D-97`).
   The race guard is always on and has no option (003, `D-31`, in [capture](capture.md#capture-context-and-dispatch)).
-  Why the base URL: the endpoints' paths are fixed by Switchyard, and the per-node reports need a second endpoint on the same proxy.
+  Why the base URL: the endpoints' paths are fixed by Switchyard, and the per-node reports use a second endpoint on the same controller.
   Why no previous key: the operator rotates the key while Switchyard sleeps with empty queues, when no batch needs the old key (`D-97`, in [wire format](wire-format.md#envelope)).
-  What the extension does without the secret, the cluster name or the proxy URL is `R-SPI-16`, in the [capture](capture.md#configuration).
+  What the extension does without the secret, the cluster name or the controller URL is `R-SPI-16`, in the [capture](capture.md#configuration), and with the removed `proxy-url` `R-SPI-97`.
 - **R-CFG-6** THE SPI SHALL register both its event listener, as a global listener that receives the events of every realm (`D-27`, in [capture](capture.md#sessions-from-events)), and its apply endpoint under the provider ID `switchyard`.
 - **R-CFG-8** IF the SPI has no encryption key configured, or the configured key is not a base64-encoded 256-bit key, THEN THE SPI SHALL capture nothing, reject every inbound batch, and log an `ERROR` line at startup that names the option, as for a missing secret (`C-11`, `CA-18`).
 - **R-CFG-17** THE extension SHALL take the options `outbox-send-timeout`, `outbox-max-retry-time` and `direct-apply-window`, and the base URL of the other cluster's apply endpoint, which the direct route needs and its check of `R-PRX-110` reports missing.
@@ -65,6 +79,9 @@ Out of scope:
 - **R-CFG-10** THE extension SHALL report its unknown options `spi-events-listener--switchyard--*`, and name the replacement of a removed one such as `ingestion-url`, as far as Keycloak lets a provider see them; without support, the plan drops this requirement rather than working around it.
   How: Keycloak's `Config.Scope.getPropertyNames()` lists every option of the extension's scope, also those without metadata, from the command line, the environment and `keycloak.conf`, verified in 26.6.4, 26.7.5 and 26.8.2; it omits the legacy form with single dashes, which the extension finds in the root scope's names, so the requirement stays as specified, and the extension logs one `WARN` line per unknown option ([009 plan](../specs/009-hardening/plan.md), investigation 5).
 
+- **R-SPI-97** (027) IF the removed `proxy-url` option is set, THEN THE extension SHALL log an error naming `controller-url`, stay inactive and allow Keycloak to start, as for other extension configuration errors.
+  This holds also when `controller-url` is set too.
+
 ### Secrets and keys
 
 - **R-CFG-4** (restated, 006) THE SYSTEM SHALL compare shared secrets in constant time, and never write them, the encryption keys, `secretData`, `credentialData`, single-use keys, notes, or the details, IP addresses or representations of stored events to logs, status output or error responses (`C-11`).
@@ -74,25 +91,34 @@ Out of scope:
 
 ### State seams
 
-- **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface, `seqId` assignment behind a sequencer interface, and the cutover mode behind a mode store interface that changes the mode only by compare-and-set, each with an in-memory implementation (`C-12`).
+- **R-CFG-5** (restated, 027) THE controller SHALL keep queued batches behind a `SwitchyardEventStore` interface, `seqId` assignment behind a sequencer interface, and the cutover mode behind a mode store interface that changes the mode only by compare-and-set, each with an in-memory implementation (`C-12`).
 
 ### Operator's rules and the refusal's message
 
-- **R-CFG-12** WHERE the operator sets the option of the rules file, THE proxy SHALL read from that YAML file a list of rules, each with a path pattern, optional methods, defaulting to all writes, a category, open or frozen, and for a frozen rule an optional status between `400` and `599`, an optional message, which then replaces the configured message of a refusal (`R-CFG-14`), and an optional media type and body, which the proxy then sends instead of the body of `R-PRX-59`, so a client gets a refusal in its own format, with each `{reference}` in the body replaced by the reference of `R-LOG-8`.
+- **R-CFG-12** (restated, 027) WHERE the operator sets the option of the rules file, THE controller SHALL read from that YAML file a list of rules, each with a path pattern, optional methods, defaulting to all writes, a category, open or frozen, and for a frozen rule an optional status between `400` and `599`, an optional message, which then replaces the configured message of a refusal (`R-CFG-14`), and an optional media type and body, which the proxy then sends instead of the body of `R-PRX-59`, so a client gets a refusal in its own format, with each `{reference}` in the body replaced by the reference of `R-LOG-8`.
   The file SHALL also hold named responses, each with these fields, which a frozen rule names instead of setting them itself, so several rules share one response; a rule SHALL set either a response's name or its own fields, not both.
   A path pattern matches the normalized path, with `{name}` for one segment and `**` at its end for any rest.
-  Why YAML: the proxy's properties, with their indexed keys, suit a list of rules poorly (user decision).
+  THE controller SHALL distribute validated rules for proxies to enforce locally (`R-CFG-20`).
+  Why YAML: the Switchyard properties, with their indexed keys, suit a list of rules poorly (user decision).
   Why a rule's own response: an operator can answer a client in its own format; without one, the refusal keeps the JSON body that the consoles and scripts parse (user decision).
-  Why named responses: the proxy validates a name when it loads the file, while YAML parsers support anchors on objects and merge keys unevenly, and aliases allow a file that expands without bound (user decision); so the file is parsed with `jackson-dataformat-yaml`, with anchors and aliases rejected and a size limit of 1 MiB (`D-194`).
+  Why named responses: the controller validates a name when it loads the file, while YAML parsers support anchors on objects and merge keys unevenly, and aliases allow a file that expands without bound (user decision); so the file is parsed with `jackson-dataformat-yaml`, with anchors and aliases rejected and a size limit of 1 MiB (`D-194`).
   Rejected: SmallRye Config's YAML, since the rules are a list of objects, not configuration properties (`D-194`).
   Revisit: if operators need to share more than a response between rules (`D-194`).
-- **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, such as a rule that names an unknown response or sets both a name and its own fields, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
-  WHEN the proxy uses a reloaded rules file, THE proxy SHALL log an `INFO` line that names the rules added, removed or changed.
-  WHEN the proxy uses a reloaded rules file, THE proxy SHALL reset the throttling of the warnings about unknown writes (`R-LOG-4`), so the next unknown write of each key is logged at once and the operator sees whether the new rules cover it; the counts of `R-STA-18` are not reset.
-  Why an explicit, authenticated reload: a half-saved file never takes effect, as it could when the proxy watched the file; an operator usually changes the rules while Switchyard sleeps and during a window only in an emergency, which the reload serves, because restarting the proxy while Switchyard records loses its queue (`L-4`, user input).
+- **R-CFG-13** (restated, 027) WHEN the controller starts with a rules file that does not parse or holds an invalid rule, such as a rule that names an unknown response or sets both a name and its own fields, THE controller SHALL not start and SHALL name the rule and the error.
+  WHEN the operator calls the authenticated reload on the controller, THE controller SHALL read the file again and use and publish it only if valid, otherwise keep the previous rules and answer `400` with the rule and the error.
+  WHEN the controller uses a reloaded rules file, THE controller SHALL log an `INFO` line that names the rules added, removed or changed.
+  WHEN a proxy applies reloaded rules, THE proxy SHALL reset the throttling of warnings about unknown writes (`R-LOG-4`), so the next unknown write of each key is logged at once and the operator sees whether the new rules cover it; the counts of `R-STA-18` are not reset.
+  Why an explicit, authenticated reload: a half-saved file never takes effect, as it could when the proxy watched the file; an operator usually changes the rules while Switchyard sleeps and during a window only in an emergency, which the reload serves, because restarting the controller while Switchyard records loses its queue (`L-4`, user input).
   Why `INFO`: a reload asks nothing of an administrator, and the line shows when and why a rule opened a write that lets the clusters drift (user input).
   The reload answers `RULES_INVALID` and `RULES_FILE_NOT_SET` as codes of their own, so a script can tell a bad file from a missing option (`D-202`, `D-175`).
   Rejected: one code for both (`D-202`).
+- **R-CFG-20** (027) THE controller SHALL read and validate the custom rules file, and distribute the validated rules as desired state for proxies to enforce locally (user decision).
+  WHEN the operator reloads the file, THE controller SHALL keep the previous rules if the new file is invalid, and otherwise publish the new rules to proxies.
+  THE status SHALL show each known proxy's applied rules and warn while a proxy has not applied the new rules.
+  Proxies may temporarily enforce different rules during propagation; an isolated proxy keeps its last applied rules.
+  Why the controller distributes them (`D-313`): with the rules in the versioned desired state, a new proxy waits for its configuration, and each proxy keeps enforcing its last applied rules while it cannot reach the controller.
+  Rejected: an independent rules file on each proxy; a call to the controller on each public write.
+  Revisit: if operators need independent policy per proxy.
 - **R-CFG-14** THE proxy SHALL take the message of a refusal from the option `switchyard.freeze.message`, defaulting to "This change is paused while Keycloak is being upgraded; try again later or contact your administrator", so an operator can name a contact or a time.
   Where the message goes, and why a refusal's body holds only it and a reference, is the freeze's (`R-PRX-59`, `D-205`).
 
@@ -101,7 +127,7 @@ Out of scope:
 Decisions that shape no single requirement.
 Those that do are under their requirement.
 
-- `D-181` A future idea, not scheduled, splits the shared secret in two: one between the extension and the proxy, for batches, per-node reports, the apply, capture and preflight endpoints and the resync, and one for operators on the proxy's management interface, for the status JSON, cutover, capture changes, purge, the preflight check and clearing the timeline.
+- `D-181` A future idea, not scheduled, splits the shared secret in two: one between the extension and the controller, for batches, per-node reports, the apply, capture and preflight endpoints and the resync, and one for operators on the controller's management API, for the status JSON, cutover, capture changes, purge, the preflight check and clearing the timeline.
   Why: the two have different capabilities: the first lets a holder post batches and per-node reports, though forging or altering an item also needs the encryption key (`TM-1`), while the second switches traffic, puts Switchyard to sleep and drops queued changes; an operator's script or a CI job then never holds the secret that the Keycloak nodes hold, and a Keycloak node never holds one that switches traffic.
   Rejected: one secret as today; OAuth tokens that Keycloak issues, because Keycloak is what is being migrated, so the management calls would depend on the clusters they switch between.
   Revisit: with the security review before the repository is public or when operators ask for separate credentials.
@@ -116,17 +142,20 @@ The reference page lists every option of both components, and a unit test per co
 
 | Requirements | Verified by |
 |---|---|
-| `R-CFG-1`, `R-CFG-2` | `ConfigTest`, `SecretTest` (proxy), `TrustedProxiesTest`, `HoldTest`, `RoutingTest` |
-| `R-CFG-3`, `R-CFG-8` | `SwitchyardConfigTest` (extension, unit: missing, malformed and short keys, the proxy URL), `ItemCipherTest` (no key in messages), `CaptureIT`, `ApplyIT` |
+| `R-CFG-1`, `R-CFG-2` | `ConfigTest`, `SecretTest` (proxy), `TrustedProxiesTest`, `HoldTest`, `RoutingTest`; `RoleConfigTest` (the options each role needs) |
+| `R-CFG-18`, `R-CFG-19` | `RoleConfigTest` (no default role, an invalid role, the proxy's required controller URL and instance ID, a proxy without state file, spill, queue or control routes), `ReferencePageTest` |
+| `R-CFG-3`, `R-CFG-8` | `SwitchyardConfigTest` (extension, unit: missing, malformed and short keys, the controller URL), `ItemCipherTest` (no key in messages), `CaptureIT`, `ApplyIT` |
+| `R-SPI-97` | `SwitchyardConfigTest` (extension: `proxy-url` alone and with `controller-url` keeps the extension inactive and logs an `ERROR` naming `controller-url`), `NodeDepartureIT` (the controller URL in a running cluster) |
 | `R-CFG-4` | `SecretTest`, `SwitchyardConfigTest`, `ItemCipherTest`, `WireContractTest` (`BatchSummary`), `ShutdownReportTest`, `DispatcherTest` |
-| `R-CFG-5` | the store tests, such as `InMemoryEventStoreTest` |
+| `R-CFG-5` | the store tests, such as `InMemoryEventStoreTest`; `RoleConfigTest` (the proxy creates no queue) |
 | `R-CFG-6` | `CaptureIT`, `ApplyIT` |
-| `R-CFG-7` | `ConfigTest`, `CaptureStateTest`, `ReferencePageTest` (proxy and extension) |
+| `R-CFG-7` | `ConfigTest` (the state directory and the state file's defaults, the connections' maximum lifetime), `ConnectionLifetimeTest`, `CaptureSwitchTest` (the capture refresh interval), `SwitchyardConfigTest` (the removed default capture state), `ReferencePageTest` (proxy and extension), `RoleConfigTest` |
 | `R-CFG-9`, `R-CFG-15` | `ConfigTest` (unknown and removed options as properties and as variables, `switchyard.proxy-headers` and the old option refused), `ReferencePageTest` |
 | `R-CFG-10`, `R-CFG-11` | `SwitchyardConfigTest`, `ConfigTest`, `SecretTest` |
-| `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (proxy, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, the throttling reset, a failed start), `ReferencePageTest` |
+| `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (controller, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, a failed start), `WriteGateTest`, `StateFileTest`, `ReferencePageTest` |
+| `R-CFG-13`, `R-CFG-20` | `ProxyRulesTest` (validation, an invalid reload keeps the previous rules, propagation to the proxies, an isolated proxy keeps its rules, the hash, the timeline and the proxy's throttling reset) |
 | `R-CFG-14` | `WriteGateTest` (the configured or the rule's message) |
-| `R-CFG-16` | `ConfigTest`, `SpillStartTest` |
+| `R-CFG-16` | `ConfigTest`, `SpillStartTest`, `RoleConfigTest` |
 | `R-CFG-17` | `SwitchyardConfigTest` |
 
 ## History
@@ -142,3 +171,5 @@ The reference page lists every option of both components, and a unit test per co
 - [015](../specs/015-security-gaps/spec.md) added the rules file, its reload and the refusal's message (`R-CFG-12` to `R-CFG-14`), with `D-194`, `D-202` and `D-205`.
 - [018](../specs/018-queue-spill/spec.md) added the spill's options and the queue's new maximum (`R-CFG-16`).
 - [026](../specs/026-durable-replication/spec.md) added the extension's options of the outbox and the direct route (`R-CFG-17`).
+- [027](../specs/027-proxy-high-availability/spec.md) split the process into a proxy and a controller role of one JAR and image (`R-CFG-18`, `R-CFG-19`), following `D-311`, which stays in the log; restated `R-CFG-1`, `R-CFG-5`, `R-CFG-7` and `R-CFG-16` for the role that takes each option, and `R-CFG-3` for the controller's URL, which replaces `proxy-url` (`R-SPI-97`); and moved the rules file to the controller, which distributes the rules to the proxies (`R-CFG-12`, `R-CFG-13`, `R-CFG-20`), with `D-313`.
+  In the capability, `D-181` was amended to name the controller, which now holds the endpoints that both secrets would guard.

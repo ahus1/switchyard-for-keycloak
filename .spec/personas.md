@@ -8,25 +8,25 @@ Many operators use Switchyard for one upgrade only, so every persona counts as a
 
 Runs the organization's Keycloak and plans an upgrade with Switchyard, maybe the only one they run with it.
 
-- Needs: to judge whether Switchyard fits the deployment, install it without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
+- Needs: to judge whether Switchyard fits the deployment, install the controller and public proxies without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
 - Reads: `README.md`, `docs/operations.md`, `docs/sandbox.md`.
-- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing), [018](specs/018-queue-spill/spec.md) (heap and disk sizing), [015](specs/015-security-gaps/spec.md) (a refused edit in the admin console), [013](specs/013-completeness/spec.md) (adding the proxy in front of running clusters), [022](specs/022-cutover-body/spec.md) (the upgrade's script).
+- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing), [018](specs/018-queue-spill/spec.md) (heap and disk sizing), [015](specs/015-security-gaps/spec.md) (a refused edit in the admin console), [013](specs/013-completeness/spec.md) (adding the proxy in front of running clusters), [022](specs/022-cutover-body/spec.md) (the upgrade's script), [027](specs/027-proxy-high-availability/spec.md) (separate proxy and controller roles).
 
 ## On-call SRE
 
 Is on call during the migration window, did not set Switchyard up, and has to decide fast whether to wait, roll back, bypass the proxy or purge a queue.
 
-- Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
+- Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, the difference between lost and delayed changes, and how to recover a controller or fence an isolated proxy safely.
 - Reads: the status page and the status JSON, the logs, `docs/operations.md`.
-- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands, rebuilding `GREEN` to train again), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts), [015](specs/015-security-gaps/spec.md) (refusals, unknown writes, the rules file, urgent edits), [013](specs/013-completeness/spec.md) (taking the proxy out again), [018](specs/018-queue-spill/spec.md) (the queue while a cluster takes no batches), [022](specs/022-cutover-body/spec.md) (switching by hand).
+- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands, rebuilding `GREEN` to train again), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts), [015](specs/015-security-gaps/spec.md) (refusals, unknown writes, the rules file, urgent edits), [013](specs/013-completeness/spec.md) (taking the proxy out again), [018](specs/018-queue-spill/spec.md) (the queue while a cluster takes no batches), [022](specs/022-cutover-body/spec.md) (switching by hand), [027](specs/027-proxy-high-availability/spec.md) (controller loss and proxy fencing).
 
 ## Security reviewer
 
 Approves Switchyard before it may touch production, since it carries password hashes, credentials and sessions.
 
-- Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key, audit attribution, and a supply chain they can verify.
+- Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key and for protecting controller endpoints, audit attribution, and a supply chain they can verify.
 - Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened).
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened), [027](specs/027-proxy-high-availability/spec.md) (controller trust boundary).
 
 ## Application owner
 
@@ -34,7 +34,7 @@ Owns an application that signs in with this Keycloak and hears that the upgrade 
 
 - Needs: what the application and its users may notice, what to test, which flows (refresh, offline tokens, logout, SAML) keep working, and what the freeze forbids.
 - Reads: [`docs/applications.md`](../docs/applications.md), the page written for them.
-- Specified in: [008](specs/008-adoption/spec.md), [012](specs/012-canary/spec.md) (a draft: trying the new version before the switch), [015](specs/015-security-gaps/spec.md) (refused UMA writes), [013](specs/013-completeness/spec.md) (forwarded headers and holds).
+- Specified in: [008](specs/008-adoption/spec.md), [012](specs/012-canary/spec.md) (a draft: trying the new version before the switch), [015](specs/015-security-gaps/spec.md) (refused UMA writes), [013](specs/013-completeness/spec.md) (forwarded headers and holds), [027](specs/027-proxy-high-availability/spec.md) (traffic through multiple public proxies).
 
 ## Team with custom extensions
 

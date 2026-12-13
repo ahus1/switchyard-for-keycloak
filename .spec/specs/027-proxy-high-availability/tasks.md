@@ -1,6 +1,6 @@
 # 027 Proxy high availability: tasks
 
-Status: in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 The first task completes the requirement restatements left open when the plan was accepted; its spec revision stops for maintainer review before any implementation task starts.
@@ -37,7 +37,7 @@ T-342 exercises multiple proxies and controller recovery with real Keycloak.
 T-343 updates metrics and traces for both roles.
 T-344 updates the operator and architecture guidance and verifies the feature.
 T-345 is accepted by the maintainer.
-Next: T-346 consolidates the delivered requirements into the living capabilities.
+T-346 consolidates the delivered requirements into the living capabilities; the feature is frozen.
 
 ## Phase A: complete the specification
 
@@ -176,7 +176,7 @@ The phase ends with the existing default verify still green.
   Done when: the maintainer has approved the feature.
   Prerequisites: T-344.
 
-- [ ] **T-346 The capabilities hold the delivered requirements.**
+- [x] **T-346 The capabilities hold the delivered requirements.**
   Fold the new, restated and withdrawn requirements into their living capability files; fold each decision that shaped one requirement into its why and remove that decision from the log.
   Review all living documents, limitations, roadmap, feedback, personas, slides, developer guide and code map as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Done when: `CheckIds.java`, lint and docs pass, every requirement and verification mapping resolves, and the spec, plan and tasks are frozen.

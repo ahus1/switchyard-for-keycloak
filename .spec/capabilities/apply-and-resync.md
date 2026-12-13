@@ -7,6 +7,7 @@ It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walki
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-APL-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
+Since [027](../specs/027-proxy-high-availability/spec.md), references below to the proxy's queue, delivery, status and resync mean the controller; public proxies route traffic separately.
 
 The code lives in `switchyard-spi`, in the packages `org.keycloak.switchyard.spi.apply` (the apply endpoint, the proxy's resync endpoint and one writer per kind of data), `org.keycloak.switchyard.spi.resync` (the administrator's resync endpoint) and `org.keycloak.switchyard.spi.capture` (`Resync`, which reads and sends a resync batch under the race guard); the proxy's resync of parked keys lives in `ParkedKeyResync` of `switchyard-proxy` ([code map](../../docs/development/code-map.md)).
 
@@ -148,7 +149,7 @@ Out of scope:
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
 - **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
 - **R-SPI-59** WHILE applying a batch (`C-7`), THE SPI SHALL capture nothing through the wrapped user provider, the user model proxies or the wrapped federated storage.
-- **R-SPI-16**, which also makes the extension reject every apply request while it lacks its shared secret, cluster name or proxy URL, lives in the [capture capability](capture.md#configuration).
+- **R-SPI-16**, which also makes the extension reject every apply request while it lacks its shared secret, cluster name or controller URL, lives in the [capture capability](capture.md#configuration).
 
 ### The administrator's resync
 
@@ -164,7 +165,7 @@ Out of scope:
 - **R-RSY-3** WHEN the proxy receives a batch with the `resync` flag, THE PROXY SHALL accept it under `R-ING-1` only while the mode is steady and names the batch's source cluster, or while it resyncs the parked keys of that cluster (`R-RSY-7`), and otherwise respond `409` with the reason and store nothing (`D-13`).
   (As restated by 018; the 002 text had no resync of parked keys.)
   Why: a batch that Keycloak could not send to the proxy is healed with a manual resync per user or session, triggered by an administrator from the extension's error log on the cluster that logged it (`D-13`, user decision); dispatch fails open, so this loss is expected; items are snapshots, so sending the current state is idempotent and replays nothing stale; healing only works in the original direction, because after a switch the other cluster may have newer writes.
-  Other losses are covered elsewhere: delivery from the proxy to a cluster is retried from the proxy's queue, and a proxy restart loses the queue (`L-4`), whose batches the proxy logs with their resync (`R-DLV-9`).
+  Other losses are covered elsewhere: delivery from the controller to a cluster is retried from the controller's queue, and a controller restart loses the queue (`L-4`), whose batches the controller logs with their resync (`R-DLV-9`).
   Rejected: a full reset by cloning the standby again, which is expensive and impossible towards `BLUE` after `GREEN` has migrated the schema; replaying the original batch from a transactional outbox in Keycloak's database, which adds a write per login and whose late replay can overwrite newer state; automatic reconciliation by comparing the clusters, which is expensive while the schemas differ across versions.
   Revisit: if losses become frequent enough that scraping logs is impractical, or if the resync needs to run in a draining mode.
 - **R-RSY-4** IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without building a batch.

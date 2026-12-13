@@ -1,17 +1,18 @@
 # Capture
 
-Status: living; moved from the specs 001 to 006, 009, 011, 023, 026 and 029 (`D-278`).
+Status: living; moved from the specs 001 to 006, 009, 011, 023, 026, 027 and 029 (`D-278`).
 
-This is the current contract of how the Switchyard extension records the changes on the cluster where they happen and sends them to the proxy or, on the direct route, to the other cluster: the capture state and the per-node reports, the capture context of a transaction and its dispatch after the commit, the race guard, and what the extension captures from events, from the wrapped user provider, its user models and federated storage, from the single-use store, the revoked tokens and the event store.
-Its code home is the module `switchyard-spi`: the packages `org.keycloak.switchyard.spi.capture` (the capture context, the capture switch, the dispatcher, the guard, the node reporter and the listener for session rows), `org.keycloak.switchyard.spi.user`, `org.keycloak.switchyard.spi.singleuse` and `org.keycloak.switchyard.spi.events` (the wrappers), and the entry point `org.keycloak.switchyard.spi` (the event listener's factory and the configuration); the proxy's side of the capture state is its `CaptureMonitor` and its node reports in `switchyard-proxy`.
-It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [029](../specs/029-node-departure/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
+This is the current contract of how the Switchyard extension records the changes on the cluster where they happen and sends them to Switchyard's controller or, on the direct route, to the other cluster: the capture state and the per-node reports, the capture context of a transaction and its dispatch after the commit, the race guard, and what the extension captures from events, from the wrapped user provider, its user models and federated storage, from the single-use store, the revoked tokens and the event store.
+Its code home is the module `switchyard-spi`: the packages `org.keycloak.switchyard.spi.capture` (the capture context, the capture switch, the dispatcher, the guard, the node reporter and the listener for session rows), `org.keycloak.switchyard.spi.user`, `org.keycloak.switchyard.spi.singleuse` and `org.keycloak.switchyard.spi.events` (the wrappers), and the entry point `org.keycloak.switchyard.spi` (the event listener's factory and the configuration); the controller's side of the capture state is its `CaptureMonitor`, `CaptureOperations`, the freeze barrier `CaptureBarrier` and its node reports in `switchyard-proxy`.
+Since [027](../specs/027-proxy-high-availability/spec.md), the controller, not a public proxy, receives the batches and node reports, keeps the desired capture state and talks to the clusters' capture endpoints (`CA-28`); where a requirement below that 027 did not restate says "the proxy" as the receiver of batches, reports or capture requests, it means the controller.
+It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [029](../specs/029-node-departure/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SPI-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
 ## Goal
 
-Every change to users, sessions, single-use records, revoked tokens and stored events that a cluster commits while Switchyard records reaches the proxy before the client sees the answer, in the order in which the cluster committed it, and nothing else does.
+Every change to users, sessions, single-use records, revoked tokens and stored events that a cluster commits while Switchyard records reaches the controller before the client sees the answer, in the order in which the cluster committed it, and nothing else does.
 A cluster that sleeps captures nothing and keeps nothing of Switchyard in its database, so an operator wakes Switchyard for a migration and lets it sleep afterwards.
 The capture never changes what Keycloak does: a failed dispatch costs the request nothing but an outbox entry that a relay sends later, or, on Keycloak 26.6, a `WARN` line with the resync that repairs it.
 
@@ -36,7 +37,7 @@ Out of scope:
 
 - **R-CAP-1** (restated, 009) WHEN the extension receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE extension SHALL store `RECORDING` with the current time as the capture record in `SERVER_CONFIG`, or remove the record for `SLEEPING`, notify the other nodes of its cluster, and respond with its capture report.
   Why remove it: a sleeping cluster then keeps nothing of Switchyard in its database, and removing Switchyard is to let it sleep and take the extension out; a `SLEEPING` record of an earlier release stays until the next wake replaces it and the next sleep removes it.
-  Why one record without an epoch: the last write wins, as the proxy runs as a single instance and a restarted proxy adopts what the clusters report (`D-71`); one capture state for both clusters under a key that names no cluster, so a cluster started on a clone of a recording cluster records from its first request (`D-72`).
+  Why one record without an epoch: the last write wins, as the proxy runs as a single instance and a restarted proxy adopts what the clusters report (`D-71`); since 027 the single writer is the controller, while the public proxies push no capture state (`CA-28`); one capture state for both clusters under a key that names no cluster, so a cluster started on a clone of a recording cluster records from its first request (`D-72`).
   Rejected: an epoch with compare-and-set, and a capture state per cluster with the clone starting asleep (`D-14`).
   Revisit: if several proxies or writers appear.
   Why the notification: the node notifies its cluster with Keycloak's `ClearCacheEvent` under the task key `switchyard-capture`, and each node re-reads the record, which stays the only source, because Keycloak 26 gives providers no supported way to register a schema for cluster events (`D-74`).
@@ -53,11 +54,11 @@ Out of scope:
   Rejected: a path under every realm; a management-interface endpoint, for which Keycloak has no SPI.
   Revisit: if Keycloak offers provider endpoints on its management interface.
 - **R-CAP-6** IF a capture request has a missing or wrong secret, THEN THE SPI SHALL respond `401` (`C-11`).
-- **R-CAP-12** WHEN a node acts on a capture state, at its start, after the cluster event of a change and at each capture refresh interval, THE extension SHALL send to the proxy's management interface, authenticated with the shared secret, its per-node report: its node name, its capture state, the name of its cache cluster, its view of the cache cluster with the view's ID and its members, the cache clusters that share its database with their members, and the facts of `R-PRE-7`, with its clock at sending.
+- **R-CAP-12** (restated, 027) WHEN a node acts on a capture state, at its start, after the cluster event of a change and at each capture refresh interval, THE extension SHALL send to the controller's regular HTTP interface, authenticated with the shared secret, its per-node report: its node name, its capture state, the name of its cache cluster, its view of the cache cluster with the view's ID and its members, the cache clusters that share its database with their members, and the facts of `R-PRE-7`, with its clock at sending.
   Why: a node follows a change within a second, but nothing shows it today, so the guides ask the operator to wait a full capture refresh interval to cover a lost event; the views name the nodes to expect, which the reported states alone cannot.
-  Why each node pushes: the proxy reaches only one node per request behind a cluster's load balancer (`D-171`).
-  Rejected: the proxy polling each node, which needs each node's address; one node collecting the reports through Keycloak's cluster, which fails in a split.
-  Revisit: if the reports' load on the proxy shows in its metrics.
+  Why each node pushes: the proxy, since 027 the controller, reaches only one node per request behind a cluster's load balancer (`D-171`).
+  Rejected: the controller polling each node, which needs each node's address; one node collecting the reports through Keycloak's cluster, which fails in a split.
+  Revisit: if the reports' load on the controller shows in its metrics.
 - **R-CAP-13** THE extension SHALL take the node name from Keycloak's node info and the view from the transport of its embedded cache manager, whose members carry the same names; WHERE a node has no transport, with the local caches of a single node or only an external Infinispan, it SHALL report itself as the only member, and the advice falls back to waiting one capture refresh interval.
 - **R-CAP-14** THE extension SHALL read the cache clusters that share its database, and their members, from Keycloak's membership table `JGROUPS_PING`, read-only, ignoring rows older than 60 seconds; WHERE the table has no column `last_update`, as in 26.6, or no rows, as with a discovery other than JDBC_PING, it SHALL report only its own cache cluster.
   Why the table: with multi-cluster v2 (the feature `stateless`), several Keycloak clusters, each with its own cache cluster, share one database, and `BLUE` or `GREEN` is then all of them behind the one URL the proxy knows; no Keycloak API lists the other cache clusters.
@@ -70,21 +71,31 @@ Out of scope:
   Rejected: indefinite waiting; an immediate departure without a chance to finish; tombstones and persistent ordering for arbitrarily late messages.
   Revisit: if a deployment observes delayed reports after departure or needs a stronger guarantee.
 
-### Capture state and node reports (proxy)
+### Capture state and node reports (controller)
 
-- **R-CAP-7** WHEN the proxy receives an authenticated `POST /q/switchyard/capture` with a capture state, THE PROXY SHALL write it as the desired capture state to the state file (`R-PRX-31`), send it to the capture endpoints of both clusters, and respond with the capture status of both clusters.
+- **R-CAP-7** (restated, 027) WHEN the controller receives an authenticated `POST /q/switchyard/capture` with a capture state, THE controller SHALL write it as the desired capture state to the state file (`R-PRX-31`), send it to the capture endpoints of both clusters, and respond with the capture status of both clusters.
+  A recording start waits for the distributed freeze and can be pending and cancelled as `R-CAP-23` and `R-CAP-24` specify.
+  The controller SHALL release the freeze only after recording has stopped, and SHALL refuse to stop recording while a known proxy has not applied a return from a drain (`R-PRX-140`).
 - **R-CAP-8** WHILE a cluster reports a capture state that differs from the desired one, or cannot be reached, THE PROXY SHALL send the desired capture state to the cluster again with backoff until the cluster stores it, so a cluster that starts later receives it.
 - **R-CAP-9** THE PROXY SHALL read each cluster's capture report when it starts, after each capture change, and at least every capture refresh interval.
   Why: the proxy's `CaptureMonitor` reads each cluster's capture report on the readiness monitor's tick, posts the desired state with the delivery's backoff while a cluster differs or does not answer, and the capture change posts to both clusters at once; the report comes from memory, so the request is cheap, and the cutover checks readiness and capture state equally fresh without a new option (`D-78`).
   Rejected: polling at the reported refresh interval.
   Revisit: if the requests show up in Keycloak's load.
-- **R-CAP-10** IF a capture change is requested while the mode is draining, THEN THE PROXY SHALL reject it with `409` and the reason.
+- **R-CAP-10** (restated, 027) IF a capture change is requested while the mode is draining or in its closing step, THEN THE controller SHALL reject it with `409` and the reason.
+  A pending recording start can be cancelled as `R-CAP-24` specifies.
+- **R-CAP-23** (027) BEFORE making a Keycloak cluster record, THE controller SHALL wait for every known proxy to apply the freeze or be safely gone.
+  BEFORE releasing the freeze, THE controller SHALL establish that recording has stopped (user decision).
+- **R-CAP-24** (027) WHEN an operator requests recording and the controller is waiting for proxies to apply the freeze, THE controller SHALL return a pending status promptly, show which proxies block recording, and allow the operator to cancel the pending start (user decision).
+  Recording starts only after the freeze barrier clears.
+  Why a persisted, cancellable operation (`D-315`): an isolated proxy can hold the freeze barrier indefinitely, so the operator's request must return, and the pending start survives a controller restart.
+  Rejected: starting capture before every proxy acknowledged the freeze, which lets a write that is not replicated reach one cluster; leaving the request open until the barrier clears.
+  Revisit: if the API adopts a common operation resource.
 - **R-CAP-11** (restated, 009) IF a cutover is requested and a cluster does not report `RECORDING`, or a member of a reported view of either cluster does not report `RECORDING` or has not reported, THEN THE proxy SHALL refuse it with `409`, naming the cluster and the nodes (`C-9`); a cutover with a cluster that sleeps is refused too, because nothing was captured for the other one (as `CutoverCheck` does; before this, the text said "while Switchyard records"); today it refuses only while the node that answers the capture report does not record.
 - **R-CAP-15** (restated, 029) WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, an orderly departure removes it (`R-CAP-20`), or the rules of `R-STA-26` remove it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
 - **R-CAP-16** THE status SHALL show per cluster, grouped by cache cluster, how many nodes record out of all the members of the reported views, and a cache cluster that shares the database but from which no node has reported as not reporting; THE authenticated status JSON SHALL name the members that have not reported or report another state.
   Why the names only in the status JSON: node names can be internal host names, and the page needs no credentials (`D-84`).
 - **R-CAP-17** WHEN the nodes of one cache cluster report different views, THE status SHALL show that cache cluster as split, the status JSON with the nodes of each view, and the advice SHALL say not to clone or switch until it has merged; different views of different cache clusters are expected.
-- **R-CAP-18** THE proxy SHALL keep in its state file when the capture state last changed, and the status SHALL show it as recording or sleeping since that time; after a wake, the advice SHALL say to clone a cluster's database once all its members record, or, without views, once one capture refresh interval has passed; after a sleep, it SHALL say that removing the proxy is safe once Keycloak's login timeout has passed since then.
+- **R-CAP-18** (restated, 027) THE controller SHALL keep in its state file when the capture state last changed, and the status SHALL show it as recording or sleeping since that time; after a wake, the advice SHALL say to clone a cluster's database once all its members record, or, without views, once one capture refresh interval has passed; after a sleep, it SHALL say that removing the proxy is safe once Keycloak's login timeout has passed since then.
 - **R-CAP-20** WHEN the proxy receives an authenticated orderly departure, THE proxy SHALL promptly remove the node report only if it belongs to the departing process, from the status and from the checks that use node reports, without changing the accumulated direct-send totals of `R-STA-34`.
   A node that another live report still names as a member SHALL remain subject to the existing checks for an expected node that has not reported.
   The departure is a marked node report with the process UUID on the existing authenticated endpoint (`D-309`).
@@ -94,7 +105,9 @@ Out of scope:
 
 ### Configuration
 
-- **R-SPI-16** (restated, 009) IF the extension has no shared secret, no cluster name or no proxy URL configured, THEN THE extension SHALL capture nothing, reject every apply request and log one `WARN` at startup that names the missing options (`C-11`, `R-CFG-3`); `R-CFG-8` covers the encryption key.
+- **R-SPI-16** (restated, 027) IF the extension has no shared secret, no cluster name or no controller URL configured, THEN THE extension SHALL capture nothing, reject every apply request and log one `WARN` at startup that names the missing options (`C-11`, `R-CFG-3`); `R-CFG-8` covers the encryption key.
+  (009 named the proxy URL; `R-SPI-97` covers the removed `proxy-url` option.)
+  Sending batches to `controller-url` is `R-SPI-96` in [Ingestion and nodes](ingestion-and-nodes.md), and the removed `proxy-url` is `R-SPI-97` in [Configuration](configuration.md).
 
 ### Capture context and dispatch
 
@@ -453,12 +466,13 @@ Those that do are under their requirement.
 | Requirements | Verified by |
 |---|---|
 | `R-CAP-1` … `R-CAP-6` | `CaptureStateTest`, `OperatingIT` steps 1–3, `ApplyIT` |
-| `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest` |
+| `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest`, `CaptureBarrierTest` (the pending start, the release after recording stopped), `CutoverRunTest` (refusing to stop recording before every proxy applied a return, `R-PRX-140`) |
+| `R-CAP-23`, `R-CAP-24` | `CaptureBarrierTest` (the start pending and frozen until every proxy applied the freeze, a joining or unavailable proxy, cancelling, a restart keeps the pending start, the release only after the stop was answered), `StatusResponseTest` (the blocking proxies), `ManagementLogTest` (`aFenceThroughTheEndpointLetsAStartBlockedByASilentProxyFinish`), `ProxyHaIT` (`aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
 | `R-CAP-12` … `R-CAP-17` | `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT` step 2, `StatelessIT` |
 | `R-CAP-18` | `StatusTest`, `StatusPageTest`, `StateFileTest`, `AdviceTest`, `OperatingIT` |
 | `R-CAP-19`, `R-CAP-21`, `A-87` | `NodeReporterTest`, `OutboxRelayTest`, `WireContractTest`, `NodeDepartureIT` (serving and import processes on both supported versions) |
 | `R-CAP-20`, `R-CAP-22`, `R-CAP-15` | `NodeReportsTest` (matching, absent and mismatched departures, final counts, authentication and the silent fallback), `RouteRoutesTest`, `NodeDepartureIT` |
-| `R-SPI-16` | `SwitchyardConfigTest` |
+| `R-SPI-16` | `SwitchyardConfigTest` (`missingOptionDisablesSwitchyard`, `controllerUrlIsTheBaseOfTheEndpoints`) |
 | `R-SPI-8` … `R-SPI-11` | `CaptureIT`, `CaptureContextTest`, `DispatcherTest`, `GuardIT` |
 | `R-SPI-25` | `ResyncIT`, `ShutdownReportTest`, `DispatcherTest`, `WireContractTest` |
 | `R-SPI-45` | `CaptureContextTest`, `ResyncTest` |
@@ -497,4 +511,5 @@ Those that do are under their requirement.
 - [011](../specs/011-metrics/spec.md) restated `R-SPI-12`, which [Observability](observability.md) holds.
 - [023](../specs/023-review-findings/spec.md) added `R-SPI-71` and restated `R-SPI-8`, with `D-267`.
 - [026](../specs/026-durable-replication/spec.md) added the failure outbox and the direct route (`R-SPI-72` to `R-SPI-95`), with `D-302`, `D-303`, `D-305` and `D-306`, and restated `R-SPI-12`, which [Observability](observability.md) holds.
+- [027](../specs/027-proxy-high-availability/spec.md) moved the capture state's receiving side to the controller (`CA-28`): it added the freeze barrier before recording and its pending, cancellable start (`R-CAP-23`, `R-CAP-24`) and restated `R-CAP-7`, `R-CAP-10`, `R-CAP-12`, `R-CAP-18` and `R-SPI-16`, with `D-315`.
 - [029](../specs/029-node-departure/spec.md) added orderly node departure (`R-CAP-19` to `R-CAP-22`, `A-87`), with `D-309` and `D-310`, and restated `R-CAP-15`.
