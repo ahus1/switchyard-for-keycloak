@@ -14,9 +14,9 @@ A **Why** under a requirement holds the decision that shaped it, with its ID, so
 
 Every change to users, sessions, single-use records, revoked tokens and stored events that a cluster commits while Switchyard records reaches the controller before the client sees the answer, in the order in which the cluster committed it, and nothing else does.
 A cluster that sleeps captures nothing and keeps nothing of Switchyard in its database, so an operator wakes Switchyard for a migration and lets it sleep afterwards.
-The capture never changes what Keycloak does: a failed dispatch costs the request nothing but an outbox entry that a relay sends later, or, on Keycloak 26.6, a `WARN` line with the resync that repairs it.
+The capture never changes what Keycloak does: a failed dispatch costs the request nothing but an outbox entry that a relay sends later, or, on Keycloak 26.6, an `ERROR` line with the resync that repairs it.
 
-Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who wakes Switchyard before cloning a database, the [on-call SRE](../personas.md#on-call-sre), who reads a failed dispatch's `WARN` line, and the [team with custom extensions](../personas.md#team-with-custom-extensions), whose providers the wrappers must not change.
+Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who wakes Switchyard before cloning a database, the [on-call SRE](../personas.md#on-call-sre), who reads a failed dispatch's `ERROR` line, and the [team with custom extensions](../personas.md#team-with-custom-extensions), whose providers the wrappers must not change.
 
 ## Scope
 
@@ -105,7 +105,7 @@ Out of scope:
 
 ### Configuration
 
-- **R-SPI-16** (restated, 027) IF the extension has no shared secret, no cluster name or no controller URL configured, THEN THE extension SHALL capture nothing, reject every apply request and log one `WARN` at startup that names the missing options (`C-11`, `R-CFG-3`); `R-CFG-8` covers the encryption key.
+- **R-SPI-16** (restated, 027; severity amended by `R-LOG-10`) IF the extension has no shared secret, no cluster name or no controller URL configured, THEN THE extension SHALL capture nothing, reject every apply request and log one `ERROR` at startup that names the missing options (`C-11`, `R-CFG-3`); `R-CFG-8` covers the encryption key.
   (009 named the proxy URL; `R-SPI-97` covers the removed `proxy-url` option.)
   Sending batches to `controller-url` is `R-SPI-96` in [Ingestion and nodes](ingestion-and-nodes.md), and the removed `proxy-url` is `R-SPI-97` in [Configuration](configuration.md).
 
@@ -117,8 +117,8 @@ Out of scope:
 - **R-SPI-10** WHEN the triggering transaction commits and the batch is not empty, THE SPI SHALL send the batch as one HTTP `POST` to the proxy's ingestion endpoint synchronously, before the client receives the response, with the configured dispatch timeout (default `300ms`).
   Why: Keycloak commits before it writes the response, verified in `CloseSessionFilter` (`D-5`), and answers only after the after-completion callbacks have run (`A-63`).
 - **R-SPI-11** WHEN the triggering transaction rolls back, THE SPI SHALL discard the batch without sending it.
-- `R-SPI-12`: a dispatch that fails, times out or is rejected lets the request complete, logs one `WARN` line and is counted; [Observability](observability.md#extension) holds its text, next to the counter of `R-MET-6`.
-- **R-SPI-25** (restated, 005) WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`, `R-RSY-5`, `R-RSY-6`) that covers every user, session, revoked token and stored event of the batch, and the single-use key hashes and expiry times of its single-use records, without credential material, single-use keys, notes, or the details, IP addresses or representations of stored events.
+- `R-SPI-12`: a dispatch that fails, times out or is rejected lets the request complete, uses a durable outbox or logs one `ERROR` line for manual recovery, and is counted; [Observability](observability.md#extension) holds its text, next to the counter of `R-MET-6`.
+- **R-SPI-25** (restated, 005; severity amended by `CA-29`) WHEN a dispatch fails without durable outbox recovery (`R-SPI-12`), THE SPI SHALL include in its `ERROR` line the request body of a resync (`R-RSY-1`, `R-RSY-5`, `R-RSY-6`) that covers every user, session, revoked token and stored event of the batch, and the single-use key hashes and expiry times of its single-use records, without credential material, single-use keys, notes, or the details, IP addresses or representations of stored events.
 - **R-SPI-45** WHEN the SPI builds a batch, including a resync batch, THE SPI SHALL set `sourceVersion` to the Keycloak version of its node (`D-65`).
   Why: the SPI that applies the batch can then decide on conversions between versions, like the one for single-use objects, while only the proxy saw the source's version before; the header `Switchyard-Keycloak-Version` stays for the proxy's status (`D-65`).
   Rejected: the proxy forwarding the header on delivery, which ties the version to the transport instead of the batch, and is lost for a batch that a later JDBC queue stores.
@@ -150,7 +150,7 @@ Out of scope:
 - **R-SPI-30** THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with backoff and jitter until the dispatch timeout has passed since the commit.
   Why: the guard runs after the commit in a new transaction per attempt and locks with a JPQL pessimistic write lock that does not wait, retried with backoff and full jitter; NOWAIT never blocks a Keycloak thread and cannot deadlock, and JPQL is portable across Keycloak's databases (`D-38`).
   Rejected: a lock timeout above zero, which is not portable; the spike's native SQL.
-- **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `WARN` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`).
+- **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout and has no durable outbox recovery, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `ERROR` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`, `CA-29`).
 - **R-SPI-32** WHEN the SPI reads a snapshot under the guard and the user or session no longer exists, THE SPI SHALL drop that item, unless the item records a removal that the capturing transaction made, which it sends as captured.
 - **R-SPI-43** (restated, 005) WHEN all items of a batch are single-use records, revoked tokens or stored events, THE SPI SHALL send it without a lock and without the `unguarded` flag, because it carries only the state that its transaction captured and names no user or session, and a stored event is immutable once Keycloak writes it, so no later write can overtake it; a batch with a removal or a logout takes the lock, so it is sent after every snapshot read before its commit (`A-34`, `D-37`, `CA-17`).
 
@@ -161,7 +161,7 @@ Out of scope:
   Rejected: enablement per realm; an option that excludes realms.
   Revisit: if an operator needs to exclude a realm.
   Why no user item: the wrapped user provider, the wrapped federated storage and their user models sit under every local write, so the other user capture paths only repeated what they capture; events stay for sessions, single-use records, revoked tokens and stored events, with fewer and smaller batches, no user row lock at a login or refresh and less credential material in transit (`D-100`).
-  Trade-off: a login no longer heals a lost user change; the dispatch failure's `WARN` line names its resync.
+  Trade-off: a login no longer heals a lost user change; the dispatch failure's `ERROR` line names its resync.
   Rejected: keeping the event paths as a safety net, which keeps their cost and their internal wrapper.
   Revisit: if a check finds writes outside the proxies.
 - **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
@@ -212,9 +212,9 @@ Out of scope:
   Why: Keycloak sends no invalidations without the user cache, so these changes otherwise reach the other cluster only with the user's next login, refresh or a resync (`L-21`), and the same handler covers them; the proxy adds a reflective call per method, far below a database round trip (`D-98`).
   Rejected: accepting `L-21` for these writes.
   Revisit: if Keycloak casts the user model to its JPA adapter, which the proxy would break.
-  Why the lists: every method of the wrapped `UserProvider`, `UserModel` and federated storage is listed per version as a read, a write naming the user, or a structural write that captures nothing; the provider proxies capture only listed writes and log one startup `WARN` per method in none of the lists, so a new version's methods show before a test misses them (`D-109`).
+  Why the lists: every method of the wrapped `UserProvider`, `UserModel` and federated storage is listed per version as a read, a write naming the user, or a structural write that captures nothing; the provider proxies capture only listed writes and log one startup `ERROR` per method in none of the lists, so a new version's methods show before a test misses them (`D-109`, `R-LOG-10`).
   Rejected: capturing every unlisted provider method with a `UserModel` argument.
-  Revisit: with each new supported version, by reading its `WARN` lines.
+  Revisit: with each new supported version, by reading its `ERROR` lines.
 - **R-SPI-57** THE SPI SHALL wrap each `UserModel` that the wrapped user provider returns, alone or in a stream or collection, in a user model proxy that implements every interface the returned model implements, including those of its superclasses, and delegates every call to it, so its own implementation runs, its exceptions pass through unchanged, and equality, hash code and every cast to an interface behave as without the proxy (`A-46`).
   Why: `UserProviderProxy` wraps each returned `UserModel`, alone or in a `Stream`, `List`, `Set` or `Collection`; `equals`, `hashCode` and `toString` delegate, proxies are not wrapped twice, arguments pass unchanged, and a write is recorded only after the delegate returns, so a write that throws leaves no target; the cache, federation providers and `UserManager` all receive these models, and delegating `equals` keeps the JPA adapter's ID equality symmetric (`D-110`).
   Rejected: unwrapping arguments; wrapping only `getUserById`, which misses the admin console's searches.
@@ -284,7 +284,7 @@ Out of scope:
   Why the realm: single-use and revoked-token items join the batch of the context's realm, or of the admin realm without one, because the apply endpoint is per realm while both stores are global (`D-43`).
   The name `par:<key>` is part of the wire format, where [Wire format](wire-format.md) holds `D-51`.
 - **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration, and enlist the capture in the transaction of the Keycloak session that writes the record, including sessions that Keycloak opens with `runJobInTransaction`.
-  Why: wrapper factories with ID `switchyard` and an order above Keycloak's wrap the single-use and revoked-token providers, and later the user provider, the federated storage and the event store, delegate to the supported factory with the highest order, and log a `WARN` line if Keycloak selects another provider, because Keycloak picks the highest order as default and no Keycloak code casts these providers (`D-39`, `A-25`).
+  Why: wrapper factories with ID `switchyard` and an order above Keycloak's wrap the single-use and revoked-token providers, and later the user provider, the federated storage and the event store, delegate to the supported factory with the highest order, and log an `ERROR` line if Keycloak selects another provider, because Keycloak picks the highest order as default and no Keycloak code casts these providers (`D-39`, `A-25`, `R-LOG-10`).
   Rejected: replacing Keycloak's factories, which breaks across versions.
 - **R-SPI-41** WHEN a Keycloak transaction adds an entry to `RevokedTokenProvider` and the entry is new, THE SPI SHALL add a `TOKEN_REVOKE` with the entry's ID and expiry time to that transaction's batch, by wrapping the provider that Keycloak would otherwise select, where Keycloak has `RevokedTokenProvider`; a batch holds one `TOKEN_REVOKE` per token ID, also when both this wrapper and `R-SPI-34` see the revocation (`A-31`, `D-33`, `D-40`).
   Why: with Keycloak's `stateless` feature, revoked tokens bypass the single-use store, and capturing them at one place covers both modes (`D-33`); 26.6.4 and 26.8 without `stateless` keep revoked tokens in the single-use store only, so keys ending with `.revoked` become `TOKEN_REVOKE` too, and the batch keeps one item per token ID (`D-40`, revising `D-33`).
@@ -337,16 +337,16 @@ Out of scope:
 - **R-SPI-79** THE outbox relay SHALL read a user, including one of a user federation without import, through the user provider by its ID, and a session through the session provider, so any node of the cluster can send any entry of it.
 - **R-SPI-80** THE outbox relay of each node SHALL claim due entries without waiting for rows that another node holds, send them to the destination the node uses at that time, the other cluster or the proxy, retry with a backoff from `100ms`, doubling, up to `1m`, and send nothing while that destination is not ready.
   A cluster is ready when its capture report answers `200`, as the proxy decides it today, and the proxy is ready when it answers the extension's calls; `/health/ready` is not used, as it is served on Keycloak's management port, which a load balancer or Kubernetes probes and the extension may not reach.
-- **R-SPI-81** IF an outbox entry keeps failing for `--spi-events-listener--switchyard--outbox-max-retry-time`, `1h` by default, while its destination is ready, THEN THE extension SHALL mark it as a dead letter and log it at `WARN` with the entity and the reason; THE outbox relay SHALL restart that time for its entries whenever it finds the destination not ready.
+- **R-SPI-81** IF an outbox entry keeps failing for `--spi-events-listener--switchyard--outbox-max-retry-time`, `1h` by default, while its destination is ready, THEN THE extension SHALL mark it as a dead letter and log it at `ERROR` with the entity, the reason and the action to requeue or remove it; THE outbox relay SHALL restart that time for its entries whenever it finds the destination not ready.
   Why: the time counts only while a send could succeed; a restart is simpler than a pause, and a destination that flaps without end never dead-letters, which is accepted.
   Why in memory (`D-303`): the time counts from the later of the entry's creation and the time the node last found the destination ready, which the node keeps in memory, so the relay writes nothing per round, and a node that restarts only counts more leniently.
   Rejected: a time stored in the row, which needs a write for each entry whenever the destination goes down.
   Revisit: if nodes disagree visibly on dead letters.
-- **R-SPI-82** WHEN the destination answers `422`, THE outbox relay SHALL mark the entry as a dead letter at once, with the reason of the answer; THE relay SHALL retry every other failure, a `5xx`, a `409` and a timeout among them.
+- **R-SPI-82** WHEN the destination answers `422`, THE outbox relay SHALL mark the entry as a dead letter at once, with the reason of the answer, and log the administrator action at `ERROR` as in `R-SPI-81`; THE relay SHALL retry every other failure, a `5xx`, a `409` and a timeout among them.
   Why: a `422` does not change with a retry, as the proxy treats it today (`C-8`).
 - **R-SPI-83** THE extension SHALL keep a dead letter until an administrator requeues or removes it, and a dead letter SHALL NOT hold back later sends of its entity.
   Why: the metrics, the status and the cutover see it, and a newer snapshot goes ahead and may repair it (`C-8`).
-- **R-SPI-84** THE extension SHALL write outbox entries on Keycloak 26.7 and later, which have the `OUTBOX_ENTRY` table, without an option; IF the cluster runs Keycloak 26.6, or an outbox entry cannot be written or committed, THEN THE extension SHALL log the resync body at `WARN`, as today (`R-SPI-12`).
+- **R-SPI-84** THE extension SHALL write outbox entries on Keycloak 26.7 and later, which have the `OUTBOX_ENTRY` table, without an option; IF the cluster runs Keycloak 26.6, or an outbox entry cannot be written or committed, THEN THE extension SHALL log the resync body at `ERROR` (`R-SPI-12`, `CA-29`).
 - **R-SPI-85** WHILE the capture state is `SLEEPING`, THE extension SHALL send nothing to the other cluster; WHEN a node receives `SLEEPING`, THE node SHALL delete its cluster's outbox entries, dead letters included, and log their number at `INFO` when it is above zero, as it removes the capture record.
   Why: a clone made while Switchyard sleeps then carries none.
 - **R-SPI-86** THE outbox entry's kind SHALL name the cluster that wrote it, and THE outbox relay SHALL send only entries of its own cluster's kind.
