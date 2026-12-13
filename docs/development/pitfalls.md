@@ -63,6 +63,14 @@ When you hit a new one, add it here in the same change.
 - **Resolution:** assert that the import logged a successfully sent node report with its own name and `departing=true`, and that its report is absent from status afterward, rather than requiring the departure itself to remove the report.
   Keep the assertions that the serving node remains and the direct route can be selected.
 
+## Independent environments share an image tag
+
+- **Symptom:** `SandboxIT` cannot find the locally built proxy image and tries to pull it from a registry, while the shared test environment starts containers from the same tag.
+- **Risk:** both environments built independent futures under a fixed, daemon-wide image tag; awaiting one future does not prevent the other build from replacing that tag.
+  The failed CI reports did not capture the exact lookup and retagging interleaving.
+- **Resolution:** create every local image through `SwitchyardEnvironment.imageBuild`, which gives each build its own tag, including rebuilds, while containers within one environment reuse the same future.
+  Keep parallel execution, Docker's layer cache and Testcontainers' session-scoped cleanup.
+
 ## Docker Hub limits pulls
 
 - **Symptom:** a test, the dev environment or CI fails to pull an image with a rate-limit error, only sometimes.

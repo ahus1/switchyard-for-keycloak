@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -678,11 +679,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return stoppedProxyLogs;
     }
 
+    static ImageFromDockerfile imageBuild(String name) {
+        DockerImageName image = DockerImageName.parse(name);
+        return new ImageFromDockerfile(image.withTag(image.getVersionPart() + "-" + UUID.randomUUID()).asCanonicalNameString(), true);
+    }
+
     private ProxyNode startProxy() {
         // The image that the release publishes, from the build context of switchyard-proxy (D-143)
         Path dockerfile = settings.proxyImage().resolve("Dockerfile");
         // Testcontainers pre-fetches the base image without the ARG's default, so it gets the default as a build argument
-        proxyImage = new ImageFromDockerfile("switchyard-proxy-e2e", true)
+        proxyImage = imageBuild("switchyard-proxy-e2e")
                 .withDockerfile(dockerfile)
                 .withBuildArg("BASE_IMAGE", baseImage(dockerfile));
         GenericContainer<?> controller = startController(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.managementPort(), 8080)));
@@ -911,7 +917,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * password and loaded with a seed LDIF generated with the user password (C-15).
      */
     private GenericContainer<?> startLdap() {
-        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-ldap-e2e", true)
+        ImageFromDockerfile image = imageBuild("switchyard-ldap-e2e")
                 .withFileFromString("start.sh", readResource("/ldap/start.sh"))
                 .withDockerfileFromBuilder(builder -> builder
                         .from(settings.alpineImage())
@@ -1032,7 +1038,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase(Locale.ROOT) + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
                 + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
-        ImageFromDockerfile image = new ImageFromDockerfile(name, true)
+        ImageFromDockerfile image = imageBuild(name)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar())
                 // a burst of tests fills the default queue of 2,048 spans, and the exporter drops the spans that do not fit
                 .withFileFromString("quarkus.properties", "quarkus.otel.bsp.max.queue.size=" + SPAN_QUEUE_SIZE + "\n");

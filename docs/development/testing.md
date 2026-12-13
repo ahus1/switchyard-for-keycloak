@@ -13,6 +13,8 @@ Read this page before you add, change or remove a test.
 
 Most end-to-end test classes share one container environment, which starts once per run and takes most of the runtime, about 40 seconds.
 The standalone `SandboxIT` owns a separate environment and starts first, concurrently with the shared-environment tests, in a pool of two threads.
+Every locally built image gets a unique tag per build through `SwitchyardEnvironment.imageBuild`, including a rebuild in the same environment.
+Containers in one environment reuse their image-build future; independent builds share Docker's layer cache, never a mutable image tag.
 Every other class and its methods stay sequential; do not opt a shared-environment test into concurrency, because its mode, clocks and containers are shared.
 The test nodes refresh their capture reports every second; the developer sandbox retains its 10-second interval.
 So each test:
