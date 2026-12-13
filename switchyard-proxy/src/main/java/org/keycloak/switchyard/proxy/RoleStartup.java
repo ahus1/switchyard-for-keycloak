@@ -2,7 +2,9 @@
 package org.keycloak.switchyard.proxy;
 
 import java.net.URI;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.arc.ClientProxy;
@@ -182,10 +184,19 @@ class RoleStartup {
     }
 
     private void depart() {
+        depart(() -> create(client).depart());
+    }
+
+    static void depart(Supplier<CompletableFuture<Boolean>> departure) {
         try {
-            create(client).depart().get(DEPARTURE_WAIT_SECONDS, TimeUnit.SECONDS);
+            if (departure.get().get(DEPARTURE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                LOG.info("The controller recorded the departure");
+            } else {
+                LOG.error("The controller did not confirm the departure; verify this proxy is stopped, then report it as fenced if it remains active");
+            }
         } catch (Exception e) {
-            LOG.debugf("The controller did not record the departure: %s", e.toString());
+            LOG.errorf("The controller did not confirm the departure: %s; verify this proxy is stopped, then report it as fenced if it remains active",
+                    e.toString());
         }
     }
 }
