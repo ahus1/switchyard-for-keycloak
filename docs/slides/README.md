@@ -77,6 +77,12 @@ Find the names on [icones.js.org](https://icones.js.org/collection/noto); the bu
 
 A screenshot is one panel, not a dashboard, in `public/screenshots/` as two files, `NAME-light.webp` and `NAME-dark.webp`; `Screenshot` takes `NAME.webp` and shows the file of the deck's mode, framed like the tiles; `bare` leaves the frame out for an image that has its own, such as a Grafana panel.
 The alt text says what the panel shows, for a screen reader.
+In a web deck, click a screenshot or activate it with the keyboard to enlarge it.
+Use the left and right arrow keys to cycle through the screenshots on the same slide; the first and last screenshot stop the cycling.
+Press Escape or click the image or outside it to close the lightbox.
+The lightbox shows no buttons, so it stays out of the way during a presentation.
+The PDFs keep the screenshots as they appear on the slides.
+The default web build uses hash addresses, such as `#/18`, so it also works when served from a subdirectory.
 
 ## Write a slide
 

@@ -111,6 +111,17 @@ html.dark {
 /* a screenshot framed like the tiles; a wide one spans the slide with its caption below */
 .slidev-layout .sy-screenshot { display: block; max-width: 100%; border: var(--sy-frame); border-radius: var(--sy-frame-radius); }
 .slidev-layout .sy-screenshot.sy-bare { border: none; border-radius: 0; }
+.sy-screenshot-trigger { display: block; width: max-content; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.sy-screenshot-trigger:focus-visible { outline: 3px solid var(--sy-link); outline-offset: 3px; }
+.sy-shot-pair .sy-screenshot-trigger { width: 100%; }
+.sy-lightbox { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 1rem; border: 0; background: transparent; color: var(--sy-text); }
+.sy-lightbox[open] { display: flex; align-items: center; justify-content: center; }
+.sy-lightbox::backdrop { background: rgb(0 0 0 / 85%); }
+.sy-lightbox-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+@media print {
+  .sy-screenshot-trigger { display: contents; }
+  .sy-lightbox { display: none !important; }
+}
 .sy-shot { padding-top: 0.78rem; }
 .sy-shot .sy-screenshot { width: auto; max-width: 100%; max-height: 30rem; }
 .sy-shot p { margin-top: 0.8rem; color: var(--sy-muted); }
