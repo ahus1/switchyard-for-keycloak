@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.capture;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import io.opentelemetry.api.common.AttributeKey;
@@ -38,6 +38,19 @@ public class Guard {
     private static final AttributeKey<Long> ATTEMPT = AttributeKey.longKey("switchyard.attempt");
 
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
+    private final RetryTime time;
+
+    public Guard() {
+        this(RetryTime.SYSTEM);
+    }
+
+    Guard(RetryTime time) {
+        this.time = time;
+    }
+
+    long deadline(Duration timeout) {
+        return time.deadline(timeout);
+    }
 
     void metrics(SwitchyardMetrics metrics) {
         this.metrics = metrics;
@@ -81,7 +94,7 @@ public class Guard {
      * taken in time, so the work did not run. The work does not run if the realm no longer exists.
      */
     public boolean run(KeycloakSession origin, String realmId, Collection<String> users, Collection<String> sessions, long deadlineNanos, Work work) {
-        long start = System.nanoTime();
+        long start = time.nanoTime();
         SwitchyardMetrics metrics = this.metrics;
         List<String> userIds = users.stream().distinct().sorted().toList();
         List<String> sessionIds = sessions.stream().distinct().sorted().toList();
@@ -91,7 +104,7 @@ public class Guard {
                 transaction(origin, realmId, (session, realm) -> {
                     Rows rows = lock(session, userIds, sessionIds);
                     // R-MET-7: over all attempts, until the lock is taken
-                    metrics.lockWait(System.nanoTime() - start);
+                    metrics.lockWait(time.nanoTime() - start);
                     if (realm != null) {
                         work.run(session, realm, rows);
                     }
@@ -106,15 +119,15 @@ public class Guard {
                 LOG.debugf("Guard attempt %d for users %s and sessions %s failed: %s", attempt, userIds, sessionIds,
                         e.getCause().getClass().getSimpleName());
             }
-            long remaining = deadlineNanos - System.nanoTime();
+            long remaining = deadlineNanos - time.nanoTime();
             if (remaining <= 0) {
-                metrics.lockWait(System.nanoTime() - start);
+                metrics.lockWait(time.nanoTime() - start);
                 return false;
             }
             // Full jitter keeps nodes that wait for the same row from retrying in step.
-            long sleep = Math.min(TimeUnit.NANOSECONDS.toMillis(remaining), ThreadLocalRandom.current().nextLong(backoff + 1));
+            long sleep = Math.min(TimeUnit.NANOSECONDS.toMillis(remaining), time.jitter(backoff + 1));
             try {
-                Thread.sleep(sleep);
+                time.sleep(sleep);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;

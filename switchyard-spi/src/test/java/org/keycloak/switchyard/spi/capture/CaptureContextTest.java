@@ -113,6 +113,7 @@ class CaptureContextTest {
     private final AtomicInteger lockFailures = new AtomicInteger();
     private final AtomicInteger lockedRows = new AtomicInteger(1);
     private final AtomicInteger attempts = new AtomicInteger();
+    private final FakeRetryTime retryTime = new FakeRetryTime();
     private volatile boolean sessionRowsGone;
     private final Set<String> federatedRows = new HashSet<>();
     private HttpServer ingestion;
@@ -202,6 +203,10 @@ class CaptureContextTest {
     }
 
     private final class FakeGuard extends Guard {
+
+        FakeGuard() {
+            super(retryTime);
+        }
 
         @Override
         void transaction(KeycloakSession origin, String realmId, Job job) {
@@ -311,9 +316,9 @@ class CaptureContextTest {
     @Test
     void lockHeldPastTheDispatchTimeoutSendsUnguarded() throws IOException {
         lockFailures.set(Integer.MAX_VALUE);
-        long start = System.nanoTime();
+        long start = retryTime.nanoTime();
         logout().afterCompletion.forEach(KeycloakTransaction::commit);
-        assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofMillis(500)) >= 0, "retried until the timeout");
+        assertEquals(Duration.ofMillis(500), Duration.ofNanos(retryTime.nanoTime() - start), "retried until the timeout");
         assertTrue(attempts.get() > 2, "retried");
         assertEquals(1, received.get());
         assertEquals(true, new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class).unguarded());
@@ -405,6 +410,7 @@ class CaptureContextTest {
         outbox.durable = true;
         lockFailures.set(Integer.MAX_VALUE);
         logout().afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(Duration.ofMillis(500), Duration.ofNanos(retryTime.nanoTime()), "retried until the timeout");
         assertEquals(0, received.get(), "not sent unguarded");
         assertEquals(1, outbox.written.size());
         assertEquals(1, dispatcher.guardTimeouts());
