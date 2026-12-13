@@ -34,6 +34,14 @@ When a test waits for counters from a public proxy in a stable mode, `StubContro
 A class that shares a profile starts in the state that the class before it left, such as the mode, the queue or the versions the readiness poll read; it resets what its tests assume, or waits for the poll, and keeps a profile of its own only for a setting that no other class shares or a state it cannot reset.
 A check that the proxy or the extension can verify on its own is tested in that module and not end to end, as an end-to-end case that starts a node costs tens of seconds.
 
+## Unit-test concurrency
+
+The extension's unit tests use a fixed JUnit pool of at most two threads, with classes and methods sequential unless they opt in with `@Execution(CONCURRENT)`.
+`CaptureContextTest`, `NodeReporterTest` and `OutboxRelayTest` opt in: each test invocation owns its HTTP servers on ephemeral ports, state, clocks and workers.
+Their real HTTP and shutdown waits can overlap without shortening the deadlines they verify.
+`DispatcherTest` stays isolated from all other tests because it captures the process-wide logger; the database tests keep their methods sequential because they share a database.
+Audit every mutable fixture, port, clock, logger and global setting before opting another class into concurrency.
+
 ## Fake time
 
 Give each test fixture its own clock and scheduler where the logic depends on expiry or retry deadlines.

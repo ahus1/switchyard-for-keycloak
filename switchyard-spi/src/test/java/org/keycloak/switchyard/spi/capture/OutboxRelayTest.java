@@ -26,6 +26,8 @@ import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.keycloak.models.UserModel;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
@@ -49,6 +51,7 @@ import org.keycloak.switchyard.spi.outbox.OwnerKeys;
  * The relay sends an entity's entries in one batch under the lock, with the state read at the send, and deletes them only after the
  * destination acknowledged it (R-SPI-73 … R-SPI-75, R-SPI-77 … R-SPI-79).
  */
+@Execution(ExecutionMode.CONCURRENT)
 class OutboxRelayTest {
 
     private OutboxRelayFixture fixture;

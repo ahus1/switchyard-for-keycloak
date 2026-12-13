@@ -41,6 +41,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -104,6 +106,7 @@ import org.keycloak.util.TokenUtil;
  * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly, and the
  * guard runs in the triggering session with a lock that the test controls.
  */
+@Execution(ExecutionMode.CONCURRENT)
 class CaptureContextTest {
 
     private final AtomicInteger received = new AtomicInteger();
