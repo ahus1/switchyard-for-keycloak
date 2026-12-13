@@ -86,6 +86,8 @@ class RoleStartup {
     @Inject
     Instance<CaptureOperations> captureOperations;
     @Inject
+    Instance<AutomaticPreflight> automaticPreflight;
+    @Inject
     Instance<LifecycleRecorder> lifecycle;
     @Inject
     Instance<ShutdownReport> shutdownReport;
@@ -127,6 +129,7 @@ class RoleStartup {
     void onStop(@Observes @Priority(2000) ShutdownEvent event) {
         switch (config.role()) {
             case CONTROLLER -> {
+                create(automaticPreflight).close();
                 create(lifecycle).onStop();
                 create(shutdownReport).onShutdown();
             }
@@ -143,6 +146,8 @@ class RoleStartup {
         create(distribution);
         create(desiredStates);
         create(delivery);
+        // Before the capture monitor, whose first tick may already turn a cluster ready
+        create(automaticPreflight).start();
         create(captureMonitor);
         create(ingestionMetrics);
         create(queueMetrics);

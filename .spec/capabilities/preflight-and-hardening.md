@@ -38,6 +38,12 @@ Out of scope:
 ### Preflight check (proxy, extension)
 
 - **R-PRE-1** WHEN an operator requests a preflight check through the authenticated management interface, and before every wake and every cutover, THE proxy SHALL run the preflight check against both clusters and report each check with its status, `OK`, `WARN` or `ERROR`, and for each check that is not `OK` the next step; the authenticated status JSON SHALL show the last result with its time.
+  WHEN either cluster changes from not ready to ready, including its first successful capture report after controller startup, THE controller SHALL also schedule a preflight check and publish its result through the existing status JSON and page.
+  An unchanged ready observation SHALL NOT trigger another check, and reading the status page SHALL remain read-only.
+  The automatic check SHALL run off the readiness event loop, with at most one automatic check running and one coalesced pending rerun, so another readiness transition during a run is not lost.
+  The controller SHALL subscribe before capture monitoring begins, stop scheduling when it shuts down, and not run this service in the public proxy role.
+  Automatic runs SHALL not change the existing checks or replace the fresh checks before a wake or cutover.
+  Why: starting or recovering the standby should replace a stale preflight warning without an operator having to request it; periodic checks on every poll or page refresh add unnecessary database reads.
 - **R-PRE-2** (restated, 023) THE preflight check SHALL block only three things, each as `ERROR`: a node whose extension runs a Switchyard version other than the proxy's, which refuses a wake and a cutover (`R-STA-10`), a node that does not record or has not reported while Switchyard records, which refuses a cutover (`R-CAP-11`), and a node whose clock differs from the proxy's by more than the tolerance of `R-PRE-17`, which refuses a wake and a cutover (`D-276`); every other check SHALL block nothing, and the status and the advice show it.
   Why: these make a switch lose changes for certain, while the others can misjudge a deployment, and blocking on them would need an override with its own authentication and audit.
   Disagreement resolved in the capability: 009 named two blocking checks; `D-276` added the clock in 023 and amended `DV-2`.
@@ -52,7 +58,7 @@ Out of scope:
   Why: the extension can be installed asleep without any effect on Keycloak, so the same check serves as a fit check before an operator plans an upgrade, and the status page shows it.
 - **R-PRE-7** THE preflight check SHALL take each fact that the extension holds itself and that can differ between nodes, such as the Switchyard version, the encryption key ID, the Keycloak version, the dispatch timeout, the loaded providers and the node's clock, from the per-node reports (`R-CAP-12`), and each fact that the cluster's database holds, such as the workflows, user-managed access and the database vendor, from the preflight endpoint.
   Why two sources: the proxy reaches one node per request behind a cluster's load balancer, so an endpoint alone would check a random node, while the reports reach the proxy from every node; facts in the database are the same on every node, and reading them at every report would load the database for nothing.
-  Why on request: the preflight check reads the database's facts through one extension endpoint per cluster when it runs, because they are the same on every node and change rarely (`D-172`).
+  Why on a check rather than a poll: the preflight check reads the database's facts through one extension endpoint per cluster when requested, before a wake or cutover, or when a cluster becomes ready (`R-PRE-1`), because they are the same on every node and change rarely (`D-172`).
   Rejected: carrying them in every per-node report, which reads every realm's workflows on every node at each interval.
   Revisit: if a fact turns out to differ per node.
 - **R-PRE-8** WHEN the extension receives an authenticated `GET` on its preflight endpoint, THE extension SHALL answer with the facts of `R-PRE-7` that its database holds, read-only; IF the request has a missing or wrong secret, THEN it SHALL answer `401` (`C-11`).
@@ -153,6 +159,7 @@ Those that do are under their requirement.
 | Requirements | Verified by |
 |---|---|
 | `R-PRE-1` … `R-PRE-4`, `R-PRE-6`, `R-PRE-7`, `R-PRE-9` | `PreflightTest` (each check from reports and facts, statuses, codes, the tested minor releases), `PreflightIT` step 3 |
+| `R-PRE-1` readiness trigger | `AutomaticPreflightTest` (transitions, coalescing, failures and shutdown), `AutomaticPreflightRunTest` (first readiness, stable polls and recovery), `RoleConfigTest` (no controller probes in the public proxy role), `PreflightTest` (last-result publication order) |
 | `R-PRE-5`, `R-PRE-8`, `A-64` | `PreflightIT` (a workflow with a delayed step, one with `schedule.after`, one that passes; `401` without the secret), on each supported version in the upgrade-path matrix |
 | `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields, the providers and an SSF poll receiver from real nodes) |
 | `R-PRE-16` | `PreflightTest` (`SPILL_SPACE_LOW`: below, enough, the files counted as space, an unreadable free space, the spill off), `SpillStartTest` |

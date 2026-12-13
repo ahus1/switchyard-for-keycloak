@@ -14,6 +14,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -51,6 +52,7 @@ class RoleConfigTest {
 
     private static Vertx vertx;
     private static HttpServer blue;
+    private static final java.util.List<String> probes = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     @TestHTTPResource
     URL publicUrl;
@@ -66,7 +68,12 @@ class RoleConfigTest {
     @BeforeAll
     static void startCluster() throws Exception {
         vertx = Vertx.vertx();
-        blue = vertx.createHttpServer().requestHandler(request -> request.response().setStatusCode(418).end("from the cluster")).listen(BLUE_PORT)
+        blue = vertx.createHttpServer().requestHandler(request -> {
+            if (request.path().contains("/switchyard/")) {
+                probes.add(request.path());
+            }
+            request.response().setStatusCode(418).end("from the cluster");
+        }).listen(BLUE_PORT)
                 .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
@@ -130,6 +137,17 @@ class RoleConfigTest {
         var valid = ConfigTest.map(properties);
         assertEquals(URI.create("https://controller:8080"), RoleStartup.controllerUrl(valid));
         assertEquals("proxy-0", RoleStartup.instanceId(valid));
+    }
+
+    @Test
+    void theProxyCreatesNeitherTheAutomaticPreflightNorThePreflightAndProbesNoFacts() throws Exception {
+        var created = io.quarkus.arc.Arc.container().getActiveContext(jakarta.inject.Singleton.class).getState().getContextualInstances().values().stream()
+                .map(instance -> instance.getClass().getName()).toList();
+        assertFalse(created.stream().anyMatch(name -> name.contains("AutomaticPreflight") || name.contains("Preflight")), created.toString());
+        var applicationScoped = io.quarkus.arc.Arc.container().getActiveContext(jakarta.enterprise.context.ApplicationScoped.class).getState().getContextualInstances()
+                .keySet().stream().map(bean -> bean.getBeanClass().getName()).toList();
+        assertFalse(applicationScoped.stream().anyMatch(name -> name.endsWith(".Preflight") || name.endsWith(".CaptureMonitor")), applicationScoped.toString());
+        assertEquals(List.of(), probes);
     }
 
     @Test

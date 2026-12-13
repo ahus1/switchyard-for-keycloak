@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -731,6 +732,19 @@ class PreflightTest {
         Thread.sleep(300);
         assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}").statusCode());
         reset();
+    }
+
+    @Test
+    void aSlowerOlderRunNeverReplacesAResultTakenLater() {
+        var now = Instant.now();
+        var older = new Preflight.Result(now.minusSeconds(5), List.of());
+        var newer = new Preflight.Result(now, List.of());
+        preflight.publish(newer);
+        preflight.publish(older);
+        assertSame(newer, preflight.last());
+        var same = new Preflight.Result(now, List.of());
+        preflight.publish(same);
+        assertSame(same, preflight.last());
     }
 
     @Test

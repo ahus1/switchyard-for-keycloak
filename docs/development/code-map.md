@@ -43,7 +43,7 @@ A capability's readiness check sits in its package, and each test sits in the pa
 | `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, `RulesFile`, `RulesDistribution`, `ProxyRules`, `FreezeMetrics` | `common`, `state` |
 | `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `ControllerHold`, `ControllerHoldCaller`, `HoldContext`, `CutoverCheck`, `CutoverCoordination`, `CutoverRun`, `Cutover`, `DesiredStates`, `ForcedCutover`, `RoutingReadiness`, `RoutingMetrics` | `common`, `state`, `queue`, `freeze` |
 | `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
-| the root package | `RoleStartup`, `RoleRoutes`, `ProxyRoleBeans`, `ControllerProtocolRoutes`, `CaptureOperations`, `ManagementRoutes`, `StatusPage`, `ReplicationSection`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
+| the root package | `RoleStartup`, `RoleRoutes`, `ProxyRoleBeans`, `ControllerProtocolRoutes`, `CaptureOperations`, `ManagementRoutes`, `StatusPage`, `ReplicationSection`, `Preflight`, `AutomaticPreflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
 
 The packages are layers in the table's order: each imports only the packages its row lists, which come before it, so no capability imports the root package and the packages have no cycles.
 A capability's meters sit in its package's metrics class, which its classes inject to count.
