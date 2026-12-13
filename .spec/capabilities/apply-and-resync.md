@@ -17,7 +17,7 @@ The target cluster ends in the state of the source for every user, session, sing
 A batch that the target cannot apply as a whole changes nothing and names why.
 When a batch is lost, or a cluster falls behind its spill, a resync sends the current state of the named users, sessions, revoked tokens and stored events again, so both clusters converge without a new copy of the database.
 
-Personas: the [on-call SRE](../personas.md#on-call-sre), who runs a resync from a `WARN` line, the [administrator](../personas.md#administrator-new-to-switchyard), who reads a rejected batch's reason in the status, and the [security reviewer](../personas.md#security-reviewer), who checks that the target applies only items sealed with the configured key.
+Personas: the [on-call SRE](../personas.md#on-call-sre), who runs a resync from an `ERROR` line, the [administrator](../personas.md#administrator-new-to-switchyard), who reads a rejected batch's reason in the status, and the [security reviewer](../personas.md#security-reviewer), who checks that the target applies only items sealed with the configured key.
 
 ## Scope
 
@@ -25,7 +25,7 @@ In scope: the extension's apply endpoint and its answers, the apply of each item
 
 Out of scope:
 
-- Recording a change on the source and dispatching its batch, including the race guard of the capture and the `WARN` line that carries a resync body (the capture capability, `R-SPI-*`, `R-CAP-*`).
+- Recording a change on the source and dispatching its batch, including the race guard of the capture and the `ERROR` line that carries a resync body (the capture capability, `R-SPI-*`, `R-CAP-*`).
 - The batch's format, its envelope and the encryption of items (the wire format, `R-WIRE-*`, `R-SPI-66`, `R-SPI-67`).
 - The proxy's queue, its order of delivery and the apply's fence with `Switchyard-Apply-By` (`R-DLV-*`, `R-DLV-18`); its decision `D-265` is listed below, as it shapes how the apply runs.
 - The initial copy of the source's database that starts the target (`A-11`).
@@ -50,7 +50,7 @@ Out of scope:
 ### Encrypted items
 
 - **R-APL-22** WHEN applying a batch, THE SPI SHALL decrypt each item's body with the configured key and check that the decrypted fields match the item's clear fields, before it applies any item.
-- **R-APL-23** IF a batch's `keyId` does not name the configured key, or any item fails decryption or authentication, or its decrypted fields do not match its clear fields, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `WARN` line with the batch ID and the `keyId`.
+- **R-APL-23** IF a batch's `keyId` does not name the configured key, or any item fails decryption or authentication, or its decrypted fields do not match its clear fields, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `ERROR` line with the batch ID, the `keyId` and the action to correct configuration and resync (`R-LOG-10`).
   Why: the `body` is the JSON of the whole payload, clear fields included, and after decrypting, the SPI derives the clear fields from the payload and rejects the item as failing authentication if they differ from the received ones (`D-107`); one serializer serves the whole payload, no JSON objects are merged, and the comparison catches a mistake in `ClearFields.of` as well as tampering; the repeated fields are a few short strings.
   Rejected: a body without the clear fields, merged back after decrypting, which needs a per-type list of field names that must stay in step with the records.
   Revisit: if the repeated fields grow notably, for example with the client IDs of large sessions.
@@ -190,7 +190,7 @@ Out of scope:
   Why: the administrator's endpoint lives under Keycloak's admin API, which admits only a user's token with `manage-users`, and the proxy holds no such user.
   An extension asked for more entries than its maximum answers `400` with the code `too_many` and its maximum, on the proxy's endpoint only, and the administrator's endpoint keeps its answer (`D-228`), so the proxy adapts its request size without knowing the extension's option, and administrators' scripts see no change.
   Rejected: the same answer on both endpoints, which changes the administrator's.
-- **R-RSY-9** IF a resync that the proxy asks for fails, for example because the cluster is not ready, THEN THE proxy SHALL retry it as a delivery, counting the time only while the cluster is ready (`R-DLV-5`), and once the maximum retry time has passed, log the request's resync body (`R-SPI-31`) and remove its keys.
+- **R-RSY-9** IF a resync that the proxy asks for fails, for example because the cluster is not ready, THEN THE proxy SHALL retry it as a delivery, counting the time only while the cluster is ready (`R-DLV-5`), and once the maximum retry time has passed, log the request's resync body at `ERROR` (`R-SPI-31`, `R-LOG-10`) and remove its keys.
 - **R-RSY-11** WHEN the proxy asks the extension to resync keys with the flag `outbox`, THE extension SHALL write outbox entries for them instead of sending their state, on Keycloak 26.7 and later, and SHALL answer as for today's resync on 26.6.
 
 ### The administrator's calls on the outbox

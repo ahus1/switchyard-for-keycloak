@@ -63,7 +63,7 @@ Neither module duplicates its contracts.
 - A batch whose users and sessions have no stored row, or that holds only single-use records, revoked tokens and stored events, is sent without the lock.
 - The lock does not wait.
   The SPI retries it with backoff until the dispatch timeout has passed since the commit, so it never blocks on another node's lock and cannot deadlock.
-  When the time is up, the SPI proceeds fail-open (`C-5`): on Keycloak 26.7 and later it writes outbox entries (`CA-26`); on Keycloak 26.6 it reads and sends the batch without the lock, marks it unguarded, logs a `WARN` and counts it.
+  When the time is up, the SPI proceeds fail-open (`C-5`): on Keycloak 26.7 and later it writes outbox entries (`CA-26`); on Keycloak 26.6 it reads and sends the batch without the lock, marks it unguarded, logs an `ERROR` with the reconciliation action and counts it (`CA-29`).
 - If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing, except single-use writes that Keycloak applies at once and the rollback leaves in place, which it sends on their own (`CA-11`).
 
 ## C-4 Ordering and causality
@@ -82,7 +82,7 @@ Neither module duplicates its contracts.
 ## C-5 Fail-safe on the request path
 
 - Problems in Switchyard (controller unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`, `CA-28`).
-- A batch that cannot be dispatched leaves outbox entries on Keycloak 26.7 and later, which the outbox relay sends in the background (`C-3`); on Keycloak 26.6, or when an entry cannot be written, it is logged at `WARN`, with enough identifiers to reconcile it later, and counted (`CA-26`).
+- A batch that cannot be dispatched leaves outbox entries on Keycloak 26.7 and later, which the outbox relay sends in the background (`C-3`); on Keycloak 26.6, or when an entry cannot be written, it is logged at `ERROR`, with enough identifiers to reconcile it later, and counted (`CA-26`, `CA-29`).
   The SPI does not retry it on the request path, and never sends a failed direct send to the proxy instead.
 - The proxy never fails over to the other cluster on its own.
   Only the operator decides which cluster serves traffic, through the cutover state machine.

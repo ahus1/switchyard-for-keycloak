@@ -14,7 +14,7 @@ The rules at ingestion run inside `InMemoryEventStore`, under its lock, in the s
 
 ## Goal
 
-Every batch that an extension sends reaches the queue of the other cluster with a `seqId` that orders it behind everything accepted before it, or the extension learns at once that it did not, so the extension's `WARN` line with the resync body is the one record of a loss (`C-4`, `C-5`).
+Every batch that an extension sends reaches the queue of the other cluster with a `seqId` that orders it behind everything accepted before it, or the extension learns at once that it did not, so the extension's `ERROR` line with the resync body is the one record of a loss without durable outbox recovery (`C-4`, `C-5`).
 A logout, a revoked grant or a deleted user stays final: no snapshot read before it, on either cluster, brings the session or the user back (`C-3`).
 A cluster that is hours behind its spill cannot overwrite the serving cluster with its stale state, and the proxy never needs to read an item's body.
 

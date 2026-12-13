@@ -104,6 +104,19 @@ Out of scope:
 
 ### Audit and authentication (proxy, extension)
 
+- **R-LOG-10** WHEN a component records a lifecycle event, an operator's successful action or important diagnostic context without an outstanding problem, THE component SHALL log it at `INFO`.
+  WHEN a problematic event is handled by rejection, retry or a safe fallback and requires no outstanding administrator action, THE component SHALL log it at `WARN`; repetitive per-attempt detail MAY remain at `DEBUG`, with the existing rate limits on warnings.
+  WHEN a failure requires an administrator to restore configuration or storage, reconcile lost or unsafe changes, requeue or remove a dead letter, or clean up a membership, THE component SHALL log it at `ERROR`, naming the cause, consequence and required action.
+  A successful end-user request SHALL NOT lower the severity of a replication failure that needs manual recovery.
+  Automatic recovery, including a durable outbox, SHALL NOT be described as completed until it is acknowledged; exhausting recovery or failing to store it SHALL log at `ERROR`.
+  Expected compatibility omissions and advisory risks remain `WARN` when they require no repair; expected refusals that enforce the freeze remain `INFO`, and ordinary requests and successful per-batch sends remain `DEBUG`.
+  Why: `INFO` explains the lifecycle, `WARN` identifies handled problems, and `ERROR` identifies work left to an administrator (user decision).
+  Rejected: choosing severity from the HTTP status or exception type alone, logging every retry at `ERROR`, or leaving manual resync at `WARN`.
+- **R-LOG-11** WHEN a proxy, controller or extension starts or begins its graceful shutdown, a proxy registers or confirms departure, or a component recovers its connection, THE component SHALL log the transition at `INFO`, with its role and available instance, incarnation and version identifiers.
+  WHEN a component loses contact and retries while retaining safe state, THE component SHALL log the transition at `WARN`, and SHALL NOT repeat it for each poll.
+  WHEN a proxy's departure is not confirmed within its shutdown wait, or its registration is permanently rejected and it cannot serve, THE proxy SHALL log at `ERROR` with the action to restore service or verify fencing and clean up its membership.
+  Lifecycle and failure lines SHALL include the relevant mode, capture state, target, state version, operation or batch identifier and configured wait budget where available and needed to diagnose the event, and SHALL preserve the existing restrictions on secrets, user data, escaping and rate limiting.
+  A normal state-file write or poll SHALL NOT produce an `INFO` line per operation.
 - **R-LOG-1** WHEN a cutover, sleep, wake, capture change, purge, clearing of the timeline or clearing of the failed batches succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state.
   (As restated by 024, which added the clearing of the failed batches, `R-PRX-107`.)
 - **R-LOG-2** (amended in the capability, 027) WHEN a request to the controller's regular interface, from an operator to its management API or from a proxy to the controller, or to the extension's endpoints fails authentication, THE receiver SHALL log a `WARN` line with the caller's address, at most once per address in an interval that the plan sets.
@@ -119,7 +132,7 @@ Out of scope:
   Why 1,000 keys, with a new key beyond them counted under `other` and logged once (`D-196`): the count is bounded in memory while the preflight check keeps every key the operator has not covered yet.
   Rejected: evicting old keys, since the preflight check would forget a key the operator has not covered.
   Revisit: if operators hit the cap with real traffic.
-  An unknown write logs at `WARN` and a refused one at `INFO`, as only an unknown write asks the operator for a rule (`D-197`).
+  A forwarded unknown write logs at `ERROR` and a refused one at `INFO`: only the forwarded unknown write leaves an operator to add a rule before waking Switchyard (`R-LOG-10`, superseding the severity in `D-197`).
 - **R-LOG-5** THE proxy SHALL log each refused write at most once per rule or key and interval, with the number of refusals since the last line.
 - **R-LOG-8** THE proxy SHALL derive a reference of 8 lowercase hexadecimal digits from the rule's name or the unknown write's key, keyed with a secret that it draws at each start, append it to the refusal's message in parentheses, such as `(reference 3f9a2c1d)`, and name it in each line of `R-LOG-5`, so a caller can quote it to an administrator, who finds the rule in the log, without the caller learning which rule refused the write; THE proxy SHALL also log each refusal at `DEBUG` with its reference, method, path and the caller of `R-LOG-6`, so an operator who needs the exact request turns that level on while investigating.
   Why a reference per rule rather than per refusal: it needs no store of refusals, since the throttled line of the rule names it in each interval, and a line per refusal at `INFO` would let a caller flood the log (`D-205`, with the refusal's body of `R-PRX-59`).
@@ -131,7 +144,7 @@ Out of scope:
 
 ### A cluster behind its spill (proxy)
 
-- **R-LOG-9** THE proxy SHALL log a `WARN` line, with the source cluster, the batch ID, the realm, the item's user and session ID and the trace ID if the batch carries one, only where a change of a cluster behind its spill is lost or cannot be undone: for each `USER_DELETE` it forwards, always, and for each `SINGLE_USE_PUT` it drops, at most a few lines per minute per source cluster and then one line with the number not logged; a resync that fails logs its resync body (`R-RSY-9`).
+- **R-LOG-9** THE proxy SHALL log an `ERROR` line, with the source cluster, the batch ID, the realm, the item's user and session ID and the trace ID if the batch carries one, only where a change of a cluster behind its spill is lost or cannot be undone: for each `USER_DELETE` it forwards, always, and for each `SINGLE_USE_PUT` it drops, at most a few lines per minute per source cluster and then one line with the number not logged; a resync that exhausts its retries logs its resync body at `ERROR` (`R-RSY-9`, `R-LOG-10`).
   Why: the counter by item type and action (`R-MET-24`), with its alert, shows that the cluster writes, and the stored user and admin events, which reach the serving cluster, show who did what, so the items forwarded, echoed or parked need no line; a delete from a cluster hours behind cannot be undone and may rest on stale state, such as a workflow that deletes users it finds inactive, so the operator sees each one (user input).
 
 ### SAML
@@ -148,7 +161,7 @@ Out of scope:
 Decisions that shape no single requirement.
 Those that do are under their requirement.
 
-- `D-178` Rate-limited `WARN` lines log at most one line per key per minute, and the preflight's clock check allowed 5 seconds.
+- `D-178` Rate-limited lines log at most one line per key per minute, including lines promoted from `WARN` to `ERROR` by `R-LOG-10`, and the preflight's clock check allowed 5 seconds.
   Why: logs stay readable under a flood, and a clock off by more than a few seconds already shows in tokens' times.
   Rejected: an option per setting, which is more to explain.
   Revisit: if operators ask for other values.
@@ -159,6 +172,9 @@ Those that do are under their requirement.
 - **A-64** Keycloak's workflows are read through `WorkflowProvider.getWorkflows()`, `Workflow.getSteps()`, `WorkflowStep.getAfter()`, the workflow's configuration and `WorkflowStateProvider.hasScheduledSteps()`, the same in 26.6.4 to 26.8.2; these are Keycloak's private SPI, so the extension's tests cover them on each supported version.
 
 ## Verification
+
+The severity alignment in `R-LOG-10` and the lifecycle coverage in `R-LOG-11` are not yet implemented and verified across components.
+`RoleStartupTest` covers confirmed, unconfirmed, failed and timed-out proxy departure; the other existing tests below do not yet verify the amended levels, including terminal recovery failures in the capture, queue, apply and state capabilities.
 
 | Requirements | Verified by |
 |---|---|
