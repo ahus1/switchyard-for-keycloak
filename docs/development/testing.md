@@ -34,6 +34,15 @@ When a test waits for counters from a public proxy in a stable mode, `StubContro
 A class that shares a profile starts in the state that the class before it left, such as the mode, the queue or the versions the readiness poll read; it resets what its tests assume, or waits for the poll, and keeps a profile of its own only for a setting that no other class shares or a state it cannot reset.
 A check that the proxy or the extension can verify on its own is tested in that module and not end to end, as an end-to-end case that starts a node costs tens of seconds.
 
+## Fake time
+
+Give each test fixture its own clock and scheduler where the logic depends on expiry or retry deadlines.
+Keep wall time, used for timestamps on the wire, separate from monotonic time, used for elapsed-time budgets.
+The extension's guard and outbox relay take `RetryTime` for their monotonic deadlines, pauses and jitter; `FakeRetryTime` advances those pauses without sleeping, while production keeps `System.nanoTime()`, `Thread.sleep()` and full jitter.
+A test that consumes its send budget while reading advances fake time during the transaction, rather than relying on a very small real timeout.
+Do not change Keycloak's global time offset to accelerate a unit test: it would affect other tests in the JVM.
+Keep real HTTP timeout, worker shutdown and file-operation checks where those mechanisms themselves are what the test verifies; changing a clock alone neither completes an HTTP exchange nor wakes a blocked thread.
+
 ## Extended profile
 
 Tests that need an environment of their own or many repeated runs, such as several nodes per cluster or the `stateless` feature, run only with `./mvnw -B verify -Pextended`.

@@ -195,6 +195,7 @@ class OutboxRelayTest {
             shortDeadline.direct(shortDeadline.dispatcher);
             shortDeadline.user("user-1");
             shortDeadline.write(upsert("user-1", "stale"));
+            shortDeadline.beforeTransaction = () -> shortDeadline.retryTime.advance(Duration.ofNanos(1));
 
             shortDeadline.relay.relayOne();
 
@@ -496,6 +497,7 @@ class OutboxRelayTest {
         fixture.lockFailures.set(Integer.MAX_VALUE);
 
         assertEquals(OutboxRelay.Result.BUSY, fixture.relay.relayOne());
+        assertEquals(Duration.ofMillis(200), Duration.ofNanos(fixture.retryTime.nanoTime()), "half the send timeout was spent retrying the lock");
 
         assertTrue(fixture.lockedUsers.size() > 1, "retried");
         assertTrue(fixture.bodies.isEmpty());

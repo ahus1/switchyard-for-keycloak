@@ -543,7 +543,8 @@ public final class CaptureContext {
     }
 
     private void guardAndSend() {
-        long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
+        Guard guard = dispatcher.guard();
+        long deadline = guard.deadline(dispatcher.config().dispatchTimeout());
         // A removed session without a stored row has no user (R-SPI-21).
         Set<String> users = new HashSet<>();
         Set<String> sessions = new HashSet<>();
@@ -555,7 +556,6 @@ public final class CaptureContext {
                 sessions.add(target.sessionId());
             }
         }
-        Guard guard = dispatcher.guard();
         outboxed = null;
         try {
             if (users.isEmpty() && sessions.isEmpty()) {

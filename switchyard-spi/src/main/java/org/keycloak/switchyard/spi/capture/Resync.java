@@ -161,7 +161,7 @@ public final class Resync {
         Set<String> lockedUsers = new LinkedHashSet<>(users);
         sessions.stream().map(ResyncRequest.Session::userId).filter(Objects::nonNull).forEach(lockedUsers::add);
         List<String> lockedSessions = sessions.stream().map(ResyncRequest.Session::id).toList();
-        long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
+        long deadline = dispatcher.guard().deadline(dispatcher.config().dispatchTimeout());
         List<ResyncRequest.RevokedToken> tokens = tokens(request);
         AtomicReference<Outcome> outcome = new AtomicReference<>();
         if (lockedUsers.isEmpty() && lockedSessions.isEmpty()) {

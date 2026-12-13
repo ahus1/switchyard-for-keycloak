@@ -16,7 +16,6 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -89,6 +88,7 @@ public final class OutboxRelay implements AutoCloseable {
     private final Dispatcher dispatcher;
     private final Transactions transactions;
     private final LongSupplier clock;
+    private final RetryTime time;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean closing = new AtomicBoolean();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
@@ -103,9 +103,14 @@ public final class OutboxRelay implements AutoCloseable {
     private long summaryReadAt = Long.MIN_VALUE;
 
     OutboxRelay(Dispatcher dispatcher, Transactions transactions, LongSupplier clock) {
+        this(dispatcher, transactions, clock, RetryTime.SYSTEM);
+    }
+
+    OutboxRelay(Dispatcher dispatcher, Transactions transactions, LongSupplier clock, RetryTime time) {
         this.dispatcher = dispatcher;
         this.transactions = transactions;
         this.clock = clock;
+        this.time = time;
     }
 
     /**
@@ -208,7 +213,7 @@ public final class OutboxRelay implements AutoCloseable {
      * a new claim each time, for up to half of the send timeout, which leaves the other half for the send (R-SPI-77).
      */
     Result relayOne() {
-        long start = System.nanoTime();
+        long start = time.nanoTime();
         long sendTimeout = dispatcher.config().outboxSendTimeout().toNanos();
         long lockDeadline = start + sendTimeout / 2;
         AtomicReference<List<OutboxEntry>> claimed = new AtomicReference<>(List.of());
@@ -224,13 +229,13 @@ public final class OutboxRelay implements AutoCloseable {
                 return result.get();
             } catch (Guard.LockFailed e) {
                 // D-38: the failed lock ends the transaction, which releases the claim; investigation 3: neither side waits on the other
-                long remaining = lockDeadline - System.nanoTime();
+                long remaining = lockDeadline - time.nanoTime();
                 if (remaining <= 0) {
                     postpone(claimed.get());
                     return Result.BUSY;
                 }
                 try {
-                    Thread.sleep(Math.min(Duration.ofNanos(remaining).toMillis(), ThreadLocalRandom.current().nextLong(backoff + 1)));
+                    time.sleep(Math.min(Duration.ofNanos(remaining).toMillis(), time.jitter(backoff + 1)));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return Result.BUSY;
@@ -310,7 +315,7 @@ public final class OutboxRelay implements AutoCloseable {
         try (Scope ignored = span.makeCurrent()) {
             ClusterName source = dispatcher.config().cluster();
             Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), !rows.isEmpty());
-            long remaining = sendDeadline - System.nanoTime();
+            long remaining = sendDeadline - time.nanoTime();
             // R-SPI-77: the locks last no longer than the send timeout, so reading past it leaves the send to a later attempt
             Dispatcher.Relayed relayed = remaining <= 0
                     ? new Dispatcher.Relayed(0, "reading the state took the whole outbox send timeout")

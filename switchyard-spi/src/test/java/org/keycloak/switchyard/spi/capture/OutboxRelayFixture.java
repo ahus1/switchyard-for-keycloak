@@ -69,6 +69,9 @@ final class OutboxRelayFixture implements AutoCloseable {
     static final SecretKeySpec KEY = new SecretKeySpec(new byte[32], "AES");
 
     final AtomicLong clock = new AtomicLong(1_000_000);
+    final FakeRetryTime retryTime = new FakeRetryTime();
+    volatile Runnable beforeTransaction = () -> {
+    };
     final AtomicInteger status = new AtomicInteger(202);
     final AtomicLong bodyDelayMillis = new AtomicLong();
     final AtomicInteger peerStatus = new AtomicInteger(202);
@@ -131,7 +134,10 @@ final class OutboxRelayFixture implements AutoCloseable {
         peerPort = peer.getAddress().getPort();
         dispatcher = dispatcher(sendTimeout, maxRetryTime);
         session = session();
-        relay = new OutboxRelay(dispatcher, job -> job.accept(session), clock::get);
+        relay = new OutboxRelay(dispatcher, job -> {
+            beforeTransaction.run();
+            job.accept(session);
+        }, clock::get, retryTime);
     }
 
     private HttpServer endpoint(int listen, boolean direct) throws IOException {
