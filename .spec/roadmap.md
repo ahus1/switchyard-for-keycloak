@@ -37,16 +37,16 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 
 In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
 
+- Recoverable recording and replication: a recording epoch identifies the clone, and a transactional outbox and delivery receipts protect both directions on all supported Keycloak versions ([031](specs/031-recoverable-recording-and-replication/spec.md)).
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
-- Hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
+- Hold by requests in flight: prevent conflicting writes across clusters and explore reconciliation where a hold cannot prevent them (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 
 ## Not scheduled
 
 Milestones:
 
-- An outbox entry for every change, written in the transaction that makes it, so a node that dies between the commit and the dispatch loses nothing (`L-31`); it builds on the failure outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only when a send fails.
 - A queue that survives the loss of the controller's sequencer, and a highly available control plane, the step after [027](specs/027-proxy-high-availability/spec.md), for when an operator cannot accept losing the queue during a drain.
-  The options for the queue are to replicate it to a follower, to have the extensions resend what the controller had not acknowledged, or to accept that the drain fails and starts again.
+  [031](specs/031-recoverable-recording-and-replication/spec.md) recovers captured changes from their sources, not the controller's sequencer.
   The control plane's leader is elected on the shared volume with atomic file operations (an atomic create or rename) and a heartbeat, never file locks, which are unreliable on network volumes, and its lease carries an epoch that the leader increments, as the clocks of the nodes and the volume differ.
   A first version states the shared volume as a precondition (ReadWriteMany on Kubernetes); later, each send carries the instance ID and the epoch, an extension that sees two instances with the same epoch reports it so the preflight check fails, and rejecting an older epoch (fencing) prevents two instances from sequencing at once.
   An outbox entry for a batch that the sequencer answered `queued` is probably not part of it: the relay sends the entity's state as it reads it later, which can overwrite a newer change that the sequencer would have ordered (`L-37`, `L-50`).
@@ -64,6 +64,11 @@ Milestones:
   Leave room for it, but do not implement it (`C-13`, user input).
 
 Enhancements:
+
+- Reduce receipt storage during long recording cycles after [031](specs/031-recoverable-recording-and-replication/spec.md), which keeps receipts until sleep.
+  Use one low watermark per source and recording epoch, not one per bucket: a dead letter may delay cleanup until it is resolved or the cycle ends.
+  Advance only past work that can no longer commit or be retried at the source; random obligation IDs alone do not establish that order.
+  Before deleting older receipts, the target must persist the watermark and prevent delayed or in-flight deliveries below it from repeating effects, even after restart.
 
 - A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), before, with or after the move to Antora in [010](specs/010-public/spec.md) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).

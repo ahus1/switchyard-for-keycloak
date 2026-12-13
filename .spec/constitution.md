@@ -52,19 +52,25 @@ Neither module duplicates its contracts.
 ## C-3 Transaction safety
 
 - During `onEvent`, the SPI only records which entities to capture.
-- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) only after the Keycloak transaction that triggered the capture has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion` (`CA-8`).
+- While recording on any supported Keycloak version, the SPI persists the obligation to replicate each captured change in the source outbox in the same transaction as the change (`CA-30`).
+  It records enough to reconstruct the change, including values that cannot be read again.
+  The original transaction never dispatches a batch or waits for a network acknowledgement.
+- The SPI reads model snapshots (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) only after the Keycloak transaction that triggered the capture has committed, for live dispatch from the `commit()` of a transaction registered with `enlistAfterCompletion` (`CA-8`), or later from the relay.
 - It reads them in a new transaction after the original commit, so it never ships uncommitted data.
-  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots and sends the batch to the destination of the route, the controller or, with the direct route, the other cluster (`C-4`), unless it writes outbox entries instead (`CA-26`, `CA-28`).
+  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots and, when ordering permits, sends the batch to the controller or, with the direct route, the other cluster (`C-4`).
   When it sends, the transaction ends only after the dispatch has completed, failed or timed out.
   So for one user or session, on any node of a cluster, snapshot order and send order are the same: a capture that waits for the lock reads its snapshot only after the earlier batch's dispatch has ended.
-- On Keycloak 26.7 and later, that transaction writes an outbox entry for each entity of the batch, instead of sending it, when its send fails, times out or is rejected, when its lock is not taken, or when an entity of the batch, or the user of a session of it, has a pending entry; the entry is committed before the lock is released, and the outbox relay sends the entity's current state later under the same lock (`CA-26`).
-  The Keycloak transaction that changed the entity stays untouched.
+- Live dispatch and the relay use the same ordering guard.
+  Neither overtakes unresolved earlier work for the same entity or a session's user.
+  Once the current controller queue accepts that work, later sends through that queue need not wait for confirmation (`C-8`).
 - Stored events and single-use records are values captured at the write, not read after the commit; a stored event is immutable once Keycloak writes it (`CA-17`).
 - A batch whose users and sessions have no stored row, or that holds only single-use records, revoked tokens and stored events, is sent without the lock.
 - The lock does not wait.
-  The SPI retries it with backoff until the dispatch timeout has passed since the commit, so it never blocks on another node's lock and cannot deadlock.
-  When the time is up, the SPI proceeds fail-open (`C-5`): on Keycloak 26.7 and later it writes outbox entries (`CA-26`); on Keycloak 26.6 it reads and sends the batch without the lock, marks it unguarded, logs an `ERROR` with the reconciliation action and counts it (`CA-29`).
-- If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing, except single-use writes that Keycloak applies at once and the rollback leaves in place, which it sends on their own (`CA-11`).
+  Live proxy dispatch retries it with backoff until the dispatch timeout has passed since the commit; the background relay uses its own bounded attempt budget (`CA-36`).
+  When the time is up, the SPI leaves the obligation for the relay rather than sending without a required lock (`CA-30`).
+- A rolled-back change leaves neither an obligation nor a send.
+  Single-use writes that Keycloak applies at once and does not roll back are sent on their own (`CA-11`).
+- The target commits each receipt in the transaction that applies the corresponding obligation and acknowledges a retry without repeating its effects (`CA-30`).
 
 ## C-4 Ordering and causality
 
@@ -75,14 +81,20 @@ Neither module duplicates its contracts.
 - One committed Keycloak transaction produces at most one batch per realm, sent as one HTTP request with one JSON array of items.
 - A batch keeps causal order: a user's `USER_UPSERT` comes before any `SESSION_SYNC` that references that user.
 - Within one batch, repeated triggers for the same entity collapse into a single item that holds the latest state, at the position of its first occurrence.
-- The SPI sends the batch synchronously after the commit and before Keycloak returns the response to the client.
+- On the proxy route, including the drain, the SPI attempts dispatch synchronously after commit and before Keycloak returns the response to the client.
   This way, a follow-up request that the client sends to another node produces a batch with a higher `seqId`.
-- The dispatch timeout is short and configurable, with a default of `300ms`.
+- On the steady direct route the relay sends committed obligations asynchronously, preserving dependencies across nodes independently of request completion (`CA-36`).
+  Before switching, fence direct dispatch and account for outstanding work on both sources (`C-8`).
+- The live dispatch timeout is short and configurable, with a default of `300ms`.
 
 ## C-5 Fail-safe on the request path
 
-- Problems in Switchyard (controller unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`, `CA-28`).
-- A batch that cannot be dispatched leaves outbox entries on Keycloak 26.7 and later, which the outbox relay sends in the background (`C-3`); on Keycloak 26.6, or when an entry cannot be written, it is logged at `ERROR`, with enough identifiers to reconcile it later, and counted (`CA-26`, `CA-29`).
+- If the SPI cannot persist a required local obligation, it marks the original transaction for rollback and propagates the failure to Keycloak (`CA-31`).
+  This exception does not extend to controller or peer unavailability.
+- Post-commit failures, including serialization errors, timeouts and rejection, never fail the end-user request.
+  On the proxy route the wait for the race guard's lock and the live dispatch are each bounded by the dispatch timeout (`CA-12`, `CA-28`).
+  On the steady direct route the original request waits for neither the dispatch guard nor peer delivery (`CA-36`).
+- The SPI counts a failed dispatch and retains the original obligation for background recovery (`C-3`, `C-8`).
   The SPI does not retry it on the request path, and never sends a failed direct send to the proxy instead.
 - The proxy never fails over to the other cluster on its own.
   Only the operator decides which cluster serves traffic, through the cutover state machine.
@@ -127,13 +139,22 @@ Neither module duplicates its contracts.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
   The controller retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
-  Once a batch has failed for longer than a maximum retry time, counted while the target is ready, the controller stops retrying it, marks it failed and logs the users and sessions to resync (`CA-22`, `CA-28`).
+  Once a batch has failed for longer than a maximum retry time, counted while the target is ready, the controller stops retrying it and marks it failed.
+- Queue acceptance is not confirmation (`CA-32`).
+  The source retains the original obligations until every item in the batch is applied or deliberately superseded, unless an operator explicitly abandons work or ends the recording cycle.
+  The controller reports permanent rejection, retry exhaustion and failed spill writes to the source.
+  A failed spill write returns the obligation to automatic retry; permanent rejection or exhausted retries on either route leave visible dead letters for operator requeue.
+  Diagnostic logs do not carry resync requests.
 - Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
 - While a cutover runs, from the wait for the target's queue through the drain to its closing step, the controller delivers a batch for a ready target before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout (`CA-22`, `CA-28`).
   So while both clusters serve traffic, a change is applied on the peer before the source cluster answers the client.
   If the forward timeout expires, the batch stays queued and the controller answers anyway.
 - Outside a cutover, the controller answers the SPI once it has queued the batch and delivers it in the background (`CA-22`, `CA-28`).
-- With the direct route, batches go from one cluster to the other without the controller's queue, and each entity's order comes from the race guard, the outbox and the apply's fence (`C-4`); before the drain routes any user, every node sends to the controller again and both outboxes are empty, so the rules above hold for the whole drain (`CA-27`, `CA-28`).
+- With the direct route, batches go from one cluster to the other without the controller's queue, and each entity's order comes from the race guard, the outbox and the apply's fence (`C-4`).
+  Before a drain routes any user, every node sends to the controller again.
+  On either route, bounded entry must account for all obligations committed before entry on both sources, including those still within dispatch grace (`CA-32`).
+  Each must be applied, deliberately superseded or accepted by the current target queue and subject to the entry delivery checks.
+  Later commits do not extend that backlog, and neither outbox has to be empty.
 
 ## C-9 Bidirectional symmetry
 
@@ -180,6 +201,14 @@ Neither module duplicates its contracts.
   - `SwitchyardEventStore` for queueing, claiming batches for delivery, acknowledgement and statistics;
   - a sequencer that hands out `seqId` values (`C-4`);
   - a state store that holds the cutover mode, the desired capture state and the timeline in the controller's state file, and changes the mode only by compare-and-set from an expected mode (`C-10`, `D-77`, `CA-28`).
+- Before publishing a routing or capture decision, the controller commits it through the destination SPI in `SWITCHYARD_STATE` (`CA-33`).
+  The controller remains the sole decision maker.
+  The generation increases across recording cycles; sleep deactivates the epoch but preserves the destination and generation, including across Switchyard upgrades.
+  An intact controller state file restores a settled decision without waiting for both clusters.
+  If the file is lost after cloning, recovery normally requires fresh reports from both clusters and uses the highest committed generation, not the configured initial mode.
+  A fresh report of a committed sleeping decision naming the reporting cluster as the destination suffices on its own, because the next wake must commit there before any further switch (`CA-34`).
+  Before publishing a route, resolve an uncertain decision with its destination or supersede it through an operator-requested drain cancellation committed on the return cluster at a strictly higher generation (`CA-35`).
+  Never reuse an uncertain generation.
 - Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
 - Milestone 1 provides in-memory implementations.
   Milestone 2i lets the event store spill a target's queue to local files, without changes to the ingestion, delivery or management code (`CA-19`).

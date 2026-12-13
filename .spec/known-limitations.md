@@ -100,6 +100,7 @@ Operators plan around a constraint or do extra work.
   - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not closed by the outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only for a send that fails; revisit with an outbox entry for every change (roadmap).
 - **L-32** After a forced cutover, a batch that the controller delivers to the new active cluster after the switch can overwrite a change that this cluster made to the same user since.
   The forced cutover logs the users and sessions of the pending batches, so the operator can purge the queue and resync them instead (`R-PRX-46`).
+  Under [draft 031](specs/031-recoverable-recording-and-replication/spec.md), purging alone would allow replay; inspect the logged source outbox IDs, remove only obsolete obligations and reconcile after queued and in-flight copies settle (`R-DOC-66`, `R-LOG-14`).
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, the price of the emergency path; not planned.
 - **L-33** Two controllers that overlap each write the whole state file, so one can drop the other's timeline entry (`R-PRX-51`).
   Normal Kubernetes replacement uses `Recreate`, but after a node partition or force deletion the old controller may still run; the operator must fence it before forcing a replacement.
@@ -136,6 +137,7 @@ Operators plan around a constraint or do extra work.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as a restart of the time is simpler than a pause; not planned.
 - **L-50** While the nodes switch between the routes, a batch that the controller could not deliver within the forward timeout is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it (`R-PRX-114`).
   The controller logs an `ERROR` line with the resync body of each such batch; resync those users and sessions.
+  Under [draft 031](specs/031-recoverable-recording-and-replication/spec.md), use the logged source outbox IDs instead, remove only obsolete obligations and resync remaining differences from the authoritative cluster after outstanding copies settle (`R-DOC-66`, `R-LOG-14`).
   The window lasts from the controller telling the nodes the new route until every node reports it, usually one capture refresh, and needs the other cluster to take longer than the forward timeout.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as preventing it needs a version check in the apply; not planned.
 - **L-52** A public proxy that has confirmed its departure can still receive a request before its process stops, for example on a connection that is still open or before a load balancer observes that it is not ready.
