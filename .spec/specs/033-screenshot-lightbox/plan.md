@@ -1,6 +1,9 @@
 # 033 Screenshot lightbox: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements and verification are consolidated into [Slides](../../capabilities/slides.md) and [Website](../../capabilities/website.md).
+`D-322` is folded into `R-SLD-22`; `D-321` and `D-323` remain in the decision log because they span requirements.
 
 This plan implements [spec.md](spec.md) within the [constitution](../../constitution.md).
 

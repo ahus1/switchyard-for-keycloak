@@ -65,6 +65,10 @@ Add a fixture there when a dashboard panel or an alert rule aggregates, and mirr
 
 ## Screenshots and the recording
 
+The slides job runs `docs/slides/tests/lightbox.mjs` with the installed Playwright Chromium against the built conference deck.
+It checks lightbox interaction and relative-base, absolute-base and explicit router-mode builds without starting the sandbox.
+The same job builds every deck and exports its PDF in light and dark modes.
+
 `dev/ci.sh slides-media` starts the sandbox, runs the demo's cycle with a steady load, and keeps the screenshots of the demo's steps and of the chosen Grafana panels, in both modes, and the demo's video in `dev/.generated/slides-media/`; it runs only on request, as it takes about 15 minutes and the sandbox's ports.
 For a trial run, `PHASE_SECONDS=5 DRAIN_SECONDS=5 LOAD_WORKERS=0 dev/ci.sh slides-media` shortens each phase and each switch's drain, and runs without the steady load, at the cost of panels that show no plateaus; it takes about 3 minutes.
 `PANELS=` skips the Grafana panels, and `PANELS=replication-lag` takes only that one.
