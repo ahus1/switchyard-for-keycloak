@@ -54,6 +54,12 @@ public final class CutoverCheck {
         return observed.report() == null || observed.report().record() == null || observed.report().record().route() == CaptureRoute.PROXY;
     }
 
+    /** A direct-route cutover performs this handover itself, before checking the route and outboxes again. */
+    public static boolean canStartHandover(Mode current, Mode requested, CaptureRoute chosenRoute, List<Blocker> refusals) {
+        return !current.draining() && ALLOWED.getOrDefault(current, Set.of()).contains(requested) && chosenRoute == CaptureRoute.DIRECT
+                && refusals.stream().allMatch(b -> b.code() == StatusCode.ROUTE_NOT_PROXY || b.code() == StatusCode.OUTBOX_NOT_EMPTY);
+    }
+
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,

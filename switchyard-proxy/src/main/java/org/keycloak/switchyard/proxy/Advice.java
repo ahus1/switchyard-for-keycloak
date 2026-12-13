@@ -194,6 +194,9 @@ public final class Advice {
         }
         Mode switchTo = Mode.valueOf(other.name());
         var blockedBy = new ArrayList<>(blockers(mode, switchTo, clusters));
+        if (CutoverCheck.canStartHandover(mode, switchTo, state.route(), blockedBy)) {
+            blockedBy.clear();
+        }
         blockedBy.addAll(0, versionBlockers(clusters));
         if (otherInput.stats().failedOpen() > 0) {
             blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
@@ -284,8 +287,9 @@ public final class Advice {
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
                 case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
                 case PROXY_NOT_APPLIED -> "known proxies have not applied the latest state";
+                case ROUTE_NOT_PROXY -> name + " has not switched to proxy replication yet";
                 case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
-                default -> "the proxy refuses it";
+                default -> "the controller refuses it (" + blocker.code().name() + ")";
             });
         }
         if (!waits.isEmpty()) {

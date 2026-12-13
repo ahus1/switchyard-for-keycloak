@@ -690,8 +690,7 @@ public class ManagementRoutes {
             return;
         }
         // a drain from the direct route first hands the nodes over to the proxy, which the entry step waits for (R-PRX-111)
-        boolean handover = checksCutover && entered == null && modes.current().route() == CaptureRoute.DIRECT
-                && refusals.stream().allMatch(b -> b.code() == StatusCode.ROUTE_NOT_PROXY || b.code() == StatusCode.OUTBOX_NOT_EMPTY);
+        boolean handover = entered == null && CutoverCheck.canStartHandover(current, next, modes.current().route(), refusals);
         if (!handover && !refusals.isEmpty()) {
             var first = refusals.get(0);
             ClusterName cluster = first.cluster();

@@ -118,6 +118,7 @@ Out of scope:
   It SHALL distinguish the controller's desired routing from the state proxies last acknowledged, and not describe either as a probe of public traffic.
   A linked diagnostics view, `/?view=diagnostics`, SHALL retain the cluster URLs and all the detailed status-page fields, commands and explanations required below.
   Detailed route, peer, outbox, direct-send, spill and per-proxy tables and their explanations SHALL remain available in diagnostics rather than dominating the overview; the overview SHALL keep the cluster outbox summary and distinguish unavailable information from zero and unsupported outboxes.
+  The overview SHALL omit the oldest-entry age when the reported outbox is empty, while retaining it for pending entries or dead letters.
   Both views SHALL keep active cluster problems, lost spill data and proxy coordination warnings prominent instead of requiring a diagnostic lookup.
   When no notice needs attention, the page SHALL omit the empty attention section rather than explain healthy zero counters.
   The layout SHALL use named sections and adapt to narrow screens, without a client-side application.
@@ -146,6 +147,8 @@ Out of scope:
 - **R-STA-11** THE status page SHALL show the advice for the current state, what the operator can do next and what blocks it, such as "GREEN is ready and 0 batches are pending: you can switch".
   The overview SHALL prioritize the next step and blockers, with the commands and remaining advice available in the linked diagnostics view.
   Clone advice SHALL name both the source cluster whose nodes must record and the cluster to start on its database clone.
+  A cutover from the chosen `direct` route SHALL offer the automatic handover that the cutover endpoint performs, rather than present that handover's route and outbox prerequisites as reasons the operator cannot request it (`R-PRX-111`).
+  Other refusals SHALL remain blockers, and a cluster still using `direct` while the chosen route is `proxy` SHALL be named as awaiting proxy replication rather than an unexplained refusal.
   Both views SHALL summarize the last preflight check as a historical result with its check time, separate from current observations; its individual findings and next steps SHALL remain available in diagnostics.
   The summary SHALL lead with the result, followed by its age; the exact UTC time SHALL remain in the overview's semantic timestamp and tooltip and in the diagnostics text, without a lengthy explanatory introduction.
   The page SHALL stay read-only, keep the self-refresh of `R-STA-4` with its link to turn it off, and run no preflight check itself.

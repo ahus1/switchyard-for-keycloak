@@ -92,7 +92,8 @@ class StatusPageViewTest {
         assertTrue(overview.indexOf("Switchyard for Keycloak") < overview.indexOf("Switchyard on GitHub") && overview.contains("<h1>Switchyard for Keycloak</h1>"), overview);
         assertTrue(overview.contains("<title>Switchyard</title>") && overview.contains("Not yet: GREEN is not ready"), overview);
         assertTrue(overview.contains("<strong>Next step:</strong> When you no longer need the rollback"), "the first step that can be done leads: " + overview);
-        assertTrue(overview.contains("not supported") && overview.contains("0 pending, 0 dead letters, oldest none"), overview);
+        assertTrue(overview.contains("not supported") && overview.contains("0 pending, 0 dead letters"), overview);
+        assertFalse(overview.contains("oldest none"), overview);
         assertTrue(overview.contains("Desired state and migration checks, not end-to-end availability"), overview);
         assertEquals(1, overview.split("not end-to-end availability", -1).length - 1, "the disclaimer is said once");
         for (String detail : new String[] {"curl", "secret-url", "<th>Delivered</th>", "Direct send attempts", "Bytes on disk", "<th>URL</th>"}) {
@@ -106,6 +107,17 @@ class StatusPageViewTest {
         }
         assertEquals(3, diagnostics.split("<pre>", -1).length - 1, "every command of the advice stays, and the preflight command while none ran");
         assertFalse(diagnostics.contains("<details"));
+    }
+
+    @Test
+    void aNonemptyOutboxStillShowsItsOldestEntry() {
+        var pending = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(1, 0, NOW.minusSeconds(30).toEpochMilli()));
+        var dead = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 1, null));
+        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), pending, new ManagementRoutes.Verdict(ManagementRoutes.Level.Attention)),
+                cluster(ClusterName.GREEN, stats(0, 0, false, 0), dead, new ManagementRoutes.Verdict(ManagementRoutes.Level.Problem)));
+        String overview = StatusPage.html(View.OVERVIEW, false, model);
+        assertTrue(overview.contains("1 pending, 0 dead letters, oldest 30 s"), overview);
+        assertTrue(overview.contains("0 pending, 1 dead letters, oldest unknown"), overview);
     }
 
     @Test

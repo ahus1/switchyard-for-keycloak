@@ -16,6 +16,7 @@ import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
@@ -324,6 +325,30 @@ class AdviceTest {
     private static ObservedCapture withOutbox(OutboxSummary outbox) {
         var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L), true, 5L, REFRESH, outbox);
         return new ObservedCapture(report, true, null);
+    }
+
+    @Test
+    void aDirectRouteOffersTheCutoverThatPerformsItsOwnHandover() {
+        var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.DIRECT), true, 5L, REFRESH);
+        var direct = new Advice.ClusterInput(true, new ObservedCapture(report, true, null), healthy().stats(), 0);
+        for (Mode mode : List.of(Mode.BLUE, Mode.GREEN)) {
+            var state = new StateStore.State(mode, CaptureState.RECORDING, null, null, NOW, null, Timeline.empty(), true, CaptureRoute.DIRECT);
+            var offered = step(advice(state, direct, direct), StatusCode.SWITCH);
+            assertTrue(offered.blockedBy().isEmpty(), offered.toString());
+            assertTrue(Advice.sentence(offered, c -> 0, NOW).contains("you can switch to " + offered.cluster()), offered.toString());
+
+            var failed = new Advice.ClusterInput(false, new ObservedCapture(report, false, "down"), healthy().stats(), 0);
+            assertTrue(step(advice(state, direct, failed), StatusCode.SWITCH).blockedBy()
+                    .contains(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)));
+            var mismatch = new Advice.ClusterInput(true, direct.observed(), healthy().stats(), 0, List.of(), true);
+            assertEquals(List.of(new Blocker(StatusCode.VERSION_MISMATCH, ClusterName.GREEN)),
+                    step(advice(state, direct, mismatch), StatusCode.SWITCH).blockedBy());
+        }
+
+        var waiting = step(advice(state(Mode.BLUE, CaptureState.RECORDING, NOW), direct, direct), StatusCode.SWITCH);
+        assertEquals(List.of(new Blocker(StatusCode.ROUTE_NOT_PROXY, ClusterName.BLUE), new Blocker(StatusCode.ROUTE_NOT_PROXY, ClusterName.GREEN)), waiting.blockedBy());
+        assertEquals("Switch to GREEN. Not yet: BLUE has not switched to proxy replication yet, GREEN has not switched to proxy replication yet.",
+                Advice.sentence(waiting, c -> 0, NOW));
     }
 
     // R-PRX-112
