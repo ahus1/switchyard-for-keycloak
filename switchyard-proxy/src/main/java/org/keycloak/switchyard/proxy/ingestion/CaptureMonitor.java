@@ -318,8 +318,9 @@ public class CaptureMonitor {
             if (answered) {
                 versions.record(name, result.result()::getHeader);
             }
-            readiness.update(name, answered);
             cluster.observed = new ObservedCapture(answered ? report : before.report(), answered, problem);
+            // After the observation, so a listener that turns ready reads the report that made the cluster ready
+            readiness.update(name, answered);
             if (answered != before.reachable()) {
                 LOG.infof("Cluster %s %s", name, answered ? "answers on its capture endpoint" : "does not answer on its capture endpoint: " + error);
             } else if (!answered) {

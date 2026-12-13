@@ -174,6 +174,9 @@ The controller page shows per-proxy refused and unknown totals and per-target ho
 The approved status-page cleanup separates a responsive migration overview from full diagnostics using `view=diagnostics` on the same route.
 Navigation and refresh links carry the selected view and `refresh=off`, so the required meta refresh does not discard an operator's disclosure state; the page uses neither native expand/collapse sections nor JavaScript.
 The overview distinguishes desired routing from proxy acknowledgements, keeps current problems and coordination warnings visible, and labels preflight as historical; diagnostics retains every existing counter, explanation and command without changing JSON, verdicts or cutover checks.
+The controller also subscribes to the existing readiness transition listener before capture monitoring starts, and schedules preflight on a worker when either cluster becomes ready.
+Keep at most one automatic run active and one pending rerun, and stop scheduling during shutdown; no automatic-preflight service starts in the public proxy role.
+Readiness transition and scheduler tests verify first readiness, recovery, unchanged polls, coalescing, shutdown and role isolation without depending on wall-clock delays.
 Preflight warns for the unknown keys in available samples, and separately warns for every active proxy whose sample is unavailable or whose contact is lost, naming the proxy and giving the sample's age when available.
 This warning does not block preflight, and it does not claim that a current sample includes writes after it.
 Update every direct consumer of the removed fields, including `FreezeIT`, and document the schema migration, sample lag and the distinction between proxy-local metrics and controller samples.

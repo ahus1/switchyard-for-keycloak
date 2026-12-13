@@ -189,6 +189,14 @@ public class Preflight {
         last = result;
     }
 
+    /** Publishes a run's result unless a result taken later is published already; a run takes its time after its reads, so a slow run never replaces newer facts with older ones. */
+    synchronized void publish(Result result) {
+        Result current = last;
+        if (current == null || !result.at().isBefore(current.at())) {
+            last = result;
+        }
+    }
+
     /** The result of the latest run since the proxy started, or null. */
     public Result last() {
         return last;
@@ -223,7 +231,7 @@ public class Preflight {
                 current.route())));
         checks.addAll(proxyCounts(controllerStatus.view()));
         var result = new Result(now, checks);
-        remember(result);
+        publish(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
     }

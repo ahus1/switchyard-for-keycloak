@@ -497,6 +497,8 @@ The holds are the sum of the proxies' last reports, and show `unavailable` while
 A table of the proxies, numbered without their names, shows for each its counts' availability and age, its refused and unknown writes in total, and its held requests, hold timeouts and hold overflows for each cluster; it shows no key, path or realm, which only the status JSON has.
 Diagnostics also lists all the advice, its blockers and the commands to copy; the status JSON lists the same steps in `advice`.
 The last preflight summary shows when the check ran, separately from the page's read time, and diagnostics keeps its individual findings and next steps.
+The controller reruns preflight when either cluster becomes ready, including after startup or recovery, so a standby that starts later refreshes the findings automatically.
+It still runs a fresh check before recording starts or a cutover begins; unchanged readiness polls and browser refreshes do not run it.
 Reading either view never runs a preflight check or changes the migration.
 Both views name no causes, IDs, realms or versions; the [status JSON](#cutover) and the controller's log do.
 The selected view survives automatic refresh, and changing views preserves whether refresh is off.
