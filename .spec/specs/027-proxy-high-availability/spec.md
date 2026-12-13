@@ -1,6 +1,6 @@
 # 027 Proxy high availability
 
-Status: accepted.
+Status: accepted; frozen.
 
 The T-329 requirement numbering and restatements below are approved.
 The bounded closing-wait revision is approved.
@@ -61,7 +61,7 @@ Capabilities: [Configuration](../../capabilities/configuration.md), [CI and rele
 
 ### State, membership and freeze
 
-Capabilities: [State and status](../../capabilities/state-and-status.md), [Write freeze](../../capabilities/write-freeze.md), [Routing and cutover](../../capabilities/routing-and-cutover.md).
+Capabilities: [Capture](../../capabilities/capture.md), [State and status](../../capabilities/state-and-status.md), [Write freeze](../../capabilities/write-freeze.md), [Routing and cutover](../../capabilities/routing-and-cutover.md).
 
 - **R-PRX-117** THE controller SHALL distribute desired state to proxies by long polling, using an instance ID and the version each proxy has applied.
   EACH poll SHALL also report the proxy's in-flight request count per target; IF no state change is available, THE controller SHALL respond within 10 seconds so the proxy can report again (user decision).
@@ -144,7 +144,7 @@ Capabilities: [Routing and cutover](../../capabilities/routing-and-cutover.md), 
 
 ### Endpoints, observability and deployment
 
-Capabilities: [State and status](../../capabilities/state-and-status.md), [Observability](../../capabilities/observability.md), [Sandbox and tests](../../capabilities/sandbox-and-tests.md), [Documentation](../../capabilities/docs.md).
+Capabilities: [State and status](../../capabilities/state-and-status.md), [Observability](../../capabilities/observability.md), [Preflight and hardening](../../capabilities/preflight-and-hardening.md), [Sandbox and tests](../../capabilities/sandbox-and-tests.md), [Documentation](../../capabilities/docs.md).
 
 - **R-PRX-142** THE controller's regular HTTP port SHALL serve ingestion, the management API, the status page and proxy-to-controller calls, without serving public Keycloak traffic.
 - **R-PRX-143** THE controller SHALL authenticate machine-to-machine and management calls with the shared secret; the status page retains its existing access policy.

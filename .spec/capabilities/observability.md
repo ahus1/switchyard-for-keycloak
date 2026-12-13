@@ -2,8 +2,9 @@
 
 Status: living; second pilot of the living specs (`D-278`).
 
-This is the current contract of what operators can measure and trace in Switchyard: the metrics of the extension and the proxy, their dashboard and example alerts, and the traces of a batch.
-It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span) and [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends), as they hold now.
+This is the current contract of what operators can measure and trace in Switchyard: the metrics of the extension, the proxy and the controller, their dashboard and example alerts, and the traces of a batch.
+It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span), [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends) and [027](../specs/027-proxy-high-availability/spec.md) (the metrics of each role), as they hold now.
+Where an older requirement below says the proxy for the queue, the delivery, the mode or the capture state, the controller role now reports it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)), and `R-MET-35` names the metrics of each role.
 The 011 spec is frozen history; the other three keep requirements of other capabilities and stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-TRC-8`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -18,7 +19,7 @@ Personas: the [administrator](../personas.md#administrator-new-to-switchyard), w
 
 ## Scope
 
-In scope: Micrometer metrics of the extension on Keycloak's metrics endpoint and of the proxy on its management interface, their names and tags, the dashboard and the example alerts, the spans of the extension and the proxy, and the operations guide's section on them.
+In scope: Micrometer metrics of the extension on Keycloak's metrics endpoint and of the proxy and the controller on their management ports, their names and tags, the dashboard and the example alerts, the spans of the extension, the proxy and the controller, and the operations guide's section on them.
 
 Out of scope:
 
@@ -62,10 +63,12 @@ Out of scope:
 - **R-MET-32** THE extension SHALL expose the direct batch send attempts of `R-SPI-95` as per-node counters with origin and outcome tags.
   THE Grafana dashboard SHALL show their rates per source cluster, summing the rates across nodes, and SHALL distinguish acknowledgements, refusals, timeouts and other failures.
 
-### Proxy
+### Proxy and controller
 
-- **R-MET-9** THE proxy SHALL expose its metrics at `/q/metrics` on its management port, `9000` by default, next to the status page and the health endpoints, without the shared secret, and with the proxy's TLS settings for the port.
+- **R-MET-9** (restated, 027) EACH role SHALL expose its metrics at `/q/metrics` on its management port, `9000` by default, next to its health endpoints, without the shared secret, and with its TLS settings for the port.
+  The status page is on the controller's regular interface (`R-PRX-142`).
   Why: as the status page (`D-84`) and the health endpoints (`R-PRX-49`), the port stays on the internal network, the metrics hold no secret (`R-MET-20`), and Prometheus sends no bearer token; Prometheus trusts the port's certificate as it trusts Keycloak's.
+  `R-PRX-144`, that each role's management port serves its health checks and metrics and the proxy's no API of the controller, lives in [State and status](state-and-status.md#the-controllers-listeners).
 - **R-MET-10** THE proxy SHALL report per target, for the whole queue, the number of pending batches, their JSON size in bytes as the queue counts it against its limit, the age of the oldest one and the target's limit in force (`R-DLV-10`); and SHALL count the batches it receives in one counter with the tag `outcome` of `accepted`, `rejected`, because the queue is full, or `parked`, for a batch whose items it parked or dropped all (`R-PRX-84`), so the batches received still add up, its delivery attempts in one counter with the tag `outcome` of `delivered`, `retried` or `failed`, where a batch given up after the maximum retry time (`R-DLV-5`) counts as `failed`, and the items it drops because a logout overtook them.
   (As restated by 018; the original 011 text had the limit `switchyard.queue.max-size` and no `parked` outcome.)
   Why: the size and the limit are both in bytes, so a dashboard draws the queued bytes against the limit, as gauges that need no state beyond the queue's own count; they cover the whole queue, so the spill (`R-MET-23`) adds only the metrics of the file.
@@ -85,9 +88,10 @@ Out of scope:
 - **R-MET-12** THE proxy SHALL count per target the seconds that delivery slots are in use, summed over all slots and added when a delivery ends, such as `switchyard_delivery_slot_seconds_total{target="GREEN"}`, and report the configured concurrency, `switchyard.delivery.concurrency`, as a gauge.
   Why: its rate is the average number of deliveries in flight, and delivery is saturated when it reaches the concurrency, 8 by default; a scrape every 15 or 30 seconds would sample a gauge of the deliveries in flight and miss the short peaks.
   The forward timeout bounds a delivery, so a scrape sees the time in use with at most a short delay; the wait for a free slot is not exposed, as the queued batches and the age of the oldest one already show it.
-- **R-MET-13** THE proxy SHALL count the requests it holds per target in one counter with the tag `outcome` of `released` or `timeout` (`R-PRX-19`).
-- **R-MET-14** THE proxy SHALL report its mode, the desired capture state, and each cluster's readiness and capture state as gauges that are `1` for the current value of the tag `state` and `0` for the others.
-  Why: the gauges let an alert tell an expected state from an unexpected one; there is no alert on the mode differing from the expected one, as the proxy cannot know what the operator expects.
+- **R-MET-13** (restated, 027) THE proxy SHALL count the requests it holds per target in one counter with the tag `outcome` of `released` or `timeout` (`R-PRX-19`).
+- **R-MET-14** (restated, 027) THE controller SHALL report its desired mode and capture state, and each cluster's readiness and capture state, as gauges that are `1` for the current value of the tag `state` and `0` for the others.
+  EACH proxy SHALL report its applied mode and freeze locally (`R-MET-34`).
+  Why: the gauges let an alert tell an expected state from an unexpected one; there is no alert on the mode differing from the expected one, as the controller cannot know what the operator expects.
 - **R-MET-15** WHEN the proxy refuses a write during the freeze ([015](../specs/015-security-gaps/spec.md)), it SHALL count it in one counter tagged with the name of the rule that refused it, or the key of an unknown write (`R-LOG-4`).
 - **R-MET-16** WHEN the proxy forwards an unknown write while Switchyard sleeps (`R-PRX-57`), it SHALL count it tagged with its key, within the bound of the status JSON, 1,000 keys and `other` (`R-LOG-4`); the counters of `R-MET-15` and `R-MET-16` SHALL have no tag for the status code or the reference.
   Why: the freeze's counters carry the rule or the key, which determines the status code and the reference, so these would add series and no information; a caller's reference leads to its rule or key in the log line of that run (`R-LOG-8`), and the reference changes at each start (`D-207`, withdrawn).
@@ -97,6 +101,12 @@ Out of scope:
 - **R-MET-18** THE extension and the proxy SHALL each report a gauge `switchyard_build_info` of value `1` with the tag `version`.
   Why: it shows which version each node and the proxy run, such as an extension that differs between the nodes of one cluster during a rolling restart.
 - **R-MET-20** THE proxy's metrics SHALL contain no secret, no token, no user or session ID and no path of a request (`R-LOG-6`).
+
+- **R-MET-33** (027) THE controller SHALL expose a gauge counting known proxies that have lost contact, without a proxy identity label (user input).
+  Losing contact does not mean the proxy is safely gone; the status identifies individual proxies.
+- **R-MET-34** (027) WHILE the controller is unreachable, THE proxy and extension metrics SHALL remain available from their own management ports and show the proxy's last applied mode and freeze, and the extension's current capture state, send failures and outbox where supported (user input).
+  They do not reveal the controller's queue while it is unreachable.
+- **R-MET-35** (027) THE metrics and spans SHALL be named for what each role measures; the dashboard and alerts SHALL follow any renames in the same release.
 
 ### The spill's metrics
 
@@ -112,7 +122,8 @@ Out of scope:
   Why: an upgrade is one story across the extension, the proxy and the requests, and a single dashboard needs no switching during it.
   Grafana's format, as Keycloak's documentation ships its dashboards as Grafana JSON, so operators add Switchyard's next to Keycloak's, and Perses imports them with `percli migrate`, while Grafana cannot show a Perses dashboard.
   JSON files and not dashboards as code with an SDK: a few dashboards need no build step, and the sandbox and the tests read the same files.
-  It assumes one proxy, so the mode and the queue need no selector for a proxy; a selector waits until a deployment runs more than one.
+  It assumes one controller, so the mode and the queue need no selector; the panels of the public proxies show each proxy's applied mode and connection to the controller by instance (`R-MET-34`).
+  Amended in the capability: before 027 it assumed one proxy, which held the mode and the queue.
 - **R-MET-22** THE distribution SHALL ship example alerts as a Prometheus rules file, with thresholds as starting points that the operator tunes:
   - page: the oldest queued batch older than 60 seconds for 5 minutes; the queued bytes above 80% of the queue's limit for 5 minutes; any rejected batch; failed deliveries; any batch lost to an unreadable line (`R-MET-26`);
   - warn: more than 1% of the extension's sends timing out for 10 minutes; rejected applies; the mode draining for 15 minutes; delivery slots saturated, with a queue that grows, for 10 minutes; a cluster not ready while the mode needs it;
@@ -137,7 +148,7 @@ Out of scope:
 ### Tracing
 
 - **R-TRC-1** WHILE Keycloak's tracing is enabled on a node, THE SPI SHALL record a span for the capture and dispatch of each batch, as a child of the span of the Keycloak request that committed the change, and send its context in the W3C `traceparent` header with the ingestion request.
-- **R-TRC-2** WHILE the proxy's tracing is enabled, THE PROXY SHALL record a span for the ingestion of each batch as a child of the received context, keep the context with the queued batch, record a span for each delivery attempt as a child of it, and send the delivery's context in `traceparent` to the apply endpoint.
+- **R-TRC-2** (restated, 027) WHILE the controller's tracing is enabled, THE controller SHALL record a span for the ingestion of each batch as a child of the received context, keep the context with the queued batch, record a span for each delivery attempt as a child of it, and send the delivery's context in `traceparent` to the apply endpoint.
 - **R-TRC-3** WHILE Keycloak's tracing is enabled on a node, THE SPI SHALL record a span for the apply of each batch as a child of the received context.
 - **R-TRC-4** THE SYSTEM SHALL give these spans the batch ID, the `seqId` where known, the realm, the source and target cluster, the source version, the item types with their counts, whether the batch was guarded, and the outcome, and no user ID, session ID, single-use key or credential material.
 - **R-TRC-5** (replaced by `R-TRC-8`) WHILE the proxy's tracing is enabled, WHEN the proxy holds a public request (`R-PRX-19`), THE PROXY SHALL record the hold in the request's span with its duration and outcome.
@@ -145,8 +156,9 @@ Out of scope:
 - **R-TRC-7** WHILE the proxy's tracing is enabled, WHEN the proxy spills a batch, THE proxy SHALL keep the batch's trace context, its `traceparent` and `tracestate`, in the batch's record, and record each delivery attempt of the batch read back as a child of it, as it does for a batch in memory (`R-TRC-2`).
   Why: a batch read back from the spill is delivered as a child of its ingest span, from the context its record keeps inside the encrypted part, so its trace reads as that of a batch in memory, from the change on one cluster to its apply on the other, even if it lasts hours (`D-232`).
   Rejected: a link from a trace of its own, which splits the path in two; the root context, which lost it.
-- **R-TRC-8** WHILE the proxy's tracing is enabled, WHEN the proxy holds a public request, THE proxy SHALL record the hold as a child span `switchyard hold` of the request's server span, from the start of the hold to its release, with the target, the number of ordering keys and the outcome `released`, `timeout` or `overflow` as attributes, so a trace shows where a request waited and how the wait ended.
+- **R-TRC-8** (restated, 027) WHILE the proxy's tracing is enabled, WHEN the proxy holds a public request, THE proxy SHALL record the hold as a child span `switchyard hold` of the request's server span, from the start of the hold to its release, with the target, the number of ordering keys and the outcome `released`, `timeout` or `overflow` as attributes, so a trace shows where a request waited and how the wait ended.
   A hold that ends in `timeout` or `overflow` SHALL set the span's status to `ERROR` with the outcome as its description, while the request goes on to the cluster; OpenTelemetry knows no warning status, and only `ERROR` makes the trace stand out in a search (user input).
+  The controller call propagates tracing without logging token contents or keys (`R-MET-35`).
 - **R-TRC-9** WHEN the extension writes an outbox entry, THE entry SHALL record the trace context of the request, and THE outbox relay's send span SHALL link to the traces of the entries it sends, up to a cap.
   Why: a change that reaches the other cluster late stays connected to the request that caused it.
 
@@ -200,17 +212,18 @@ Those that do are under their requirement.
 |---|---|
 | `R-MET-1`, `R-MET-2`, `R-MET-18`, `R-TST-6` | `MetricsIT` (names, types, tags) |
 | `R-MET-3`, `R-MET-4`, `R-MET-5`, `R-MET-6`, `R-SPI-12` | `SwitchyardMetricsTest`, `CaptureContextTest` (per type, merge, asleep), `DispatcherTest` (outcomes), `ApplyIT` (counts on a node's scrape) |
-| `R-MET-7` | `GuardTest` or `RaceGuardIT`, whichever holds the lock already |
+| `R-MET-7` | `CaptureContextTest` (`commitSendsTheBatchUnderTheLock` and `lockHeldPastTheDispatchTimeoutSendsUnguarded` check the timer's count and measured time), `SwitchyardMetricsTest` (the timer exists from the start); gap: no test checks that the timer has no buckets |
 | `R-MET-8` | `ApplyIT` |
 | `R-MET-9`, `R-MET-17`, `R-MET-20` | `ManagementMetricsTest` (proxy, Quarkus test: path on the management port, no secret, no HTTP metrics), `MetricsIT` |
-| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DelivererTest`, `QueueMetricsTest` |
-| `R-MET-13`, `R-MET-14`, `R-MET-15`, `R-MET-16` | `StateMetricsTest`, `IngestionMetricsTest`, `RequestHoldTest`, `WriteGateTest` |
+| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DeliveryTest` (the seconds the delivery slots are in use), `QueueMetricsTest` |
+| `R-MET-13`, `R-MET-14`, `R-MET-15`, `R-MET-16` | `StateMetricsTest`, `IngestionMetricsTest`, `RequestHoldTest`, `WriteGateTest`; `ProxyMetricsTest` (the split between the roles) |
+| `R-MET-33` … `R-MET-35` | `ProxyMetricsTest` (role-local state, no identity tag, no controller queue on a proxy), `ProxyMembershipTest` (the gauge of proxies without contact), `StatusResponseTest`, `ManagementMetricsTest`, `TracingIT`, `dev/promtool.sh` (the alerts on isolated proxies and proxies without contact) |
 | `R-MET-19` | `SwitchyardMetricsTest` (no-op without a registry) |
 | `R-MET-21`, `R-MET-22`, `R-TST-5` | `MetricsIT`, review in the sandbox |
 | `R-SBX-24`, `R-SBX-25` | `SandboxIT` |
 | `R-DOC-45` … `R-DOC-50` | review, markdownlint, lychee, `CheckIds` |
-| `R-TRC-1` … `R-TRC-6` | `TracingIT` (a login's trace from Jaeger) |
-| `R-MET-23` … `R-MET-26`, `R-TRC-7`, `R-TRC-8` | see the verification of [018](../specs/018-queue-spill/plan.md) and [019](../specs/019-queue-complexity/plan.md) |
+| `R-TRC-1` … `R-TRC-6` | `TracingIT` (a login's trace from Jaeger, through the controller) |
+| `R-MET-23` … `R-MET-26`, `R-TRC-7`, `R-TRC-8` | see the verification of [018](../specs/018-queue-spill/plan.md) and [019](../specs/019-queue-complexity/plan.md); for `R-TRC-8`'s call to the controller, `RoleRoutesTest`, `HttpControllerTransportTest` and `TracingIT` |
 | `R-MET-27`, `R-MET-29` | `SwitchyardMetricsTest`, `JpaOutboxTest`, `MetricsIT` |
 | `R-MET-28`, `R-MET-30` … `R-MET-32` | `MetricsIT`, the Prometheus rule and query fixtures |
 | `R-TRC-9` | `OutboxIT` |
@@ -222,3 +235,4 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the spill's metrics, panels and alerts (`R-MET-23` to `R-MET-26`) and the spill's trace (`R-TRC-7`, `D-232`), and restated `R-MET-10`.
 - [019](../specs/019-queue-complexity/spec.md) replaced the hold's attributes with the hold's span (`R-TRC-8`, replacing `R-TRC-5`) and restated `R-MET-11` (`D-263`).
 - [026](../specs/026-durable-replication/spec.md) added the outbox's metrics, dashboard row and alerts, the direct sends' counters and the outbox's span links (`R-MET-27` to `R-MET-32`, `R-TRC-9`), and restated `R-SPI-12`.
+- [027](../specs/027-proxy-high-availability/spec.md) split the metrics and spans by role: restated `R-MET-9`, `R-MET-13`, `R-MET-14`, `R-TRC-2` and `R-TRC-8`, added the metrics of the proxies and their contact with the controller (`R-MET-33` to `R-MET-35`), and amended `R-MET-21`'s assumption of one proxy.

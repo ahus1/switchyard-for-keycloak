@@ -1,14 +1,15 @@
 # Ingestion and nodes
 
-Status: living; moved from the specs 001, 002, 003, 006, 008 and 018 (`D-278`).
+Status: living; moved from the specs 001, 002, 003, 006, 008 and 018 (`D-278`), with the controller of [027](../specs/027-proxy-high-availability/spec.md) folded in.
 
-This is the current contract of how the proxy takes a batch from the Switchyard extension and of how it sees the clusters: the ingestion endpoint and the `seqId`, the rules the proxy applies to a batch when it ingests it, which are the logout and delete rules, the echo of logouts and the parking of what a cluster behind its spill writes, the use of the items' clear fields only, the readiness of a cluster, and the multi-node spike.
-It collects the requirements `R-ING-*` of [001](../specs/001-walking-skeleton/spec.md), `R-SPK-*` of [002](../specs/002-single-upgrade/spec.md), and the `R-PRX-*` and `R-DLV-*` of [003](../specs/003-multi-node/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md) and [018](../specs/018-queue-spill/spec.md) that rule at ingestion or about a cluster's readiness, as they hold now.
+This is the current contract of how the controller takes a batch from the Switchyard extension and of how it sees the clusters: the ingestion endpoint and the `seqId`, the rules the proxy applies to a batch when it ingests it, which are the logout and delete rules, the echo of logouts and the parking of what a cluster behind its spill writes, the use of the items' clear fields only, the readiness of a cluster, and the multi-node spike.
+It collects the requirements `R-ING-*` of [001](../specs/001-walking-skeleton/spec.md), `R-SPK-*` of [002](../specs/002-single-upgrade/spec.md), and the `R-PRX-*` and `R-DLV-*` of [003](../specs/003-multi-node/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md) and [018](../specs/018-queue-spill/spec.md) that rule at ingestion or about a cluster's readiness, and the extension's send to the controller of [027](../specs/027-proxy-high-availability/spec.md), as they hold now.
+Where an older requirement below says the proxy, the controller role now does it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)).
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-ING-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
-The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.ingestion`: `Ingestion`, which takes a validated batch and answers it, `InMemorySequencer`, which hands out the `seqId`s, `NodeReports`, and `CaptureMonitor`, which reads the capture report that makes a cluster ready, tells the state store when the first round of reports is done, and is shared with the [capture](capture.md) capability; the interface `Sequencer` and `ReadinessMonitor`, which keeps a ready flag per cluster, sit in `….proxy.common`, and `ManagementRoutes`, which hosts the endpoint, in the root package ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.ingestion`: `Ingestion`, which takes a validated batch and answers it, `InMemorySequencer`, which hands out the `seqId`s, `NodeReports`, and `CaptureMonitor`, which reads the capture report that makes a cluster ready, tells the state store when the first round of reports is done, and is shared with the [capture](capture.md) capability; the interface `Sequencer` and `ReadinessMonitor`, which keeps a ready flag per cluster, sit in `….proxy.common`, and `ManagementRoutes`, which hosts the endpoint on the controller's regular port, in the root package ([code map](../../docs/development/code-map.md)).
 The rules at ingestion run inside `InMemoryEventStore`, under its lock, in the same step that stores the batch; the store's queue, its indexes, its spill and its delivery are the [queue and delivery](queue-and-delivery.md) capability, so the two files meet in that class.
 
 ## Goal
@@ -21,7 +22,7 @@ Personas: the [on-call SRE](../personas.md#on-call-sre), who reads the answers a
 
 ## Scope
 
-In scope: the ingestion endpoint `POST /q/switchyard/events`, its answers and the `seqId`; the logout and delete rules and the echo of logouts at ingestion; the split of a batch from a cluster behind its spill; the proxy's use of clear fields only; the readiness of a cluster as the proxy observes it; and the multi-node spike of 002.
+In scope: the extension's send of a batch to the controller; the ingestion endpoint `POST /q/switchyard/events`, its answers and the `seqId`; the logout and delete rules and the echo of logouts at ingestion; the split of a batch from a cluster behind its spill; the proxy's use of clear fields only; the readiness of a cluster as the proxy observes it; and the multi-node spike of 002.
 
 Out of scope:
 
@@ -37,12 +38,14 @@ Out of scope:
 
 ### The ingestion endpoint
 
-- **R-ING-1** WHEN the proxy receives `POST /q/switchyard/events` on the management interface with a valid secret and a well-formed envelope, THE PROXY SHALL assign the next `seqId`, store the batch for the peer of `sourceCluster`, and respond `202` with the assigned `seqId` and the delivery outcome (`applied`, `queued` or `failed`) known at that time.
-  A batch from a cluster behind its spill whose items the proxy parked or dropped all is answered `204` without a `seqId` instead (`R-PRX-84`).
+- **R-SPI-96** (027) WHEN a Keycloak node sends a batch to Switchyard, THE extension SHALL send it to the controller using `controller-url` instead of `proxy-url`.
+  The option is `R-CFG-3`, and the removed `proxy-url` `R-SPI-97`, in [Configuration](configuration.md#extension-options).
+- **R-ING-1** (restated, 027) WHEN the controller receives `POST /q/switchyard/events` on its regular interface with a valid secret and a well-formed envelope, THE controller SHALL assign the next `seqId`, store the batch for the peer of `sourceCluster`, and respond `202` with the assigned `seqId` and the delivery outcome (`applied`, `queued` or `failed`) known at that time.
+  A batch from a cluster behind its spill whose items the controller parked or dropped all is answered `204` without a `seqId` instead (`R-PRX-84`).
   When the answer comes, before or after the delivery, is the queue's rule (`R-DLV-8`); a batch that spills is answered once it is handed to the target's writer, without waiting for the write (`R-PRX-86`).
-- **R-ING-2** THE PROXY SHALL assign `seqId` values that strictly increase across all accepted batches, in the order the proxy accepts them (`C-4`).
+- **R-ING-2** (restated, 027) THE controller SHALL assign `seqId` values that strictly increase across all accepted batches, in the order it accepts them (`C-4`).
   The store takes the next `seqId` under its lock, in the step that stores the batch, so `seqId` order equals acceptance order (`A-8`); an echo (`R-PRX-27`, `R-PRX-83`) takes a `seqId` of its own from the same sequence, and a batch answered `204` takes none.
-  The `seqId`s start at 1 in each process, as the proxy runs as one instance and keeps no queue across a restart (`D-60`, `L-4`).
+  The `seqId`s start at 1 in each controller process, as it keeps no queue across a restart (`L-4`).
 - **R-ING-3** IF the request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and store nothing.
 - **R-ING-4** IF the envelope is malformed or names an unknown source cluster, THEN THE PROXY SHALL respond `400` and store nothing.
   Malformed includes JSON that does not parse, a `schemaVersion` other than the proxy's, a missing `batchId`, `sourceCluster`, `sourceVersion`, `keyId` or `realm`, a `null` in `userIds`, `sessionIds` or `singleUseKeys`, and missing items or an item without a type; the answer is plain text with the reason, logged at `DEBUG`.
@@ -161,7 +164,8 @@ The [known limitations](../known-limitations.md) hold these in full; the operati
 
 | Requirements | Verified by |
 |---|---|
-| `R-ING-1` … `R-ING-5` | `IngestionTest` |
+| `R-ING-1` … `R-ING-5` | `IngestionTest` (the controller's listener, the sequence and the outcomes); `RoleRoutesTest` (the secret and the listener's isolation) |
+| `R-SPI-96` | `SwitchyardConfigTest` (extension: the controller URL), `CaptureIT`, `ApplyIT` and `NodeDepartureIT` (batches through the controller) |
 | `R-PRX-24`, `R-PRX-25`, `R-PRX-27` | `InMemoryEventStoreTest` (each matching rule, a claimed batch in the other queue, the echo with its `seqId` while draining, the `USER_DELETE` rules), `EventStoreEquivalenceTest`, `FlowsIT` step 6 |
 | `R-PRX-41` | `InMemoryEventStoreTest` (supersede, drop and echo with opaque bodies), `ItemCipherTest` (the sealed item's JSON), `FederatedUsersIT` step 10 (the proxy's log) |
 | `R-PRX-82` … `R-PRX-84` | `BehindSpillTest` (split by kind, parking, dropping, echo into the spill, empty batch answered), `ItemKindTest` |
@@ -176,3 +180,4 @@ The [known limitations](../known-limitations.md) hold these in full; the operati
 - [006](../specs/006-federated-users/spec.md) added the use of clear fields only (`R-PRX-41`).
 - [008](../specs/008-adoption/spec.md) added the readiness from the capture report (`R-DLV-11`), with `D-158`, `CA-21` and `A-60`.
 - [018](../specs/018-queue-spill/spec.md) added the writes of a cluster behind its spill (`R-PRX-82` to `R-PRX-84`) and restated `R-PRX-24` and `R-PRX-25` for `USER_DELETE`, with `D-221`, `D-223`, `D-226`, `D-229` and `A-76`.
+- [027](../specs/027-proxy-high-availability/spec.md) moved ingestion to the controller's regular interface (`R-ING-1`, `R-ING-2`, without `D-60`) and added the extension's send to `controller-url` (`R-SPI-96`).

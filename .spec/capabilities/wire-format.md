@@ -8,6 +8,7 @@ It collects the wire requirements (`R-WIRE-*`) of [001](../specs/001-walking-ske
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-WIRE-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
+Since [027](../specs/027-proxy-high-availability/spec.md), references below to the proxy's queue, ingestion, delivery and batch handling mean the controller; public proxies route traffic separately.
 
 ## Goal
 

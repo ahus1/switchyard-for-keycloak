@@ -24,6 +24,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - The findings of a security review: the proxy's memory stays bounded by its options during a long spill, many failed batches and nodes that restart under new names, and its shutdown counts the batches it loses instead of listing them ([024](specs/024-security-review/spec.md)).
 - Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
 - Durable replication: a failed send leaves an outbox entry in the cluster's own database that a relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy, so the proxy carries no replication in the steady state ([026](specs/026-durable-replication/spec.md)).
+- Proxy high availability: several public proxies keep serving through a proxy loss or a controller outage, while one controller coordinates routing and sequencing ([027](specs/027-proxy-high-availability/spec.md)).
 - Orderly node departure: a Keycloak process that exits cleanly attempts to remove its report from the proxy, so it need not hold a switch or a direct route back ([029](specs/029-node-departure/spec.md)).
 
 ## Milestone 2, hardening: remaining parts
@@ -38,9 +39,8 @@ In this order, named by their specs rather than letters, so a change of order re
 Milestones:
 
 - An outbox entry for every change, written in the transaction that makes it, so a node that dies between the commit and the dispatch loses nothing (`L-31`); it builds on the failure outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only when a send fails.
-- Proxy high availability: a data plane of several instances for the public traffic, and one instance for the control plane and the sequencer, with the data plane failing open to the drained-to cluster when that instance is lost during a drain ([027](specs/027-proxy-high-availability/spec.md)).
-- A queue that survives the loss of the proxy's sequencer, and a highly available control plane, the step after [027](specs/027-proxy-high-availability/spec.md), for when an operator cannot accept losing the queue during a drain.
-  The options for the queue are to replicate it to a follower, to have the extensions resend what the proxy had not acknowledged, or to accept that the drain fails and starts again.
+- A queue that survives the loss of the controller's sequencer, and a highly available control plane, the step after [027](specs/027-proxy-high-availability/spec.md), for when an operator cannot accept losing the queue during a drain.
+  The options for the queue are to replicate it to a follower, to have the extensions resend what the controller had not acknowledged, or to accept that the drain fails and starts again.
   The control plane's leader is elected on the shared volume with atomic file operations (an atomic create or rename) and a heartbeat, never file locks, which are unreliable on network volumes, and its lease carries an epoch that the leader increments, as the clocks of the nodes and the volume differ.
   A first version states the shared volume as a precondition (ReadWriteMany on Kubernetes); later, each send carries the instance ID and the epoch, an extension that sees two instances with the same epoch reports it so the preflight check fails, and rejecting an older epoch (fencing) prevents two instances from sequencing at once.
   An outbox entry for a batch that the sequencer answered `queued` is probably not part of it: the relay sends the entity's state as it reads it later, which can overwrite a newer change that the sequencer would have ordered (`L-37`, `L-50`).
@@ -75,7 +75,7 @@ Ideas:
   The costs: a wrapped authentication session provider, which waits for the `unwrap` method of `KF-16`; a batch with a synchronous send for every step of every login; notes and authenticator state that may differ between Keycloak versions, so an unknown note restarts the flow; and replication that runs for a session's lifespan before a switch, as a login started before Switchyard woke has nothing replicated (user input).
 - Routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`); this also lets a cluster behind its spill park its changes of single-use records instead of dropping them (`L-40`).
 - An endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
-- Separate secrets for the extension and the proxy and for operators on the proxy's management interface, as they grant different capabilities (`D-181`).
+- Separate secrets for the extension and the controller and for operators on the controller's management API, as they grant different capabilities (`D-181`).
 - Replication of the state of Keycloak's workflows (`WORKFLOW_STATE`), with due steps run only on the cluster that serves, so a step neither runs twice nor goes missing after a switch (`L-28`).
 - Replication of UMA permission tickets in steps, so sharing and approving need no freeze while Switchyard records: first the pending requests, created only and applied idempotently by resource, scope and requester, then approvals, then revocations; resources and user-managed policies stay frozen (`L-26`).
   Capture needs a wrapped permission ticket store, as the authorization store fires no events, and Keycloak creates a request in its own transaction after the grant's has rolled back; both are unverified.

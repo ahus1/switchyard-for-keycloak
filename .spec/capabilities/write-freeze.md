@@ -3,13 +3,14 @@
 Status: living; a capability file of the living specs (`D-278`).
 
 This is the current contract of how the proxy enforces the freeze on the edits that Switchyard does not replicate (`C-14`): it classifies each public write as open, frozen or unknown, and refuses the frozen and unknown ones while Switchyard records, with a body that tells the caller only that the change is blocked for now.
-It collects the requirements `R-PRX-53` to `R-PRX-60` of [015](../specs/015-security-gaps/spec.md), as they hold now; no later spec restated them.
-The 015 spec keeps requirements of other capabilities and stays as it is.
+It collects the requirements `R-PRX-53` to `R-PRX-60` of [015](../specs/015-security-gaps/spec.md), as they hold now, with `R-PRX-53`, `R-PRX-56` and `R-PRX-57` as [027](../specs/027-proxy-high-availability/spec.md) restated them.
+The 015 and 027 specs keep requirements of other capabilities and stay as they are.
+"The proxy" here means each public proxy, which enforces the freeze from the state it applied from the controller; the controller itself serves no public traffic (`CA-28`).
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
 The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.freeze`: `WriteGate` classifies and refuses in the interceptor of the public listener, `WriteRules` parses and matches the rules, `ScimMembersPatch` decides the SCIM exception, `KeycloakPath` in `….proxy.common` yields the forms of a path, shared with the block of the extension's paths, and `WriteStats` counts; the built-in rules are the resource `builtin-rules.yaml`, and `OperatorRules` holds the operator's rules, shared with the configuration ([code map](../../docs/development/code-map.md)).
-The controller decides the freeze and includes it in the state applied by every public proxy; `WriteGate` enforces that applied snapshot.
+The controller decides the freeze and includes it, with the operator's rules (`R-CFG-20`), in the state applied by every public proxy; `WriteGate` enforces that applied snapshot, the same `ProxySnapshot` that selects and counts the request's target (`LocalAdmission` in `….proxy.state`).
 The controller's `StateReadiness`, named "controller state ready", includes its initial freeze decision, while a public proxy needs no separate freeze-readiness check once it has applied its first configuration ([State and status](state-and-status.md), `R-PRX-49`, `R-PRX-100`).
 
 ## Goal
@@ -26,9 +27,9 @@ In scope: which public requests the proxy classifies, the built-in rules and the
 
 Out of scope:
 
-- The rules file's format, its validation, its reload and the option of the refusal's message ([Configuration](configuration.md), `R-CFG-12` … `R-CFG-14`).
+- The rules file's format, its validation, its reload, the option of the refusal's message and the controller's distribution of the rules to the proxies ([Configuration](configuration.md), `R-CFG-12` … `R-CFG-14`, `R-CFG-20`).
 - The log lines of refused and unknown writes, the reference and the caller's claims ([Preflight and hardening](preflight-and-hardening.md), `R-LOG-4` … `R-LOG-8`), and the preflight warnings about unknown writes and custom endpoints (`R-PRE-12`, `R-PRE-13`).
-- The counts of refused and unknown writes in the status JSON and on the status page (`R-STA-18`, `R-STA-19`), the timeline's entries for the rules file (`R-STA-21`), and the controller's initial freeze decision (`R-PRX-100`, from [023](../specs/023-review-findings/spec.md) and restated for the controller split of 027, which [State and status](state-and-status.md) holds).
+- The counts of refused and unknown writes, which each proxy reports to the controller, in the status JSON and on the status page (`R-STA-18`, `R-STA-19`), the timeline's entries for the rules file (`R-STA-21`), and the controller's initial freeze decision (`R-PRX-100`, from [023](../specs/023-review-findings/spec.md) and restated for the controller split of 027, which [State and status](state-and-status.md) holds).
 - The metrics of the freeze ([Observability](observability.md), `R-MET-15`, `R-MET-16`).
 - The tests that classify each version's write endpoints and the end-to-end test of the freeze ([Sandbox and tests](sandbox-and-tests.md), `R-TST-2`, `R-TST-3`).
 - The block of the extension's paths on the public listener (`R-PRX-39`, `R-PRX-40`), whose forms of a path the freeze reuses.
@@ -48,10 +49,17 @@ Out of scope:
 
 ### Classifying writes
 
-- **R-PRX-53** THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding; THE proxy SHALL forward every request that is not a write, also to an unknown endpoint, without a warning, as HTTP defines `GET`, `HEAD` and `OPTIONS` as safe.
+- **R-PRX-53** (restated, 027) THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding; THE proxy SHALL forward every request that is not a write, also to an unknown endpoint, without a warning, as HTTP defines `GET`, `HEAD` and `OPTIONS` as safe.
   A rule matches the segments of the path without its query one by one: `{name}` matches any one segment, a trailing `**` matches any rest, also none, and every other segment matches itself, case-sensitive.
+  THE proxy SHALL classify with the same applied snapshot that selects and counts the request's target.
+  A write refused by the freeze SHALL NOT reach an upstream or wait for a replication hold, but MAY count as in flight to its selected target until its refusal ends.
+  An in-flight count can therefore include a write that Keycloak never receives and can conservatively delay the closing step (user decision).
   (The 015 spec defined a write as any method other than `GET`, `HEAD` and `OPTIONS`; the proxy, the rules file and the user docs classify the four methods above, and forward any other method unclassified.)
-  Why in the interceptor (`D-193`): the proxy classifies in the interceptor of its public listener, before the cutover's admission and the hold, so a refused write never counts as a request in flight and never waits for a batch; it reads the capture state once per request, so a write admitted just before Switchyard wakes is forwarded, as a change made a moment before the capture change.
+  Why in the interceptor (`D-193`): the proxy classifies in the interceptor of its public listener, before the hold, so a refused write never waits for a batch; it reads the applied state once per request, so a write admitted just before Switchyard wakes is forwarded, as a change made a moment before the capture change.
+  (015 also classified before the cutover's admission, so a refused write never counted as a request in flight; 027 replaced that with `D-318` below.)
+  Why admission is counted before the freeze check (`D-318`): the freeze, the routing and the in-flight sample use one applied snapshot, without holding a lock across the asynchronous read of the body that some rules need.
+  Rejected: checking the freeze first and revalidating the snapshot, which would coordinate repeated asynchronous classification and its side effects.
+  Revisit: if conservative counts or slow request bodies materially delay drains.
   Why the built-in rules are a YAML resource in the format of the operator's file (`D-193`): one format serves the validation, the tests and the operator, who reads the built-in rules in the file `builtin-rules.yaml` that the release ZIP ships, as the reference and as an example.
   Rejected: rules in Java code, since the operator would need a second rendering of them; a listing in the reference page, rejected by the user, because repeating the rules in Markdown bloats the page, lacks the clarity of the YAML and can drift from the rules; a Vert.x Web handler before the proxy, which would duplicate the interceptor's state.
   Revisit: when Quarkus moves to vertx-http-proxy 5, whose interceptor API changes.
@@ -87,7 +95,8 @@ Out of scope:
 
 ### Refusing writes
 
-- **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, `403` for SSF's stream management, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
+- **R-PRX-56** (restated, 027) WHILE the proxy's applied state freezes writes, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, `403` for SSF's stream management, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE its applied state does not freeze writes, THE proxy SHALL forward frozen writes.
+  (Before 027 the condition was "WHILE Switchyard is recording"; the controller now decides the freeze, including the barrier before recording starts and until recording stops, `R-CAP-23`, and a proxy enforces what it applied.)
   The code is not in the refusal's body (`R-PRX-59`); the log line (`R-LOG-5`) and the status JSON's counts (`R-STA-18`) name it.
   Why `409` (user decision): the freeze is the current state, and the same request succeeds once Switchyard sleeps, which is what `409 Conflict` means, and the proxy's other refusals that depend on state answer it too (`R-STA-14`); a rule can set another status.
   Rejected: `423 Locked`, which is WebDAV's; `503`, which invites clients and load balancers to retry and monitoring to page; `403`, which points administrators to their roles; `405`, which says the method never works there.
@@ -95,7 +104,7 @@ Out of scope:
   Why the refusal answers from the interceptor (`D-204`): `WriteGate` returns the request's response with the refusal set, without sending the request upstream and without `Connection: close`, so Vert.x discards the rest of the body and the connection stays open on HTTP/1.1 and HTTP/2; a body that a rule reads (`R-PRX-55`) is read up to its limit and set back for Keycloak; so the refusal stays where the classification is (`D-193`), and a client such as the admin console keeps its connection.
   Rejected: a Vert.x Web handler before the proxy, which would need its own body handling; closing the connection after a refusal, which costs the client a new connection and TLS handshake; a reset of the HTTP/2 stream, which a client reports as a network error.
   Revisit: when Quarkus moves to Vert.x 5 and vertx-http-proxy 5, whose interceptor API changes.
-- **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
+- **R-PRX-57** (restated, 027) WHILE the proxy's applied state freezes writes, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE its applied state does not freeze writes, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
   The key under which the proxy counts an unknown write is its method and its path up to and including the provider segment, with `{realm}` for the realm and `/…` for any rest, such as `POST /admin/realms/{realm}/my-extension/…`, or up to the first segment after `/admin/` outside a realm, cut to 200 characters; a forwarded write counts and warns only when the cluster did not answer `404` or `405` (`R-LOG-4`).
   Why fail closed while recording and warn while asleep (user decision): failing closed keeps an endpoint that the built-in rules miss from changing one cluster only, and the warnings while asleep let the operator find custom endpoints and add rules before waking; this keeps `D-126`'s failing closed and adds the warning.
 - **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
@@ -134,10 +143,13 @@ Those that do are under their requirement.
 |---|---|
 | `R-PRX-53`, `R-PRX-58`, `A-68`, `A-70` | `KeycloakPathTest` (forms), `WriteGateTest` (classification order, any form frozen, reads never classified), `PublicBlockIT` |
 | `R-PRX-54`, `R-PRX-55` | `BuiltInRulesTest` (each write endpoint of each supported version classified as expected, none unknown), `ScimMembersPatchTest` |
-| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles with the configured or the rule's message and the reference, nothing else in the body, `Cache-Control: no-store`, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
-| `R-PRX-53` … `R-PRX-59` end to end | `FreezeIT` (refused writes reach neither cluster, the body holds the message and the reference, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
+| `R-PRX-53` (027: one snapshot, refused writes counted in flight) | `CutoverRunTest` (`concurrentSnapshotChangesNeverSplitARequestFromItsSnapshot`, `aRequestIsCountedUnderTheStateItWasRoutedUnderAndReleasedOnce`), `WriteGateTest` (`aRefusedWriteKeepsItsAdmissionSnapshotWhileTheGateReadsItsBody`, `theSplitGateUsesFreezeAndRulesFromTheSameSnapshot`) |
+| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (the applied freeze enforced, rules installed from the controller, status, codes, both body styles with the configured or the rule's message and the reference, nothing else in the body, `Cache-Control: no-store`, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
+| `R-PRX-56`, `R-PRX-57` counts | `WriteGateTest` (`refusedWritesAreCountedPerCodeAndStartAgainWhenSwitchyardWakes`, `theProxyReportsItsOwnCountsToTheControllerInItsPoll`), `ProxyRulesTest` (rules from the controller's snapshot, kept while isolated), `StatusWritesTest` (each proxy's counts under their codes) |
+| `R-PRX-53` … `R-PRX-59` end to end | `ProxyHaIT` (`freezeAndOperatorRulesReachBothProxies`), `FreezeIT` (refused writes reach neither cluster, the body holds the message and the reference, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
 
 ## History
 
 - [015](../specs/015-security-gaps/spec.md), [plan](../specs/015-security-gaps/plan.md) and [tasks](../specs/015-security-gaps/tasks.md) added the classification and the refusal of writes (`R-PRX-53` to `R-PRX-60`), implementing `D-126` and `D-185` of Milestone 2f, with `D-193`, `D-195`, `D-197`, `D-198`, `D-204` and `D-205`; it removed `L-35` and narrowed `L-26` to permission requests at the token endpoint and `L-27` to traffic that bypasses the proxy.
 - [023](../specs/023-review-findings/spec.md) added the freeze while the proxy starts without a state file (`R-PRX-100`, `D-270`), which the proxy's state and status hold.
+- [027](../specs/027-proxy-high-availability/spec.md) restated the classification and the refusals for the public proxies, which enforce the freeze and rules they applied from the controller (`R-PRX-53`, `R-PRX-56`, `R-PRX-57`), with `D-318`; a refused write may now count as a request in flight.

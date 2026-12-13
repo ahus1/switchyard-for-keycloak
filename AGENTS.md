@@ -1,8 +1,8 @@
 # Agent instructions
 
 Switchyard enables zero-downtime blue-green minor and major upgrades of Keycloak with bidirectional rollback.
-Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak extension (`switchyard-spi`) and a Quarkus proxy.
-The proxy also switches public traffic between them.
+Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak extension (`switchyard-spi`) and a Quarkus controller.
+One or more public proxies route traffic between them, while the single controller coordinates their state and sequences queued changes.
 
 This repository is developed spec-driven, following the GitHub Spec Kit flow: constitution → specification → technical plan → tasks → implementation.
 The specifications are the source of truth, and the code follows them.

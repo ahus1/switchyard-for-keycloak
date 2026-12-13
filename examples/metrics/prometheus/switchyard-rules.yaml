@@ -92,7 +92,7 @@ groups:
           severity: warning
         annotations:
           summary: "More than 1% of sends from {{ $labels.cluster }} time out"
-          description: "{{ $value | humanizePercentage }} of the extension's sends to the controller timed out. Check the controller's load and the network between them; the timeout is the extension's dispatch-timeout option."
+          description: "{{ $value | humanizePercentage }} of the extension's sends timed out. Check the destination's load and the network; the timeout is the extension's dispatch-timeout option."
 
       - alert: SwitchyardAppliesRejected
         expr: sum by (cluster) (increase(switchyard_apply_batches_total{outcome="rejected"}[5m])) > 0
@@ -100,8 +100,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.cluster }} rejects batches from the controller"
-          description: "The nodes of {{ $labels.cluster }} refused batches that the controller delivered. Check the Keycloak log for the reason, such as a version mismatch or a wrong secret."
+          summary: "{{ $labels.cluster }} rejects batches"
+          description: "The nodes of {{ $labels.cluster }} refused batches from the controller or the peer cluster. Check the Keycloak log for the reason, such as a version mismatch or a wrong secret."
 
       - alert: SwitchyardDrainingTooLong
         expr: switchyard_mode{state=~"DRAINING_TO_.*"} == 1
