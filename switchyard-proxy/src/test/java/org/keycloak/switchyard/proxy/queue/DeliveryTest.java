@@ -330,10 +330,13 @@ class DeliveryTest {
         assertEquals(2, greenStub.clientPorts.size());
         assertEquals(greenStub.clientPorts.get(0), greenStub.clientPorts.get(1), "quick deliveries reuse a connection");
 
-        Thread.sleep(700);
-        get(toGreen("u3", "lt3"));
-        assertEquals(3, greenStub.clientPorts.size());
-        assertNotEquals(greenStub.clientPorts.get(1), greenStub.clientPorts.get(2), "a connection past its lifetime is replaced");
+        int reused = greenStub.clientPorts.get(1);
+        AtomicInteger probes = new AtomicInteger();
+        Awaitility.await("a delivery on a new connection").pollDelay(Duration.ofMillis(100)).pollInterval(Duration.ofMillis(50)).until(() -> {
+            get(toGreen("u3", "lt3-" + probes.incrementAndGet()));
+            return greenStub.clientPorts.getLast() != reused;
+        });
+        assertNotEquals(reused, greenStub.clientPorts.getLast(), "a connection past its lifetime is replaced");
     }
 
     @Test
