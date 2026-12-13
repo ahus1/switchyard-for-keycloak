@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.keycloak.common.Version;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
@@ -24,6 +26,7 @@ import org.keycloak.switchyard.common.NodeReport.View;
 import org.keycloak.switchyard.spi.capture.NodeReporter.Membership;
 import org.keycloak.switchyard.spi.capture.NodeReporter.Row;
 
+@Execution(ExecutionMode.CONCURRENT)
 class NodeReporterTest {
 
     private static final Membership MEMBER = new Membership("blue-0", "blue", new View("3", List.of("blue-0", "blue-1")));

@@ -42,6 +42,7 @@ import org.jboss.logmanager.formatters.PatternFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
@@ -63,6 +64,7 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
  * A stalled proxy is covered on the containers by {@code CaptureIT}.
  * The dispatch carries the trace context, and the span attributes name no user, session or token (R-TRC-1, R-TRC-4, R-TRC-6).
  */
+@Isolated("Captures the process-wide Dispatcher logger")
 class DispatcherTest {
 
     private static final PatternFormatter MESSAGE = new PatternFormatter("%s");
