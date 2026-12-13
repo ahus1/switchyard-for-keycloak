@@ -36,7 +36,8 @@ T-341 updates the distribution and deployment examples for both roles.
 T-342 exercises multiple proxies and controller recovery with real Keycloak.
 T-343 updates metrics and traces for both roles.
 T-344 updates the operator and architecture guidance and verifies the feature.
-Next: T-345 is maintainer acceptance.
+T-345 is accepted by the maintainer.
+Next: T-346 consolidates the delivered requirements into the living capabilities.
 
 ## Phase A: complete the specification
 
@@ -170,7 +171,7 @@ The phase ends with the existing default verify still green.
 
 ## Acceptance and handover
 
-- [ ] **T-345 The maintainer accepts the feature.**
+- [x] **T-345 The maintainer accepts the feature.**
   The maintainer tries the split deployment and recovery as an operator, and approves it or names a change to make before acceptance.
   Done when: the maintainer has approved the feature.
   Prerequisites: T-344.
