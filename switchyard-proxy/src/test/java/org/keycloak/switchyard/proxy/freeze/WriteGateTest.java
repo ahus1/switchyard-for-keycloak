@@ -618,8 +618,9 @@ class WriteGateTest {
         send("POST", "/admin/realms/r/reported-ext/a", "{}");
         send("POST", "/admin/realms/r/reported-ext/b", "{}");
         String key = "POST /admin/realms/{realm}/reported-ext/…";
-        // the next poll carries the counts; a poll in flight ends within the long poll
+        // the next poll carries the counts; the nudge ends a poll in flight, which otherwise ends within the long poll
         org.awaitility.Awaitility.await("the controller has the proxy's counts").atMost(java.time.Duration.ofSeconds(30)).untilAsserted(() -> {
+            StubController.nudge();
             JsonNode reported = StubController.counters(instanceId);
             assertEquals(stats.refused().get(StatusCode.STRUCTURAL_FREEZE), reported.path("refused").path("STRUCTURAL_FREEZE").asLong());
             assertEquals(2L, reported.path("refused").path("UNKNOWN_WRITE").asLong());

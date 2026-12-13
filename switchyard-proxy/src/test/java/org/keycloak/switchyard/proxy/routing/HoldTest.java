@@ -352,9 +352,10 @@ public class HoldTest {
         assertReported();
     }
 
-    /** The proxy's hold counts reach the controller in its next poll, which a poll in flight delays by at most the long poll. */
+    /** The proxy's hold counts reach the controller in its next poll, which a poll in flight delays by at most the long poll unless the stub ends it. */
     private void assertReported() {
         Awaitility.await("the controller has the proxy's hold counts").atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            StubController.nudge();
             var green = StubController.counters(instanceId).path("targets").path("GREEN");
             assertEquals(hold.held(ClusterName.GREEN), green.path("held").asLong());
             assertEquals(hold.timeouts(ClusterName.GREEN), green.path("holdTimeouts").asLong());

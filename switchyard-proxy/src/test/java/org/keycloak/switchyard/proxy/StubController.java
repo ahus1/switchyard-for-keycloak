@@ -134,6 +134,12 @@ public final class StubController {
         call("deliver", "seq", Long.toString(seqId));
     }
 
+    /** Ends the polls in flight by a new desired version without a change, so the proxies report their counts in the next poll instead of after the long poll. */
+    public static void nudge() {
+        ensure();
+        call("nudge");
+    }
+
     /** The latest counts that the proxy with {@code instanceId} reported in a poll, as the controller keeps them, or a missing node while it reported none. */
     public static com.fasterxml.jackson.databind.JsonNode counters(String instanceId) {
         ensure();
@@ -210,6 +216,14 @@ public final class StubController {
                 store.compareAndSetController(c, new ControllerState(c.desiredVersion(), null, null, c.counterHighWater(), c.sessionHighWater(), c.members(), c.releaseVersion()));
                 awaitApplied();
                 return "ok";
+            }
+            case "nudge" -> {
+                while (true) {
+                    var c = store.current().controller();
+                    if (store.compareAndSetController(c, c.published(Math.addExact(c.desiredVersion(), 1), c.returnBarrier()))) {
+                        return "ok";
+                    }
+                }
             }
             case "capture" -> {
                 store.setCapture(CaptureState.valueOf(request.getParam("state")), "test");
