@@ -466,6 +466,7 @@ When the deadline has passed, each proxy sends nothing more to the drained-from 
 The controller waits for every known proxy to acknowledge the closing state and report its in-flight count, or be safely gone, and for the drained-to cluster to be ready and, unless the switch is forced, its queue to empty.
 It waits for nonzero reported counts only until `switchyard.hold.timeout` after the drain deadline, `2s` by default, and warns if it switches with a nonzero count.
 The count is the proxy's last report and can include a request that has already finished.
+An unchanged long poll ends after one second during draining or closing, and after 10 seconds in a stable mode, so the next poll brings fresh in-flight counts and status counters.
 The controller then switches to the new mode and restores the chosen route.
 For the direct route, it keeps delivery before the answer without a gap through the route handover, bounded by the forward timeout.
 An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the controller refuses to start a cutover while an outbox holds an entry, and reads both clusters' capture reports at that moment.

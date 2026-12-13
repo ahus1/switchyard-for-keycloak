@@ -711,6 +711,7 @@ To see each refused request with its method and path, raise the category `org.ke
 The status JSON counts the refused writes per code since Switchyard last woke under `controller.proxies[].counters.refused`, one count set per proxy as of its last report, and the status page shows the totals of unknown writes and how many proxies reported.
 
 The proxies own these counts and report them to the controller in their periodic poll, so they are samples, not live values.
+While draining or closing a switch, a connected proxy reports about every second; in a stable mode, it reports about every 10 seconds, or sooner when the controller changes the desired state.
 A sample is `CURRENT` while its proxy is connected, but can still lag behind it by up to a poll; it is `STALE` once the proxy lost contact, reported a graceful departure or was reported as fenced, and shows the age of the last report; it is `UNAVAILABLE` before the proxy's first report, after a restart of the proxy or of the controller, and shows no count, which is not zero.
 The proxy's own metrics on its management port stay live and are the proxy's alone; read the controller's samples for the whole fleet, and a proxy's metrics for the latest value of one.
 The [preflight check](#the-preflight-check) warns with `PROXY_COUNTS_INCOMPLETE` for each active proxy that has not reported or lost contact, so the unknown writes it lists may lack that proxy's writes; it names the proxy and the age of its last report, and blocks nothing.

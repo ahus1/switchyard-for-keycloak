@@ -251,15 +251,15 @@ public class ControllerProtocolRoutes {
                 if (reported == null || reported != desired.version()) {
                     send(ctx, desired);
                 } else {
-                    longPoll(ctx, reported);
+                    longPoll(ctx, reported, desired.mode().draining() || desired.closing());
                 }
             }
         }).onFailure(e -> fail(ctx, e));
     }
 
     /** Holds the poll until the desired version differs from the one the proxy applied, for at most the long poll; the version is read from memory, never from a file. */
-    private void longPoll(RoutingContext ctx, long applied) {
-        long deadline = System.nanoTime() + ControllerProtocol.LONG_POLL.toNanos();
+    private void longPoll(RoutingContext ctx, long applied, boolean draining) {
+        long deadline = System.nanoTime() + (draining ? ControllerProtocol.DRAIN_LONG_POLL : ControllerProtocol.LONG_POLL).toNanos();
         long[] timer = new long[1];
         boolean[] done = new boolean[1];
         ctx.response().closeHandler(v -> {
