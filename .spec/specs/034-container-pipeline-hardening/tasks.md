@@ -13,9 +13,11 @@ Do not push to `main` or publish a production release, snapshot or respin as a t
 ## Handover
 
 T-351 verified the multi-platform OCI export, pinned Trivy and Preflight, and digest-preserving transfer to an isolated local registry.
+T-352 added the OCI build, scan, Preflight and publication helpers, keeping the old workflow interfaces intact.
+Its focused helper checks are run manually until the workflows migrate.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
 
-Next: T-352.
+Next: T-353.
 
 ## Phase A: checked publication
 
@@ -26,7 +28,7 @@ Next: T-352.
   Done when: the pinned scanner finds each planted secret for the intended reason, the clean scans and Preflight pass, the transfer preserves the digests, and an incompatible tool or registry behavior is reported before implementation.
   Use uniquely named local resources and remove only those created by this task.
 
-- [ ] **T-352 Image helpers build and check one OCI artifact.**
+- [x] **T-352 Image helpers build and check one OCI artifact.**
   Add or adapt the image build, platform scan, Preflight and publication helpers described in the plan, with checksum and platform validation and without registry credentials in build or check paths (`R-REL-19`, `R-REL-20`, `R-REL-22` to `R-REL-24`, `D-324`).
   Keep the existing workflows working until their callers migrate; remove any temporary compatibility interface only after all callers have moved.
   Done when: focused checks cover both supported platforms, missing or duplicate platforms, a clean image, synthetic secrets, scanner and Preflight failures, digest-preserving publication to a local registry and resource cleanup; the workflow and shell linters pass.
