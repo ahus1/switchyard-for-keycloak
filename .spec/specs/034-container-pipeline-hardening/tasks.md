@@ -12,14 +12,14 @@ Do not push to `main` or publish a production release, snapshot or respin as a t
 
 ## Handover
 
-Nothing done yet.
+T-351 verified the multi-platform OCI export, pinned Trivy and Preflight, and digest-preserving transfer to an isolated local registry.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
 
-Next: T-351.
+Next: T-352.
 
 ## Phase A: checked publication
 
-- [ ] **T-351 The image transfer toolchain is verified.**
+- [x] **T-351 The image transfer toolchain is verified.**
   Check that the selected GitHub-hosted runner has Buildx and Skopeo, and exercise an actual multi-platform Buildx OCI export, both platforms with the pinned Trivy, Preflight against the exported `amd64` image, and a digest-preserving transfer to an isolated local registry (`R-REL-19`, `R-REL-20`, `R-REL-23`, `D-324`).
   Check a clean image and synthetic secrets in each architecture, and compare the exported and transferred index and platform digests.
   Record the tool versions, commands, results and any incompatibility in the plan.

@@ -71,9 +71,22 @@ Fail if the registry cannot retain the index and image digests, and verify the p
 The scanner's per-platform conversion is only a way to inspect the image layers; it is not the publication artifact.
 
 A local probe with synthetic `amd64` and `arm64` OCI images selected the requested architecture with Skopeo, found a planted secret in the `arm64` image with the locally installed Trivy, passed a clean `amd64` image, and preserved the index digest in an OCI-to-OCI copy.
-It did not verify the pinned Trivy version, Buildx export, Preflight, GitHub artifact transfer or Quay publication; those remain required checks.
+That initial probe did not verify the pinned Trivy version, Buildx export or Preflight; T-351 checks them below.
 The fresh-runner build, scan and release split also follows the approach proposed in [keycloak-rel/keycloak-rel#208](https://github.com/keycloak-rel/keycloak-rel/pull/208), whose multi-platform scan and CI jobs had not yet run when reviewed.
 That proposal invokes Trivy directly on an OCI layout; this plan uses explicit platform selection and conversion, which the local probe exercised, until the pinned Trivy's multi-platform layout handling is verified.
+
+T-351 verified the toolchain locally with Buildx 0.39.1, BuildKit 0.35.2, Skopeo 1.25.1, checksum-verified Trivy 0.77.0 and Preflight 1.23.0.
+The [Ubuntu 26.04 runner image inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md) lists Buildx and Skopeo; the fork run must still verify the actual runner and Quay.
+The local checks used uniquely named builder and registry resources and a registry port chosen by Docker:
+
+- `docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --output type=oci,dest=...` exported three small fixtures and the real proxy context, with the real base pinned by digest.
+- For each platform, `skopeo --override-os linux --override-arch <arch> copy oci:<layout> docker-archive:<file>:fixture:<arch>` selected that platform, whose config was checked before scanning.
+  `trivy image --quiet --scanners secret --offline-scan --exit-code 1 --skip-version-check --disable-telemetry --input <file>` passed on both clean fixtures and both real image platforms, and detected a synthetic private key on each platform without flagging the other.
+- `skopeo copy --all --preserve-digests --dest-tls-verify=false oci:<layout> docker://127.0.0.1:<port>/switchyard:spike` copied the real two-platform image to the isolated registry.
+  The index bytes and digest matched, and fetching each platform manifest by its index digest produced that same digest.
+- `preflight check container 127.0.0.1:<port>/switchyard:spike --insecure` returned zero and `Preflight result: PASSED` on the exported image.
+
+These are local checks, not evidence that GitHub artifact transfer, the hosted runner, or Quay publication works.
 
 ### Respin context and tags
 
