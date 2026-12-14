@@ -17,3 +17,6 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 
 # fixtures of the respin's context, tag numbering and publication order (R-REL-10, R-REL-25, R-REL-26)
 .github/scripts/test-respin.sh
+
+# fixtures of the release's job gates, version commit bundle, branch cleanup and image publication (R-REL-1, R-REL-2, R-REL-19 to R-REL-24)
+.github/scripts/test-release.sh

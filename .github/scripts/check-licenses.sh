@@ -7,9 +7,10 @@
 # the CI jobs verify, and the nightly and release workflows call it.
 # It also fails when a file of the release has no licence or NOTICE file (R-REL-18).
 # A component under several licences passes when one of them is allowed, as Maven's licence lists mean "or".
-# Usage: check-licenses.sh
+# Usage: check-licenses.sh [source-directory]
+# It checks the repository that holds the script, or the source directory, such as a release workflow's checkout of the selected commit.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+cd "${1:-$(dirname "$0")/../..}"
 
 # Apache-2.0 is the project's own licence; the others are the allowlist's SPDX identifiers
 allowed=" Apache-2.0 0BSD BSD-2-Clause BSD-2-Clause-FreeBSD BSD-3-Clause MIT MIT-0 ISC OpenSSL OpenSSL-standalone PSF-2.0 Python-2.0 Python-2.0.1 PostgreSQL SSLeay-standalone UPL-1.0 X11 Zlib "

@@ -16,9 +16,11 @@ T-351 verified the multi-platform OCI export, pinned Trivy and Preflight, and di
 T-352 added the OCI build, scan, Preflight and publication helpers, keeping the old workflow interfaces intact.
 Its focused helper checks are run manually until the workflows migrate.
 T-353 split the respin into build, scan and publication jobs, and checked its context against the 0.5.0 release assets.
+T-354 gates both release publishers on the checks and transfers the version commit, release files and image as separate verified artifacts.
+Its branch cleanup requires proof that this run created the branch; an interrupted push before that proof can leave the branch for an operator to remove.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
 
-Next: T-354.
+Next: T-355.
 
 ## Phase A: checked publication
 
@@ -43,7 +45,7 @@ Next: T-354.
   Done when: focused checks cover the released context, both scan architectures, old and new tag numbering, pagination, a conflicting tag, an unavailable registry and an alias failure; workflow and documentation checks pass.
   Prerequisites: T-352.
 
-- [ ] **T-354 A release publishes only checked artifacts.**
+- [x] **T-354 A release publishes only checked artifacts.**
   Split release preparation, checks and GitHub and registry publication, carrying the signed-off version commit, annotated tag, distribution and original OCI artifact across the job boundaries as the plan describes (`R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7`, `R-REL-19` to `R-REL-24`, `D-324`, `D-325`, `D-327`).
   Gate both destinations on the scans and Preflight, use `<version>-0` for the first image, and clean up only this run's temporary branch with its expected commit.
   Done when: focused checks cover invalid inputs, bundle and artifact mismatches, failed checks, existing numbered tags, publication failures and safe branch cleanup; the workflow and shell linters pass.
