@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fails when Trivy's secret scanner finds a secret in what a release or a nightly publishes, before anything is published.
 # files <directory>: the files in the directory, with the ZIPs and JARs unpacked, as they hold the shipped files.
-# image <context>: the proxy image built for amd64 from the context and loaded locally, as build-image.sh builds and pushes in one step.
 # oci <archive> <sha256>: both platforms of the OCI image archive that build-image.sh --export wrote, each selected into an archive of its own
 # and scanned by the pinned Trivy; it fails on a finding, on a missing, duplicate or unexpected platform, and when the selection or Trivy fails.
-# Usage: scan-secrets.sh files <directory> | image <context> | oci <archive> <sha256>
+# Usage: scan-secrets.sh files <directory> | oci <archive> <sha256>
 set -euo pipefail
 start=$PWD
 cd "$(dirname "$0")/../.."
 
-mode=${1:?files or image}
-target=${2:?directory or image context}
+mode=${1:?files or oci}
+target=${2:?directory or archive}
 scan=(trivy --quiet)
 common=(--scanners secret --offline-scan --exit-code 1 --skip-version-check --disable-telemetry)
 
@@ -24,12 +23,6 @@ case "$mode" in
       unzip -q -o "$archive" -d "$archive.unpacked"
     done < <(find "$work" -type f \( -name '*.zip' -o -name '*.jar' \) -print0)
     "${scan[@]}" fs "${common[@]}" "$work"
-    ;;
-  image)
-    tag=switchyard-scan:local
-    mkdir -p "$target/data" "$target/spill" # an artifact drops the empty directories
-    docker build --quiet --tag "$tag" "$target" > /dev/null
-    "${scan[@]}" image "${common[@]}" "$tag"
     ;;
   oci)
     # shellcheck source=.github/scripts/image-oci.sh
@@ -46,8 +39,8 @@ case "$mode" in
     done
     ;;
   *)
-    echo "Usage: scan-secrets.sh files <directory> | image <context> | oci <archive> <sha256>" >&2
+    echo "Usage: scan-secrets.sh files <directory> | oci <archive> <sha256>" >&2
     exit 2
     ;;
 esac
-[ "$mode" = oci ] || echo "No secrets found in the $mode scan of $target"
+[ "$mode" = oci ] || echo "No secrets found in the files of $target"

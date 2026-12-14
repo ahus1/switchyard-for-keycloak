@@ -20,3 +20,6 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 
 # fixtures of the release's job gates, version commit bundle, branch cleanup and image publication (R-REL-1, R-REL-2, R-REL-19 to R-REL-24)
 .github/scripts/test-release.sh
+
+# fixtures of the nightly's job gates, skip behavior, failure report and image helpers (R-CI-9, R-REL-19 to R-REL-24)
+.github/scripts/test-nightly.sh

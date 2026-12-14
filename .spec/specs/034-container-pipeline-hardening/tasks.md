@@ -18,9 +18,10 @@ Its focused helper checks are run manually until the workflows migrate.
 T-353 split the respin into build, scan and publication jobs, and checked its context against the 0.5.0 release assets.
 T-354 gates both release publishers on the checks and transfers the version commit, release files and image as separate verified artifacts.
 Its branch cleanup requires proof that this run created the branch; an interrupted push before that proof can leave the branch for an operator to remove.
+T-355 gates both nightly publishers on the checks, separates the current workflow helpers from the selected source and updates the threat model.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
 
-Next: T-355.
+Next: T-356.
 
 ## Phase A: checked publication
 
@@ -51,7 +52,7 @@ Next: T-355.
   Done when: focused checks cover invalid inputs, bundle and artifact mismatches, failed checks, existing numbered tags, publication failures and safe branch cleanup; the workflow and shell linters pass.
   Prerequisites: T-353.
 
-- [ ] **T-355 A nightly replaces a snapshot only after checks pass.**
+- [x] **T-355 A nightly replaces a snapshot only after checks pass.**
   Separate nightly build, checks and the GitHub and registry publishers; keep the existing skip behavior and report failures from the new jobs (`R-CI-9`, `R-CI-16`, `R-REL-19` to `R-REL-24`, `D-324`, `D-325`).
   Remove compatibility paths no longer used after all workflows have migrated.
   Review and update the threat model for the changed publication trust path.
