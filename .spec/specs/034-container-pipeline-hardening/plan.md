@@ -8,6 +8,7 @@ The decisions are in [decisions.md](../../decisions.md).
 ## Spec changes
 
 The maintainer changed the initial image tag to `-0` and the first respin to `-1` after approving the plan.
+The maintainer then approved verification on a test branch in the main repository and an isolated GHCR package instead of a fork.
 
 ## Versions
 
@@ -76,7 +77,7 @@ The fresh-runner build, scan and release split also follows the approach propose
 That proposal invokes Trivy directly on an OCI layout; this plan uses explicit platform selection and conversion, which the local probe exercised, until the pinned Trivy's multi-platform layout handling is verified.
 
 T-351 verified the toolchain locally with Buildx 0.39.1, BuildKit 0.35.2, Skopeo 1.25.1, checksum-verified Trivy 0.77.0 and Preflight 1.23.0.
-The [Ubuntu 26.04 runner image inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md) lists Buildx and Skopeo; the fork run must still verify the actual runner and Quay.
+The [Ubuntu 26.04 runner image inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md) lists Buildx and Skopeo; the hosted run must still verify the actual runner.
 The local checks used uniquely named builder and registry resources and a registry port chosen by Docker:
 
 - `docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --output type=oci,dest=...` exported three small fixtures and the real proxy context, with the real base pinned by digest.
@@ -106,6 +107,26 @@ Update mutable aliases only after the numbered tag succeeds.
 Quay's documented immutable-tag policies are not available in personal namespaces, so the workflow cannot enforce immutability against an independently concurrent registry writer.
 The concurrency group serializes these workflows, but does not lock external writers; document this residual risk rather than claiming registry-enforced immutability.
 
+### Hosted verification
+
+Create a separate test branch, without pushing or changing `main`.
+On that branch only, adapt the release, nightly and respin workflow files to use distinct test names for their GitHub releases, tags and temporary branches, and `ghcr.io/ahus1/switchyard-pipeline-test` for images.
+Keep their existing file names so GitHub can dispatch the branch versions of workflows that exist on the default branch.
+Disable schedules and use test-only concurrency groups.
+Check that each chosen name is absent before use; never delete or move an existing production release, tag, image or branch.
+Publish test GitHub releases as pre-releases without marking them latest.
+
+The test copies may select the test branch's commit instead of requiring a commit on `main`, and substitute test release notes where needed.
+Their GHCR publisher gets only the permissions and authentication needed for that test package; no production Quay credentials are used.
+Adapt the respin's tag enumeration to the test registry, and isolate nightly failure reporting so injected failures do not create or alter production issues.
+Keep the production job boundaries, artifact transfers, scanners, Preflight and publication helpers unchanged wherever possible.
+Run the failure and success scenarios in the verification mapping, and record the exact test-only differences, run URLs and results.
+
+The test branch and the test releases, tags and images remain for the maintainer to inspect and remove.
+Do not merge the test-only changes or publish a production release or image.
+The GHCR run verifies the hosted workflow and digest-preserving transfer to that registry, not Quay authentication, Quay publication or the unmodified production-only selection and destination guards.
+Report those gaps rather than treating the test copies as proof of them.
+
 ## Decisions
 
 - **D-324** Export one multi-platform OCI layout, scan both of its images on a separate runner and publish the original build artifact with digest preservation.
@@ -121,24 +142,28 @@ The concurrency group serializes these workflows, but does not lock external wri
   Alternatives rejected: renumbering old images; assuming registry-wide immutability in a personal namespace.
   Revisit: if the registry or namespace changes and supports enforced immutable tag policies.
   This supersedes `D-326`.
+- **D-328** Exercise test-only workflow copies on a branch in the main repository, with distinct test releases and tags and an isolated GHCR package.
+  Why: the maintainer can inspect and remove the test releases without creating a fork or touching production publication destinations.
+  Alternatives rejected: publishing production tags as a test; treating local checks as evidence of hosted artifact transfer; assuming GHCR proves Quay behavior.
+  Revisit: if a Quay test repository becomes available or production Quay behavior must be verified before acceptance.
 
 ## Requirement → verification mapping
 
 | Requirement | Verified by |
 |---|---|
-| `R-REL-21`, `R-REL-22` | Review job permissions, environment and secret references; on an isolated fork verify build and check jobs run without write tokens or registry secrets and publishers receive only their own credentials. |
+| `R-REL-21`, `R-REL-22` | Review production job permissions, environment and secret references; on the test branch verify build and check jobs run without write tokens or registry secrets and publishers receive only their own test credentials. |
 | `R-REL-23`, `R-REL-15`, `R-REL-16`, `R-REL-19` | Build an OCI index, scan both platforms, copy the original build artifact to an isolated registry, and compare the checked and published index and platform digests, architectures and labels; modify the scanner's local copy and verify it cannot replace the publisher's artifact. |
 | `R-REL-19`, `R-REL-24` | Plant synthetic secrets separately in release files and each image architecture, and inject scanner failures; release, nightly and respin must fail before publication, leaving a previous nightly release and image unchanged. |
 | `R-REL-20`, `R-REL-24` | Run Preflight against the built image, an image with prohibited labels, and an unavailable or failing Preflight; verify that neither release destination is published on failure. |
-| `R-REL-25`, `R-REL-17`, `R-REL-18` | On a fork, respin a release from its checksum-verified assets and inspect both resulting images for the JAR, generated notice, licence and third-party licence list. |
+| `R-REL-25`, `R-REL-17`, `R-REL-18` | On the test branch, respin a test release from its checksum-verified assets and inspect both resulting images for the JAR, generated notice, licence and third-party licence list. |
 | `R-REL-4`, `R-REL-10`, `R-REL-26` | On an isolated registry, exercise an initial release, consecutive respins, older releases with and without numbered tags, paginated tags, existing-tag conflicts and a failed alias update; verify the tags and unchanged GitHub Release. |
-| `R-REL-1`, `R-REL-2`, `R-REL-7`, `A-88`, `A-89` | Exercise release on a fork with an isolated registry, including a rejected input, a failed check, a failed publication and branch cleanup; verify the chosen commit, signed-off version commit, annotated tag and unchanged `main`. |
-| `R-CI-9`, `R-CI-16` | Run the existing workflow and shell linters, then exercise successful, skipped and failed nightly runs on a fork, including the failure report. |
+| `R-REL-1`, `R-REL-2`, `R-REL-7`, `A-88`, `A-89` | Exercise test release copies on the branch and GHCR, including a rejected input, a failed check, a failed publication and branch cleanup; verify the chosen commit, signed-off version commit, annotated tag and unchanged `main`, and report production guards not exercised. |
+| `R-CI-9`, `R-CI-16` | Run the existing workflow and shell linters, then exercise successful, skipped and failed nightly test runs on the branch, including isolated failure reporting. |
 
 Use the repository's existing lint and documentation checks.
 Exercise the pinned scanner with both a clean and a synthetic-secret fixture; do not treat an exit caused by a tool error as proof of detection.
 Do not start a production release, nightly publication or respin as a test.
-The fork and isolated registry must exist and be accessible before the end-to-end checks can be claimed complete.
+The isolated registry package must be accessible before the hosted checks can be claimed complete.
 
 ## Documents to update
 

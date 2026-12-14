@@ -59,11 +59,13 @@ Out of scope:
 ## Assumptions
 
 - **A-88** A registry or GitHub publication can fail after another publication has succeeded; the workflow reports the failure and does not claim that cross-service publication is atomic.
-- **A-89** The release and respin workflows can be exercised on a fork with an isolated registry repository and credentials, without publishing to the production repository or registry.
+- **A-89** The workflows can be exercised from a test branch in the main repository using temporary, distinctly named test releases and tags, and the isolated image repository `ghcr.io/ahus1/switchyard-pipeline-test`.
+  The tests do not alter production releases, the `nightly` release or image, or production Quay tags.
 
 ## Verification
 
 - Exercise the release, nightly and respin workflows in an isolated environment, checking their permissions, credentials, published tags, image architectures and required image files.
+- Identify test-only workflow changes and report separately what they cannot verify about the production workflows or Quay.
 - Verify initial and repeated respin numbering, including an older release with and without existing numbered tags, without moving an existing numbered tag.
 - Plant a synthetic secret in each relevant input and verify that the scan fails before publication; also verify scanner and preflight execution failures.
 - Verify that the checked image is the published image, and that a failed nightly check leaves the previous snapshot and image unchanged.
