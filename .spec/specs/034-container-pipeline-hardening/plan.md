@@ -1,0 +1,141 @@
+# 034 Container pipeline hardening: technical plan
+
+Status: accepted.
+
+This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
+The decisions are in [decisions.md](../../decisions.md).
+
+## Spec changes
+
+The maintainer changed the initial image tag to `-0` and the first respin to `-1` after approving the plan.
+
+## Versions
+
+Keep the pinned Trivy and Preflight versions in `.github/tools.env` and the existing pinned Actions.
+Use Docker Buildx and Skopeo from the GitHub-hosted Ubuntu runner for image export and transfer; confirm their availability on the selected runner before relying on them.
+No application dependency or module boundary changes.
+
+## Design
+
+### Publication boundaries
+
+Split `.github/workflows/release.yml`, `.github/workflows/nightly.yml` and `.github/workflows/respin.yml` into preparation, checking and short publication jobs.
+Give build and check jobs read-only or no GitHub token permissions, as their operations require, and no `quay` environment.
+Only the image publication job uses `environment: quay` and references the robot credentials; it downloads and publishes the checked image rather than running Maven, the image build, Trivy or Preflight.
+Keep registry authentication scoped to that job and do not pass credentials in artifacts, outputs or command arguments.
+GitHub release and tag publication gets a separate job with `contents: write` and only the other permissions it needs.
+All checkouts disable persisted credentials.
+
+For a release, prepare the signed-off version commit, temporary release branch and annotated tag locally from the selected green commit.
+Build and scan the distribution with a read-only token, and transfer the version commit, branch and tag as a Git bundle with the build artifacts.
+The GitHub publication job validates the bundle's expected commit and refs, pushes the branch and tag, and creates the release only after the file scan, image scans and Preflight pass.
+Use the current workflow revision's pipeline helpers, not an old release commit's copies, while building the selected commit's source and Dockerfile.
+Compute release notes with the issue-read permission only in a job that needs it.
+Delete only the temporary branch created by this run, after publication or failure, using its expected commit as a lease; never delete a pre-existing or changed branch.
+Retain the tagged version commit and do not change `main` (`R-REL-2`).
+
+For nightly, build the artifacts, checksums and notes without write access, then run the image checks.
+Only after all checks pass may a publication job replace the GitHub pre-release and another publish `nightly` to the registry.
+Include the new jobs in the nightly failure report and retain its skip behavior.
+For respin, read and verify the release assets without registry credentials, construct and check the image, then publish it in the registry job.
+Do not use the GitHub token's write permission for an image push.
+
+Use workflow artifacts only for the same run, with short retention.
+Record each artifact's immutable ID and SHA-256 in outputs of its producing job, and fail closed on a mismatch before consuming or publishing it.
+Keep the release files, image and Git bundle distinct, and do not put credentials in any of them.
+The checks gate both publication jobs; a failure after one publication has started can still leave a partial publication (`A-88`).
+
+### One image, checked before publication
+
+Change `.github/scripts/build-image.sh` to resolve the current base's multi-platform digest once, build both `linux/amd64` and `linux/arm64` with the existing OCI labels and export one OCI image archive without pushing.
+Keep the original release's version label, the numbered respin's version label, revision, creation time, base name and digest.
+Retain the archive as the publication artifact and unpack copies into private work directories for inspection.
+Reject missing, duplicate or unexpected platforms.
+
+Upload the OCI archive from the build job before running any scanner, and pass its artifact ID and checksum to separate scan and publication jobs.
+The scan job downloads its own copy on a fresh runner; the publisher independently downloads the original build artifact, never a copy uploaded by the scan job.
+This keeps a compromised scanner from modifying what the publisher receives, though it cannot make a compromised scanner's verdict trustworthy.
+
+Change `.github/scripts/scan-secrets.sh` to select each platform from that OCI layout with Skopeo into a local image archive, and invoke pinned Trivy on each archive with its existing offline secret-scan options.
+Fail on a finding, an absent platform, conversion failure or scanner failure.
+Keep the existing release-file scan, including unpacked ZIPs and JARs.
+Report a successful scan in words rather than interpreting Trivy's `-` as a count.
+
+Change `.github/scripts/preflight.sh` to put the already built `amd64` image from the same OCI layout into an isolated local registry, then run Preflight against it.
+Do not rebuild from the context or pull a newer base.
+Require both successful execution and the explicit `PASSED` verdict, since Preflight can return zero for a failed check.
+Use run-specific registry names and ports, and remove only resources created by that invocation.
+
+After both image scans and, for release and nightly, Preflight succeed, the registry publication job downloads the original build artifact, verifies its checksum and uses `skopeo copy --all --preserve-digests` to publish the complete index and all its images under the intended tags.
+Fail if the registry cannot retain the index and image digests, and verify the published index digest against the checked index.
+The scanner's per-platform conversion is only a way to inspect the image layers; it is not the publication artifact.
+
+A local probe with synthetic `amd64` and `arm64` OCI images selected the requested architecture with Skopeo, found a planted secret in the `arm64` image with the locally installed Trivy, passed a clean `amd64` image, and preserved the index digest in an OCI-to-OCI copy.
+It did not verify the pinned Trivy version, Buildx export, Preflight, GitHub artifact transfer or Quay publication; those remain required checks.
+The fresh-runner build, scan and release split also follows the approach proposed in [keycloak-rel/keycloak-rel#208](https://github.com/keycloak-rel/keycloak-rel/pull/208), whose multi-platform scan and CI jobs had not yet run when reviewed.
+That proposal invokes Trivy directly on an OCI layout; this plan uses explicit platform selection and conversion, which the local probe exercised, until the pinned Trivy's multi-platform layout handling is verified.
+
+### Respin context and tags
+
+In `.github/workflows/respin.yml`, download and checksum the released ZIP and proxy JAR.
+Extract `LICENSE.txt`, `NOTICE` and `licenses/switchyard-proxy-THIRD-PARTY.txt` from that verified ZIP, and use the Dockerfile at the release tag.
+Copy them with the verified JAR into the image context, then build and scan it like a release image.
+The ZIP's generated `NOTICE`, not the source tree's unaggregated notice, is required.
+
+The initial release pushes `<version>-0`, then `<version>` and, only for the highest release, `latest`.
+A respin lists all active numbered tags for its version, including every page, and chooses one above the maximum with a minimum of `-1`.
+This keeps old `-1` respins intact and does not invent a `-0` tag for old releases.
+Before any numbered-tag push, check that it is absent; distinguish a missing tag from a registry or authorization error, and fail rather than overwrite or guess.
+Retain the shared release/respin concurrency group and recheck immediately before the push.
+If the numbered push succeeds but an alias fails, report the partial publication and do not reuse that number for a different image.
+Update mutable aliases only after the numbered tag succeeds.
+
+Quay's documented immutable-tag policies are not available in personal namespaces, so the workflow cannot enforce immutability against an independently concurrent registry writer.
+The concurrency group serializes these workflows, but does not lock external writers; document this residual risk rather than claiming registry-enforced immutability.
+
+## Decisions
+
+- **D-324** Export one multi-platform OCI layout, scan both of its images on a separate runner and publish the original build artifact with digest preservation.
+  Why: it separates building and checking from registry credentials, keeps the scanner from changing the publisher's artifact, and prevents a moving base image from changing what is published after a scan.
+  Alternatives rejected: rebuilding after scanning, which can publish different layers; pushing an unchecked staging image to the public registry.
+  Revisit: if the runner or registry cannot preserve and verify the multi-platform digest.
+- **D-325** Gate both GitHub and registry publication on all applicable checks, then publish in separate least-privilege jobs.
+  Why: a failed image check must not replace a GitHub release or snapshot, and neither publisher needs the other's credentials.
+  Alternatives rejected: publishing the GitHub release before the image checks; sharing publication credentials with the build.
+  Revisit: if the release destinations gain a practical cross-service transaction.
+- **D-327** Keep numbered image tags non-moving within the serialized workflows, starting new releases at `-0` and respins at `-1`.
+  Why: a tag identifies one image while the version and `latest` aliases can move; old numbered respins must not be overwritten.
+  Alternatives rejected: renumbering old images; assuming registry-wide immutability in a personal namespace.
+  Revisit: if the registry or namespace changes and supports enforced immutable tag policies.
+  This supersedes `D-326`.
+
+## Requirement → verification mapping
+
+| Requirement | Verified by |
+|---|---|
+| `R-REL-21`, `R-REL-22` | Review job permissions, environment and secret references; on an isolated fork verify build and check jobs run without write tokens or registry secrets and publishers receive only their own credentials. |
+| `R-REL-23`, `R-REL-15`, `R-REL-16`, `R-REL-19` | Build an OCI index, scan both platforms, copy the original build artifact to an isolated registry, and compare the checked and published index and platform digests, architectures and labels; modify the scanner's local copy and verify it cannot replace the publisher's artifact. |
+| `R-REL-19`, `R-REL-24` | Plant synthetic secrets separately in release files and each image architecture, and inject scanner failures; release, nightly and respin must fail before publication, leaving a previous nightly release and image unchanged. |
+| `R-REL-20`, `R-REL-24` | Run Preflight against the built image, an image with prohibited labels, and an unavailable or failing Preflight; verify that neither release destination is published on failure. |
+| `R-REL-25`, `R-REL-17`, `R-REL-18` | On a fork, respin a release from its checksum-verified assets and inspect both resulting images for the JAR, generated notice, licence and third-party licence list. |
+| `R-REL-4`, `R-REL-10`, `R-REL-26` | On an isolated registry, exercise an initial release, consecutive respins, older releases with and without numbered tags, paginated tags, existing-tag conflicts and a failed alias update; verify the tags and unchanged GitHub Release. |
+| `R-REL-1`, `R-REL-2`, `R-REL-7`, `A-88`, `A-89` | Exercise release on a fork with an isolated registry, including a rejected input, a failed check, a failed publication and branch cleanup; verify the chosen commit, signed-off version commit, annotated tag and unchanged `main`. |
+| `R-CI-9`, `R-CI-16` | Run the existing workflow and shell linters, then exercise successful, skipped and failed nightly runs on a fork, including the failure report. |
+
+Use the repository's existing lint and documentation checks.
+Exercise the pinned scanner with both a clean and a synthetic-secret fixture; do not treat an exit caused by a tool error as proof of detection.
+Do not start a production release, nightly publication or respin as a test.
+The fork and isolated registry must exist and be accessible before the end-to-end checks can be claimed complete.
+
+## Documents to update
+
+Update the image tag descriptions in `docs/operations.md` and the next release notes.
+Review `docs/threat-model.md` for the changed build and publication trust paths.
+At the feature's last task, fold the approved requirements, decisions and verification into `.spec/capabilities/ci-and-release.md` and review the other living documents.
+
+## Risks
+
+- Artifact transfer adds time and storage for the multi-platform image; measure it against the workflow timeouts.
+- A registry or copy tool that changes the OCI index or a manifest fails the digest check instead of silently publishing a different image.
+- A concurrent writer outside these workflows can race the numbered-tag check in a personal Quay namespace.
+- A failed publication after another destination has succeeded needs operator recovery; the workflow is not a cross-service transaction.
