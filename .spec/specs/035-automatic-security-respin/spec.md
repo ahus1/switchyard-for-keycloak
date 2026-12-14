@@ -4,7 +4,7 @@ Status: draft; not reviewed.
 
 ## Goal
 
-The maintainer learns when a Red Hat security fix is available for a package in the latest released Switchyard for Keycloak image, and the release is respun without a manual start.
+The latest released Switchyard for Keycloak image is automatically respun when a Red Hat security fix is available for one of its packages.
 The check uses Red Hat's security data API without keeping state between runs.
 
 Personas: the security reviewer needs the published image to receive available base-image fixes; the maintainer needs a failed check to be visible without publishing an unchecked image.
@@ -15,8 +15,8 @@ In scope:
 
 - A daily check and a maintainer-started check of the latest stable release's image.
 - Security fixes for CVEs of Moderate, Important or Critical Red Hat severity in the Red Hat Hardened Image packages for both supported architectures, as identified by Red Hat's security data API.
-- Starting the existing respin when the newer base image contains an applicable fix.
-- Reporting the checked release, the result and any failure.
+- Automatically starting the existing respin when the newer base image contains an applicable fix.
+- Recording the checked release, the result and any failure in the workflow runs.
 
 Out of scope:
 
@@ -24,6 +24,7 @@ Out of scope:
 - Respins for package changes without a security advisory.
 - Vulnerabilities in the Switchyard JAR or its bundled dependencies.
 - A persistent advisory index or a guarantee that Red Hat's API reports every advisory as soon as it is published.
+- A notification in place of the automatic respin.
 
 ## Terms
 
@@ -38,13 +39,14 @@ Out of scope:
 - **R-REL-27** WHEN the daily check runs or a maintainer starts it, THE check SHALL select the latest published stable Switchyard release and its current image.
 - **R-REL-28** WHEN the current image and candidate base have the same base digest, THE check SHALL report that there is no new base and SHALL NOT start a respin.
 - **R-REL-29** WHEN the base digest differs, THE check SHALL compare the installed package versions in the current image and candidate base for `amd64` and `arm64` and consult Red Hat's security data API for the changed packages.
-- **R-REL-30** WHEN the check finds an available fix, THE check SHALL start a respin of the selected release and report the package, architecture, advisory, CVE and its Red Hat severity.
+- **R-REL-30** WHEN the check finds an available fix, THE check SHALL automatically start a respin of the selected release without waiting for a maintainer and record the package, architecture, advisory, CVE and its Red Hat severity.
 - **R-REL-31** WHEN the check finds no available fix in the API's response, THE check SHALL report that result and SHALL NOT start a respin.
   A changed base digest or a package update alone SHALL NOT start a respin.
 - **R-REL-32** WHEN the release image or candidate base changes after the comparison and before publication, THE automation SHALL recheck the selected release and the base that will be published, or stop without publishing the obsolete result.
 - **R-REL-33** WHEN the check cannot identify the release, inspect either image, obtain or interpret the required advisory data, or start a required respin, THE check SHALL fail visibly and SHALL NOT report that no fix is available.
 - **R-REL-34** THE check SHALL make its decision from the images and API responses obtained during that run, without a persistent advisory index.
 - **R-REL-35** THE automatic respin SHALL retain the existing respin's release artifacts, publication checks, credential boundaries and non-moving numbered tags.
+- **R-REL-36** WHEN an automatically started respin fails, THE respin workflow SHALL report the failure in its run rather than claim that a new image was published.
 
 ## Restated and withdrawn from earlier specs
 
