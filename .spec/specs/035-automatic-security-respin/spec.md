@@ -1,6 +1,6 @@
 # 035 Automatic security respin
 
-Status: draft; not reviewed.
+Status: accepted.
 
 ## Goal
 
