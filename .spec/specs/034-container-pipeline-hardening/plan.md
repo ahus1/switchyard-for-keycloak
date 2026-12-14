@@ -1,6 +1,9 @@
 # 034 Container pipeline hardening: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements and verification are consolidated into [CI and release](../../capabilities/ci-and-release.md).
+`D-324`, `D-325` and `D-327` are folded into their requirements; `D-328` remains in the decision log.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 The decisions are in [decisions.md](../../decisions.md).

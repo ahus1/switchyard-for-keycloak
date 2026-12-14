@@ -1,6 +1,9 @@
 # 034 Container pipeline hardening
 
-Status: accepted.
+Status: accepted; frozen.
+
+The current requirements live in [CI and release](../../capabilities/ci-and-release.md).
+This feature is frozen history.
 
 ## Goal
 

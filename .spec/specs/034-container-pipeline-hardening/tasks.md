@@ -1,6 +1,6 @@
 # 034 Container pipeline hardening: tasks
 
-Status: in implementation.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -24,8 +24,13 @@ The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags h
 T-356's hosted results are recorded in the plan.
 A selected older test-branch commit was rejected twice when GitHub pushed its older workflow revision without `workflows` permission.
 The maintainer accepted the verification gap; whether it affects older commits on production `main` is unverified.
+The maintainer accepted the feature.
 
-Next: T-357.
+T-358 folded the requirements and verification into [CI and release](../../capabilities/ci-and-release.md).
+`D-324`, `D-325` and `D-327` are folded into their requirements; `D-328` remains in the log.
+The release notes, operations guide, threat model, personas and roadmap reflect the feature.
+The README, PRFAQ, architecture, reference, slides, limitations, feedback, developer guide and agent instructions need no change for the publication hardening.
+All tasks are complete; the feature is frozen.
 
 ## Phase A: checked publication
 
@@ -71,12 +76,12 @@ Next: T-357.
   If the test package or its credentials are unavailable, report the blocker instead of publishing to production.
   Prerequisites: T-355.
 
-- [ ] **T-357 The maintainer accepts the feature.**
+- [x] **T-357 The maintainer accepts the feature.**
   The maintainer reviews the result and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
 
-- [ ] **T-358 Fold into the capability file.**
+- [x] **T-358 Fold into the capability file.**
   Move the new and restated requirements and verification into the CI and release capability, and fold single-requirement decisions into their requirements.
   Review the PRFAQ, README, operations guide, release notes, threat model and other living documents as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Done when: documentation checks and `CheckIds.java` pass, every requirement is in the capability file, and the spec, plan and tasks are frozen.

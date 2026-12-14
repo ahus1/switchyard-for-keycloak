@@ -3,7 +3,7 @@
 Status: living; capability file of the living specs (`D-278`).
 
 This is the current contract of how Switchyard is built, tested and released: the CI on `main` and on pull requests, the scheduled runs, the release, the snapshot and the respin, their artifacts, and what contributors find to report and propose a change.
-It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md).
+It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md) and the publication hardening of [034](../specs/034-container-pipeline-hardening/spec.md).
 The 007 spec is frozen history; 008 keeps requirements of other capabilities and stays as it is, with a note that names what moved.
 The code lives in `.github/` (the workflows, the scripts, `supported-versions.json`, the issue and pull request templates, Dependabot), `dev/ci.sh`, which runs CI's jobs locally, the module `switchyard-dist` and the Dockerfile of `switchyard-proxy`, which builds the image of both roles, `docs/release-notes/` and `CONTRIBUTING.md`.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CI-n`)", and none of these means it is live.
@@ -124,7 +124,8 @@ Out of scope:
   Why the module: a module `switchyard-dist` builds the ZIP, so Maven builds every file that a release publishes, and the workflow only uploads them (`D-144`).
   Rejected: zipping in the workflow, untested locally.
   Revisit: if the ZIP goes away.
-- **R-REL-4** THE release SHALL publish Switchyard, which runs either the proxy or the controller role, as one container image on `quay.io/ahus1/switchyard`, which is public also while the repository is private, tagged with the version, and move the tag `latest` to it; a snapshot publishes the image with the tag `nightly`.
+- **R-REL-4** THE release SHALL publish Switchyard, which runs either the proxy or the controller role, as one container image on `quay.io/ahus1/switchyard`, which is public also while the repository is private, tagged `<version>-0` and `<version>`, and move `latest` to it when it is the highest release.
+  A snapshot publishes the image with the tag `nightly`.
 - **R-REL-5** (restated, 027) THE container image SHALL run the standalone `switchyard.jar` for either role on the Red Hat Hardened Image with the Java 21 runtime, the smallest of them (`registry.access.redhat.com/hi/openjdk:21-runtime`), and the end-to-end tests and the sandbox SHALL build the image from the same image definition, on the same base image, so CI tests what a release ships.
   As the base image has no shell, the definition SHALL create the controller's state directory without running a command in it.
   Why: one Dockerfile, `switchyard-proxy/src/main/docker/Dockerfile`, serves the tests, the sandbox, the release and the respin, and the role is an option of each container (`R-CFG-18`, `D-311`); the JAR sits at `/opt/switchyard/switchyard.jar`, the licence list at `/licenses/`, and the state directory `/home/build/data` comes from `COPY --chown=65532:0` of an empty directory, with `SWITCHYARD_STATE_DIRECTORY` set to it, because the base image has no shell, and one definition keeps the tests and the release in step (`D-143`).
@@ -136,17 +137,44 @@ Out of scope:
   Amended in the capability: 007 named three sections; Fixes joined them in 0.2.0, and the rule for contributors in `docs/development/keeping-docs-current.md` already lists it.
 - **R-REL-9** THE snapshot SHALL publish the same files and image as a release, as a GitHub pre-release named `nightly` with the version of `main`, which the next snapshot replaces, and whose body is the newest file in `docs/release-notes/` without a release.
 - **R-REL-15** THE container image SHALL be built for `amd64` and `arm64`, the architectures of the base image, and published as one multi-architecture image under each tag (`D-138`).
-- **R-REL-19** BEFORE the release or the nightly workflow publishes, THE workflow SHALL scan the ZIP, the JARs and the container image with Trivy, pinned by version and checksum in `.github/tools.env`, and fail when it finds a secret.
-  Why: a published release cannot be taken back, and a key that slipped into a file or a layer stays public.
+- **R-REL-19** BEFORE the release or nightly workflow publishes a GitHub Release or an image, THE workflow SHALL scan the ZIP, JARs and each supported architecture of the image with Trivy, pinned by version and checksum in `.github/tools.env`, and fail when it finds a secret or the scan cannot complete.
+  BEFORE the respin workflow publishes an image, THE workflow SHALL scan each supported architecture of that image under the same rules.
+  Why: a published file or image layer cannot be taken back, and a respin can introduce secrets through its base image.
 - **R-REL-16** THE container image SHALL carry the OCI labels for its source repository, commit, version, creation time, licence, title, and base image name and digest.
-- **R-REL-20** THE container image SHALL name Switchyard for Keycloak, not Red Hat, in its `name`, `vendor` and `maintainer` labels, which its base image sets to Red Hat, and BEFORE the release or the nightly workflow publishes, THE workflow SHALL run Red Hat's `preflight` checks on the image and fail when one fails.
+- **R-REL-20** THE container image SHALL name Switchyard for Keycloak, not Red Hat, in its `name`, `vendor` and `maintainer` labels, which its base image sets to Red Hat.
+  BEFORE the release or nightly workflow publishes a GitHub Release or an image, THE workflow SHALL run Red Hat's `preflight` checks on the image and fail when one fails or cannot complete.
   Why: Red Hat's trademark rules forbid a derived image to claim Red Hat as vendor, and its certification tool `preflight` fails the check `HasNoProhibitedLabels` on the inherited labels.
 - **R-REL-17** THE distribution ZIP and the container image SHALL hold the list of third-party dependencies that the JARs bundle, with their licences, generated by the build.
 - **R-REL-18** THE distribution ZIP, the container image and each JAR SHALL hold the Apache License and a `NOTICE` file that carries the attributions of the bundled dependencies, as Apache-2.0 section 4(d) asks a redistribution to do, generated by the build.
+- **R-REL-21** THE release, nightly and respin workflows SHALL give each job only the GitHub token permissions it needs.
+  Jobs that build or check artifacts SHALL NOT have a token that can publish them.
+- **R-REL-22** THE workflows SHALL make registry credentials available only to jobs that publish images.
+  Building, secret scanning and preflight checks SHALL run without those credentials.
+- **R-REL-23** WHEN a release, nightly snapshot or respin publishes an image, THE workflow SHALL publish the same image, including each supported architecture, that passed its secret scan.
+  A change to the base image between checking and publication SHALL NOT substitute an unchecked image.
+  Why: the build exports one multi-platform OCI layout, the checks use separate copies, and the publisher verifies and transfers the original build artifact with its digests preserved (`D-324`).
+  This keeps registry credentials out of build and check jobs and prevents a scanner from changing the publisher's artifact, though a compromised scanner can still report a false result.
+  Rejected: rebuilding after scanning or pushing an unchecked staging image publicly.
+  Revisit: if the runner or registry cannot preserve and verify the multi-platform digest.
+- **R-REL-24** WHEN a secret scan or required preflight check finds a problem or cannot complete, THE workflow SHALL fail and SHALL NOT publish the affected release, snapshot or respin.
+  A failed nightly check SHALL NOT delete or replace the previous snapshot or its image.
+  Why: all applicable checks gate GitHub and registry publication, which run as separate least-privilege jobs (`D-325`).
+  A later publication failure can still leave the destinations out of step (`A-88`).
+  Rejected: publishing before image checks or sharing publication credentials with the build.
+  Revisit: if the destinations gain a practical cross-service transaction.
+- **R-REL-25** WHEN a respin builds an image, THE workflow SHALL use the released proxy JAR, licence, notices and third-party licence list, so its image carries the same required files as a release image.
+- **R-REL-26** THE workflows SHALL NOT move an existing numbered image tag to a different image.
+  For releases published before this numbering change, THE respin workflow SHALL preserve any existing numbered tags and SHALL start at `-1` if none exists.
+  Why: a numbered tag identifies one image while aliases can move, and releases start at `-0` and respins at `-1` (`D-327`, superseding `D-326`).
+  The serialized workflows check for a conflict before publication; an independent registry writer can still race them because the personal Quay namespace cannot enforce immutable tags.
+  Rejected: renumbering old images or assuming registry-wide immutability.
+  Revisit: if the registry or namespace supports enforced immutable tag policies.
 
 ### Supported versions
 
-- **R-REL-10** WHEN a maintainer starts the respin workflow with a released version, THE respin workflow SHALL build the container image again from that release's proxy JAR on the current base image, without building the JAR again, push it with the tag `<version>-<n>`, where `<n>` counts the respins of that version from 1, and move the tags `<version>` and, for the latest release, `latest` to it; a respin SHALL not change the GitHub Release, and the new tag and the image's labels (`R-REL-16`) are its only record.
+- **R-REL-10** WHEN a maintainer starts the respin workflow with a released version, THE workflow SHALL build the image again from that release's proxy JAR on the current base image without building the JAR again, publish it with the next available numbered tag `<version>-<n>`, starting with `-1`, and move `<version>` and, for the highest release, `latest` to it.
+  The next number SHALL be greater than every existing numbered tag for that version.
+  A respin SHALL NOT change the GitHub Release, and the numbered tag and the image's labels (`R-REL-16`) are its only record.
 - **R-REL-12** THE version on `main` SHALL be `999.0.0-SNAPSHOT`, as on Keycloak's `main`, so no release changes `main`.
 - **R-REL-13** THE page `docs/supported-versions.md` SHALL list the supported upgrade paths that the matrix of `R-CI-2` tests, from and to Keycloak 26.6, 26.7 and 26.8, and the Keycloak versions that each Switchyard release supports, and THE operations guide SHALL link to it and name no versions (`D-255`).
   Reworded in the capability: 007 had the operations guide list them; `D-255` renders the page from `.github/supported-versions.json`, and the ID check fails while the page differs.
@@ -193,9 +221,13 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - **A-54** A release built from a temporary branch differs from its green commit only in the POM versions, which no test depends on.
 - **A-55** A run from the oldest to the latest 26.8 patch release covers the patch releases in between, and a switch between two clusters on the same Keycloak version, as for a database upgrade or a move to new infrastructure, is covered by the patch release run.
 - **A-56** The standalone Switchyard JAR, in either role (`D-311`), runs on the hardened image without a shell or a package manager; the plan verifies this, and falls back to `ubi9/openjdk-21-runtime` if it does not.
-- **A-57** Workflows and templates are verified by running them, on a fork for the release workflow, not by automated tests (`C-15`).
+- **A-57** Workflows and templates are verified by running them (`C-15`).
+  The release, nightly and respin workflows also have automated helper checks and were exercised on isolated test copies in the main repository (`A-89`).
 - **A-58** The `arm64` image runs the same proxy JAR on the same base image as the `amd64` image that CI tests, so it needs no test run of its own.
 - **A-59** Preview users get read access to the repository, so they can download the files of a release; the image needs no access (`D-153`).
+- **A-88** A registry or GitHub publication can fail after another publication has succeeded; the workflow reports the failure and does not claim that cross-service publication is atomic.
+- **A-89** The workflows can be exercised from a test branch in the main repository using temporary, distinctly named test releases and tags, and the isolated image repository `ghcr.io/ahus1/switchyard-pipeline-test`.
+  The tests do not alter production releases, the `nightly` release or image, or production Quay tags.
 
 ## Verification
 
@@ -207,10 +239,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs, with `switchyard-<version>.jar` as the one executable for both roles |
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
 | `R-CI-9` … `R-CI-13` | `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
-| `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-9`, `R-REL-15` | The release workflow on a fork with its own registry repository, then the release of `0.1.0`; `sha256sum -c` of each file |
-| `R-REL-10` | `workflow_dispatch` of `respin.yml` on the fork |
-| `R-REL-19` | `scan-secrets.sh` locally on the build, and once with a planted token, which must fail |
-| `R-REL-20` | `preflight.sh` locally on the build, and once on an image without the labels, which must fail |
+| `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18` | Review |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-CI-20` | `check-licenses.sh` in the full verify; once with an unlisted license and once with a stale exception |
@@ -224,3 +253,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - [010](../specs/010-public/spec.md) added the license check (`R-CI-20`) and, for what a redistribution must carry, the notices and the secret scan (`R-REL-18` to `R-REL-20`); the 010 spec stays a draft for what is left.
 - [027](../specs/027-proxy-high-availability/spec.md) restated `R-REL-3` and `R-REL-5` for one executable `switchyard-<version>.jar` and one image that run the proxy or the controller role (`R-CFG-18` in [Configuration](configuration.md#roles)), following `D-311`, which stays in the log.
   In the capability, `R-REL-4` and `A-56` were amended to name the one Switchyard image and JAR that run either role.
+- [034](../specs/034-container-pipeline-hardening/spec.md) restated `R-REL-4`, `R-REL-10`, `R-REL-19` and `R-REL-20`, and added `R-REL-21` to `R-REL-26` and `A-88` to `A-89`.
+  It folded `D-324`, `D-325` and `D-327` into the requirements; `D-328` remains in the decision log because it spans the hosted verification.

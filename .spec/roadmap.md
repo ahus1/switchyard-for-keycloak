@@ -15,6 +15,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
 
 - Release: CI on every commit, and releases of the extension and the proxy as files and a container image, with checksums, signatures, SBOMs and provenance ([007](specs/007-release/spec.md)).
+- Container publication hardening: release, nightly and respin images are checked before publication, and numbered tags identify their builds ([034](specs/034-container-pipeline-hardening/spec.md)).
 - Adoption: the user docs give each reader what they need to judge and use Switchyard without the code, the tests or the specs ([008](specs/008-adoption/spec.md)).
 - Hardening: a preflight check before Switchyard acts, an actionable status page, logging and audit, a switch in one request and a forced rollback ([009](specs/009-hardening/spec.md)).
 - A developer guide for contributors without the history ([014](specs/014-developer-guide/spec.md)).

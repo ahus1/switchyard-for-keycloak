@@ -26,7 +26,7 @@ Approves Switchyard before it may touch production, since it carries password ha
 
 - Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key and for protecting controller endpoints, audit attribution, and a supply chain they can verify.
 - Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened), [027](specs/027-proxy-high-availability/spec.md) (controller trust boundary).
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened), [027](specs/027-proxy-high-availability/spec.md) (controller trust boundary), [034](specs/034-container-pipeline-hardening/spec.md) (checked release images and publication credentials).
 
 ## Application owner
 
