@@ -21,8 +21,11 @@ Its branch cleanup requires proof that this run created the branch; an interrupt
 T-355 gates both nightly publishers on the checks, separates the current workflow helpers from the selected source and updates the threat model.
 The full `./mvnw -B verify` passed in 9:57, above the 7:30 runtime budget.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
+T-356's hosted results are recorded in the plan.
+A selected older test-branch commit was rejected twice when GitHub pushed its older workflow revision without `workflows` permission.
+The maintainer accepted the verification gap; whether it affects older commits on production `main` is unverified.
 
-Next: T-356.
+Next: T-357.
 
 ## Phase A: checked publication
 
@@ -60,7 +63,7 @@ Next: T-356.
   Done when: focused checks cover the job dependencies, scanner and Preflight failure gates, unchanged previous snapshot on a failed check, skip behavior and failure reporting; the workflow, shell and documentation checks pass.
   Prerequisites: T-354.
 
-- [ ] **T-356 The workflows are exercised without production publication.**
+- [x] **T-356 The workflows are exercised without production publication.**
   Run the plan's release, nightly and respin scenarios from a test branch in this repository with distinct test releases and tags and the isolated GHCR package, including synthetic secrets, scanner and Preflight errors, both image architectures, artifact isolation, digest equality, numbered-tag conflicts, older releases, alias failure and branch cleanup (`A-88`, `A-89`, `R-REL-4`, `R-REL-10`, `R-REL-19` to `R-REL-26`, `D-328`).
   Verify the published respin's JAR, notice and licences and that its GitHub Release did not change.
   Run the workflow and documentation checks and the phase's full verify; measure artifact transfer time and check workflow timeouts.

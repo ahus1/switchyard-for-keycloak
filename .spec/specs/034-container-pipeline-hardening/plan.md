@@ -127,6 +127,39 @@ Do not merge the test-only changes or publish a production release or image.
 The GHCR run verifies the hosted workflow and digest-preserving transfer to that registry, not Quay authentication, Quay publication or the unmodified production-only selection and destination guards.
 Report those gaps rather than treating the test copies as proof of them.
 
+#### Hosted evidence
+
+The test branch is `test/034-pipeline-verification-20261214`; its fixtures and workflow differences are in `.github/test-fixtures/README.md` on that branch, not on `main`.
+The nightly copy substitutes a lightweight test gate for reusable CI and records failure reports without writing issues.
+The respin copy reads GHCR tags instead of Quay's paginated API, and adds a read-only inspector.
+The synthetic pre-release `v999.34.0` uses adapted `999.34.4` assets and has no original numbered image; it is not an actual release.
+
+- [Release 999.34.4](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49401740571) passed both publishers and inspection, made an annotated tag on a signed-off version commit, and cleaned up its branch.
+  The earlier [999.34.1 release](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49393741248) published successfully but its additional test-only inspector failed; the corrected inspector passed in later runs.
+- [Respins -1](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49395654770) and [-2](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49396709150) checked both architectures, their image digests, released JAR and licence files, and unchanged GitHub Release.
+  The [synthetic legacy respin](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49402899959) started at `-1`, while the [older 999.34.1 respin](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49403298385) continued at `-5` and verified that `latest` and `-1` through `-4` had not moved.
+- The [number conflict](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49401845652) failed before changing aliases, and the [alias failure](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49399419536) reported the published `-3` as a partial publication.
+  The latter's first attempt stopped on a GHCR connection error before the injected failure; its retry reached the intended fault.
+- [Nightly publication](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49396620657) passed and the [unchanged commit](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49397702209) skipped.
+  The [test gate](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49397734348), [amd64 secret](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49398019431), [scanner error](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49399383627) and [Preflight error](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49398742895) stopped publication and retained the previous snapshot and image.
+- A [secret in release files](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49395303319) and an [arm64 image secret](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49398059149) stopped publication.
+  [Prohibited vendor labels](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49401093919) caused Preflight's `HasNoProhibitedLabels` check to fail, even though Preflight exited zero, and both publishers skipped.
+- [Tampering before the scan](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49401778004) failed the checksum and skipped both publishers.
+  [Tampering after the scan](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49400078386) left the independently downloaded publication artifact intact; the published index and both platform digests matched the build.
+- The [rejected input](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49404605445) stopped at the test-only guard.
+  The [failure after pushing](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49403924903) retained its tag, removed its own branch and created no GitHub Release; the independently running image publisher succeeded.
+
+On the fresh `999.34.4` run, image artifact upload took 6 seconds and downloads took 4–7 seconds; build, scan, Preflight and publisher jobs finished within their configured 30- and 20-minute limits.
+The full `./mvnw -B verify` passed in 9:57, above the 7:30 budget, which was raised with the maintainer.
+The existing local respin helper checks cover paginated Quay API responses and an older release without numbered tags against a mock; GHCR does not verify Quay authentication, real pagination or publication.
+
+Additional test runs exposed partial publications.
+The [historical test-branch commit release](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49396761903) published an image but GitHub rejected its branch and tag because the GitHub App lacked `workflows` permission for the older workflow revision.
+A [fresh run from the same historical commit](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49405760168) reproduced that rejection and also published its image; this does not establish whether an older commit on production `main` behaves the same way.
+The maintainer accepted this production verification gap for the feature; the test does not establish that production releases from older commits will succeed.
+The [retried current-tip release](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49399124563) published an image but could not download its recorded bundle artifact ID; verification failed closed, and a fresh current-tip release passed.
+Neither run created its GitHub Release.
+
 ## Decisions
 
 - **D-324** Export one multi-platform OCI layout, scan both of its images on a separate runner and publish the original build artifact with digest preservation.
