@@ -305,8 +305,9 @@ To build Switchyard from source, see the [contributing guide](../CONTRIBUTING.md
 
 Both roles use the container image `quay.io/ahus1/switchyard`, for `amd64` and `arm64`:
 
+- `<version>-0`, the image that the release published, which the workflows never move; releases before 0.6.0 may have none;
 - `<version>`, such as `0.1.0`, the latest build of that release; it moves when a respin rebuilds the release on a newer base image;
-- `<version>-<n>`, the `n`-th respin of that release, which never moves;
+- `<version>-<n>`, the `n`-th respin of that release, starting at `-1`, which the workflows never move; a respin takes the next number above the highest existing one, and keeps the numbered tags of older releases;
 - `latest`, the highest release;
 - `nightly`, the snapshot of the pre-release `nightly`.
 

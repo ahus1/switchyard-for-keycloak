@@ -15,9 +15,10 @@ Do not push to `main` or publish a production release, snapshot or respin as a t
 T-351 verified the multi-platform OCI export, pinned Trivy and Preflight, and digest-preserving transfer to an isolated local registry.
 T-352 added the OCI build, scan, Preflight and publication helpers, keeping the old workflow interfaces intact.
 Its focused helper checks are run manually until the workflows migrate.
+T-353 split the respin into build, scan and publication jobs, and checked its context against the 0.5.0 release assets.
 The maintainer manually added `0.5.0-0` to the original 0.5.0 image; both tags have the same manifest digest.
 
-Next: T-353.
+Next: T-354.
 
 ## Phase A: checked publication
 
@@ -34,7 +35,7 @@ Next: T-353.
   Done when: focused checks cover both supported platforms, missing or duplicate platforms, a clean image, synthetic secrets, scanner and Preflight failures, digest-preserving publication to a local registry and resource cleanup; the workflow and shell linters pass.
   Prerequisites: T-351.
 
-- [ ] **T-353 A respin scans the released image before publishing.**
+- [x] **T-353 A respin scans the released image before publishing.**
   Split the respin into credential-free build and check jobs and a short registry publication job, with the original build artifact passed independently to the scanner and publisher (`R-REL-10`, `R-REL-19`, `R-REL-21` to `R-REL-26`).
   Build its context from the checksum-verified released JAR and ZIP, including the generated notice and licences.
   Select the next numbered tag from `-1`, preserve older numbered tags, fail closed on registry errors and publish mutable aliases only after the numbered tag.

@@ -14,3 +14,6 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 
 # fixtures of the smoke test's peer and route checks (R-SBX-29)
 .github/scripts/test-smoke-routes.sh
+
+# fixtures of the respin's context, tag numbering and publication order (R-REL-10, R-REL-25, R-REL-26)
+.github/scripts/test-respin.sh
