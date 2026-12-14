@@ -42,7 +42,7 @@ Out of scope:
 - **R-REL-30** WHEN the check finds an available fix, THE check SHALL automatically start a respin of the selected release without waiting for a maintainer and record the package, architecture, advisory, CVE and its Red Hat severity.
 - **R-REL-31** WHEN the check finds no available fix in the API's response, THE check SHALL report that result and SHALL NOT start a respin.
   A changed base digest or a package update alone SHALL NOT start a respin.
-- **R-REL-32** WHEN the release image or candidate base changes after the comparison and before publication, THE automation SHALL recheck the selected release and the base that will be published, or stop without publishing the obsolete result.
+- **R-REL-32** WHEN the check starts a respin, THE respin SHALL use the release selected by the check and SHALL serialize with this repository's release and respin workflows.
 - **R-REL-33** WHEN the check cannot identify the release, inspect either image, obtain or interpret the required advisory data, or start a required respin, THE check SHALL fail visibly and SHALL NOT report that no fix is available.
 - **R-REL-34** THE check SHALL make its decision from the images and API responses obtained during that run, without a persistent advisory index.
 - **R-REL-35** THE automatic respin SHALL retain the existing respin's release artifacts, publication checks, credential boundaries and non-moving numbered tags.
@@ -58,6 +58,7 @@ Out of scope:
 
 - **A-90** Red Hat's security data API can lag or omit advisories, so a response with no available fix does not prove that the image has no known vulnerabilities.
 - **A-91** The repository is public, so scheduled GitHub Actions runs no longer incur the private-repository CI-minute cost that deferred the automatic respin in `D-139`.
+- **A-92** A newer base image retains the security fixes of the candidate base, and the next daily run checks for changes made after a respin.
 
 ## Ideas for the plan
 
