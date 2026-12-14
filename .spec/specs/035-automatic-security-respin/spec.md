@@ -4,7 +4,7 @@ Status: draft; not reviewed.
 
 ## Goal
 
-The latest released Switchyard for Keycloak image is automatically respun when a Red Hat security fix is available for one of its packages.
+The latest released Switchyard for Keycloak image is automatically respun when a Red Hat security fix is available for one of its OS packages.
 The check uses Red Hat's security data API without keeping state between runs.
 
 Personas: the security reviewer needs the published image to receive available base-image fixes; the maintainer needs a failed check to be visible without publishing an unchecked image.
