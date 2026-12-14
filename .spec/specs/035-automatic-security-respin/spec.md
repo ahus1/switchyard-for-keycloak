@@ -14,7 +14,7 @@ Personas: the security reviewer needs the published image to receive available b
 In scope:
 
 - A daily check and a maintainer-started check of the latest stable release's image.
-- Security fixes in the Red Hat Hardened Image packages for both supported architectures, as identified by Red Hat's security data API.
+- Security fixes for CVEs of Moderate, Important or Critical Red Hat severity in the Red Hat Hardened Image packages for both supported architectures, as identified by Red Hat's security data API.
 - Starting the existing respin when the newer base image contains an applicable fix.
 - Reporting the checked release, the result and any failure.
 
@@ -29,7 +29,7 @@ Out of scope:
 
 - **Current image**: the image under the latest stable Switchyard release's version tag.
 - **Candidate base**: the current digest of the Red Hat Hardened Image used to build the released image.
-- **Available fix**: a Red Hat security advisory identifies an installed package on a supported architecture, and the candidate base contains a version that provides its fix.
+- **Available fix**: a Red Hat security advisory identifies an installed package on a supported architecture, the candidate base contains a version that provides its fix, and the fix addresses a CVE of Moderate, Important or Critical Red Hat severity.
 
 ## Requirements
 
@@ -38,7 +38,7 @@ Out of scope:
 - **R-REL-27** WHEN the daily check runs or a maintainer starts it, THE check SHALL select the latest published stable Switchyard release and its current image.
 - **R-REL-28** WHEN the current image and candidate base have the same base digest, THE check SHALL report that there is no new base and SHALL NOT start a respin.
 - **R-REL-29** WHEN the base digest differs, THE check SHALL compare the installed package versions in the current image and candidate base for `amd64` and `arm64` and consult Red Hat's security data API for the changed packages.
-- **R-REL-30** WHEN the check finds an available fix, THE check SHALL start a respin of the selected release and report the package, architecture and advisory.
+- **R-REL-30** WHEN the check finds an available fix, THE check SHALL start a respin of the selected release and report the package, architecture, advisory, CVE and its Red Hat severity.
 - **R-REL-31** WHEN the check finds no available fix in the API's response, THE check SHALL report that result and SHALL NOT start a respin.
   A changed base digest or a package update alone SHALL NOT start a respin.
 - **R-REL-32** WHEN the release image or candidate base changes after the comparison and before publication, THE automation SHALL recheck the selected release and the base that will be published, or stop without publishing the obsolete result.
@@ -66,5 +66,4 @@ Out of scope:
 
 ## Open questions
 
-- Should every RHSA trigger a respin, or only fixes above a chosen severity?
-- Should an automatic check also respin the `nightly` image?
+None.
