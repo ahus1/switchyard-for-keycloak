@@ -82,6 +82,19 @@ Use an isolated hosted test branch and test-only workflow destinations to verify
 Obtain approval before pushing that branch or creating its temporary resources; do not merge the test-only adaptations or change production tags.
 Record what the hosted test cannot prove about the real Quay credentials or production dispatch.
 
+#### Hosted RPM evidence
+
+T-359 used the isolated branch `test/035-rpm-hosted-20261215`; its test-only workflow is not part of the production workflow.
+The [hosted run](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49504747167) passed on Ubuntu 24.04 image `20261129.29.1`, with RPM 4.18.2 and Docker 28.0.4.
+It resolved base index `sha256:a7d08773acdb454b407a304155ae269a3b01e09a8687e9973540dd45c73daec9`, created but did not start a container per platform, copied its RPM database and OS-release file, and queried with `rpm --dbpath ... -qa`.
+Both the `amd64` and `arm64` databases yielded 46 packages and identified Hummingbird; each included `pam-libs` `0:1.7.2-4.2.hum1` for its architecture.
+RPM's `rpm.vercmp` returned the expected order for `1.10` versus `1.9`, `1.0~rc1` versus `1.0`, `1.0^git1` versus `1.0` and equal versions; native `rpmverCmp` also confirmed epoch precedence for `1:1.0-1` versus `0:999-99` and `2:1.0-1` versus `10:1.0-1`.
+The workflow and its exact commands remain on the test branch for inspection.
+
+The [first probe](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49504227389) found that this base needs a placeholder command for `docker create`, though the container is never started.
+The [second probe](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49504356661) read `amd64` but Docker refused to pull `arm64` under the same index digest in its classic image store; the passing probe resolves and pulls each platform's distinct manifest digest.
+These runs verify this runner and the tested base, not future runner versions, production dispatch or Quay publication.
+
 ## Decisions
 
 - **D-329** Compare the released image with the current hardened base and query Red Hat's security data API for changed RPMs.
