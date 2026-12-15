@@ -3,7 +3,7 @@
 Status: living; capability file of the living specs (`D-278`).
 
 This is the current contract of how Switchyard is built, tested and released: the CI on `main` and on pull requests, the scheduled runs, the release, the snapshot and the respin, their artifacts, and what contributors find to report and propose a change.
-It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md) and the publication hardening of [034](../specs/034-container-pipeline-hardening/spec.md).
+It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md), the publication hardening of [034](../specs/034-container-pipeline-hardening/spec.md) and the automatic security respin of [035](../specs/035-automatic-security-respin/spec.md).
 The 007 spec is frozen history; 008 keeps requirements of other capabilities and stays as it is, with a note that names what moved.
 The code lives in `.github/` (the workflows, the scripts, `supported-versions.json`, the issue and pull request templates, Dependabot), `dev/ci.sh`, which runs CI's jobs locally, the module `switchyard-dist` and the Dockerfile of `switchyard-proxy`, which builds the image of both roles, `docs/release-notes/` and `CONTRIBUTING.md`.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CI-n`)", and none of these means it is live.
@@ -22,7 +22,7 @@ Personas: the [security reviewer](../personas.md#security-reviewer), who checks 
 
 In scope:
 
-- GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a test against Keycloak's nightly build that a maintainer starts, a release workflow and a respin workflow.
+- GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a test against Keycloak's nightly build that a maintainer starts, a release workflow, a respin workflow and a daily security respin check.
 - Checks for pull requests that change only the docs and specifications, the sign-off check, the check of the reference page, and the hardening of the workflows.
 - The test matrix of supported Keycloak versions.
 - The artifacts of a release and of a snapshot, their checksums and their SBOMs.
@@ -39,7 +39,7 @@ Out of scope:
 - Container images for `ppc64le` and `s390x`, which the hardened base image does not offer (`D-138`).
 - A support policy for older Switchyard releases; it is too early for one.
 - Build provenance attestations, which GitHub creates in a private repository only with Enterprise Cloud; they wait until the repository is public (`D-152`, [010](../specs/010-public/spec.md)).
-- The daily, automatic respin, because a private repository pays for each CI minute (`D-139`, [010](../specs/010-public/spec.md)).
+- Automatic respins for the `nightly` image, older releases, non-security package changes and vulnerabilities in bundled JAR dependencies ([035](../specs/035-automatic-security-respin/spec.md)).
 - The smoke tests of the Compose and Kubernetes examples, which CI runs as jobs of its own (`R-CMP-4`, `R-K8S-2` in [Sandbox and tests](sandbox-and-tests.md)).
 - The local runner `dev/ci.sh` and the weekly check of the pinned tools, which belong to the developer guide ([014](../specs/014-developer-guide/spec.md)); this file names the jobs they run.
 
@@ -50,6 +50,9 @@ Out of scope:
 - **Snapshot**: a build of the latest green commit, published under the name `nightly`, which the next snapshot replaces.
 - **Maintainer**: anyone with write access to the repository, who can start the workflows by hand; no further approval applies.
 - **Respin**: a new build of a released version's container image on a newer base image, with the same proxy JAR.
+- **Current image**: the image under the latest stable Switchyard release's version tag.
+- **Candidate base**: the current digest of the Red Hat Hardened Image used to build the released image.
+- **Available fix**: a Red Hat security advisory identifies an installed package on a supported architecture, the candidate base contains a version that provides its fix, and the fix addresses a CVE of Moderate, Important or Critical Red Hat severity.
 
 ## Requirements
 
@@ -169,10 +172,25 @@ Out of scope:
   The serialized workflows check for a conflict before publication; an independent registry writer can still race them because the personal Quay namespace cannot enforce immutable tags.
   Rejected: renumbering old images or assuming registry-wide immutability.
   Revisit: if the registry or namespace supports enforced immutable tag policies.
+- **R-REL-27** WHEN the daily check runs or a maintainer starts it, THE check SHALL select the latest published stable Switchyard release and its current image.
+- **R-REL-28** WHEN the current image and candidate base have the same base digest, THE check SHALL report that there is no new base and SHALL NOT start a respin.
+- **R-REL-29** WHEN the base digest differs, THE check SHALL compare the installed package versions in the current image and candidate base for `amd64` and `arm64` and consult Red Hat's security data API for the changed packages.
+  Why: the runner's RPM reads each architecture's database and compares versions without starting the images, whose hardened base has no shell or package manager; RPM ordering includes epochs and non-lexical version rules (`D-331`).
+  Rejected: running the image as a scanner, relying on repository updates not yet in the built base, or writing a version comparator.
+  Revisit: if the hosted runner's RPM cannot read the image database.
+- **R-REL-30** WHEN the check finds an available fix, THE check SHALL automatically start a respin of the selected release without waiting for a maintainer and record the package, architecture, advisory, CVE and its Red Hat severity.
+- **R-REL-31** WHEN the check finds no available fix in the API's response, THE check SHALL report that result and SHALL NOT start a respin.
+  A changed base digest or a package update alone SHALL NOT start a respin.
+- **R-REL-32** WHEN the check starts a respin, THE respin SHALL use the release selected by the check and SHALL serialize with this repository's release and respin workflows.
+  GitHub can cancel an older pending run when another joins the concurrency group; the next check retries from current inputs.
+- **R-REL-33** WHEN the check cannot identify the release, inspect either image, obtain or interpret the required advisory data, or start a required respin, THE check SHALL fail visibly and SHALL NOT report that no fix is available.
+- **R-REL-34** THE check SHALL make its decision from the images and API responses obtained during that run, without a persistent advisory index.
+- **R-REL-35** THE automatic respin SHALL retain the existing respin's release artifacts, publication checks, credential boundaries and non-moving numbered tags.
+- **R-REL-36** WHEN an automatically started respin fails, THE respin workflow SHALL report the failure in its run rather than claim that a new image was published.
 
 ### Supported versions
 
-- **R-REL-10** WHEN a maintainer starts the respin workflow with a released version, THE workflow SHALL build the image again from that release's proxy JAR on the current base image without building the JAR again, publish it with the next available numbered tag `<version>-<n>`, starting with `-1`, and move `<version>` and, for the highest release, `latest` to it.
+- **R-REL-10** WHEN a maintainer or the automatic security check starts the respin workflow with a released version, THE workflow SHALL build the image again from that release's proxy JAR on the current base image without building the JAR again, publish it with the next available numbered tag `<version>-<n>`, starting with `-1`, and move `<version>` and, for the highest release, `latest` to it.
   The next number SHALL be greater than every existing numbered tag for that version.
   A respin SHALL NOT change the GitHub Release, and the numbered tag and the image's labels (`R-REL-16`) are its only record.
 - **R-REL-12** THE version on `main` SHALL be `999.0.0-SNAPSHOT`, as on Keycloak's `main`, so no release changes `main`.
@@ -204,9 +222,9 @@ Those that do are under their requirement.
   Why: the matrix, the release notes and the full verify must not drift apart.
   Rejected: a matrix inline in the workflow, which the release notes would repeat.
   Revisit: when Maven reads the versions from it.
-- `D-147` Workflow scripts are Bash in `.github/scripts/`, checked with ShellCheck, and the ID check is a single-file Java program.
-  Why: CI then needs no runtime beyond the JDK and Node for the Markdown rules.
-  Rejected: Python, one more runtime.
+- `D-147` Workflow scripts are Bash in `.github/scripts/`, checked with ShellCheck, and the ID check is a single-file Java program; the security respin also uses Python 3 for structured API and RPM data.
+  Why: the original CI needed no runtime beyond the JDK and Node for the Markdown rules; structured advisory matching uses the hosted runner's Python without extra packages.
+  Rejected: Python for the original scripts, one more runtime; the advisory data needs structured matching beyond a short shell script.
   Revisit: if a script grows past a page.
 - `D-169` Pushes to `main` and pull requests run `verify` on code changes, the upgrade-path matrix only on a change to `supported-versions.json` or the CI workflow, and the `compose` and `kubernetes` jobs only on a change to their example, the shared setup and smoke test, the helper scripts, the ZIP's module or the CI workflow; a pull request with the label `full-ci`, read from the API so a re-run after adding it counts, and a run by hand run every job, and the nightly workflow calls the CI as a reusable workflow with every job before it publishes the snapshot (`R-CI-2`, `R-CI-9`, `R-CMP-4`, `R-K8S-2`).
   Why: a full run costs about 49 billed minutes, the private repository has 3,000 a month, and the matrix and the examples rarely fail on a change outside them; the nightly run still tests each commit of `main` with everything before it becomes a snapshot.
@@ -228,6 +246,9 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - **A-88** A registry or GitHub publication can fail after another publication has succeeded; the workflow reports the failure and does not claim that cross-service publication is atomic.
 - **A-89** The workflows can be exercised from a test branch in the main repository using temporary, distinctly named test releases and tags, and the isolated image repository `ghcr.io/ahus1/switchyard-pipeline-test`.
   The tests do not alter production releases, the `nightly` release or image, or production Quay tags.
+- **A-90** Red Hat's security data API can lag or omit advisories, so a response with no available fix does not prove that the image has no known vulnerabilities.
+- **A-91** The repository is public, so scheduled GitHub Actions runs no longer incur the private-repository CI-minute cost that deferred the automatic respin in `D-139`.
+- **A-92** A newer base image retains the security fixes of the candidate base, and the next daily run checks for changes made after a respin.
 
 ## Verification
 
@@ -240,6 +261,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
 | `R-CI-9` … `R-CI-13` | `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
+| `R-REL-10`, `R-REL-27` … `R-REL-36` | `test-security-respin.sh` and `test_security_respin.py` cover image selection, both architectures, Red Hat advisory matching and dispatch gates; the [035 plan](../specs/035-automatic-security-respin/plan.md#hosted-rpm-evidence) records hosted RPM and isolated dispatch evidence and its limits. |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18` | Review |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-CI-20` | `check-licenses.sh` in the full verify; once with an unlisted license and once with a stale exception |
@@ -255,3 +277,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
   In the capability, `R-REL-4` and `A-56` were amended to name the one Switchyard image and JAR that run either role.
 - [034](../specs/034-container-pipeline-hardening/spec.md) restated `R-REL-4`, `R-REL-10`, `R-REL-19` and `R-REL-20`, and added `R-REL-21` to `R-REL-26` and `A-88` to `A-89`.
   It folded `D-324`, `D-325` and `D-327` into the requirements; `D-328` remains in the decision log because it spans the hosted verification.
+- [035](../specs/035-automatic-security-respin/spec.md) restated `R-REL-10` and added `R-REL-27` to `R-REL-36` and `A-90` to `A-92`.
+  It folded `D-331` into the requirement; `D-329`, `D-330` and `DV-3` remain in the decision log.

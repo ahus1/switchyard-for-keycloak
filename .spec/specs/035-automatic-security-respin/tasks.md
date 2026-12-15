@@ -1,6 +1,6 @@
 # 035 Automatic security respin: tasks
 
-Status: in progress; task list approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -20,7 +20,10 @@ The real PAM advisory reports its Important CVE on both architectures.
 T-362 adds the daily and manual check and dispatches the existing respin from a separate least-privilege job; failures appear in the workflow runs.
 T-363 exercised token dispatch, serialization, pending-run cancellation and failure reporting on an isolated hosted branch; the [plan](plan.md#hosted-dispatch-evidence) records its limitations.
 The full verify passed in 10:02, above the 7:30 budget, after regenerating a stale Quarkus test model and downloading missing dependencies.
-Next: T-364, maintainer acceptance.
+The maintainer accepted the feature.
+T-365 folded the requirements, assumptions and `D-331` into [CI and release](../../capabilities/ci-and-release.md), updated the remaining 010 respin idea and reviewed the living documents.
+The release notes, operations guide, threat model and roadmap reflect the feature; the README, PRFAQ, architecture, reference, slides, limitations, personas, feedback, developer guide and agent instructions need no change.
+All tasks are complete; the feature is frozen.
 
 ## Phase A: automatic security respin
 
@@ -60,12 +63,12 @@ Next: T-364, maintainer acceptance.
   If a safe hosted destination is unavailable, report the blocker instead of publishing to production.
   Prerequisites: T-362.
 
-- [ ] **T-364 The maintainer accepts the feature.**
+- [x] **T-364 The maintainer accepts the feature.**
   The maintainer reviews the result and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
 
-- [ ] **T-365 Fold into the capability file.**
+- [x] **T-365 Fold into the capability file.**
   Move the new and restated requirements and verification into the CI and release capability, and fold single-requirement decisions into their requirements.
   Update the relevant 010 idea without changing a frozen feature.
   Review the PRFAQ, README, operations guide, release notes, threat model and other living documents as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.

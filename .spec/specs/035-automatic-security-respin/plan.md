@@ -1,6 +1,6 @@
 # 035 Automatic security respin: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 The decisions are recorded in [decisions.md](../../decisions.md).

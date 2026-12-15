@@ -29,8 +29,8 @@ Out of scope:
 
 ### Respins
 
-- A daily check that compares the packages of the current base image with their versions, as Red Hat's catalog lists them, with those under the latest release's image and under the snapshot's image, and respins each image whose packages differ without a maintainer; the snapshot's image keeps the tag `nightly`; a digest that changed with the same packages causes no respin; a failed respin opens an issue or comments on the open one, as nightly failures do (`D-139`, formerly `R-REL-11` of 007).
-- The check compares the `amd64` package list, since both architectures come from the same packages, and skips a digest that the catalog does not list yet; the catalog answers slowly and may lag the registry.
+- The latest stable release's image is checked daily for available security fixes on both architectures and automatically respun by [035](../035-automatic-security-respin/spec.md); this narrows the original package-change idea (`D-139`, formerly `R-REL-11` of 007).
+- Still an idea: check and respin the `nightly` image, or respin on package changes without a security fix, and decide whether a failed respin should open or update an issue.
 
 ### Code and dependency scanning
 

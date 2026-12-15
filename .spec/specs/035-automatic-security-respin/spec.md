@@ -1,6 +1,6 @@
 # 035 Automatic security respin
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 
