@@ -40,7 +40,7 @@ Use temporary files for a run only; clean up only resources it created.
 ### Match fixes
 
 For the changed binary package names, query Red Hat's `csaf.json` package-search endpoint in batches and page through every result.
-Read the full CSAF document for every advisory returned by the search, without filtering on the search result's package-list format, and resolve the CVE's fixed product through the product tree and its relationships to Red Hat Hardened Images and the Hummingbird RPM PURL (`DV-3`).
+Pre-filter the search results by their observed Hummingbird package-list format, then read each candidate's full CSAF document and resolve the CVE's fixed product through the product tree and its relationships to Red Hat Hardened Images and the Hummingbird RPM PURL (`DV-3`).
 Match the exact package and platform, including `noarch`, not a substring or a package from RHEL or another product.
 Use the RPM epoch, version and release from the inventory; for a fixed RPM take the epoch from the CSAF product ID and cross-check its name, version, release and architecture against the PURL (`DV-3`).
 An advisory is a candidate fix only when the installed version is older than its fixed version and the candidate base's version is at least that fixed version.
@@ -135,6 +135,7 @@ These runs verify this runner and the tested base, not future runner versions, p
 ## Risks
 
 - The API and its package search can lag or omit advisories (`A-90`); a successful check is not a vulnerability-free verdict.
+- A change to Red Hat's search-result package format can cause the pre-filter to miss a fix (`DV-3`).
 - A fixed-version threshold is evidence of a candidate fix, not proof that every older build is affected; backports and vendor data need careful matching.
 - A newer base is assumed to retain the observed fix (`A-92`); an external writer can race the repository's lock.
 - Ubuntu's installed RPM and its SQLite database support must be verified on a hosted runner before relying on them.
