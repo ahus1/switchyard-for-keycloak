@@ -29,8 +29,11 @@ jobs:
           }
           trap cleanup EXIT
           for arch in amd64 arm64; do
-            docker pull --platform "linux/$arch" "$base@$digest"
-            container=$(docker create --platform "linux/$arch" "$base@$digest" /not-executed)
+            platform=$(docker buildx imagetools inspect "$base@$digest" --format '{{json .Manifest}}' |
+              jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | select(length == 1) | .[0] | select(test("^sha256:[0-9a-f]{64}$"))')
+            echo "Platform $arch: $platform"
+            docker pull "$base@$platform"
+            container=$(docker create --platform "linux/$arch" "$base@$platform" /not-executed)
             mkdir -p "$RUNNER_TEMP/rpm-$arch"
             docker cp "$container:/usr/lib/sysimage/rpm/." "$RUNNER_TEMP/rpm-$arch/"
             docker cp "$container:/usr/lib/os-release" "$RUNNER_TEMP/os-release-$arch"
