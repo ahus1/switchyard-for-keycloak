@@ -2,6 +2,10 @@ name: Test 035 respin
 
 # T-363 test-only destination of the dispatch test: the production respin's version check and concurrency shape, with a stub instead of build and publish
 on:
+  # a push registers the workflow, which GitHub requires before it dispatches a workflow that is not on the default branch; the push run is skipped
+  push:
+    branches: [test/035-dispatch-hosted-20261215]
+    paths: ['.github/workflows/test-035-*.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -16,6 +20,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
