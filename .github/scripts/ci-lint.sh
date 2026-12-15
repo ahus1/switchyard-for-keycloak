@@ -23,3 +23,6 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 
 # fixtures of the nightly's job gates, skip behavior, failure report and image helpers (R-CI-9, R-REL-19 to R-REL-24)
 .github/scripts/test-nightly.sh
+
+# fixtures of the security respin's release selection, image pinning, label checks, RPM inventories, comparison and cleanup (R-REL-27 to R-REL-29, R-REL-33)
+.github/scripts/test-security-respin.sh
