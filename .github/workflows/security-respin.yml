@@ -1,0 +1,68 @@
+name: Security respin
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  # a run by hand checks the latest stable release in the same way and may start its respin (R-REL-27)
+  workflow_dispatch:
+
+permissions: {}
+
+# one check at a time; the respin it starts has the release group of respin.yml, which serializes it with releases and respins (R-REL-32)
+concurrency:
+  group: security-respin
+  cancel-in-progress: false
+
+jobs:
+  # R-REL-27 to R-REL-31, R-REL-33: read-only; it has no registry credential and cannot start a workflow
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dispatch: ${{ steps.report.outputs.dispatch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(.github/scripts/check-security-respin.sh release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "The latest stable release is $version."
+      - name: Inspect both images
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: .github/scripts/check-security-respin.sh inspect "$VERSION" "$RUNNER_TEMP/check"
+      - name: Ask Red Hat's security data
+        run: .github/scripts/check-security-respin.sh advisories "$RUNNER_TEMP/check"
+      - id: report
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: .github/scripts/report-security-respin.sh "$VERSION" "$RUNNER_TEMP/check"
+
+  # R-REL-30, R-REL-35, D-330: only this job can start a workflow, and only the production repository's main starts the respin;
+  # the respin's own jobs keep the checks, the quay environment and the credentials
+  dispatch:
+    needs: check
+    if: needs.check.outputs.dispatch == 'true' && github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # starts respin.yml
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: .github/scripts/dispatch-security-respin.sh "$VERSION"
