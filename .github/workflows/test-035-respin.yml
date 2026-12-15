@@ -1,0 +1,45 @@
+name: Test 035 respin
+
+# T-363 test-only destination of the dispatch test: the production respin's version check and concurrency shape, with a stub instead of build and publish
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version
+        required: true
+
+permissions: {}
+
+# production-shaped: the same configuration as the release group, under a test name so that it cannot queue or cancel a real release
+concurrency:
+  group: test-035-release
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "STARTED $(date -u +%FT%TZ) version=$VERSION"
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version $VERSION is not <major>.<minor>.<patch>."; exit 1
+          fi
+          if ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null; then
+            echo "::error::There is no release v$VERSION."; exit 1
+          fi
+          number=$(.github/scripts/respin-tags.sh next "$VERSION")
+          echo "Respin $VERSION-$number (test only)"
+      - name: Hold the lock
+        run: sleep 60
+      - name: Stub publish
+        run: echo "FINISHED $(date -u +%FT%TZ); a test-only run publishes nothing and has no registry credential"

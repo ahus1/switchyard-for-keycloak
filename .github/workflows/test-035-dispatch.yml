@@ -1,0 +1,84 @@
+name: Test 035 dispatch
+
+# T-363 test-only: the production check and dispatch scripts on a test branch, aimed at test-035-respin.yml
+on:
+  workflow_dispatch:
+    inputs:
+      override:
+        description: Version to dispatch instead of the selected release (for the failure scenario)
+        required: false
+        default: ''
+      count:
+        description: How many dispatches to make in a row
+        required: false
+        default: '1'
+
+permissions: {}
+
+env:
+  TEST_REF: test/035-dispatch-hosted-20261215
+
+concurrency:
+  group: test-035-security-respin
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(.github/scripts/check-security-respin.sh release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "The latest stable release is $version."
+
+  dispatch:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: The unmodified script must refuse off main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          echo "GITHUB_REF=$GITHUB_REF"
+          if .github/scripts/dispatch-security-respin.sh "$VERSION"; then
+            echo "::error::The production guard did not refuse."; exit 1
+          fi
+          echo "The production guard refused as expected."
+      - name: Dispatch with the production script, aimed at the test workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.override != '' && inputs.override || needs.check.outputs.version }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          s=.github/scripts/dispatch-security-respin.sh
+          sed -e "s#refs/heads/main#refs/heads/$TEST_REF#" \
+              -e "s#ref: \"main\"#ref: \"$TEST_REF\"#" \
+              -e 's#/respin.yml/#/test-035-respin.yml/#' "$s" > "$RUNNER_TEMP/dispatch-test.sh"
+          chmod +x "$RUNNER_TEMP/dispatch-test.sh"
+          diff "$s" "$RUNNER_TEMP/dispatch-test.sh" || true
+          for i in $(seq "$COUNT"); do
+            echo "Dispatch $i of $COUNT at $(date -u +%FT%TZ), version $VERSION"
+            "$RUNNER_TEMP/dispatch-test.sh" "$VERSION"
+            sleep 5
+          done
