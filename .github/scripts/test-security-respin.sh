@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Focused checks of the security respin's image inventory (check-security-respin.sh, security_respin.py; R-REL-27 to R-REL-31, R-REL-33, R-REL-34)
+# Focused checks of the security respin's image inventory (check-security-respin.sh, security_respin.py; R-REL-27 to R-REL-36)
 # without a registry, a container or an RPM database: the release selection against a fake gh, and the pinning, label checks, extraction, comparison
-# and cleanup against fake docker and rpm commands on the PATH. The fake docker refuses to start or run anything. They need python3 and jq.
+# and cleanup against fake docker and rpm commands on the PATH. The fake docker refuses to start or run anything, and the fake gh never reaches GitHub. They need python3 and jq.
 # Usage: test-security-respin.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -301,6 +301,128 @@ kill "$api_pid"
 wait "$api_pid" 2> /dev/null || true
 rm -rf "$root/out-failing"
 unset SECURITY_RESPIN_API
+
+# --- the decision, the dispatch and the workflow's job boundaries (R-REL-27, R-REL-30 to R-REL-33, R-REL-35, D-330); a fake gh never reaches GitHub
+report=$PWD/.github/scripts/report-security-respin.sh
+dispatch=$PWD/.github/scripts/dispatch-security-respin.sh
+mkdir -p "$root/dispatch-bin"
+cat > "$root/dispatch-bin/gh" <<'SH'
+#!/usr/bin/env bash
+# fake gh: logs the call and its request body, answers with the fixture's response
+echo "$*" >> "$FIX/gh.log"
+cat > "$FIX/gh-body.json"
+[ ! -e "$FIX/gh-fail" ] || exit 1
+cat "$FIX/response"
+SH
+chmod +x "$root/dispatch-bin/gh"
+production=ahus1/switchyard-for-keycloak
+
+decide() { # decide RESULT FIXES-JSON: runs the report on a result and fixes; prints the output file
+  local d=$root/decision-$RANDOM
+  mkdir -p "$d"
+  echo "$1" > "$d/result"
+  echo "base_index=sha256:$(printf 'b%.0s' {1..64})" > "$d/pins"
+  [ -z "$2" ] || echo "$2" > "$d/fixes.json"
+  GITHUB_OUTPUT=$d/output GITHUB_STEP_SUMMARY=$d/summary "$report" 1.2.3 "$d" > "$d/log" 2>&1 || { cat "$d/log" >&2; return 1; }
+  echo "$d"
+}
+fix_json='{"fixes":[{"package":"pam-libs","architecture":"amd64","old":"0:1.7.2-4.1.hum1","new":"0:1.7.2-4.2.hum1","advisory":"RHSA-2026:105294","cve":"CVE-2026-137898","severity":"important"}],"ignored":[]}'
+d=$(decide unchanged=true '{"fixes":[],"ignored":[]}')
+check "an unchanged base does not dispatch" grep -qx dispatch=false "$d/output"
+check "an unchanged base is recorded in the summary" grep -q "no new base" "$d/summary"
+d=$(decide unchanged=false '{"fixes":[],"ignored":[{"package":"x"}]}')
+check "a changed base without a qualifying fix does not dispatch" grep -qx dispatch=false "$d/output"
+check "no fix is not reported as a clean image" grep -q "does not prove" "$d/summary"
+d=$(decide unchanged=false "$fix_json")
+check "a qualifying fix dispatches" grep -qx dispatch=true "$d/output"
+check "the evidence is in the log and the summary" bash -c "grep -q 'pam-libs | amd64 | 0:1.7.2-4.1.hum1 | 0:1.7.2-4.2.hum1 | RHSA-2026:105294 | CVE-2026-137898 | important' '$d/summary' && grep -q RHSA-2026:105294 '$d/log'"
+mkdir -p "$root/incomplete"
+echo unchanged=false > "$root/incomplete/result"
+if out=$("$report" 1.2.3 "$root/incomplete" 2>&1); then echo "FAIL an incomplete result succeeded" >&2; failures=$((failures + 1))
+elif grep -q "no complete check result" <<< "$out"; then echo "ok   a missing advisory result fails instead of meaning no fix"
+else echo "FAIL an incomplete result: $out" >&2; failures=$((failures + 1)); fi
+if decide unchanged=maybe '{"fixes":[],"ignored":[]}' > "$root/log" 2>&1; then echo "FAIL an unknown result succeeded" >&2; failures=$((failures + 1)); else echo "ok   an unknown result fails"; fi
+if decide unchanged=false '{"fixes":{}}' > "$root/log" 2>&1; then echo "FAIL malformed fixes succeeded" >&2; failures=$((failures + 1)); else echo "ok   malformed fixes fail"; fi
+
+dfix=$root/dispatch
+mkdir -p "$dfix"
+dispatch_run() { # dispatch_run REPOSITORY REF ARGS...: the dispatch script with the fake gh
+  local repository=$1 ref=$2
+  shift 2
+  rm -f "$dfix/gh.log" "$dfix/gh-body.json" "$dfix/output"
+  FIX=$dfix PATH="$root/dispatch-bin:$PATH" GITHUB_REPOSITORY=$repository GITHUB_REF=$ref GITHUB_OUTPUT=$dfix/output "$dispatch" "$@"
+}
+dexpect_fail() { # dexpect_fail NAME PATTERN REPOSITORY REF ARGS...
+  local name=$1 pattern=$2 out
+  shift 2
+  if out=$(dispatch_run "$@" 2>&1); then echo "FAIL $name: succeeded" >&2; failures=$((failures + 1))
+  elif ! grep -q -E "$pattern" <<< "$out"; then echo "FAIL $name: no '$pattern' in: $out" >&2; failures=$((failures + 1))
+  else echo "ok   $name"; fi
+}
+echo '{"workflow_run_id":4242,"run_url":"https://api.github.com/repos/ahus1/switchyard-for-keycloak/actions/runs/4242","html_url":"https://github.com/ahus1/switchyard-for-keycloak/actions/runs/4242"}' > "$dfix/response"
+dispatch_run $production refs/heads/main 1.2.3 > "$root/log"
+check "the dispatch records the started run's URL" grep -q 'actions/runs/4242' "$root/log"
+check "the dispatch's output has the run URL" grep -qx "run-url=https://github.com/$production/actions/runs/4242" "$dfix/output"
+check "one request goes to the existing respin workflow" test "$(wc -l < "$dfix/gh.log")" = 1 -a "$(grep -c 'repos/ahus1/switchyard-for-keycloak/actions/workflows/respin.yml/dispatches' "$dfix/gh.log")" = 1
+check "the selected version and main are the only inputs, and the run is requested" \
+  jq -e '. == {"ref":"main","inputs":{"version":"1.2.3"},"return_run_details":true}' "$dfix/gh-body.json"
+dexpect_fail "another repository does not dispatch" "only by $production" someone/fork refs/heads/main 1.2.3
+check "a refused dispatch sends no request" test ! -e "$dfix/gh.log"
+dexpect_fail "a test branch does not dispatch" "only by $production on main" $production refs/heads/test/035 1.2.3
+check "a refused dispatch sends no request on a branch" test ! -e "$dfix/gh.log"
+dexpect_fail "an invalid version does not dispatch" "is not <major>" $production refs/heads/main 1.2
+touch "$dfix/gh-fail"
+dexpect_fail "a failed dispatch fails" "could not be started" $production refs/heads/main 1.2.3
+rm "$dfix/gh-fail"
+for bad in '' '{}' '{"workflow_run_id":"x","html_url":"u"}' '{"workflow_run_id":7}' \
+  '{"workflow_run_id":7,"html_url":"https://example.invalid/ahus1/switchyard-for-keycloak/actions/runs/7"}' \
+  '{"workflow_run_id":7,"html_url":"https://github.com/ahus1/switchyard-for-keycloak/actions/runs/8"}'; do
+  echo "$bad" > "$dfix/response"
+  dexpect_fail "a response without a matching run ($bad) fails" "did not return|unexpected URL" $production refs/heads/main 1.2.3
+done
+
+check "the workflow's jobs have the triggers, permissions, gates and boundaries they need" python3 - <<'PY'
+import re
+text = open(".github/workflows/security-respin.yml").read()
+head, _, body = text.partition("\njobs:\n")
+assert re.search(r"^on:\n  schedule:\n    - cron: '[^']+'\n(?:  #.*\n)?  workflow_dispatch:\n", head, re.M), "daily and manual triggers"
+assert "push:" not in head and "pull_request" not in head
+assert re.search(r"^permissions: \{\}$", head, re.M), "the workflow default must have no permissions"
+assert re.search(r"^concurrency:\n  group: security-respin\n  cancel-in-progress: false$", head, re.M)
+parts = re.split(r"^  ([a-z-]+):$", body, flags=re.M)
+jobs = dict(zip(parts[1::2], parts[2::2]))
+assert set(jobs) == {"check", "dispatch"}, sorted(jobs)
+
+def perms(job):
+    m = re.search(r"^    permissions:\n((?:      (?:# .*|[a-z-]+: [a-z]+)\n)+)", jobs[job], re.M)
+    assert m, f"{job} has no permissions"
+    return dict(re.findall(r"^      ([a-z-]+): ([a-z]+)$", m.group(1), re.M))
+
+assert perms("check") == {"contents": "read"}, "the check must be read-only"
+assert perms("dispatch") == {"contents": "read", "actions": "write"}
+for name, job in jobs.items():
+    assert job.count("uses: actions/checkout@") == job.count("persist-credentials: false") == 1, f"{name} checkout"
+    assert "secrets." not in job.replace("secrets.GITHUB_TOKEN", ""), f"{name} uses a secret"
+    assert "environment:" not in job, f"{name} uses an environment"
+    for action in re.findall(r"uses: ([^\s]+)", job):
+        assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action), f"{name} does not pin {action}"
+    assert not re.search(r"login-action|publish|skopeo", job), f"{name} publishes"
+assert "dispatch-security-respin.sh" in jobs["dispatch"] and "dispatch-security-respin.sh" not in jobs["check"]
+assert not re.search(r"gh (api|workflow run)|dispatches", jobs["check"]), "the check starts a workflow"
+gate = re.search(r"^    if: (.*)$", jobs["dispatch"], re.M).group(1)
+assert "needs.check.outputs.dispatch == 'true'" in gate
+assert "github.repository == 'ahus1/switchyard-for-keycloak'" in gate and "github.ref == 'refs/heads/main'" in gate
+assert re.search(r"^    needs: check$", jobs["dispatch"], re.M)
+assert re.search(r"VERSION: \$\{\{ needs.check.outputs.version \}\}", jobs["dispatch"])
+order = [jobs["check"].index(s) for s in ("check-security-respin.sh release", "check-security-respin.sh inspect", "check-security-respin.sh advisories", "report-security-respin.sh")]
+assert order == sorted(order), "the check's steps are out of order"
+# the respin itself keeps its group, gates and credential boundary
+respin = open(".github/workflows/respin.yml").read()
+assert re.search(r"^concurrency:\n  group: release$", respin, re.M)
+assert re.search(r"^  workflow_dispatch:\n    inputs:\n      version:\n(?:        .*\n)*?        required: true", respin, re.M)
+assert re.search(r"^  publish:\n    needs: \[prepare, build, scan\]\n(?:.*\n)*?    environment: quay$", respin, re.M)
+assert respin.count("secrets.QUAY") == 2 and "QUAY" not in text
+PY
 
 # --- the pure checks
 check "the helper's unit tests pass" python3 -B .github/scripts/test_security_respin.py

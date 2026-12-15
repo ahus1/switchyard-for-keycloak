@@ -311,6 +311,14 @@ Both roles use the container image `quay.io/ahus1/switchyard`, for `amd64` and `
 - `latest`, the highest release;
 - `nightly`, the snapshot of the pre-release `nightly`.
 
+Every day, and when a maintainer starts it, the workflow *Security respin* compares the image of the latest stable release with the current base image.
+If the base has changed and Red Hat's security data lists a fix of Moderate, Important or Critical severity for an installed operating system package, the workflow starts a respin of that release, which publishes the next `<version>-<n>` tag as above.
+The workflow's summary names each package, architecture, advisory, CVE and severity, or says that the base is unchanged or that the data lists no fix; a failed check is visible in its workflow run.
+Red Hat's data can lag or omit advisories, and a change to its package-list format can make the check miss a fix, so a run without a fix does not prove that the image has no known vulnerabilities.
+Monitor Red Hat's advisories independently and notify the maintainer if a fix appears to be missing.
+A started respin is a separate run that reports on its own whether it published.
+Releases other than the latest and the `nightly` image are not respun automatically.
+
 The image runs the proxy JAR of the release on the Red Hat Hardened Image `registry.access.redhat.com/hi/openjdk:21-runtime`, as the user `65532`.
 Its labels name the commit, the version and the digest of the base image it was built on.
 

@@ -17,7 +17,8 @@ T-360 selects the stable release through the paginated GitHub API, pins the imag
 The helper leaves the shared Docker image cache intact and removes only containers it created.
 T-361 matches changed packages against Red Hat's advisory and CVE data, with the pre-filter and epoch handling of `DV-3`.
 The real PAM advisory reports its Important CVE on both architectures.
-Next: T-362.
+T-362 adds the daily and manual check and dispatches the existing respin from a separate least-privilege job; failures appear in the workflow runs.
+Next: T-363, which requires the maintainer's agreement before pushing its test branch or creating hosted resources.
 
 ## Phase A: automatic security respin
 
@@ -40,7 +41,7 @@ Next: T-362.
   Done when: focused offline fixtures cover the `pam-libs` example, both architectures and `noarch`, Moderate, Important, Critical and Low severities, unrelated products, fixed-version boundaries, malformed product links, missing CVEs, API and pagination failures, non-security updates and repeated stateless runs; representative EVRs are checked against real RPM.
   Prerequisites: T-360.
 
-- [ ] **T-362 A qualifying fix starts the existing respin.**
+- [x] **T-362 A qualifying fix starts the existing respin.**
   Add the daily and maintainer-started workflow and the separate least-privilege dispatch job, passing the selected version to the existing respin on `main` and recording the dispatched run's URL (`R-REL-10`, `R-REL-27` to `R-REL-36`, `D-330`).
   Preserve the shared release lock, existing publication checks and credentials; a test or non-production branch must not dispatch the production workflow.
   Add the focused checks to `.github/scripts/ci-lint.sh`.
