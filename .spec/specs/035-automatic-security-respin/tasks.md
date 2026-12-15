@@ -13,7 +13,9 @@ Do not push a test branch, create hosted test resources or publish a production 
 ## Handover
 
 T-359 verified both Hummingbird RPM databases and representative RPM ordering on a hosted Ubuntu 24.04 runner; the [plan](plan.md#hosted-rpm-evidence) records the results and Docker's platform-digest constraint.
-Next: T-360.
+T-360 selects the stable release through the paginated GitHub API, pins the images and compares both RPM inventories without starting a container.
+The helper leaves the shared Docker image cache intact and removes only containers it created.
+Next: T-361.
 
 ## Phase A: automatic security respin
 
@@ -24,7 +26,7 @@ Next: T-360.
   Done when: both inventories are readable and nonempty, representative version comparisons match RPM ordering, and the evidence is recorded.
   If the runner cannot perform these checks, stop for a plan change rather than treating an unreadable database as empty.
 
-- [ ] **T-360 Both image inventories are compared without running image code.**
+- [x] **T-360 Both image inventories are compared without running image code.**
   Add the plan's image-inspection and inventory helpers to select the highest stable release, pin both image indexes, validate the released image's base labels and compare the two platforms' installed RPMs (`R-REL-27` to `R-REL-29`, `R-REL-33`, `R-REL-34`).
   Extract only the needed files without starting either image, clean up only resources the run creates, and compare `noarch` packages for each platform.
   Done when: focused tests cover release selection and failure, unchanged digests, changed packages, additions and removals, both architectures, missing or duplicate platforms, unexpected labels, invalid or unreadable databases and cleanup on failure; workflow and shell linters pass.
