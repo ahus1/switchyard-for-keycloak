@@ -40,9 +40,9 @@ Use temporary files for a run only; clean up only resources it created.
 ### Match fixes
 
 For the changed binary package names, query Red Hat's `csaf.json` package-search endpoint in batches and page through every result.
-For each candidate advisory, read its full CSAF document from the API and resolve the CVE's fixed product through the product tree and its relationships to Red Hat Hardened Images and the Hummingbird RPM PURL.
+Read the full CSAF document for every advisory returned by the search, without filtering on the search result's package-list format, and resolve the CVE's fixed product through the product tree and its relationships to Red Hat Hardened Images and the Hummingbird RPM PURL (`DV-3`).
 Match the exact package and platform, including `noarch`, not a substring or a package from RHEL or another product.
-Use the RPM epoch, version and release from the inventory and the PURL.
+Use the RPM epoch, version and release from the inventory; for a fixed RPM take the epoch from the CSAF product ID and cross-check its name, version, release and architecture against the PURL (`DV-3`).
 An advisory is a candidate fix only when the installed version is older than its fixed version and the candidate base's version is at least that fixed version.
 
 Query Red Hat's CVE API in batches for each candidate CVE's individual Red Hat severity; an advisory's aggregate severity is not a substitute.
