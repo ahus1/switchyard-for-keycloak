@@ -12,13 +12,12 @@ Do not push a test branch, create hosted test resources or publish a production 
 
 ## Handover
 
-Nothing done yet.
-Next: T-359.
-The hosted runner check needs the maintainer's agreement before a test branch is pushed or hosted resources are created.
+T-359 verified both Hummingbird RPM databases and representative RPM ordering on a hosted Ubuntu 24.04 runner; the [plan](plan.md#hosted-rpm-evidence) records the results and Docker's platform-digest constraint.
+Next: T-360.
 
 ## Phase A: automatic security respin
 
-- [ ] **T-359 The hosted runner reads and compares hardened RPMs.**
+- [x] **T-359 The hosted runner reads and compares hardened RPMs.**
   On an isolated hosted Ubuntu runner, verify the installed RPM reads a real Hummingbird SQLite database without starting the image and compares versions, including epochs, numeric segments, tilde and caret (`D-331`).
   Check both supported architectures and record the runner image, tool versions, commands and results in the plan.
   Obtain the maintainer's agreement before pushing the isolated test branch or creating its hosted resources.
