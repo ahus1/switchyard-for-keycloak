@@ -30,7 +30,7 @@ jobs:
           trap cleanup EXIT
           for arch in amd64 arm64; do
             docker pull --platform "linux/$arch" "$base@$digest"
-            container=$(docker create --platform "linux/$arch" "$base@$digest")
+            container=$(docker create --platform "linux/$arch" "$base@$digest" /not-executed)
             mkdir -p "$RUNNER_TEMP/rpm-$arch"
             docker cp "$container:/usr/lib/sysimage/rpm/." "$RUNNER_TEMP/rpm-$arch/"
             docker cp "$container:/usr/lib/os-release" "$RUNNER_TEMP/os-release-$arch"
