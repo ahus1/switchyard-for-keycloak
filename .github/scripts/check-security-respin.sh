@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Inspects the latest stable release's image and the current hardened base for the automatic security respin (035, R-REL-27 to R-REL-29, R-REL-33):
+# Inspects the latest stable release's image and the current hardened base for the automatic security respin (035, R-REL-27 to R-REL-31, R-REL-33, R-REL-34):
 # it selects the highest stable release, pins both image indexes to digests, checks the released image's base labels and, per platform, reads the
 # installed RPMs of the released image and the base without starting either image, then compares them (D-331).
 # Usage: check-security-respin.sh release
 #        check-security-respin.sh inspect <version> <new output directory>
+#        check-security-respin.sh advisories <output directory of inspect>
 # `release` prints the version. `inspect` writes into the directory: result (unchanged=true|false), versions of the pins, and, when the base changed,
 # <released|base>-<arch>.json (the inventories) and changes-<arch>.json (see security_respin.py compare) for amd64 and arm64.
+# `advisories` asks Red Hat's security data API (see security_respin.py fixes) which of the changed packages have a qualifying fix and writes fixes.json
+# ({"fixes": [...], "ignored": [...]}; no fixes means only that the API reports none); an unchanged base makes no request. Any failure fails the script.
 # It pulls a platform image by its own manifest digest, creates (never starts) a container, copies two paths and removes the container.
 # The shared image cache is left alone. Any failure fails the script; nothing is read as "no change" after an error.
 # SECURITY_RESPIN_IMAGE and SECURITY_RESPIN_BASE override the images for the tests.
@@ -133,5 +136,20 @@ case "${1:-}" in
     echo "unchanged=false" > "$out/result"
     echo "Compared $image:$version with $base@$base_index."
     ;;
-  *) fail "Usage: check-security-respin.sh release | inspect <version> <new output directory>" ;;
+  advisories)
+    [ $# = 2 ] || fail "Usage: check-security-respin.sh advisories <output directory of inspect>"
+    out=$2
+    [ -f "$out/result" ] || fail "$out has no inspection result."
+    [ ! -e "$out/fixes.json" ] || fail "Refusing to overwrite the existing $out/fixes.json"
+    case "$(cat "$out/result")" in
+      unchanged=true) echo '{"fixes": [], "ignored": []}' > "$out/fixes.json" ;;
+      unchanged=false)
+        python3 "$helper" fixes "$out/changes-amd64.json" "$out/changes-arm64.json" > "$work/fixes.json" || fail "The advisory data cannot be evaluated."
+        mv "$work/fixes.json" "$out/fixes.json"
+        ;;
+      *) fail "$out has an unknown inspection result." ;;
+    esac
+    echo "Fixes: $(jq '.fixes | length' "$out/fixes.json")"
+    ;;
+  *) fail "Usage: check-security-respin.sh release | inspect <version> <new output directory> | advisories <output directory>" ;;
 esac

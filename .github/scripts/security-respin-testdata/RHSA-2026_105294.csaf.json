@@ -1,0 +1,355 @@
+{
+ "document": {
+  "tracking": {
+   "id": "RHSA-2026:105294"
+  },
+  "category": "csaf_security_advisory"
+ },
+ "product_tree": {
+  "branches": [
+   {
+    "branches": [
+     {
+      "branches": [
+       {
+        "category": "product_name",
+        "name": "Red Hat Hardened Images",
+        "product": {
+         "name": "Red Hat Hardened Images",
+         "product_id": "Red Hat Hardened Images",
+         "product_identification_helper": {
+          "cpe": "cpe:/a:redhat:hummingbird:1"
+         }
+        }
+       }
+      ],
+      "category": "product_family",
+      "name": "Red Hat Hardened Images"
+     },
+     {
+      "branches": [
+       {
+        "category": "product_version",
+        "name": "pam-0:1.7.2-4.2.hum1@aarch64",
+        "product": {
+         "name": "pam-0:1.7.2-4.2.hum1@aarch64",
+         "product_id": "pam-0:1.7.2-4.2.hum1@aarch64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam@1.7.2-4.2.hum1?arch=aarch64&distro=hummingbird-20251124&repository_id=public-hummingbird-aarch64-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-devel-0:1.7.2-4.2.hum1@aarch64",
+        "product": {
+         "name": "pam-devel-0:1.7.2-4.2.hum1@aarch64",
+         "product_id": "pam-devel-0:1.7.2-4.2.hum1@aarch64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-devel@1.7.2-4.2.hum1?arch=aarch64&distro=hummingbird-20251124&repository_id=public-hummingbird-aarch64-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-libs-0:1.7.2-4.2.hum1@aarch64",
+        "product": {
+         "name": "pam-libs-0:1.7.2-4.2.hum1@aarch64",
+         "product_id": "pam-libs-0:1.7.2-4.2.hum1@aarch64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-libs@1.7.2-4.2.hum1?arch=aarch64&distro=hummingbird-20251124&repository_id=public-hummingbird-aarch64-rpms"
+         }
+        }
+       }
+      ],
+      "category": "architecture",
+      "name": "aarch64"
+     },
+     {
+      "branches": [
+       {
+        "category": "product_version",
+        "name": "pam-0:1.7.2-4.2.hum1@s390x",
+        "product": {
+         "name": "pam-0:1.7.2-4.2.hum1@s390x",
+         "product_id": "pam-0:1.7.2-4.2.hum1@s390x",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam@1.7.2-4.2.hum1?arch=s390x&distro=hummingbird-20251124&repository_id=public-hummingbird-s390x-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-devel-0:1.7.2-4.2.hum1@s390x",
+        "product": {
+         "name": "pam-devel-0:1.7.2-4.2.hum1@s390x",
+         "product_id": "pam-devel-0:1.7.2-4.2.hum1@s390x",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-devel@1.7.2-4.2.hum1?arch=s390x&distro=hummingbird-20251124&repository_id=public-hummingbird-s390x-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-libs-0:1.7.2-4.2.hum1@s390x",
+        "product": {
+         "name": "pam-libs-0:1.7.2-4.2.hum1@s390x",
+         "product_id": "pam-libs-0:1.7.2-4.2.hum1@s390x",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-libs@1.7.2-4.2.hum1?arch=s390x&distro=hummingbird-20251124&repository_id=public-hummingbird-s390x-rpms"
+         }
+        }
+       }
+      ],
+      "category": "architecture",
+      "name": "s390x"
+     },
+     {
+      "branches": [
+       {
+        "category": "product_version",
+        "name": "pam-0:1.7.2-4.2.hum1@src",
+        "product": {
+         "name": "pam-0:1.7.2-4.2.hum1@src",
+         "product_id": "pam-0:1.7.2-4.2.hum1@src",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam@1.7.2-4.2.hum1?arch=src&distro=hummingbird-20251124&repository_id=public-hummingbird-source-rpms"
+         }
+        }
+       }
+      ],
+      "category": "architecture",
+      "name": "src"
+     },
+     {
+      "branches": [
+       {
+        "category": "product_version",
+        "name": "pam-0:1.7.2-4.2.hum1@x86_64",
+        "product": {
+         "name": "pam-0:1.7.2-4.2.hum1@x86_64",
+         "product_id": "pam-0:1.7.2-4.2.hum1@x86_64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam@1.7.2-4.2.hum1?arch=x86_64&distro=hummingbird-20251124&repository_id=public-hummingbird-x86_64-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-devel-0:1.7.2-4.2.hum1@x86_64",
+        "product": {
+         "name": "pam-devel-0:1.7.2-4.2.hum1@x86_64",
+         "product_id": "pam-devel-0:1.7.2-4.2.hum1@x86_64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-devel@1.7.2-4.2.hum1?arch=x86_64&distro=hummingbird-20251124&repository_id=public-hummingbird-x86_64-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-libs-0:1.7.2-4.2.hum1@x86_64",
+        "product": {
+         "name": "pam-libs-0:1.7.2-4.2.hum1@x86_64",
+         "product_id": "pam-libs-0:1.7.2-4.2.hum1@x86_64",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-libs@1.7.2-4.2.hum1?arch=x86_64&distro=hummingbird-20251124&repository_id=public-hummingbird-x86_64-rpms"
+         }
+        }
+       }
+      ],
+      "category": "architecture",
+      "name": "x86_64"
+     },
+     {
+      "branches": [
+       {
+        "category": "product_version",
+        "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+        "product": {
+         "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+         "product_id": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-doc@1.7.2-4.2.hum1?arch=noarch&distro=hummingbird-20251124&repository_id=public-hummingbird-aarch64-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+        "product": {
+         "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+         "product_id": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-doc@1.7.2-4.2.hum1?arch=noarch&distro=hummingbird-20251124&repository_id=public-hummingbird-s390x-rpms"
+         }
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms",
+        "product": {
+         "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms",
+         "product_id": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms",
+         "product_identification_helper": {
+          "purl": "pkg:rpm/redhat/pam-doc@1.7.2-4.2.hum1?arch=noarch&distro=hummingbird-20251124&repository_id=public-hummingbird-x86_64-rpms"
+         }
+        }
+       }
+      ],
+      "category": "architecture",
+      "name": "noarch"
+     }
+    ],
+    "category": "vendor",
+    "name": "Red Hat"
+   }
+  ],
+  "relationships": [
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-0:1.7.2-4.2.hum1@aarch64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@aarch64"
+    },
+    "product_reference": "pam-0:1.7.2-4.2.hum1@aarch64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-0:1.7.2-4.2.hum1@s390x as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@s390x"
+    },
+    "product_reference": "pam-0:1.7.2-4.2.hum1@s390x",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-0:1.7.2-4.2.hum1@src as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@src"
+    },
+    "product_reference": "pam-0:1.7.2-4.2.hum1@src",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-0:1.7.2-4.2.hum1@x86_64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@x86_64"
+    },
+    "product_reference": "pam-0:1.7.2-4.2.hum1@x86_64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-devel-0:1.7.2-4.2.hum1@aarch64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@aarch64"
+    },
+    "product_reference": "pam-devel-0:1.7.2-4.2.hum1@aarch64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-devel-0:1.7.2-4.2.hum1@s390x as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@s390x"
+    },
+    "product_reference": "pam-devel-0:1.7.2-4.2.hum1@s390x",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-devel-0:1.7.2-4.2.hum1@x86_64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@x86_64"
+    },
+    "product_reference": "pam-devel-0:1.7.2-4.2.hum1@x86_64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms"
+    },
+    "product_reference": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms"
+    },
+    "product_reference": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms"
+    },
+    "product_reference": "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-libs-0:1.7.2-4.2.hum1@aarch64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@aarch64"
+    },
+    "product_reference": "pam-libs-0:1.7.2-4.2.hum1@aarch64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-libs-0:1.7.2-4.2.hum1@s390x as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@s390x"
+    },
+    "product_reference": "pam-libs-0:1.7.2-4.2.hum1@s390x",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   },
+   {
+    "category": "default_component_of",
+    "full_product_name": {
+     "name": "pam-libs-0:1.7.2-4.2.hum1@x86_64 as a component of Red Hat Hardened Images",
+     "product_id": "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@x86_64"
+    },
+    "product_reference": "pam-libs-0:1.7.2-4.2.hum1@x86_64",
+    "relates_to_product_reference": "Red Hat Hardened Images"
+   }
+  ]
+ },
+ "vulnerabilities": [
+  {
+   "cve": "CVE-2026-137898",
+   "product_status": {
+    "fixed": [
+     "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@aarch64",
+     "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@s390x",
+     "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@src",
+     "Red Hat Hardened Images:pam-0:1.7.2-4.2.hum1@x86_64",
+     "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@aarch64",
+     "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@s390x",
+     "Red Hat Hardened Images:pam-devel-0:1.7.2-4.2.hum1@x86_64",
+     "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+     "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+     "Red Hat Hardened Images:pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms",
+     "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@aarch64",
+     "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@s390x",
+     "Red Hat Hardened Images:pam-libs-0:1.7.2-4.2.hum1@x86_64"
+    ]
+   },
+   "threats": [
+    {
+     "category": "impact",
+     "details": "Important"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+[
+ {
+  "RHSA": "RHSA-2026:105294",
+  "severity": "important",
+  "released_on": "2026-11-30T22:15:01Z",
+  "CVEs": [
+   "CVE-2026-137898"
+  ],
+  "bugzillas": [
+   "2585412"
+  ],
+  "released_packages": [
+   "pam-0:1.7.2-4.2.hum1@aarch64",
+   "pam-devel-0:1.7.2-4.2.hum1@aarch64",
+   "pam-libs-0:1.7.2-4.2.hum1@aarch64",
+   "pam-0:1.7.2-4.2.hum1@s390x",
+   "pam-devel-0:1.7.2-4.2.hum1@s390x",
+   "pam-libs-0:1.7.2-4.2.hum1@s390x",
+   "pam-0:1.7.2-4.2.hum1@src",
+   "pam-0:1.7.2-4.2.hum1@x86_64",
+   "pam-devel-0:1.7.2-4.2.hum1@x86_64",
+   "pam-libs-0:1.7.2-4.2.hum1@x86_64",
+   "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-aarch64-rpms",
+   "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-s390x-rpms",
+   "pam-doc-0:1.7.2-4.2.hum1@noarch@public-hummingbird-x86_64-rpms"
+  ],
+  "resource_url": "https://access.redhat.com/hydra/rest/securitydata/csaf/RHSA-2026:105294.json"
+ }
+]

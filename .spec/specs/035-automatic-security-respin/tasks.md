@@ -15,7 +15,9 @@ Do not push a test branch, create hosted test resources or publish a production 
 T-359 verified both Hummingbird RPM databases and representative RPM ordering on a hosted Ubuntu 24.04 runner; the [plan](plan.md#hosted-rpm-evidence) records the results and Docker's platform-digest constraint.
 T-360 selects the stable release through the paginated GitHub API, pins the images and compares both RPM inventories without starting a container.
 The helper leaves the shared Docker image cache intact and removes only containers it created.
-Next: T-361.
+T-361 matches changed packages against Red Hat's advisory and CVE data, with the pre-filter and epoch handling of `DV-3`.
+The real PAM advisory reports its Important CVE on both architectures.
+Next: T-362.
 
 ## Phase A: automatic security respin
 
@@ -32,7 +34,7 @@ Next: T-361.
   Done when: focused tests cover release selection and failure, unchanged digests, changed packages, additions and removals, both architectures, missing or duplicate platforms, unexpected labels, invalid or unreadable databases and cleanup on failure; workflow and shell linters pass.
   Prerequisites: T-359.
 
-- [ ] **T-361 Red Hat advisory data identifies available fixes.**
+- [x] **T-361 Red Hat advisory data identifies available fixes.**
   Add batched, paginated Red Hat API queries, CSAF product and package matching, per-CVE severity and native RPM EVR comparison as described in the plan (`R-REL-29` to `R-REL-31`, `R-REL-33`, `R-REL-34`, `D-329`).
   Report the qualifying package, architecture, old and new versions, advisory, CVE and severity, without a persistent index.
   Done when: focused offline fixtures cover the `pam-libs` example, both architectures and `noarch`, Moderate, Important, Critical and Low severities, unrelated products, fixed-version boundaries, malformed product links, missing CVEs, API and pagination failures, non-security updates and repeated stateless runs; representative EVRs are checked against real RPM.
