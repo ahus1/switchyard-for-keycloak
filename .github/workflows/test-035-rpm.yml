@@ -1,0 +1,57 @@
+name: Test 035 hosted RPM
+
+on:
+  push:
+    branches: [test/035-rpm-hosted-20261215]
+
+permissions: {}
+
+jobs:
+  rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Read Hummingbird RPM databases and compare versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          rpm --version
+          docker version
+          docker buildx version
+          base=registry.access.redhat.com/hi/openjdk:21-runtime
+          digest=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+          echo "Base index: $base@$digest"
+          container=
+          cleanup() {
+            if [ -n "$container" ]; then
+              docker rm "$container" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/$arch" "$base@$digest"
+            container=$(docker create --platform "linux/$arch" "$base@$digest")
+            mkdir -p "$RUNNER_TEMP/rpm-$arch"
+            docker cp "$container:/usr/lib/sysimage/rpm/." "$RUNNER_TEMP/rpm-$arch/"
+            docker cp "$container:/usr/lib/os-release" "$RUNNER_TEMP/os-release-$arch"
+            echo "OS release $arch:"
+            cat "$RUNNER_TEMP/os-release-$arch"
+            grep -iq hummingbird "$RUNNER_TEMP/os-release-$arch"
+            rpm --dbpath "$RUNNER_TEMP/rpm-$arch" -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' > "$RUNNER_TEMP/inventory-$arch"
+            test -s "$RUNNER_TEMP/inventory-$arch"
+            echo "Packages $arch: $(wc -l < "$RUNNER_TEMP/inventory-$arch")"
+            grep -E '^(pam-libs|glibc|java-21-openjdk-headless)[[:space:]]' "$RUNNER_TEMP/inventory-$arch" || true
+            cleanup
+            container=
+          done
+          compare() {
+            local left="$1" right="$2" expected="$3" actual
+            actual=$(rpm --eval "%{lua:print(rpm.vercmp('$left', '$right'))}")
+            printf '%s vs %s: %s (expected %s)\n' "$left" "$right" "$actual" "$expected"
+            test "$actual" = "$expected"
+          }
+          compare 1.10 1.9 1
+          compare 1.0~rc1 1.0 -1
+          compare 1.0^git1 1.0 1
+          compare 1.0 1.0 0
+          python3 -c 'assert int("1") > int("0"); assert int("10") > int("2"); print("Numeric epoch comparison passed")'
