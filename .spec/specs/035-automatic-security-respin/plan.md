@@ -1,9 +1,9 @@
 # 035 Automatic security respin: technical plan
 
-Status: draft; not reviewed.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-The decisions go into [decisions.md](../../decisions.md) once the plan is accepted.
+The decisions are recorded in [decisions.md](../../decisions.md).
 
 ## Spec changes
 
@@ -115,7 +115,7 @@ Record what the hosted test cannot prove about the real Quay credentials or prod
 ## Documents to update
 
 - Fold the accepted requirements and their decisions into [CI and release](../../capabilities/ci-and-release.md) in the feature's last task.
-- Update `D-139` when this plan is accepted: this feature brings forward the latest-release check with a security-fix criterion, while the `nightly` image remains outside its scope.
+- The latest-release check supersedes `D-139` with a security-fix criterion (`D-329`); `nightly` remains outside this feature's scope.
 - Update the relevant idea in [010](../010-public/spec.md) when the feature finishes, without marking the rest of that feature done.
 - Update the next release notes and the operations guide's image-tag description with the user-visible behavior in the same change; review the threat model and other living documents at the last task.
 
