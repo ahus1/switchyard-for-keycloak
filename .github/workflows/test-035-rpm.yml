@@ -57,4 +57,4 @@ jobs:
           compare 1.0~rc1 1.0 -1
           compare 1.0^git1 1.0 1
           compare 1.0 1.0 0
-          python3 -c 'assert int("1") > int("0"); assert int("10") > int("2"); print("Numeric epoch comparison passed")'
+          python3 -c 'import ctypes,ctypes.util; r=ctypes.CDLL(ctypes.util.find_library("rpm")); r.rpmverParse.argtypes=[ctypes.c_char_p]; r.rpmverParse.restype=ctypes.c_void_p; r.rpmverCmp.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; r.rpmverCmp.restype=ctypes.c_int; assert r.rpmverCmp(r.rpmverParse(b"1:1.0-1"),r.rpmverParse(b"0:999-99")) > 0; assert r.rpmverCmp(r.rpmverParse(b"2:1.0-1"),r.rpmverParse(b"10:1.0-1")) < 0; print("Native RPM epoch ordering passed")'
