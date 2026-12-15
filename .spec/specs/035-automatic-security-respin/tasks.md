@@ -1,6 +1,6 @@
 # 035 Automatic security respin: tasks
 
-Status: draft; not reviewed.
+Status: in progress; task list approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -12,7 +12,8 @@ Do not push a test branch, create hosted test resources or publish a production 
 
 ## Handover
 
-Nothing done yet; next is T-359.
+Nothing done yet.
+Next: T-359.
 The hosted runner check needs the maintainer's agreement before a test branch is pushed or hosted resources are created.
 
 ## Phase A: automatic security respin
