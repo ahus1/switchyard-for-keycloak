@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Focused checks of the security respin's image inventory (check-security-respin.sh, security_respin.py; R-REL-27 to R-REL-29, R-REL-33, R-REL-34)
+# Focused checks of the security respin's image inventory (check-security-respin.sh, security_respin.py; R-REL-27 to R-REL-31, R-REL-33, R-REL-34)
 # without a registry, a container or an RPM database: the release selection against a fake gh, and the pinning, label checks, extraction, comparison
 # and cleanup against fake docker and rpm commands on the PATH. The fake docker refuses to start or run anything. They need python3 and jq.
 # Usage: test-security-respin.sh
@@ -79,6 +79,7 @@ for m in rel["manifests"]:
               "org.opencontainers.image.base.digest": dig("other") if "label-split" in opts and a == "arm64" else label_base}
     write(f"{d}/config/{m['digest']}.json", json.dumps({"os": "linux", "architecture": a, "config": {"Labels": labels}}))
 def rpmdb(side, a):
+    a = {"amd64": "x86_64", "arm64": "aarch64"}[a]
     rows = [("glibc", 0, "2.39", "1" if side == "released" else "2", a), ("pam-libs", 0, "1.7.2", "4.2.hum1" if side == "base" else "4.1.hum1", a),
             ("tzdata", 0, "2026a", "1", "noarch"), ("gpg-pubkey", 0, "abc", "123", a)]
     if side == "base":
@@ -101,9 +102,10 @@ PY
 }
 
 run() { # run FIXTURE ARGS...: the script with the fakes on the PATH
-  local fix=$1
+  local fix=$1 fakes="$root/bin:"
   shift
-  FIX=$fix PATH="$root/bin:$PATH" SECURITY_RESPIN_IMAGE=example.invalid/switchyard SECURITY_RESPIN_BASE=example.invalid/hi/openjdk:21-runtime \
+  [ -z "${real_rpm:-}" ] || fakes=
+  FIX=$fix PATH="$fakes$PATH" SECURITY_RESPIN_IMAGE=example.invalid/switchyard SECURITY_RESPIN_BASE=example.invalid/hi/openjdk:21-runtime \
     "$script" "$@"
 }
 
@@ -224,6 +226,81 @@ mkfix "$fix"
 touch "$fix/fail-pull"
 expect_fail "a failed pull fails" "cannot be pulled" "$fix" inspect 1.2.3 "$root/out-l"
 check "no output directory after a failure" test ! -e "$root/out-l/result"
+
+# --- the advisory step
+run "$root/unchanged" advisories "$root/out-unchanged" > "$root/log"
+check "an unchanged base has no fixes and makes no request" test "$(jq -c . "$root/out-unchanged/fixes.json")" = '{"fixes":[],"ignored":[]}'
+expect_fail "an existing fixes file is refused" "Refusing to overwrite" "$root/unchanged" advisories "$root/out-unchanged"
+expect_fail "a directory without a result fails" "no inspection result" "$root/unchanged" advisories "$root/nowhere"
+
+# --- the advisory step against a fake loopback API that serves the captured real RHSA-2026:105294 and an advisory of another product
+testdata=$PWD/.github/scripts/security-respin-testdata
+serve_api() { # serve_api MODE: starts the fake API, sets api_pid and api_url
+  rm -f "$root/api.port"
+  python3 - "$testdata" "$1" "$root/api.port" "$root/api.log" > /dev/null 2>&1 <<'PY' &
+import http.server, json, sys, urllib.parse
+data, mode, portfile, logfile = sys.argv[1:5]
+load = lambda n: json.load(open(f"{data}/{n}"))
+other = {"document": {"tracking": {"id": "RHSA-2026:2"}}, "vulnerabilities": [{"cve": "CVE-2026-5001", "product_status": {"fixed": ["AppStream-10.0:pam-libs-0:1.6.1-8.el10_0.1.x86_64"]}}],
+         "product_tree": {"branches": [], "relationships": []}}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(url.query)
+        open(logfile, "a").write(self.path + "\n")
+        path = urllib.parse.unquote(url.path)
+        if path == "/csaf.json":
+            body = (load("search-pam-libs.json") + [{"RHSA": "RHBA-2026:3", "released_packages": ["pam-libs-0:1.7.2-4.2.hum1@x86_64"]},
+                                                       {"RHSA": "RHSA-2026:2", "released_packages": ["pam-libs-0:1.6.1-8.el10_0.1.x86_64", "pam-libs-0:1.7.2-4.2.hum1@x86_64"]},
+                                                       {"RHSA": "RHSA-2026:4", "released_packages": ["pam-libs-0:1.6.1-8.el10_0.1.x86_64"]}]) if query["page"] == ["1"] else []
+        elif path == "/cve.json":
+            body = load("cve-137898.json") if query["page"] == ["1"] else []
+        elif path == "/csaf/RHSA-2026:105294.json":
+            body = load("RHSA-2026_105294.csaf.json")
+        elif path == "/csaf/RHSA-2026:2.json" and mode == "ok":
+            body = other
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(portfile, "w").write(str(server.server_port))
+server.serve_forever()
+PY
+  api_pid=$!
+  for _ in $(seq 50); do [ -s "$root/api.port" ] && break; sleep 0.1; done
+  api_url=http://127.0.0.1:$(cat "$root/api.port")
+}
+trap 'kill "${api_pid:-}" 2> /dev/null || true; rm -rf "$root"' EXIT
+real_rpm=1 # the version comparison needs the real rpm, not the fake one
+serve_api ok
+export SECURITY_RESPIN_API=$api_url
+run "$root/changed" advisories "$out" > "$root/log" 2>&1 || { echo "FAIL advisories: $(cat "$root/log")" >&2; failures=$((failures + 1)); }
+check "the changed packages' qualifying fix is found for both architectures" \
+  jq -e '(.fixes | map([.package, .architecture, .rpm_arch, .old, .new, .advisory, .cve, .severity]) | sort)
+    == [["pam-libs", "amd64", "x86_64", "0:1.7.2-4.1.hum1", "0:1.7.2-4.2.hum1", "RHSA-2026:105294", "CVE-2026-137898", "important"],
+        ["pam-libs", "arm64", "aarch64", "0:1.7.2-4.1.hum1", "0:1.7.2-4.2.hum1", "RHSA-2026:105294", "CVE-2026-137898", "important"]]
+    and .ignored == []' "$out/fixes.json"
+check "advisories with hardened packages are read in full, including another product's" \
+  bash -c "grep -q 'csaf/RHSA-2026%3A105294.json' '$root/api.log' && grep -q 'csaf/RHSA-2026%3A2.json' '$root/api.log'"
+check "other products' package lists and bug fix advisories are not read" bash -c "! grep -q 'RHBA\\|RHSA-2026%3A4' '$root/api.log'"
+check "only the fake API was asked" bash -c "! grep -q 'access.redhat.com' '$root/api.log'"
+kill "$api_pid"
+wait "$api_pid" 2> /dev/null || true
+cp -r "$out" "$root/out-failing"
+rm "$root/out-failing/fixes.json"
+serve_api missing-document
+export SECURITY_RESPIN_API=$api_url
+expect_fail "an advisory that cannot be read fails instead of meaning no fix" "answered 404" "$root/changed" advisories "$root/out-failing"
+check "no fixes file after a failure" test ! -e "$root/out-failing/fixes.json"
+kill "$api_pid"
+wait "$api_pid" 2> /dev/null || true
+rm -rf "$root/out-failing"
+unset SECURITY_RESPIN_API
 
 # --- the pure checks
 check "the helper's unit tests pass" python3 -B .github/scripts/test_security_respin.py
