@@ -18,7 +18,9 @@ The helper leaves the shared Docker image cache intact and removes only containe
 T-361 matches changed packages against Red Hat's advisory and CVE data, with the pre-filter and epoch handling of `DV-3`.
 The real PAM advisory reports its Important CVE on both architectures.
 T-362 adds the daily and manual check and dispatches the existing respin from a separate least-privilege job; failures appear in the workflow runs.
-Next: T-363, which requires the maintainer's agreement before pushing its test branch or creating hosted resources.
+T-363 exercised token dispatch, serialization, pending-run cancellation and failure reporting on an isolated hosted branch; the [plan](plan.md#hosted-dispatch-evidence) records its limitations.
+The full verify passed in 10:02, above the 7:30 budget, after regenerating a stale Quarkus test model and downloading missing dependencies.
+Next: T-364, maintainer acceptance.
 
 ## Phase A: automatic security respin
 
@@ -49,7 +51,7 @@ Next: T-363, which requires the maintainer's agreement before pushing its test b
   Done when: fixtures cover scheduled and manual paths, a qualifying fix dispatching once, no-fix paths, failed dispatch, the selected version, credential boundaries and unchanged respin publication gates; workflow, shell and documentation checks pass.
   Prerequisites: T-361.
 
-- [ ] **T-363 Hosted checks exercise dispatch without production publication.**
+- [x] **T-363 Hosted checks exercise dispatch without production publication.**
   Exercise the real hosted runner and an isolated test-only workflow destination with `GITHUB_TOKEN`, the production-shaped concurrency group, selected-version dispatch and a deliberately failed respin (`R-REL-10`, `R-REL-30`, `R-REL-32`, `R-REL-35`, `R-REL-36`).
   Obtain the maintainer's agreement before pushing the test branch or creating hosted resources; do not merge test-only adaptations or change production tags.
   Record run links, results and what the test cannot establish about production dispatch or Quay credentials in the plan.

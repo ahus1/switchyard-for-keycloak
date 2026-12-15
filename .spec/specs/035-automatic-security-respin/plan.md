@@ -95,6 +95,21 @@ The [first probe](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/
 The [second probe](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49504356661) read `amd64` but Docker refused to pull `arm64` under the same index digest in its classic image store; the passing probe resolves and pulls each platform's distinct manifest digest.
 These runs verify this runner and the tested base, not future runner versions, production dispatch or Quay publication.
 
+#### Hosted dispatch evidence
+
+T-363 used the isolated branch `test/035-dispatch-hosted-20261215`, rooted at `e5c28503`; its two test-only workflows remain on that branch.
+The [guard run](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49646106105) showed that the unmodified production dispatch script refuses the test branch.
+The test then adapted the script to dispatch a stub workflow on the test branch, without production credentials or publication.
+The GitHub token returned a run ID and matching URL, and the selected version `0.5.0` reached both stub respins unchanged: [first](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49646166047), [second](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49646188406).
+The stub used a separate concurrency group with the same settings as `release`; the second run waited until the first released it.
+In a [three-dispatch test](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49646804423), GitHub cancelled the [older pending run](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49646909780), as the plan's concurrency caveat describes.
+An invalid version made the [stub respin](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49647627426) fail while its [dispatcher](https://github.com/ahus1/switchyard-for-keycloak/actions/runs/49647510258) succeeded, so dispatch success alone is not publication.
+
+The test did not exercise the production `main` guard passing, the actual release or respin workflows, Quay credentials, image build, scan or publication, or overlap with a real release.
+Its separate concurrency group prevents test runs from queuing or cancelling production runs.
+The phase's `./mvnw -B verify` passed in 10:02 with JDK 25, exceeding the 7:30 testing budget; it downloaded dependencies after a stale Quarkus test model was removed.
+The preceding attempts stopped after 49 and 23 seconds on missing Maven JARs referenced by that model.
+
 ## Decisions
 
 - **D-329** Compare the released image with the current hardened base and query Red Hat's security data API for changed RPMs.
