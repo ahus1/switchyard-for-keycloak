@@ -12,6 +12,7 @@ import org.keycloak.events.admin.OperationType;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
+import org.keycloak.switchyard.spi.EventTypes;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
@@ -36,7 +37,7 @@ final class StoredEventWriter {
 
     void write(StoredEvent item) {
         StoredEvent.Event stored = item.event();
-        EventType type = valueOf(EventType.class, stored.type());
+        EventType type = EventTypes.find(stored.type());
         if (type == null) {
             skip("user", stored.id(), stored.type());
             return;

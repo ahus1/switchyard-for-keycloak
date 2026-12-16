@@ -12,7 +12,7 @@ Stop when the spec, the plan or a verified fact turns out to be wrong; do not we
 
 ## Handover
 
-Next: T-368 makes event-type capture and lookup work with both Keycloak API shapes.
+Next: T-369 verifies built-in and custom stored events on real clusters in both directions.
 The [plan](plan.md#versions-and-evidence) records the preliminary failures and their limits.
 
 ## Phase A: compatibility with the Keycloak nightly
@@ -30,7 +30,7 @@ The [plan](plan.md#versions-and-evidence) records the preliminary failures and t
   Done when: focused tests cover the pinned nightly, supported-version paths, malformed inputs and independent or rebuilt environments, and the manual nightly workflow tests the pin.
   Prerequisites: T-366.
 
-- [ ] **T-368 One extension handles both event-type API shapes.**
+- [x] **T-368 One extension handles both event-type API shapes.**
   Replace the enum switch with built-in identity dispatch and add the cached name and registered-type lookup compatibility helper, preserving the existing unknown-type skip and fail-open event-store boundary (`R-SPI-98` to `R-SPI-100`, `R-APL-34`, `R-APL-35`, `R-TST-26`, `D-332`).
   Add focused checks against enum and interface API shapes, including a non-enum custom type, unknown names and unexpected invocation failures; inspect the extension's bytecode and JAR to ensure no fixture or shape-specific invocation leaks into it.
   Update the architecture guide's internals and guards and the next release notes without claiming Keycloak 27 support.

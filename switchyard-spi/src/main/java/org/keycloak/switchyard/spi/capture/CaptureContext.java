@@ -56,6 +56,7 @@ import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.EventTypes;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.outbox.Outbox;
@@ -139,9 +140,9 @@ public final class CaptureContext {
         if (event.getSessionId() == null) {
             return;
         }
-        switch (event.getType()) {
+        switch (EventTypes.sessionEvent(event.getType())) {
             case LOGIN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION);
-            case CODE_TO_TOKEN, REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
+            case TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
             case CLIENT_LOGIN -> clientLogin(session, dispatcher, event);
             case LOGOUT -> logout(session, dispatcher, event);
             default -> {
@@ -416,7 +417,7 @@ public final class CaptureContext {
     }
 
     static StoredEvent stored(Event event) {
-        return new StoredEvent(new StoredEvent.Event(event.getId(), event.getTime(), event.getType().name(), event.getRealmId(), event.getClientId(),
+        return new StoredEvent(new StoredEvent.Event(event.getId(), event.getTime(), EventTypes.name(event.getType()), event.getRealmId(), event.getClientId(),
                 event.getUserId(), event.getSessionId(), event.getIpAddress(), event.getError(), copy(event.getDetails())));
     }
 
