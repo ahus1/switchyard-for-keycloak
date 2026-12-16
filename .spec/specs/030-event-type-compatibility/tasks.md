@@ -12,8 +12,8 @@ Stop when the spec, the plan or a verified fact turns out to be wrong; do not we
 
 ## Handover
 
-Next: T-369 verifies built-in and custom stored events on real clusters in both directions.
-The [plan](plan.md#versions-and-evidence) records the preliminary failures and their limits.
+Next: T-374 adds read-only nightly verification for the proposed pin-update head.
+The [plan](plan.md#versions-and-evidence) records the nightly and supported-version evidence.
 
 ## Phase A: compatibility with the Keycloak nightly
 
@@ -37,7 +37,7 @@ The [plan](plan.md#versions-and-evidence) records the preliminary failures and t
   Done when: the focused tests pass on both shapes, existing 26 event tests still pass, unexpected failures are not reported as unknown types, and the extension still compiles against 26.6.4 as one JAR.
   Prerequisites: T-367.
 
-- [ ] **T-369 Real clusters verify built-in and custom stored events.**
+- [x] **T-369 Real clusters verify built-in and custom stored events.**
   Add a nightly-only test provider and real-container tests with the same extension JAR on 26 and the pinned nightly (`R-SPI-98` to `R-SPI-100`, `R-APL-34`, `R-APL-35`, `R-TST-27`, `D-333`).
   Enable event storage on each source in turn; exercise login, refresh, logout, event fields, idempotence and rollback.
   Check a registered custom event through Keycloak's event store, its expected skip on 26, a known custom event applied to 27, and mixed batches with an unknown event and an unrelated item.
@@ -45,7 +45,7 @@ The [plan](plan.md#versions-and-evidence) records the preliminary failures and t
   Done when: these focused checks pass in both directions on the pinned image and supported 26, with no unexpected linkage or event-capture errors.
   Prerequisites: T-368.
 
-- [ ] **T-370 Remaining nightly failures are classified.**
+- [x] **T-370 Remaining nightly failures are classified.**
   Rerun the previously failing capture, apply, flow, fidelity, direct-route, outbox and SAML cases, then run the default and extended nightly suites on the same pinned inputs (`R-TST-22`, `R-TST-23`, `R-TST-25`).
   Investigate every remaining failure against the matching source and real containers, distinguish independent bugs from consequences of another failure, and inventory skipped or inapplicable tests with retained supported-version coverage.
   Record the commands, results, input identities and findings in the plan.
@@ -53,7 +53,7 @@ The [plan](plan.md#versions-and-evidence) records the preliminary failures and t
   Done when: each failure and exclusion has an evidence-backed classification and either no fixes remain or approved follow-on tasks describe them; a failing exploratory suite is not recorded as acceptance.
   Prerequisites: T-369.
 
-- [ ] **T-371 Existing suites pass on the nightly and supported versions.**
+- [x] **T-371 Existing suites pass on the nightly and supported versions.**
   After every inserted fix task is complete, run the default and extended nightly suites with one pinned image and unchanged provider inputs, inspect the affected logs for linkage and event-capture errors, and record results and exclusions (`R-TST-22` to `R-TST-25`).
   Run the supported upgrade-path matrix and extended profile under the existing CI rules, plus `./mvnw -B verify` from the root; report the full verify's runtime and raise a budget overrun with the maintainer.
   Done when: the applicable nightly and supported-version tests pass without weakening their coverage, all exclusions have the plan's evidence, the inputs are reproducible, and the full verify is green.

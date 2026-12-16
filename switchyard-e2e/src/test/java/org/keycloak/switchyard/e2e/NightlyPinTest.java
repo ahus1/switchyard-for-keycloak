@@ -46,7 +46,7 @@ class NightlyPinTest {
 
     private E2eSettings settings(Map<String, String> nightly) {
         return new E2eSettings("26.8.2", "999.0.0-SNAPSHOT", "26.8.2", SNAPSHOT, nightly, null, null, null, null, null, null,
-                null, null, null, dir.resolve("providers"));
+                null, null, null, null, dir.resolve("providers"));
     }
 
     @Test

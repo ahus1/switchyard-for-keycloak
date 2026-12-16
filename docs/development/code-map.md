@@ -26,6 +26,7 @@ The [architecture guide](../architecture.md) explains the concepts; this page sa
 | `switchyard-e2e` | `src/main/…/e2e` | The container environment of the tests and of the [developer sandbox](../sandbox.md): Keycloak nodes, the proxy, the secrets, and a stub of CIBA's authentication channel. |
 | | `src/test/…/e2e` | The end-to-end tests, one class per area, and their helpers ([testing](testing.md)). |
 | `switchyard-e2e-providers` | `org.keycloak.switchyard.e2e.providers` | Providers that the tests deploy into Keycloak, such as a user federation without import and a test endpoint. |
+| `switchyard-e2e-nightly-providers` | `org.keycloak.switchyard.e2e.nightly` | A custom event type and endpoint, built only by the nightly profile and installed only on the nightly test node. |
 | `switchyard-dist` | | The distribution ZIP with the JARs, the examples, the docs and the SBOMs. |
 
 Outside the modules, `dev/` holds the sandbox and the operators' scripts, `examples/` the Compose and Kubernetes examples and, in `examples/metrics/`, the Grafana dashboard, the example alerts and the Prometheus configuration, and `.github/scripts/` the scripts of CI.

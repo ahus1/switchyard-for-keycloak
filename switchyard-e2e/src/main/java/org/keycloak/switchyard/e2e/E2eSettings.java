@@ -14,7 +14,7 @@ import java.util.Properties;
 public record E2eSettings(String blueVersion, String greenVersion, String blueProvidersVersion, String greenProvidersVersion, Map<String, String> nightlyPin,
         String postgresImage, String jaegerImage, String prometheusImage, String grafanaImage, String alpineImage, String toxiproxyImage,
         Path spiJar,
-        Path e2eProvidersJar, Path proxyImage, Path testProviders) {
+        Path e2eProvidersJar, Path nightlyProvidersJar, Path proxyImage, Path testProviders) {
 
     public static E2eSettings load() {
         Properties properties = new Properties();
@@ -38,6 +38,7 @@ public record E2eSettings(String blueVersion, String greenVersion, String bluePr
                 properties.getProperty("toxiproxy.image"),
                 Path.of(properties.getProperty("switchyard.spi.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.e2e.providers.jar")).normalize(),
+                Path.of(properties.getProperty("switchyard.e2e.nightly.providers.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.proxy.image")).normalize(),
                 Path.of(properties.getProperty("keycloak.test.providers")).normalize());
     }

@@ -1047,6 +1047,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
             image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
+            if (E2eSettings.isNightly(version)) {
+                image.withFileFromPath("switchyard-e2e-nightly-providers.jar", settings.nightlyProvidersJar());
+            }
         } else {
             image.withFileFromString("theme/account/theme.properties", "parent=keycloak.v3\nlogo=switchyard-cluster.svg\n")
                     .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster, version));
@@ -1062,6 +1065,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             if (sandbox == null) {
                 builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
                 builder.copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/");
+                if (E2eSettings.isNightly(version)) {
+                    builder.copy("switchyard-e2e-nightly-providers.jar", "/opt/keycloak/providers/");
+                }
             } else {
                 builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }

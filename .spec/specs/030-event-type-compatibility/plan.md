@@ -50,6 +50,40 @@ Failures in session, direct-route, outbox and SAML tests may follow from the eve
 The passing cases do not establish compatibility, because some only exercise BLUE or do not assert the error logs.
 The local run logs are `dev/.generated/030-nightly-investigation.log` and `dev/.generated/030-nightly-broader.log`; they are evidence of the investigation, not acceptance.
 
+After T-368, the 12 previously failing cases passed in 15 parameterized invocations (`dev/.generated/030-rerun-previous-failures.log`).
+For a controlled comparison, the pre-fix extension at `53748f65` was retested against the same pinned image and published provider: the expired single-use case, the token-revocation login and the captured-password case failed again (`dev/.generated/030-before-fix-reproduction.log`).
+The pre-fix container logs show `IncompatibleClassChangeError` in stored-event capture for the HTTP 500s and in the event-listener switch for the missing session capture.
+The known `LOGIN` apply failure was the enum-only lookup; the other earlier session, outbox, direct-route, fidelity and SAML failures are consistent with missing session capture, but their individual causes were not reproduced separately.
+All passed after the event fix and no independent failure remains in these runs.
+
+The default nightly suite passed 127 cases with two skips in 6:35, and the extended suite passed 23 cases with no skips in 7:23.
+The default skips are `ResyncIT.resyncFromTheLogHealsALostProfileUpdate`, which needs BLUE before 26.7 without an outbox, and `FederatedUsersIT.verifiableCredentialsFromGreenAreSkippedOnBlueWithAWarning`, which needs BLUE before 26.8; the default 26.6.4-to-26.8.2 path retains both, as verified in T-371.
+The default run excludes the six classes that the extended profile runs; the extended run excludes the default classes by design.
+The extended `ProxyHaIT` took 139 seconds, exceeding the per-class budget beyond environment startup; this was raised with the maintainer.
+The logs are `dev/.generated/030-nightly-default.log` and `dev/.generated/030-nightly-extended.log`.
+The default and extended runs compared their inputs against the same `dev/.generated/030-nightly-baseline.properties`, which names the index and provider hashes above.
+The locally built nightly-only custom provider had SHA-256 `5dfc238e47b41d1c440f5366dfbb3453b1ca02d5ddeb870bc962b7eac596b882` in both runs.
+The default and extended container logs contained no event linkage or stored-event capture errors.
+
+```shell
+./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dswitchyard.nightly.evidence.previous="$PWD/dev/.generated/030-nightly-baseline.properties"
+./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly,extended -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dswitchyard.nightly.evidence.previous="$PWD/dev/.generated/030-nightly-baseline.properties"
+```
+
+T-371 verified both platform digests above against the pinned index using `docker buildx imagetools inspect quay.io/keycloak/keycloak@sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809`.
+The evidence records the pinned platform digest, not a platform image observed from Docker.
+The supported root `./mvnw -B verify` passed in 9:36; its 127 end-to-end cases include three skips in `NightlyEventsIT`, whose custom event provider is installed only on the nightly.
+The supported `./mvnw -B verify -Pextended` passed in 10:08, with 23 end-to-end cases and no skips.
+Both full verifies exceeded the 7:30 budget, and the extended `ProxyHaIT` took 125 seconds, exceeding the per-class budget; these were raised with the maintainer.
+Their logs are `dev/.generated/030-supported-root-verify.log` and `dev/.generated/030-supported-extended.log`.
+
+`dev/ci.sh upgrade-paths` passed all paths in 19:19 (`dev/.generated/ci/upgrade-paths.log`).
+The 26.6.4-to-26.7.5, 26.7.5-to-26.8.2 and 26.8.0-to-26.8.2 paths each ran 127 end-to-end cases, with five, four and five skips respectively.
+Each path skips the three nightly-only custom-provider cases.
+The first also skips `CaptureIT.endingAnApplicationsSessionsRemovesBothSessionFormsOnTheOtherCluster`, whose endpoint needs GREEN 26.8, and the federated verifiable-credentials warning, which needs GREEN 26.8 and BLUE before 26.8.
+The second skips the pre-outbox resync case; the third skips that resync case and the federated warning because BLUE is already 26.8.
+The default supported root verify runs each of these version-dependent cases without a skip, while the pinned-nightly run covers the custom-provider cases.
+
 ## Design
 
 ### Event compatibility in the extension

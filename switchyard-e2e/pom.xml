@@ -194,6 +194,17 @@
 
     <profiles>
         <profile>
+            <id>keycloak-nightly</id>
+            <dependencies>
+                <dependency>
+                    <groupId>org.keycloak.switchyard</groupId>
+                    <artifactId>switchyard-e2e-nightly-providers</artifactId>
+                    <version>${project.version}</version>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
             <!-- D-50: runs only the long tests that the default build excludes, for example with -Dmultinode.runs=50 -->
             <id>extended</id>
             <build>

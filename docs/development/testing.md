@@ -48,6 +48,7 @@ Audit every mutable fixture, port, clock, logger and global setting before optin
 
 The end-to-end tests run against a pinned Keycloak nightly, never the moving tag (`D-335`).
 `pom.xml` holds the pin in the `keycloak.nightly.*` properties: the image index digest, the digests of its `amd64` and `arm64` platform images, and the version and SHA-256 of the published test providers (`999.0.0-<timestamp>-<build>`), which only the tests use.
+It also pins the matching nightly private API and services artifacts, which compile the nightly-only custom event provider; their snapshot build numbers can differ from the remote providers'.
 `E2eSettings.keycloakImage` returns `quay.io/keycloak/keycloak@<index digest>` for the snapshot version, so shared, rebuilt and independent environments, such as the X-Forwarded one, build from the same image; releases keep their tag.
 The profile `keycloak-nightly` copies the pinned provider snapshot, and the tests fail before a container starts when the pin is malformed, the providers resolve to another version, or their JAR's SHA-256 differs, for example a stale local `999.0.0-SNAPSHOT` build in `switchyard-e2e/target/test-providers`.
 Delete that file to fetch the pinned one.

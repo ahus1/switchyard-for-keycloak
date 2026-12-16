@@ -55,6 +55,8 @@
         <keycloak.nightly.platform.arm64.digest>sha256:151941216a73bdc59bd7f62d44a44c6f6951167fa6254c193e34042d742a9031</keycloak.nightly.platform.arm64.digest>
         <keycloak.nightly.providers.version>999.0.0-20261216.112505-168</keycloak.nightly.providers.version>
         <keycloak.nightly.providers.sha256>1cc85dfcf76071bde01ade6570c7f81cfa48cff63c64d20e504d396dcce46cc4</keycloak.nightly.providers.sha256>
+        <keycloak.nightly.private.version>999.0.0-20261216.112505-21</keycloak.nightly.private.version>
+        <keycloak.nightly.services.version>999.0.0-20261216.112505-513</keycloak.nightly.services.version>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
@@ -339,6 +341,9 @@
         <profile>
             <!-- the end-to-end tests from the latest supported version to Keycloak's nightly build (R-CI-11) -->
             <id>keycloak-nightly</id>
+            <modules>
+                <module>switchyard-e2e-nightly-providers</module>
+            </modules>
             <properties>
                 <keycloak.blue.version>${keycloak.latest.version}</keycloak.blue.version>
                 <keycloak.green.version>999.0.0-SNAPSHOT</keycloak.green.version>
