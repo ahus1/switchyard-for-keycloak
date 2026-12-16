@@ -24,5 +24,8 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 # fixtures of the nightly's job gates, skip behavior, failure report and image helpers (R-CI-9, R-REL-19 to R-REL-24)
 .github/scripts/test-nightly.sh
 
+# fixtures of the read-only Keycloak nightly verification of a pin change: pin changes, head and digest binding, the provider identity, the summary gate and the permissions (R-CI-11, R-CI-23, R-CI-25, D-336)
+.github/scripts/test-keycloak-nightly.sh
+
 # fixtures of the security respin's release selection, image pinning, label checks, RPM inventories, comparison, cleanup, advisory matching, the decision, the dispatch and the workflow's job boundaries (R-REL-27 to R-REL-36)
 .github/scripts/test-security-respin.sh

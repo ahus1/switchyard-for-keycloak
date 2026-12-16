@@ -39,6 +39,7 @@ jobs:
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
       slides: ${{ steps.filter.outputs.slides }}
       matrix: ${{ steps.filter.outputs.matrix }}
+      nightly: ${{ steps.nightly.outputs.nightly }}
       paths: ${{ steps.paths.outputs.paths }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,6 +78,17 @@ jobs:
           ALWAYS: ${{ github.event_name == 'workflow_dispatch' || inputs.all == true }}
           FULL: ${{ steps.label.outputs.full == 'true' }}
         run: .github/scripts/changes.sh "$BASE" "$HEAD" "$ALWAYS" "$FULL"
+      - id: nightly
+        # a pull request that changes the pinned Keycloak nightly must pass both nightly suites (R-CI-23, D-336)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            echo "nightly=$(.github/scripts/nightly-pin.sh changed "$BASE" "$HEAD")" >> "$GITHUB_OUTPUT"
+          else
+            echo "nightly=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: paths
         run: echo "paths=$(jq -c .paths .github/supported-versions.json)" >> "$GITHUB_OUTPUT"
 
@@ -297,6 +309,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/ci-lint.sh
 
+  # the default and extended end-to-end tests on the pinned Keycloak nightly, read-only and for the pull request's head (R-CI-23, D-336)
+  nightly:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.nightly == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/keycloak-nightly.yml # zizmor: ignore[self-repository]
+    with:
+      head: ${{ github.event.pull_request.head.sha }}
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -313,13 +335,21 @@ jobs:
 
   summary:
     if: always()
-    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, slides, lint, dco]
+    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, slides, lint, nightly, dco]
     runs-on: ubuntu-latest
     steps:
       - env:
           FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          EVENT: ${{ github.event_name }}
+          NIGHTLY_REQUIRED: ${{ needs.changes.outputs.nightly }}
+          NIGHTLY: ${{ needs.nightly.result }}
         run: |
           if [[ "$FAILED" == "true" ]]; then
             echo "A job failed or was cancelled."
+            exit 1
+          fi
+          # a pull request's pin change needs a successful nightly check; a skipped or missing one does not count
+          if [[ "$EVENT" == "pull_request" && "$NIGHTLY_REQUIRED" != "false" && "$NIGHTLY" != "success" ]]; then
+            echo "The Keycloak nightly check is required for this pull request (required=${NIGHTLY_REQUIRED:-unknown}) but its result is '${NIGHTLY:-missing}'."
             exit 1
           fi

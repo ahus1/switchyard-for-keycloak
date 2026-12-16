@@ -12,7 +12,7 @@ Stop when the spec, the plan or a verified fact turns out to be wrong; do not we
 
 ## Handover
 
-Next: T-374 adds read-only nightly verification for the proposed pin-update head.
+Next: T-375 proposes matched nightly pin updates for maintainer merge.
 The [plan](plan.md#versions-and-evidence) records the nightly and supported-version evidence.
 
 ## Phase A: compatibility with the Keycloak nightly
@@ -59,7 +59,7 @@ The [plan](plan.md#versions-and-evidence) records the nightly and supported-vers
   Done when: the applicable nightly and supported-version tests pass without weakening their coverage, all exclusions have the plan's evidence, the inputs are reproducible, and the full verify is green.
   Prerequisites: T-370 and every inserted fix task.
 
-- [ ] **T-374 Nightly update checks verify the proposed head.**
+- [x] **T-374 Nightly update checks verify the proposed head.**
   Add read-only default and extended nightly verification for a pin-update PR and explicit dispatch, and make the CI summary fail for a failed, missing, skipped or cancelled required nightly check on a pin change (`R-CI-11`, `R-CI-23`, `R-CI-25`, `D-336`).
   Bind results to the exact PR head and image digest, use one verified provider artifact identity for both runs, and report links and results without exposing write credentials to the test jobs.
   Done when: focused workflow checks cover changed and unrelated pins, successful and failing suites, missing or skipped results, differing image or provider identities, changed heads and explicit dispatch.

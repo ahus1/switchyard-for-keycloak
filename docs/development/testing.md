@@ -57,7 +57,12 @@ Each nightly run writes its inputs to `switchyard-e2e/target/nightly-evidence.pr
 The platform digest comes from the pin, because Docker resolves the index itself and the tests do not read the platform image back; the evidence file says so.
 To show that two runs, such as the default and the extended one, tested the same inputs, pass the first run's file to the second with `-Dswitchyard.nightly.evidence.previous=<file>`; a difference fails the run and names the changed inputs.
 For acceptance, keep the first file outside `target`, pass it to the second run, and verify the platform digest against the pinned index rather than treating the declared value as a Docker observation.
-The manual workflow Keycloak nightly uploads the file as the artifact `keycloak-nightly-inputs`.
+The workflow Keycloak nightly runs the default and the extended end-to-end tests read-only, on a branch you dispatch it on and, through CI, on every pull request that changes a `keycloak.nightly.*` property.
+It tests the verified head, which `-f head=<full SHA>` and `-f digest=<index digest>` can require; a head, a digest or a provider JAR that differs from the pin fails the run.
+One job downloads the pinned provider JAR and uploads it; both suites take that copy and check its SHA-256 before and after the tests, and the final job compares the two suites' evidence with the pin and with each other.
+It uploads each suite's file as `keycloak-nightly-default-inputs` and `keycloak-nightly-extended-inputs`, and lists the run, head, image, provider and results in the run summary.
+For a pin change, CI's `summary` fails unless this check succeeded; a failed, skipped, cancelled or missing check is not green.
+`.github/scripts/test-keycloak-nightly.sh` tests the pin helper, the workflows and the summary without GitHub.
 Change the pin only together with the evidence of a new, matched index and provider, and rerun the tests.
 
 ## Fake time

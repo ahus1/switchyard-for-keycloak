@@ -1,41 +1,222 @@
 name: Keycloak nightly
 
-# by hand only while the repository is private; the maintainer who starts it reads the result (R-CI-11, R-CI-13, D-153);
-# it tests the nightly image and test providers pinned in pom.xml and records their identities, never the moving tag (R-TST-25, D-335)
+# Read-only verification of the Keycloak nightly image and test providers that pom.xml pins (R-CI-11, R-CI-23, R-CI-25, D-335, D-336):
+# the default and the extended end-to-end tests run on the same image and on the same provider JAR, once downloaded and checked by its SHA-256 in every job.
+# CI calls it for a pull request that changes the pin, and a maintainer or the update workflow dispatches it on a branch; it never gets a write credential,
+# so what it tests, the pull request's code, never runs with one.
+# The result binds the exact head that was tested to the image digest; a requested head or digest that the checkout does not show fails the run.
 on:
   workflow_dispatch:
+    inputs:
+      head:
+        description: The full SHA that this run must test; defaults to the branch head, and any other value fails
+        type: string
+        required: false
+      digest:
+        description: The image index digest that the head must pin; defaults to what the head pins
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      head:
+        description: The full SHA of the pull request head to test
+        type: string
+        required: true
+      digest:
+        type: string
+        required: false
+    outputs:
+      head:
+        description: The tested head
+        value: ${{ jobs.result.outputs.head }}
+      digest:
+        description: The tested image index digest
+        value: ${{ jobs.result.outputs.digest }}
+      result:
+        description: success only when both suites passed on the same inputs
+        value: ${{ jobs.result.outputs.result }}
 
 permissions:
   contents: read
 
 jobs:
-  end-to-end:
+  pin:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      head: ${{ steps.resolve.outputs.head }}
+      digest: ${{ steps.resolve.outputs.digest }}
+      providers-sha256: ${{ steps.resolve.outputs.providers-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.head || github.sha }}
+          persist-credentials: false
+      - id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          HEAD: ${{ inputs.head }}
+          DIGEST: ${{ inputs.digest }}
+        run: .github/scripts/nightly-pin.sh resolve "$EVENT" "$SHA" "$HEAD" "$DIGEST" pom.xml >> "$GITHUB_OUTPUT"
+
+  # the one download of the provider JAR; the suites take this copy and verify it
+  providers:
+    needs: pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pin.outputs.head }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - run: ./mvnw -B dependency:copy@copy-test-providers -pl switchyard-e2e -Pkeycloak-nightly
+      - run: JAR=switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar; .github/scripts/nightly-pin.sh verify-jar "$JAR" pom.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-nightly-provider
+          path: switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 90
+
+  default:
+    needs: [pin, providers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pin.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keycloak-nightly-provider
+          path: switchyard-e2e/target/test-providers
+      - name: Verify the head and the provider JAR
+        env:
+          HEAD: ${{ needs.pin.outputs.head }}
+        run: |
+          [ "$(git rev-parse HEAD)" == "$HEAD" ]
+          JAR=switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar; .github/scripts/nightly-pin.sh verify-jar "$JAR" pom.xml
       - run: >-
           ./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly
           -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+      - name: Verify the provider JAR again
+        if: always()
+        run: JAR=switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar; .github/scripts/nightly-pin.sh verify-jar "$JAR" pom.xml
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: keycloak-nightly-inputs
+          name: keycloak-nightly-default-inputs
           path: switchyard-e2e/target/nightly-evidence.properties
           if-no-files-found: error
           retention-days: 90
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: keycloak-nightly-reports
+          name: keycloak-nightly-default-reports
           path: |
             **/target/surefire-reports
             **/target/failsafe-reports
           retention-days: 14
+
+  extended:
+    needs: [pin, providers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pin.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keycloak-nightly-provider
+          path: switchyard-e2e/target/test-providers
+      - name: Verify the head and the provider JAR
+        env:
+          HEAD: ${{ needs.pin.outputs.head }}
+        run: |
+          [ "$(git rev-parse HEAD)" == "$HEAD" ]
+          JAR=switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar; .github/scripts/nightly-pin.sh verify-jar "$JAR" pom.xml
+      - run: >-
+          ./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly -Pextended
+          -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+      - name: Verify the provider JAR again
+        if: always()
+        run: JAR=switchyard-e2e/target/test-providers/keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar; .github/scripts/nightly-pin.sh verify-jar "$JAR" pom.xml
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-nightly-extended-inputs
+          path: switchyard-e2e/target/nightly-evidence.properties
+          if-no-files-found: error
+          retention-days: 90
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-nightly-extended-reports
+          path: |
+            **/target/surefire-reports
+            **/target/failsafe-reports
+          retention-days: 14
+
+  result:
+    if: always()
+    needs: [pin, providers, default, extended]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      head: ${{ needs.pin.outputs.head }}
+      digest: ${{ needs.pin.outputs.digest }}
+      result: ${{ steps.gate.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head || github.sha }}
+          persist-credentials: false
+      - id: download
+        if: needs.default.result == 'success' && needs.extended.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: keycloak-nightly-*-inputs
+          path: evidence
+      - id: compare
+        if: steps.download.outcome == 'success'
+        run: .github/scripts/nightly-pin.sh compare pom.xml evidence/keycloak-nightly-default-inputs/nightly-evidence.properties evidence/keycloak-nightly-extended-inputs/nightly-evidence.properties
+      - id: gate
+        if: always()
+        env:
+          HEAD: ${{ needs.pin.outputs.head }}
+          DIGEST: ${{ needs.pin.outputs.digest }}
+          PROVIDERS: ${{ needs.pin.outputs.providers-sha256 }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PIN: ${{ needs.pin.result }}
+          PROVIDER_JOB: ${{ needs.providers.result }}
+          DEFAULT: ${{ needs.default.result }}
+          EXTENDED: ${{ needs.extended.result }}
+          COMPARE: ${{ steps.compare.outcome }}
+        run: |
+          if .github/scripts/nightly-pin.sh gate "$HEAD" "$DIGEST" "$PROVIDERS" "$URL" "pin=$PIN" "providers=$PROVIDER_JOB" \
+            "default=$DEFAULT" "extended=$EXTENDED" "same inputs=$COMPARE" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            echo "A nightly check failed, was skipped or is missing; see the summary of the run."
+            exit 1
+          fi
