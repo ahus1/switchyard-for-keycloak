@@ -72,7 +72,7 @@ Run one unit test, or one end-to-end test:
 The end-to-end tests upgrade from the Keycloak version in `keycloak.blue.version` to the one in `keycloak.green.version`; CI also runs the other paths of [`.github/supported-versions.json`](.github/supported-versions.json) every night, on a change to that file or to the CI workflow, and on a pull request with the label `full-ci`, and you can run one of them with, for example, `-Dkeycloak.blue.version=26.7.5 -Dkeycloak.green.version=26.8.2`.
 The smoke tests of the Compose and the Kubernetes examples run under the same conditions, and also on a change to their example.
 The extended tests, such as several nodes per cluster, run weekly in CI, and on your machine with `./mvnw -B verify -Pextended`.
-The profile `keycloak-nightly` upgrades to Keycloak's nightly build.
+The profile `keycloak-nightly` upgrades to the Keycloak nightly build that `pom.xml` pins, [as Testing describes](docs/development/testing.md#the-keycloak-nightly).
 
 A failed end-to-end test leaves the logs of its containers in `switchyard-e2e/target/failsafe-reports/*-output.txt`.
 [Testing](docs/development/testing.md) says which kind of test a change needs and how to keep the run fast.

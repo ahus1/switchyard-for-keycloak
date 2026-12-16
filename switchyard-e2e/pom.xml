@@ -133,12 +133,12 @@
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.blue.version}</version>
+                                    <version>${keycloak.blue.providers.version}</version>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.green.version}</version>
+                                    <version>${keycloak.green.providers.version}</version>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

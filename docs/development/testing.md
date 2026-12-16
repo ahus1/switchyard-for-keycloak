@@ -44,6 +44,21 @@ Their real HTTP and shutdown waits can overlap without shortening the deadlines 
 `DispatcherTest` and `OutboxTimingTest` stay isolated from all other tests because they capture process-wide loggers; the database tests keep their methods sequential because they share a database.
 Audit every mutable fixture, port, clock, logger and global setting before opting another class into concurrency.
 
+## The Keycloak nightly
+
+The end-to-end tests run against a pinned Keycloak nightly, never the moving tag (`D-335`).
+`pom.xml` holds the pin in the `keycloak.nightly.*` properties: the image index digest, the digests of its `amd64` and `arm64` platform images, and the version and SHA-256 of the published test providers (`999.0.0-<timestamp>-<build>`), which only the tests use.
+`E2eSettings.keycloakImage` returns `quay.io/keycloak/keycloak@<index digest>` for the snapshot version, so shared, rebuilt and independent environments, such as the X-Forwarded one, build from the same image; releases keep their tag.
+The profile `keycloak-nightly` copies the pinned provider snapshot, and the tests fail before a container starts when the pin is malformed, the providers resolve to another version, or their JAR's SHA-256 differs, for example a stale local `999.0.0-SNAPSHOT` build in `switchyard-e2e/target/test-providers`.
+Delete that file to fetch the pinned one.
+
+Each nightly run writes its inputs to `switchyard-e2e/target/nightly-evidence.properties`: the index digest, the platform digest for the host's architecture, and the providers' version and actual SHA-256.
+The platform digest comes from the pin, because Docker resolves the index itself and the tests do not read the platform image back; the evidence file says so.
+To show that two runs, such as the default and the extended one, tested the same inputs, pass the first run's file to the second with `-Dswitchyard.nightly.evidence.previous=<file>`; a difference fails the run and names the changed inputs.
+For acceptance, keep the first file outside `target`, pass it to the second run, and verify the platform digest against the pinned index rather than treating the declared value as a Docker observation.
+The manual workflow Keycloak nightly uploads the file as the artifact `keycloak-nightly-inputs`.
+Change the pin only together with the evidence of a new, matched index and provider, and rerun the tests.
+
 ## Fake time
 
 Give each test fixture its own clock and scheduler where the logic depends on expiry or retry deadlines.

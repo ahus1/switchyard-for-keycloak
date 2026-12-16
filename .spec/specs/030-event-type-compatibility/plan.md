@@ -24,6 +24,10 @@ The [release run](https://github.com/keycloak-rel/keycloak-rel/actions/runs/4978
 The same run published `org.keycloak.testframework:keycloak-test-framework-remote-providers:999.0.0-20261216.112505-168`, whose JAR has SHA-256 `1cc85dfcf76071bde01ade6570c7f81cfa48cff63c64d20e504d396dcce46cc4`.
 The locally built snapshot used in the preliminary tests has SHA-256 `536094ba6f591fcfbbb65051640614514688b5ef503ea6cb1d2554d783d07d82`; it is not the published artifact, and its matching source has not been established.
 Use the published artifact from the image's release run for matched verification, and verify its identity in every acceptance run.
+T-367 checked a shared-environment `PreflightIT` case and the independent `XForwardedIT` against that pin and provider; each passed.
+The independent check selected the nightly as BLUE and explicitly selected the timestamped provider for BLUE.
+These checks verify image selection, not nightly compatibility or feature acceptance.
+The recorded platform digest comes from the pin, not a Docker observation; acceptance must also verify it against the index.
 
 Source comparison of 26.6.4, 26.8.2 and `ae9c6a33bb01a4e0e7249f610c6d97111388458b` confirms the event-compatibility design.
 The 26 types are enum constants; the nightly interface exports the actual `BuiltinEventType` constants and has public `name()` and static `valueOf(String)` methods.

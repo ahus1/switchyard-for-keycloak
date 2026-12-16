@@ -12,7 +12,7 @@ Stop when the spec, the plan or a verified fact turns out to be wrong; do not we
 
 ## Handover
 
-Next: T-367 pins the identified nightly image and makes its test inputs reproducible.
+Next: T-368 makes event-type capture and lookup work with both Keycloak API shapes.
 The [plan](plan.md#versions-and-evidence) records the preliminary failures and their limits.
 
 ## Phase A: compatibility with the Keycloak nightly
@@ -23,7 +23,7 @@ The [plan](plan.md#versions-and-evidence) records the preliminary failures and t
   Record the source, image and provider identities, findings and any remaining uncertainty in the plan.
   Done when: the plan's API assumptions are verified against the identified sources and image, or the task stops for a plan change if they are wrong or the matching source cannot be established.
 
-- [ ] **T-367 Nightly tests use one committed image pin.**
+- [x] **T-367 Nightly tests use one committed image pin.**
   Add the plan's version-controlled nightly image pin to `E2eSettings` and `SwitchyardEnvironment`, covering shared, independent and rebuilt environments; the manual nightly workflow tests that pin (`R-TST-22`, `R-TST-25`, `D-335`, `R-CI-11`).
   Make the acceptance evidence identify the index and platform digests and provider snapshot, and detect changed inputs between runs.
   Update the developer testing guide for the test setting.

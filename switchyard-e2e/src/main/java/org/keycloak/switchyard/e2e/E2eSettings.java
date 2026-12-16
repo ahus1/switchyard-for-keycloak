@@ -5,12 +5,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Properties;
 
 /**
  * The clusters' Keycloak versions (D-140), images and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String blueVersion, String greenVersion, String postgresImage, String jaegerImage, String prometheusImage, String grafanaImage, String alpineImage, String toxiproxyImage,
+public record E2eSettings(String blueVersion, String greenVersion, String blueProvidersVersion, String greenProvidersVersion, Map<String, String> nightlyPin,
+        String postgresImage, String jaegerImage, String prometheusImage, String grafanaImage, String alpineImage, String toxiproxyImage,
         Path spiJar,
         Path e2eProvidersJar, Path proxyImage, Path testProviders) {
 
@@ -24,6 +26,10 @@ public record E2eSettings(String blueVersion, String greenVersion, String postgr
         return new E2eSettings(
                 properties.getProperty("keycloak.blue.version"),
                 properties.getProperty("keycloak.green.version"),
+                properties.getProperty("keycloak.blue.providers.version"),
+                properties.getProperty("keycloak.green.providers.version"),
+                Map.copyOf(properties.stringPropertyNames().stream().filter(name -> name.startsWith("keycloak.nightly."))
+                        .collect(java.util.stream.Collectors.toMap(name -> name, properties::getProperty))),
                 properties.getProperty("postgres.image"),
                 properties.getProperty("jaeger.image"),
                 properties.getProperty("prometheus.image"),
@@ -65,6 +71,46 @@ public record E2eSettings(String blueVersion, String greenVersion, String postgr
     /** The tag of Keycloak's image for a version: {@code nightly} for the snapshot {@code 999.0.0-SNAPSHOT} (R-CI-11). */
     public static String imageTag(String keycloakVersion) {
         return keycloakVersion.endsWith("-SNAPSHOT") ? "nightly" : keycloakVersion;
+    }
+
+    /** Whether a Keycloak version is the moving nightly, which the tests take from the pin. */
+    public static boolean isNightly(String keycloakVersion) {
+        return keycloakVersion.endsWith("-SNAPSHOT");
+    }
+
+    /**
+     * The image to build a cluster's Keycloak from: the release's tag, or for the nightly the pinned image index, after the test providers
+     * were verified to be the pinned snapshot and the run's inputs were recorded (R-CI-11, R-TST-25, D-335). A malformed pin fails here.
+     */
+    public String keycloakImage(String keycloakVersion) {
+        return keycloakImage(keycloakVersion, System.getProperty("os.arch"), evidenceFile(), previousEvidence());
+    }
+
+    String keycloakImage(String keycloakVersion, String osArch, Path evidence, Path previousEvidence) {
+        if (!isNightly(keycloakVersion)) {
+            return NightlyPin.REPOSITORY + ":" + keycloakVersion;
+        }
+        NightlyPin pin = NightlyPin.from(nightlyPin);
+        String providersVersion = keycloakVersion.equals(blueVersion) ? blueProvidersVersion : greenProvidersVersion;
+        String sha = pin.verifyProvider(providersVersion, timeOffsetProvider(keycloakVersion));
+        Properties current = pin.evidence(osArch, sha);
+        synchronized (E2eSettings.class) {
+            if (previousEvidence != null) {
+                NightlyPin.requireSameInputs(NightlyPin.read(previousEvidence), current);
+            }
+            NightlyPin.write(current, evidence);
+        }
+        return pin.imageReference();
+    }
+
+    private Path evidenceFile() {
+        return testProviders.resolveSibling("nightly-evidence.properties");
+    }
+
+    /** The evidence of an earlier run, whose inputs this run must match: {@code -Dswitchyard.nightly.evidence.previous=<file>}. */
+    private static Path previousEvidence() {
+        String previous = System.getProperty("switchyard.nightly.evidence.previous");
+        return previous == null || previous.isBlank() ? null : Path.of(previous);
     }
 
     /** The time offset provider of the Keycloak test framework for one Keycloak version (D-11). */

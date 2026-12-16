@@ -248,7 +248,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         try {
             environment.proxy = environment.startProxy();
             environment.publicUrl = environment.proxy.publicUrl();
-            GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse("quay.io/keycloak/keycloak:" + E2eSettings.imageTag(environment.settings.blueVersion())))
+            GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(environment.settings.keycloakImage(environment.settings.blueVersion())))
                     .withNetwork(environment.network)
                     .withNetworkAliases("kc-blue")
                     .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
@@ -1038,14 +1038,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase(Locale.ROOT) + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
                 + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
+        // the nightly is the pinned image index, so independent and rebuilt environments build from the same image (D-335)
+        String baseImage = settings.keycloakImage(version);
         ImageFromDockerfile image = imageBuild(name)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar())
                 // a burst of tests fills the default queue of 2,048 spans, and the exporter drops the spans that do not fit
                 .withFileFromString("quarkus.properties", "quarkus.otel.bsp.max.queue.size=" + SPAN_QUEUE_SIZE + "\n");
-        if (!tag.equals(version)) {
-            // the tag nightly moves, so the build pulls it instead of using a cached image (R-CI-11)
-            image.withBuildImageCmdModifier(cmd -> cmd.withPull(true));
-        }
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
             image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
@@ -1054,7 +1052,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster, version));
         }
         return image.withDockerfileFromBuilder(builder -> {
-            builder.from("quay.io/keycloak/keycloak:" + tag)
+            builder.from(baseImage)
                     .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
                     .copy("quarkus.properties", "/opt/keycloak/conf/");
             if (!tag.equals(version)) {

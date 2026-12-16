@@ -42,6 +42,19 @@
         <!-- the clusters in the end-to-end tests; a matrix job overrides them, not the compile baseline (D-140) -->
         <keycloak.blue.version>${keycloak.baseline.version}</keycloak.blue.version>
         <keycloak.green.version>${keycloak.latest.version}</keycloak.green.version>
+        <!-- the test framework's remote providers that each cluster's tests copy; the nightly profile pins the snapshot's timestamp -->
+        <keycloak.blue.providers.version>${keycloak.blue.version}</keycloak.blue.providers.version>
+        <keycloak.green.providers.version>${keycloak.green.version}</keycloak.green.providers.version>
+        <!--
+            The pinned Keycloak nightly of the end-to-end tests (R-CI-11, R-TST-25, D-335), as tested on 2026-12-16 (Keycloak source keycloak/keycloak ae9c6a33bb01a4e0e7249f610c6d97111388458b):
+            the image index of quay.io/keycloak/keycloak:nightly, the platform images in it, and the published test providers with their JAR's SHA-256.
+            The tests fail when the providers differ from the pin. Only tests use these properties, never a production image.
+        -->
+        <keycloak.nightly.image.digest>sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809</keycloak.nightly.image.digest>
+        <keycloak.nightly.platform.amd64.digest>sha256:7d72735ca20f291b4ea0650d6a1b10a88ce587b8df451afe9419cd698fa49221</keycloak.nightly.platform.amd64.digest>
+        <keycloak.nightly.platform.arm64.digest>sha256:151941216a73bdc59bd7f62d44a44c6f6951167fa6254c193e34042d742a9031</keycloak.nightly.platform.arm64.digest>
+        <keycloak.nightly.providers.version>999.0.0-20261216.112505-168</keycloak.nightly.providers.version>
+        <keycloak.nightly.providers.sha256>1cc85dfcf76071bde01ade6570c7f81cfa48cff63c64d20e504d396dcce46cc4</keycloak.nightly.providers.sha256>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
@@ -329,6 +342,7 @@
             <properties>
                 <keycloak.blue.version>${keycloak.latest.version}</keycloak.blue.version>
                 <keycloak.green.version>999.0.0-SNAPSHOT</keycloak.green.version>
+                <keycloak.green.providers.version>${keycloak.nightly.providers.version}</keycloak.green.providers.version>
             </properties>
             <repositories>
                 <repository>

@@ -1,6 +1,7 @@
 name: Keycloak nightly
 
-# by hand only while the repository is private; the maintainer who starts it reads the result (R-CI-11, R-CI-13, D-153)
+# by hand only while the repository is private; the maintainer who starts it reads the result (R-CI-11, R-CI-13, D-153);
+# it tests the nightly image and test providers pinned in pom.xml and records their identities, never the moving tag (R-TST-25, D-335)
 on:
   workflow_dispatch:
 
@@ -23,6 +24,13 @@ jobs:
       - run: >-
           ./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly
           -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-nightly-inputs
+          path: switchyard-e2e/target/nightly-evidence.properties
+          if-no-files-found: error
+          retention-days: 90
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
