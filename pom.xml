@@ -46,8 +46,10 @@
         <keycloak.blue.providers.version>${keycloak.blue.version}</keycloak.blue.providers.version>
         <keycloak.green.providers.version>${keycloak.green.version}</keycloak.green.providers.version>
         <!--
-            The pinned Keycloak nightly of the end-to-end tests (R-CI-11, R-TST-25, D-335), as tested on 2026-12-16 (Keycloak source keycloak/keycloak ae9c6a33bb01a4e0e7249f610c6d97111388458b):
+            The pinned Keycloak nightly of the end-to-end tests (R-CI-11, R-TST-25, D-335):
             the image index of quay.io/keycloak/keycloak:nightly, the platform images in it, and the published test providers with their JAR's SHA-256.
+            One keycloak-rel run built the image and published the providers and the other artifacts, whose snapshot build numbers differ.
+            The workflow Keycloak nightly update proposes a new pin in a pull request that names that run; only the pin lines below change.
             The tests fail when the providers differ from the pin. Only tests use these properties, never a production image.
         -->
         <keycloak.nightly.image.digest>sha256:18a4fa705dc7e2002de30e90032c07138bfae04e02aa99e7c67acb27de7bb809</keycloak.nightly.image.digest>

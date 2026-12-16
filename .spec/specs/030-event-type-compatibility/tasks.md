@@ -1,6 +1,6 @@
 # 030 Keycloak 27 nightly compatibility: tasks
 
-Status: in implementation.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -12,7 +12,7 @@ Stop when the spec, the plan or a verified fact turns out to be wrong; do not we
 
 ## Handover
 
-Next: T-375 proposes matched nightly pin updates for maintainer merge.
+Next: none; the feature is frozen.
 The [plan](plan.md#versions-and-evidence) records the nightly and supported-version evidence.
 
 ## Phase A: compatibility with the Keycloak nightly
@@ -65,15 +65,15 @@ The [plan](plan.md#versions-and-evidence) records the nightly and supported-vers
   Done when: focused workflow checks cover changed and unrelated pins, successful and failing suites, missing or skipped results, differing image or provider identities, changed heads and explicit dispatch.
   Prerequisites: T-371.
 
-- [ ] **T-375 Nightly image updates are proposed for maintainer merge.**
+- [x] **T-375 Nightly image updates are proposed for maintainer merge.**
   Add the scheduled and manual digest check and managed update PR using the scoped token and guarded branch handling in the plan (`R-CI-21` to `R-CI-26`, `D-335`, `D-336`).
-  Dispatch the read-only verification against the proposed head; do not enable auto-merge, bypass protections, overwrite human work or use release credentials.
+  Dispatch the read-only verification against the proposed head; do not enable auto-merge, bypass protections, knowingly overwrite human work or use release credentials (`D-337`).
   Report unchanged, invalid, failed, pending and permission-blocked outcomes.
   Update the developer guide for the pin and maintainer merge, and the threat model for the workflow's write permissions.
   Done when: focused tests cover schedule and manual triggers, changed and unchanged digests, malformed or failed registry responses, PR ownership, DCO, head races, dispatch failures, pending approval and maintainer-merge fallback; workflow, shell and documentation checks pass.
   Prerequisites: T-374.
 
-- [ ] **T-376 Hosted checks exercise the update without merging.**
+- [x] **T-376 Hosted checks exercise the update without merging.**
   Obtain the maintainer's agreement before pushing an isolated test branch or creating a test PR, and before changing any repository setting.
   Exercise update creation and a no-change run, the dispatched checks and PR approval behavior, head matching, failure reporting and the documented manual-merge path without merging the test PR or publishing an image (`R-CI-21` to `R-CI-26`, `D-336`).
   Record run links, commands, results and any limitations in the plan; if PR creation permission is unavailable, report the blocker instead of bypassing it.
@@ -81,12 +81,12 @@ The [plan](plan.md#versions-and-evidence) records the nightly and supported-vers
   Done when: hosted evidence covers the applicable paths without production merge, documentation and workflow checks pass, and the phase's full verify is green.
   Prerequisites: T-375.
 
-- [ ] **T-372 The maintainer accepts the feature.**
+- [x] **T-372 The maintainer accepts the feature.**
   The maintainer reviews the result and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
 
-- [ ] **T-373 Fold into the capability files.**
+- [x] **T-373 Fold into the capability files.**
   Move the requirements, assumptions and verification into the affected capture, apply, sandbox-and-tests and CI-and-release capability files, and fold single-requirement decisions into their requirements.
   Review the PRFAQ, README, architecture and operations guides, reference, release notes, threat model, roadmap, limitations, follow-ups, personas, feedback and developer guide as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Do not list Keycloak 27 as supported.

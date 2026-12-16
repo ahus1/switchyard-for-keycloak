@@ -3,7 +3,7 @@
 Status: living; a capability file of the living specs (`D-278`).
 
 This is the current contract of how the Switchyard extension applies a batch that the proxy delivers to the target cluster, and how a resync brings the target level with the source again: the apply endpoint, the apply of each item type, the check of encrypted items, the guard against loops, the administrator's resync and the proxy's resync of parked keys.
-It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md) and [026](../specs/026-durable-replication/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
+It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [030](../specs/030-event-type-compatibility/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-APL-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -140,6 +140,13 @@ Out of scope:
 - **R-APL-21** IF the target does not know a stored event's type or an admin event's operation type, THEN THE SPI SHALL skip that item, log one `WARN` line with the event's ID, its type and the batch's `sourceVersion`, count it, and apply the batch's other items.
   Why: the count is the Micrometer counter `switchyard.apply.skipped.events` with the tag `kind` (`user`, `admin`), and the apply span gets the attribute `switchyard.skipped_events` (`D-94`), so an operator sees it on Keycloak's metrics endpoint as Keycloak's own meters, without reading logs; since 011 the counter lives in the extension's meter holder (`R-MET-19`) instead of `Metrics.globalRegistry`.
   Rejected: the span attribute alone, which is not countable over time; a counter in the proxy, which does not know which items the target skipped.
+- **R-APL-34** (030) WHEN applying a stored user event whose type is known to the target, THE extension SHALL write it under the existing stored-event rules on both the supported Keycloak 26 versions and a 27 version containing the merged `EventType` change.
+  A known type is one that the target's Keycloak version recognizes, including a custom type registered there.
+  Why: the enum-only lookup skipped even a known `LOGIN` event as unknown on the nightly; `EventTypes` looks the name up through the public static `valueOf(String)`, resolved once by reflection and cached, which the 26 enum and the nightly's registry both offer, and an unexpected failure of the lookup fails the apply instead of skipping the event (`D-332`, which stays in the decision log because it shapes the capture too).
+  Rejected: the nightly's `resolve`, whose placeholder for an unknown name makes an unknown event look known.
+- **R-APL-35** (030) IF a stored user event's type is unknown to the target, THEN THE extension SHALL skip and report it while applying the other items, as `R-APL-21` already requires.
+  An unknown type includes a custom type of a newer Keycloak version that the target lacks; both versions reject such a name with `IllegalArgumentException`, which is the only failure taken for an unknown type.
+  Why: Keycloak 26 cannot configure a 27 custom event type for recording, so dropping it on the 26 target is acceptable and expected (user decision).
 
 ### No loops
 
@@ -223,6 +230,7 @@ Those that do are under their requirement.
 - **A-19** The configuration of organizations does not change during a migration window (`C-14`, `CA-3`): the organizations themselves, their settings, domains, identity provider links and groups.
   It still holds, and the proxy now enforces it: its write freeze refuses these admin writes while Switchyard records, and passes memberships, which are user data ([Write freeze](write-freeze.md#classifying-writes)).
 - **A-43** `Event`, `AdminEvent`, `EventType` and `OperationType` are the same in 26.6.4 and 26.8.2, and in 26.7.5 of the supported range; a later version may add event types, which `R-APL-21` covers.
+  The Keycloak nightly turns `EventType` into an interface with custom types (030, `R-APL-34`, `R-APL-35`); review this assumption when Keycloak 27 becomes supported.
 - **A-45** Keycloak's event store can find a stored event by its realm and time but not by its ID (`EventQuery`, `AdminEventQuery`, verified in 26.6.4 and 26.8.2), so a resync names each event with its time, and the SPI filters the events of that realm and time by ID.
 - **A-48** The ID of a user without import names the same user on both clusters: it has the form `f:<component ID>:<external ID>`, the clone keeps component IDs (`A-15`), and both clusters reach the same user federation backend, for example the same LDAP directory, which the operator keeps so for the migration window.
 
@@ -236,6 +244,7 @@ Those that do are under their requirement.
 | `R-APL-17` | `FlowsIT` steps 2 and 3, `StatelessIT` (the fallback of `D-40`), `ApplyIT` |
 | `R-APL-18` | `ApplyIT` (a batch without `sourceVersion` is rejected and changes nothing) |
 | `R-APL-10`, `R-APL-19` … `R-APL-21` | `ApplyIT` (an unknown type skipped with the counter, the others applied), `CompletenessIT` step 5 |
+| `R-APL-34`, `R-APL-35` | `EventTypesTest` (the lookup with the enum and the interface shape: a registered name, an unknown name, and an unexpected failure that is not an unknown type); `NightlyEventsIT` with the pinned nightly (known built-in events applied in both directions and again without a duplicate, a registered custom type applied on the nightly, the custom type skipped on 26 with its `WARN` line, and an unknown event with an unrelated admin event in one batch on both targets); `ApplyIT` for the counter; the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records the runs |
 | `R-APL-22`, `R-APL-23` | `ItemCipherTest` (round trip, tampered body, nonce, clear field or authenticated data, another key), `FederatedUsersIT` steps 10 and 11 |
 | `R-APL-24`, `R-APL-25`, `R-APL-11` for users without import | `FederatedUsersIT` steps 1 to 4 and 8, `LdapIT` (apply and removal without calling LDAP), `ApplyIT` (a missing component) |
 | `R-APL-26`, `R-APL-27` | `VerifiableCredentialsIT` (extended: apply both ways, an expired issued credential not added, a missing client scope), `FederatedUsersIT` step 7 (the `WARN` on 26.6.4) |
@@ -264,3 +273,4 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the resync of parked keys (`R-RSY-7` to `R-RSY-9`) and restated `R-RSY-3`, with `D-227` and `D-228`.
 - [023](../specs/023-review-findings/spec.md) added the cleared user fields, the replaced session notes and the resync's lock time (`R-APL-30`, `R-APL-31`, `R-RSY-10`), with `D-265`, `D-266`, `D-268` and `D-269`.
 - [026](../specs/026-durable-replication/spec.md) answered a model exception with `409` and added the administrator's calls on the outbox and the resync into it (`R-APL-32`, `R-APL-33`, `R-RSY-11`).
+- [030](../specs/030-event-type-compatibility/spec.md) added the apply of stored events with either shape of Keycloak's `EventType` (`R-APL-34`, `R-APL-35`) and noted the review of `A-43`; `D-332` stays in the decision log, as it shapes the capture too.

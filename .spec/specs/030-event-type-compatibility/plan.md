@@ -1,6 +1,6 @@
 # 030 Keycloak 27 nightly compatibility: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Its decisions are recorded in [decisions.md](../../decisions.md).
@@ -84,6 +84,26 @@ The first also skips `CaptureIT.endingAnApplicationsSessionsRemovesBothSessionFo
 The second skips the pre-outbox resync case; the third skips that resync case and the federated warning because BLUE is already 26.8.
 The default supported root verify runs each of these version-dependent cases without a skip, while the pinned-nightly run covers the custom-provider cases.
 
+For T-376, the maintainer authorized a separate public test repository, `ahus1/switchyard-030-hosted-test`, and enabled Actions pull-request creation there.
+Its default branch used this feature's code with schedules disabled and a synthetic old image digest, so the updater could propose the actual pinned image without touching production `main`.
+The [update run](https://github.com/ahus1/switchyard-030-hosted-test/actions/runs/49929336066) resolved the image and matching artifacts using the test repository's `GITHUB_TOKEN`, created [draft pull request ahus1/switchyard-030-hosted-test#1](https://github.com/ahus1/switchyard-030-hosted-test/pull/1), and dispatched verification.
+The [no-change run](https://github.com/ahus1/switchyard-030-hosted-test/actions/runs/49929596608) tested the pull-request head and reported the pin unchanged, without another proposal.
+GitHub held the [pull-request CI](https://github.com/ahus1/switchyard-030-hosted-test/actions/runs/49929498597) for approval; after maintainer-authorized approval, its `summary`, supported verify and both nightly suites passed.
+The [dispatched nightly run](https://github.com/ahus1/switchyard-030-hosted-test/actions/runs/49929495467) passed 127 default cases with two skips and 23 extended cases with none; both runs and the pull request named head `eae5a679286d58f6e178de24631b81bcb80f6ba1`.
+An [intentional digest-mismatch dispatch](https://github.com/ahus1/switchyard-030-hosted-test/actions/runs/49934032810) failed at the pin check and reported failure without running either suite.
+The test pull request remains open and draft, with no auto-merge request; no test pull request was merged and no image was published.
+The hosted test jobs consumed approximately 59 runner-minutes.
+
+```shell
+gh api --method POST repos/ahus1/switchyard-030-hosted-test/actions/workflows/keycloak-nightly-update.yml/dispatches -f ref=hosted-test -F return_run_details=true
+gh api --method POST repos/ahus1/switchyard-030-hosted-test/actions/workflows/keycloak-nightly-update.yml/dispatches -f ref=automation/keycloak-nightly-pin -F return_run_details=true
+gh api --method POST repos/ahus1/switchyard-030-hosted-test/actions/runs/49929498597/approve
+gh api --method POST repos/ahus1/switchyard-030-hosted-test/actions/workflows/keycloak-nightly.yml/dispatches -f ref=hosted-test -f 'inputs[digest]=sha256:1111111111111111111111111111111111111111111111111111111111111111' -F return_run_details=true
+```
+
+The post-CI local `./mvnw -B verify` passed in 9:33 (`dev/.generated/030-post-ci-root-verify.log`), and the hosted pull-request verify passed in 12:22.
+Both exceeded the 7:30 budget and were raised with the maintainer.
+
 ## Design
 
 ### Event compatibility in the extension
@@ -145,7 +165,10 @@ Add a daily and manually started workflow and a small tested helper under `.gith
 Resolve `quay.io/keycloak/keycloak:nightly` to an image index digest, validate its syntax and required platforms, and compare it with the stored pin.
 An unchanged digest produces a visible no-change result and no new pull request; a failed or invalid registry response fails the run.
 For a change, create or update one automation-owned branch and pull request that changes only the pin, with the old and new digest and a link to the checks.
-Use non-force updates and do not overwrite a branch or pull request with human or unrelated changes.
+Use non-force branch updates and refuse a branch with human or unrelated commits.
+For an existing pull request, refuse a changed title or body and recheck its repository, branch, head, title and body immediately before an update.
+GitHub does not support conditional `PATCH` requests for this endpoint, so a human edit between the last check and the update can still be overwritten (`D-337`).
+Report that residual race rather than claiming that the checks prevent it.
 Keep generated commits compliant with the repository's DCO requirement.
 
 The update workflow uses scoped `GITHUB_TOKEN` permissions for the work it performs, and does not receive release or registry credentials.
@@ -192,6 +215,10 @@ Test the real hosted behavior on an isolated branch and pull request only after 
   Why: workflow-created PR checks may need approval, the current rules do not require the nightly suites, and the maintainer accepts manual merging rather than a new credential or a protection bypass.
   Alternatives rejected: auto-merging on the general CI summary alone, bypassing protections, or requiring an app or personal token for this feature.
   Revisit if the nightly checks can be enforced on the exact PR head and automatic merging can use the existing safeguards.
+- **D-337** Guard automatic updates to the automation-owned pull request and accept the remaining concurrent-edit race.
+  Why: the maintainer prefers automatic updates, but [GitHub does not support conditional requests for `PATCH`](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests).
+  Alternatives rejected: requiring a maintainer to update every existing pull request, or claiming that a pre-update check is atomic.
+  Revisit if GitHub supports conditional pull-request updates.
 
 ## Requirement → verification mapping
 

@@ -65,7 +65,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
 - **KF-14** `JpaEventStoreProviderFactory.invalidate` casts `session.getProvider(EventStoreProvider.class)` to `JpaEventStoreProvider` to clear expired admin events (`ClearExpiredAdminEvents`, in 26.6.4 and 26.8.2), so a store that wraps the JPA store makes that scheduled task fail with a `ClassCastException`.
   - Workaround: the wrapped event store is a subclass of `JpaEventStoreProvider` when the delegate is the JPA store (`D-92`).
   - Proposal: let the factory clear expired admin events through its own provider, for example `session.getProvider(EventStoreProvider.class, "jpa")`, or through a method of `EventStoreProvider`.
-  - Status: open, not filed upstream.
+  - Status: open, not filed upstream; the Keycloak nightly built from commit `ae9c6a33bb01a4e0e7249f610c6d97111388458b` casts the store of its own provider ID instead (030), so the workaround stays while a supported version casts the default store.
 
 - **KF-15** `UserCache.evict(realm, user)` clears the user's entry by ID, username and email, but not the separate cache entries of the user's consents and verifiable credentials (`<userId>.verifiableCredentials`), and there is no eviction by user ID alone (26.8.2).
   - Workaround: the apply evicts with a detached user model (`D-114`) and invalidates the verifiable credentials with a removal that finds nothing (`D-113`); it writes consents and identity provider links through `session.users()`, whose cache layer invalidates their entries.

@@ -17,6 +17,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Release: CI on every commit, and releases of the extension and the proxy as files and a container image, with checksums, signatures, SBOMs and provenance ([007](specs/007-release/spec.md)).
 - Container publication hardening: release, nightly and respin images are checked before publication, and numbered tags identify their builds ([034](specs/034-container-pipeline-hardening/spec.md)).
 - Automatic security respin: the latest release's image is checked daily for Red Hat OS package fixes and respun when a qualifying fix is available ([035](specs/035-automatic-security-respin/spec.md)).
+- Event type compatibility: one extension JAR captures and applies events on Keycloak 26 and on a Keycloak 27 nightly whose `EventType` is an interface, and the tests run against a pinned nightly whose updates a daily workflow proposes for a maintainer to merge; Keycloak 27 is not supported yet ([030](specs/030-event-type-compatibility/spec.md)).
 - Adoption: the user docs give each reader what they need to judge and use Switchyard without the code, the tests or the specs ([008](specs/008-adoption/spec.md)).
 - Hardening: a preflight check before Switchyard acts, an actionable status page, logging and audit, a switch in one request and a forced rollback ([009](specs/009-hardening/spec.md)).
 - A developer guide for contributors without the history ([014](specs/014-developer-guide/spec.md)).

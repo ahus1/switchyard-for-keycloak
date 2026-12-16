@@ -1,6 +1,6 @@
 # 030 Keycloak 27 nightly compatibility
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 

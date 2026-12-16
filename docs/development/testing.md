@@ -65,6 +65,24 @@ For a pin change, CI's `summary` fails unless this check succeeded; a failed, sk
 `.github/scripts/test-keycloak-nightly.sh` tests the pin helper, the workflows and the summary without GitHub.
 Change the pin only together with the evidence of a new, matched index and provider, and rerun the tests.
 
+The workflow Keycloak nightly update proposes the pin daily and on request; it never merges (`D-336`).
+It reads `quay.io/keycloak/keycloak:nightly` and, when its index digest differs from the pin, finds the one successful `Release Nightly` run of `keycloak-rel/keycloak-rel` that pushed that index.
+The run's commit must be the `org.opencontainers.image.revision` of both platform images, and the run's Maven job must log the three artifact versions with one timestamp inside the run's time window; the snapshot build numbers are numbered independently, so the script never takes the latest artifact.
+Any missing, ambiguous or mismatching evidence fails the run and changes nothing.
+Only on the default branch, one job with `contents`, `pull-requests` and `actions: write` pushes the branch `automation/keycloak-nightly-pin` without force, opens or updates its pull request, and dispatches the read-only verification for the pushed head and digest; it runs no code from the pull request.
+It continues only a branch and a pull request that it owns, and fails instead of overwriting a commit of a person, another pull request or a moved head.
+Its commits are signed off by `github-actions[bot]`, as the DCO check requires.
+Before each change of the pull request, and before and after the dispatch, it reads the pull request again and fails when its repository, branch, author, head or body differ from what it saw; it reuses a verification run only when that run's repository, branch, head, workflow and event match.
+The workflow opens the pull request as a draft, so mark it ready for review before you merge it.
+A seal line below the marker holds a hash of the title and the rest of the body; the workflow refuses to touch a pull request whose title or body a person edited before the run, and it does not overwrite it.
+The seal and the rereads before each step narrow the window for a later edit, but GitHub's update is not atomic, so an edit in the instant between the last read and the write can still be lost.
+The body of the pull request follows `.github/pull_request_template.md` with all its comments, the automation marker below its first line, the spec of feature 030, a statement that no issue is linked, the release-notes box unchecked (a pin needs no note) and the sign-off box checked after the workflow has checked its commits, followed by the old and new pin.
+The update run reports in its summary a failure, a block by a missing permission or setting (the repository must allow Actions to create pull requests), a verification that waits for approval, and an unchanged pin; it has no other write job, and a failed scheduled run is visible in the run list.
+The update run only dispatches the verification and does not wait for it: the verification's result is in its own run and in the pull request's checks, and the update run never counts a dispatched verification as passed.
+Merge the pull request only after the verification of its head and the required checks pass.
+The script reads the job log of the foreign repository with the workflow's token; if GitHub refuses it, the run fails closed.
+`.github/scripts/test-nightly-update.sh` tests the mapping, the branch rules, the dispatch and the failures with fakes for `skopeo`, `curl` and `gh` and a local Git remote.
+
 ## Fake time
 
 Give each test fixture its own clock and scheduler where the logic depends on expiry or retry deadlines.

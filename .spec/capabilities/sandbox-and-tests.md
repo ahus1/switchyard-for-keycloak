@@ -1,10 +1,10 @@
 # Sandbox and tests
 
-Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019, 022 and 023 (`D-278`).
+Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019, 022, 023 and 030 (`D-278`).
 
 This is the current contract of the places where people try Switchyard and where its tests run: the developer sandbox and its helper scripts, the container environment that the sandbox and the end-to-end tests share, the rules every test follows, the tests that later features asked for, the Docker Compose example with its smoke test, and the Kubernetes example.
-Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the module `switchyard-e2e-providers`, `examples/compose/` with `examples/smoke-test.sh`, `examples/kubernetes/`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
-It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
+Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the modules `switchyard-e2e-providers` and `switchyard-e2e-nightly-providers`, `examples/compose/` with `examples/smoke-test.sh`, `examples/kubernetes/`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
+It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [030](../specs/030-event-type-compatibility/spec.md), as they hold now, with the latest restatement of each.
 Where an older requirement below says the proxy for the state, the queue or the management interface, the controller role now holds it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)).
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SBX-n`)", and none of these means it is live.
@@ -162,6 +162,25 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
 - **R-TST-21** (027) THE tests SHALL exercise multiple proxies and a controller, their desired-state acknowledgements and in-flight counts, joining and departure including delayed messages, pending and cancelled recording, freeze and rules propagation, hold bypass and recovery, a switch and rollback with an isolated proxy, drain countdown expiry during controller loss, controller recovery, and the configuration and authentication changes.
   The end-to-end test with two public proxies, `ProxyHaIT`, runs in the extended profile, as it owns its environment; the unit and Quarkus tests of the proxy module cover each step on its own.
 
+### Keycloak nightly compatibility
+
+030 made the existing behaviour pass against a pinned Keycloak 27 nightly without declaring Keycloak 27 supported (`A-93`).
+`R-TST-22`, `R-TST-24` and `R-TST-27` were the gates of 030's acceptance, which the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records as met; `R-CI-23` in [CI and release](ci-and-release.md#scheduled-runs) checks each later pin.
+
+- **R-TST-22** (030) BEFORE 030 is accepted, THE existing applicable default and extended tests SHALL pass with the latest supported Keycloak 26 version and a Keycloak 27 nightly in the test configurations that exercise both versions and both replication directions.
+- **R-TST-23** (030) WHEN a test cannot apply to that version pair, THE verification SHALL identify the test and its version-specific reason, and SHALL retain coverage of its existing behaviour on an applicable supported version pair.
+  THE tests SHALL NOT be skipped, removed or weakened merely to make the nightly run pass.
+- **R-TST-24** (030) BEFORE 030 is accepted, THE existing tests SHALL pass on the supported Keycloak 26 versions and upgrade paths under their existing CI and extended-test rules.
+- **R-TST-25** (030) THE verification SHALL record the nightly image digest and the test results, so the results identify the build tested even when the nightly tag moves.
+  Why: `pom.xml` pins the nightly's image index, its platform digests and the matched test providers, `E2eSettings` and `SwitchyardEnvironment` use that pin for shared, rebuilt and independent environments, and each run writes its inputs to an evidence file that a second run compares against, so the default and extended results come from one build (`D-335`, which stays in the decision log because it shapes the CI too).
+- **R-TST-26** (030) THE compatibility checks SHALL exercise the extension built against the oldest supported Keycloak version with both the enum and interface forms of `EventType`, including event dispatch, stored-event capture and type lookup.
+- **R-TST-27** (030) BEFORE 030 is accepted, THE tests SHALL verify the same extension JAR on real Keycloak 26 and 27 containers, with user event storage enabled, in both directions.
+  They SHALL cover login, token refresh, logout, a known stored event and an unknown event type, and SHALL check that an unrelated item in a batch with an unknown stored event still applies.
+  A simulated API or source inspection is not a substitute for this check.
+  Why a test-only provider: the extension's compile baseline cannot implement the nightly's interface and a simulation cannot prove registry, storage or transaction behaviour, so `switchyard-e2e-nightly-providers`, built only by the profile `keycloak-nightly` and installed only on the nightly node, registers and emits a custom event beside the same production extension JAR on both versions (`D-333`).
+  Rejected: shipping a 27-specific production JAR, or treating a fixture alone as proof.
+  Revisit: when the oldest supported Keycloak version supplies the interface.
+
 ### Docker Compose example
 
 - **R-CMP-1** (restated, 027) THE repository SHALL hold a Docker Compose example of a minimal deployment with TLS: one PostgreSQL server with a database for each cluster, `BLUE` and `GREEN` Keycloak with one node each and the extension, a public proxy and a controller from the same image, TLS on the public proxy and controller connections, a realm with one client and one test user, and the minimal theme that shows which cluster serves a page.
@@ -269,6 +288,9 @@ The test environments and the sandbox wake Switchyard through the proxy right af
   It holds for the example on the default upgrade path without the fallback (008's task); the single-node cluster is minikube since 009 (`D-170`), not kind as 008 wrote, and needs about 8 GB of memory locally.
   The Keycloak Operator supports one Keycloak version per Operator, so the example's guide advises an Operator per version in production.
 
+- **A-93** (030) A Keycloak 27 nightly image is available, but its snapshot version and contents can change before the release.
+  Passing tests against one nightly does not establish support for Keycloak 27.
+
 ## Verification
 
 | Requirements | Verified by |
@@ -298,6 +320,10 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-19` | `PreflightTest`, `NodeReporterTest` and `SwitchyardTest`, each shown failing against a temporary version |
 | `R-TST-20` | `SpillTest` and `HoldTest` with their assertions unchanged, and their runtime before and after |
 | `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand; for 027's restatements `dev/ci.sh compose docs lint` and a review of the guide against the spec and the personas |
+| `R-TST-22` … `R-TST-24` | The default and extended suites with 26.8.2 and the pinned nightly on the same recorded inputs, the inventory of version-specific skips with the supported paths that retain them, the full verify, the extended profile and `dev/ci.sh upgrade-paths`; the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records the commands, results and exclusions |
+| `R-TST-25`, `A-93` | `NightlyPinTest` (the pinned index for every environment, malformed pins, a moved or unmatched provider, the host's platform digest, and changed inputs between two runs), and the evidence files of the acceptance runs |
+| `R-TST-26` | `EventTypesTest` |
+| `R-TST-27` | `NightlyEventsIT` with the pinned nightly; the hosted runs of `keycloak-nightly.yml` that the 030 plan records |
 | `R-TST-21` | `ProxyHaIT` (extended profile: two public proxies and a controller with real Keycloak), `ProxyMembershipTest`, `ControllerClientTest`, `CaptureBarrierTest`, `ControllerHoldTest`, `ProxyRulesTest`, `RoleRoutesTest`, `RoleConfigTest` and `SwitchyardConfigTest` (extension) |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 | `R-K8S-3`, `R-SBX-30`, `R-SBX-31` | `dev/ci.sh kubernetes` (the roles, the Service, the Ingress, the volume, `Recreate` and the proxies' rolling update under load), `RoleRoutesTest` (the protected controller port and the management endpoints); review of the fencing and the port-forward in the guides |
@@ -326,3 +352,4 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [029](../specs/029-node-departure/spec.md) verified the Kubernetes import job and direct-route smoke test with orderly departures (`R-SBX-29`).
 - [027](../specs/027-proxy-high-availability/spec.md) split the process into public proxies and a controller: restated the sandbox (`R-SBX-2`, `R-SBX-22`, `R-SBX-26`), the Compose example (`R-CMP-1`, `R-CMP-2`) and the Kubernetes example (`R-K8S-3`), added the controller's deployment and access in the Kubernetes example (`R-SBX-30`, `R-SBX-31`) and the tests of several proxies (`R-TST-21`), and amended the reason of `R-K8S-2`; during 027 the sandbox's final teardown also became concurrent (`R-SBX-6`).
   In the capability, `R-K8S-1` was amended to list the public proxies, the controller and its internal Ingress.
+- [030](../specs/030-event-type-compatibility/spec.md) added the tests against a pinned Keycloak 27 nightly (`R-TST-22` to `R-TST-27`, `A-93`) and folded `D-333` into `R-TST-27`; `D-335` stays in the decision log, as it shapes the CI too.
