@@ -1,6 +1,6 @@
 # 036 Maven dependency updates: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 The decisions are recorded in [decisions.md](../../decisions.md).
@@ -23,7 +23,7 @@ The first task found out what Dependabot sees of these (`D-340`); see the findin
 ### The Dependabot entry
 
 Add one entry for the `maven` ecosystem to `.github/dependabot.yml`, for the root POM and its modules, with a daily interval, which Dependabot runs on weekdays (`R-CI-27`), and no `target-branch`, so every pull request targets `main` and none merges by itself (`R-CI-28`).
-The entry has the seven-day `cooldown` of the `github-actions` entry, so a compromised release is likely found before it is proposed.
+The entry has the seven-day `cooldown` of the `github-actions` entry, so a compromised release is likely found before it is proposed, except for Quarkus patches, which `exclude` lists (`D-339`).
 Dependabot's security updates take no part in the cooldown, which is how it works and not something the file sets (`R-CI-34`, `D-339`).
 Dependabot opens security updates for an eligible alert through the same entry, against the default branch, so the entry needs no setting for them; a pull-request limit and labels follow the `github-actions` entry.
 
@@ -33,7 +33,8 @@ The `ignore` rules keep a proposal inside the constitution's lines (`R-CI-31`, `
 - the `org.keycloak` artifacts that `keycloak.baseline.version` names ignore every update, because the baseline is the oldest supported version and changes only with the supported versions (`R-CI-31`, [new Keycloak minor](../../../docs/development/recipes/new-keycloak-minor.md));
 - the Keycloak 26.8 test target stays a manual update, because Dependabot cannot see it (`D-343`).
 
-- Vert.x, Jackson, Micrometer and Infinispan, which the Quarkus platform manages, ignore every update, so they move with the platform (`R-CI-33`).
+- Jackson, Micrometer and Infinispan, which the SPI compiles against at the Keycloak baseline's versions, ignore every update (`R-CI-33`).
+  Vert.x has no version of its own, because the Quarkus BOM manages `vertx-http-proxy`, so it moves with the platform.
 
 The test libraries and the plugins get no `ignore`, so Dependabot proposes them and the maintainer chooses versions that the selected Quarkus release supports (`R-CI-33`, `D-338`).
 
@@ -78,9 +79,9 @@ Add `docs/development/recipes/dependency-updates.md`, one page with a first sent
   Alternatives rejected: ignoring every Keycloak and Quarkus update, which leaves the fixes to a manual check that nobody remembers (`D-151`); allowing every update, which proposes a minor that breaks `C-2`; and `groups` that merge several libraries into one pull request, which hide which one breaks the build.
   Revisit if the first task finds that `ignore` cannot tell the baseline from the target, or when the Quarkus line changes.
   Supersedes the Maven part of `D-151`; the pinned actions stay as they are.
-- **D-339** Use the cooldown of the actions entry, seven days, and rely on Dependabot's rule that security updates ignore it.
-  Why: one rule for every ecosystem, and a vulnerability fix is not delayed (`R-CI-34`); Keycloak patches would need no cooldown, but no Keycloak update is proposed (`D-343`).
-  Alternatives rejected: no cooldown for any Maven dependency, which proposes a release in its first hours, and a longer cooldown, which delays patches that are not security fixes.
+- **D-339** Use the cooldown of the actions entry, seven days, except for Quarkus patches, and rely on Dependabot's rule that security updates ignore it.
+  Why: one rule for every ecosystem, and a vulnerability fix is not delayed (`R-CI-34`); Quarkus patches carry fixes of its third-party dependencies, which Dependabot's alerts do not see through the BOM, so they are proposed at once, and no Keycloak update is proposed (`D-343`).
+  Alternatives rejected: a cooldown for Quarkus, which delays those fixes by a week, and no cooldown for any Maven dependency, which proposes a release in its first hours, and a longer cooldown, which delays patches that are not security fixes.
   Revisit if Dependabot starts to apply a cooldown to security updates, or the first task shows that it does.
 - **D-343** Keep the Keycloak 26.8 test target a manual update.
   Why: Dependabot does not resolve `keycloak.latest.version`, and a dummy dependency or a scheduled workflow is more machinery than the target's few patch releases justify.
@@ -116,7 +117,7 @@ Add `docs/development/recipes/dependency-updates.md`, one page with a first sent
 
 - Fold the accepted requirements and their decisions into [CI and release](../../capabilities/ci-and-release.md) in the feature's last task; `R-CI-18` there loses "Maven dependencies stay manual".
 - The new page `docs/development/recipes/dependency-updates.md`, one row in `AGENTS.md` and the developer guide's list of recipes; `docs/development/keeping-docs-current.md` only if a row of its table changes.
-- `docs/release-notes/0.6.0.md`: a line that Dependabot now proposes Maven updates, in the same change as the entry (`R-CI-27`).
+- The release notes need no line, because the change reaches no user or operator.
 - `.github/dependabot.yml`'s header comment, which says Maven updates stay manual.
 - Review the threat model and the PRFAQ at the last task; the proposals change no data that users see.
 
@@ -130,7 +131,7 @@ The Dependabot CLI (v1.99.0) ran on a copy of the POMs with the planned `ignore`
 - `org.keycloak:*` and `org.keycloak.testframework:*` ignored entirely leave no Keycloak proposal, which is what the baseline needs.
 - `io.quarkus.platform:*` with `version-update:semver-major` and `semver-minor` ignored proposes `3.40.2` and not `4.0.2`.
   The four-part `3.40.1.2` is read as a patch step.
-- Without a rule Dependabot also proposes Vert.x 5, Micrometer 1.18, Infinispan 16.3 and Jackson 2.23, which the Quarkus platform manages; the simple entry ignores these four, so they move with the platform (`R-CI-33`).
+- Without a rule Dependabot also proposes Vert.x 5, Micrometer 1.18, Infinispan 16.3 and Jackson 2.23, which the Quarkus platform manages; the entry ignores the three that the SPI pins to the baseline, and the redundant `vertx.version` pin was removed so the BOM's version applies (`R-CI-33`).
 
 ## Findings of T-378
 

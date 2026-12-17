@@ -86,7 +86,7 @@ Out of scope:
   Revisit: if two specs define the same new requirement by mistake.
 - **R-CI-16** THE workflows SHALL pin each action by its commit SHA, give each job only the permissions it needs, with read-only as the default, and run code from pull requests without secrets and without a token that can write; WHEN a commit or a pull request changes a workflow or a shell script, THE CI SHALL check the workflows with `actionlint` and `zizmor` and the shell scripts, including the workflows' `run` steps, with ShellCheck, and fail on a finding.
 - **R-CI-17** THE CI SHALL end each run with one summary check that always runs, passes only if every job that ran passed, and passes when the path filter of `R-CI-3` skipped the tests, so `main`'s branch protection requires this one check.
-- **R-CI-18** THE repository SHALL let Dependabot propose updates of the pinned actions once a week, so the SHA pins of `R-CI-16` do not age without notice; Maven dependencies stay manual, because a Keycloak or Quarkus update is a decision of its own (`C-2`, `D-151`).
+- **R-CI-18** THE repository SHALL let Dependabot propose updates of the pinned actions once a week, so the SHA pins of `R-CI-16` do not age without notice, with a cooldown of seven days except for security updates as `R-CI-34` requires; the Maven dependencies have their own entry (`R-CI-27` and `R-CI-28`).
   Why: SHA pins otherwise keep old versions with known issues; a cooldown of seven days lets a compromised release be found before it is proposed.
   Rejected: updating the pins by hand, which gets forgotten.
   Revisit: when Dependabot or Renovate covers Maven safely.
@@ -128,6 +128,32 @@ Out of scope:
   Why: the repository's rules do not require the nightly suites, so a merge on the general CI result could merge an untested pin; a maintainer merges after the nightly check passes, and the developer testing guide says why (`D-336`).
   Rejected: an automatic merge on the CI summary, bypassing protections, or another credential.
   Revisit: if the nightly checks can be enforced on the exact head without a bypass.
+
+- **R-CI-27** (036) THE repository SHALL configure Dependabot to check for Maven version updates every weekday, by the interval `daily`, which Dependabot runs on weekdays only; its security updates follow its advisory-driven mechanism rather than a separate scheduled scanner.
+- **R-CI-28** (036) THE repository SHALL configure Dependabot to propose available Maven dependency and plugin updates it supports in pull requests against `main`, including security updates for eligible alerts, without merging them automatically.
+  Why: the entry has no `target-branch`, because Dependabot's security updates target only the default branch; the maintainer backports what a maintained branch needs (`D-342`).
+  Rejected: a second entry for a maintained branch, which proposes version updates but not security updates, and a workflow that cherry-picks.
+  Revisit: when a branch is maintained for more than a short time.
+- **R-CI-29** (036) WHEN a proposed update changes Keycloak, Quarkus or a dependency whose version must match either platform, THE maintainer SHALL check compatibility and preserve the constraints of `C-2` before merging it.
+- **R-CI-30** (036) THE contributor guidance SHALL explain where to find Dependabot update results and how to handle dependencies it cannot update; it is [Recipe: dependency updates](../../docs/development/recipes/dependency-updates.md).
+- **R-CI-31** (036) THE repository SHALL keep the oldest supported Keycloak version as the SPI compile baseline and SHALL NOT let Dependabot propose changing it; the maintainer updates the Keycloak 26.8 test target manually, while retaining the oldest supported 26.8 patch as the source of the patch upgrade path.
+  Why: Dependabot cannot see the test target's version, which only a plugin's `artifactItem` reads through the green properties, so the entry ignores `org.keycloak:*` and `org.keycloak.testframework:*` and the recipe says how to update the target by hand (`D-343`).
+  Rejected: a test-scoped dependency that reads `keycloak.latest.version`, which makes the `ignore` rules tell two uses of the same artifacts apart, and a workflow like the nightly pin update.
+  Revisit: if Dependabot resolves such properties or the manual updates are forgotten.
+- **R-CI-32** (036) WHEN Dependabot can propose a new Quarkus patch release in the major and minor line required by `C-2`, THE repository SHALL let it propose updating Quarkus to that release without changing the major or minor version.
+  Why: the entry ignores `semver-major` and `semver-minor` updates of `io.quarkus.platform:*`; the four-part `3.40.1.2` counts as a patch step to `3.40.2` (`D-338`).
+  Rejected: ignoring every Quarkus update, which leaves the fixes to a manual check that nobody remembers (`D-151`); allowing every update, which proposes a minor that breaks `C-2`; and `groups` that merge libraries into one pull request.
+  Revisit: when the Quarkus line changes.
+- **R-CI-33** (036) WHEN Dependabot proposes Maven build dependency updates, THE maintainer SHALL choose versions supported by the selected Quarkus release without overriding platform compatibility constraints.
+  Why: the entry ignores Jackson, Micrometer and Infinispan, which the SPI compiles against at the baseline's versions, and the proxy takes Vert.x from the Quarkus BOM, with no version of its own (`D-338`).
+- **R-CI-34** (036) WHEN an update fixes a known security vulnerability, THE update proposal SHALL bypass any cooldown applied to other updates.
+  Why: the entry has the seven-day cooldown of the actions entry, except for Quarkus patches, which carry fixes of its third-party dependencies that Dependabot's alerts do not see through the BOM; Dependabot's security updates ignore the cooldown, which the file does not set (`D-339`).
+  Rejected: a cooldown for Quarkus, no cooldown for any Maven dependency, and a longer cooldown.
+  Revisit: if Dependabot starts to apply a cooldown to security updates.
+- **R-CI-35** (036) WHEN Dependabot reports a finding or cannot complete an update, THE result SHALL NOT block pull requests, releases or snapshots.
+  Why: dependency updates are housekeeping rather than a quality gate; the ruleset `main` requires only `summary` and no workflow reads Dependabot's results (`D-341`).
+  Rejected: a required check on the alerts, a scheduled scan that fails the build, and a promised review period.
+  Revisit: if the maintainer wants a release to wait for a fix.
 
 ### Release
 
@@ -275,6 +301,8 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - **A-90** Red Hat's security data API can lag or omit advisories, so a response with no available fix does not prove that the image has no known vulnerabilities.
 - **A-91** The repository is public, so scheduled GitHub Actions runs no longer incur the private-repository CI-minute cost that deferred the automatic respin in `D-139`.
 - **A-92** A newer base image retains the security fixes of the candidate base, and the next daily run checks for changes made after a respin.
+- **A-94** Dependabot and its advisory data have incomplete coverage and may report false positives or miss vulnerabilities; an absence of alerts or pull requests is not a clean bill of health.
+- **A-95** A fix may be unavailable or incompatible with a supported Keycloak or Quarkus version, so zero known findings may not be immediately achievable without changing the supported platforms.
 
 ## Verification
 
@@ -289,7 +317,8 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-CI-11`, `R-CI-21` … `R-CI-26` | `test-keycloak-nightly.sh` and `test-nightly-update.sh` in `ci-lint.sh`, for the pin, the exact head, the check, an unchanged digest, the sealed pull request with its rereads and refusals, and the failure reports; the hosted runs in `ahus1/switchyard-030-hosted-test` that the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records; a review of the developer testing guide for `R-CI-24` and `R-CI-26` |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
 | `R-REL-10`, `R-REL-27` … `R-REL-36` | `test-security-respin.sh` and `test_security_respin.py` cover image selection, both architectures, Red Hat advisory matching and dispatch gates; the [035 plan](../specs/035-automatic-security-respin/plan.md#hosted-rpm-evidence) records hosted RPM and isolated dispatch evidence and its limits. |
-| `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18` | Review |
+| `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18`, `R-CI-30` | Review |
+| `R-CI-27` … `R-CI-35` | The Dependabot CLI on a copy of the POMs proposes only Quarkus patches, the test libraries and the plugins; the draft pull request ran CI with the entry, the page and the Keycloak 26.8.3 target; `CheckIds.java` fails until the supported versions follow a changed `keycloak.latest.version`; the update log after the merge shows the entry (`A-94`) |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-CI-20` | `check-licenses.sh` in the full verify; once with an unlisted license and once with a stale exception |
 | `R-SBX-13`, `R-SBX-14` | `SandboxIT` for the progress lines; `dev/sandbox.sh --debug` by hand, with `jdb` attached to each of the three ports |
@@ -308,3 +337,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
   It folded `D-331` into the requirement; `D-329`, `D-330` and `DV-3` remain in the decision log.
 - [030](../specs/030-event-type-compatibility/spec.md) restated `R-CI-11` for the pinned nightly and added `R-CI-21` to `R-CI-26`.
   It folded `D-337` into `R-CI-22`; `D-335` and `D-336` remain in the decision log, and `D-335` supersedes the manual-only nightly testing of `D-153`.
+- [036](../specs/036-maven-dependency-updates/spec.md) restated `R-CI-18` and added `R-CI-27` to `R-CI-35` and `A-94` to `A-95`.
+  It folded `D-338`, `D-339`, `D-341`, `D-342` and `D-343` into the requirements, replaced `D-151`'s manual Maven updates and dropped `D-340`, the check of what Dependabot sees, which `T-377` did.

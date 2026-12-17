@@ -15,6 +15,7 @@ The [architecture guide](../architecture.md) explains how Switchyard works, and 
 | [Recipe: a new endpoint, status code or refusal of the proxy](recipes/new-proxy-endpoint.md) | You add something the proxy answers or reports. |
 | [Recipe: a new option](recipes/new-option.md) | You add an option to the extension or the proxy. |
 | [Recipe: a new supported Keycloak minor release](recipes/new-keycloak-minor.md) | You add or drop a Keycloak version. |
+| [Recipe: dependency updates](recipes/dependency-updates.md) | Dependabot proposes an update, or you update the Keycloak 26.8 test target. |
 | [Recipe: a new requirement or decision](recipes/new-requirement.md) | You add, restate or withdraw an ID in `.spec/`. |
 
 The [roadmap](../../.spec/roadmap.md) says what comes when, and [CONTRIBUTING.md](../../CONTRIBUTING.md) has the commands to build, test and check.

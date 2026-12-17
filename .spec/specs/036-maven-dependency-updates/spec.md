@@ -1,6 +1,6 @@
 # 036 Maven dependency updates
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 

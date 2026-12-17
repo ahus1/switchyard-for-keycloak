@@ -1,4 +1,4 @@
-# Proposes updates of the pinned actions; Maven updates stay manual (R-CI-18, D-151).
+# Proposes updates of the pinned actions (R-CI-18) and of the Maven dependencies and plugins (R-CI-27, R-CI-28, D-338).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,3 +8,22 @@ updates:
     # a new release waits a week, so a compromised one is likely found before it is proposed
     cooldown:
       default-days: 7
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+      # Quarkus patches carry fixes of its third-party dependencies, which Dependabot's alerts do not see
+      exclude: ["io.quarkus.platform:*"]
+    ignore:
+      # Quarkus moves by patch only (C-2, R-CI-32)
+      - dependency-name: "io.quarkus.platform:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # the SPI baseline changes with the supported versions, and the test target by hand (R-CI-31, D-343)
+      - dependency-name: "org.keycloak:*"
+      - dependency-name: "org.keycloak.testframework:*"
+      # these follow the Keycloak baseline's versions, which the SPI compiles against (R-CI-33)
+      - dependency-name: "com.fasterxml.jackson.core:*"
+      - dependency-name: "io.micrometer:*"
+      - dependency-name: "org.infinispan:*"
