@@ -159,6 +159,7 @@ if run "$fix" inspect 1.2.3 "$out" > "$root/log" 2>&1; then
         and ([.changed[] | select(.name == "pam-libs") | .old.release, .new.release] == ["4.1.hum1", "4.2.hum1"])' "$out/changes-$arch.json"
   done
   check "the signing key is not an ordinary package" bash -c "! grep -q gpg-pubkey '$out/released-amd64.json'"
+  check "the comparison logs changed, added and removed packages" bash -c "grep -q 'Changed: pam-libs.x86_64 (amd64) 0:1.7.2-4.1.hum1 -> 0:1.7.2-4.2.hum1' '$root/log' && grep -q 'Added: new-lib' '$root/log' && grep -q 'Removed: old-lib' '$root/log'"
   check "containers are removed and nothing is started" no_leftovers "$fix"
   check "the shared image cache is left alone" bash -c "! grep -q '^rmi ' '$fix/docker.log'"
 else
@@ -256,9 +257,12 @@ class H(http.server.BaseHTTPRequestHandler):
                                                        {"RHSA": "RHSA-2026:4", "released_packages": ["pam-libs-0:1.6.1-8.el10_0.1.x86_64"]}]) if query["page"] == ["1"] else []
         elif path == "/cve.json":
             body = load("cve-137898.json") if query["page"] == ["1"] else []
+            if mode == "low":
+                for cve in body:
+                    cve["severity"] = "low"
         elif path == "/csaf/RHSA-2026:105294.json":
             body = load("RHSA-2026_105294.csaf.json")
-        elif path == "/csaf/RHSA-2026:2.json" and mode == "ok":
+        elif path == "/csaf/RHSA-2026:2.json" and mode in ("ok", "low"):
             body = other
         else:
             self.send_error(404)
@@ -289,6 +293,12 @@ check "the changed packages' qualifying fix is found for both architectures" \
 check "advisories with hardened packages are read in full, including another product's" \
   bash -c "grep -q 'csaf/RHSA-2026%3A105294.json' '$root/api.log' && grep -q 'csaf/RHSA-2026%3A2.json' '$root/api.log'"
 check "other products' package lists and bug fix advisories are not read" bash -c "! grep -q 'RHBA\\|RHSA-2026%3A4' '$root/api.log'"
+kill "$api_pid"
+wait "$api_pid" 2> /dev/null || true
+serve_api low
+SECURITY_RESPIN_API=$api_url python3 .github/scripts/security_respin.py fixes "$out/changes-amd64.json" "$out/changes-arm64.json" > "$root/low.json" 2> "$root/low.log"
+check "the log names an RHSA discarded for Low severity" grep -q 'RHSA-2026:105294.*low: the severity is Low' "$root/low.log"
+check "the log explains search metadata and product exclusions" bash -c "grep -q 'RHSA-2026:4: search metadata has no changed package' '$root/low.log' && grep -q 'RHSA-2026:2: its product tree has no Red Hat Hardened Images product' '$root/low.log'"
 check "only the fake API was asked" bash -c "! grep -q 'access.redhat.com' '$root/api.log'"
 kill "$api_pid"
 wait "$api_pid" 2> /dev/null || true
@@ -331,9 +341,14 @@ fix_json='{"fixes":[{"package":"pam-libs","architecture":"amd64","old":"0:1.7.2-
 d=$(decide unchanged=true '{"fixes":[],"ignored":[]}')
 check "an unchanged base does not dispatch" grep -qx dispatch=false "$d/output"
 check "an unchanged base is recorded in the summary" grep -q "no new base" "$d/summary"
-d=$(decide unchanged=false '{"fixes":[],"ignored":[{"package":"x"}]}')
+ignored_json=$(jq -c '.ignored = [.fixes[] + {reason: "the severity is Low", severity: "low"}] | .fixes = []' <<< "$fix_json")
+d=$(decide unchanged=false "$ignored_json")
 check "a changed base without a qualifying fix does not dispatch" grep -qx dispatch=false "$d/output"
 check "no fix is not reported as a clean image" grep -q "does not prove" "$d/summary"
+check "discarded fixes have details and a reason in the summary" grep -q 'pam-libs | amd64 | RHSA-2026:105294 | CVE-2026-137898 | low | the severity is Low' "$d/summary"
+cp "$out/changes-amd64.json" "$d/changes-amd64.json"
+GITHUB_OUTPUT=$d/output GITHUB_STEP_SUMMARY=$d/summary "$report" 1.2.3 "$d" > "$d/log" 2>&1
+check "changed packages are shown even without qualifying fixes" grep -q 'pam-libs.x86_64 | amd64 | 0:1.7.2-4.1.hum1 | 0:1.7.2-4.2.hum1' "$d/summary"
 d=$(decide unchanged=false "$fix_json")
 check "a qualifying fix dispatches" grep -qx dispatch=true "$d/output"
 check "the evidence is in the log and the summary" bash -c "grep -q 'pam-libs | amd64 | 0:1.7.2-4.1.hum1 | 0:1.7.2-4.2.hum1 | RHSA-2026:105294 | CVE-2026-137898 | important' '$d/summary' && grep -q RHSA-2026:105294 '$d/log'"
@@ -402,6 +417,8 @@ def perms(job):
 
 assert perms("check") == {"contents": "read"}, "the check must be read-only"
 assert perms("dispatch") == {"contents": "read", "actions": "write"}
+assert "if: always()" in jobs["check"] and "name: security-respin-evidence" in jobs["check"]
+assert "${{ runner.temp }}/check/*.json" in jobs["check"] and "retention-days: 7" in jobs["check"]
 for name, job in jobs.items():
     assert job.count("uses: actions/checkout@") == job.count("persist-credentials: false") == 1, f"{name} checkout"
     assert "secrets." not in job.replace("secrets.GITHUB_TOKEN", ""), f"{name} uses a secret"

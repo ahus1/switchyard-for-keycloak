@@ -192,16 +192,25 @@ Out of scope:
 - **R-REL-27** WHEN the daily check runs or a maintainer starts it, THE check SHALL select the latest published stable Switchyard release and its current image.
 - **R-REL-28** WHEN the current image and candidate base have the same base digest, THE check SHALL report that there is no new base and SHALL NOT start a respin.
 - **R-REL-29** WHEN the base digest differs, THE check SHALL compare the installed package versions in the current image and candidate base for `amd64` and `arm64` and consult Red Hat's security data API for the changed packages.
+  THE check SHALL log the changed package names, RPM and image architectures, installed and candidate-base versions, and added or removed packages.
+  THE check SHALL name the advisories returned by the package search and the candidate RHSA documents it examines, and log exclusion reasons for search-package metadata, product, RPM architecture, noarch repository, already-fixed installed versions and changes that are not upgrades.
   Why: the runner's RPM reads each architecture's database and compares versions without starting the images, whose hardened base has no shell or package manager; RPM ordering includes epochs and non-lexical version rules (`D-331`).
   Rejected: running the image as a scanner, relying on repository updates not yet in the built base, or writing a version comparator.
   Revisit: if the hosted runner's RPM cannot read the image database.
 - **R-REL-30** WHEN the check finds an available fix, THE check SHALL automatically start a respin of the selected release without waiting for a maintainer and record the package, architecture, advisory, CVE and its Red Hat severity.
 - **R-REL-31** WHEN the check finds no available fix in the API's response, THE check SHALL report that result and SHALL NOT start a respin.
   A changed base digest or a package update alone SHALL NOT start a respin.
+  WHEN the base digest differs, THE summary SHALL list changed installed packages even if no fix qualifies.
+  WHEN a matching fix candidate is discarded for Low severity or a candidate base that has not reached the fixed version, THE logs and summary SHALL name its package, architecture, advisory, CVE, Red Hat severity and reason.
+  A result with no qualifying fix SHALL NOT claim that the image has no known vulnerabilities.
 - **R-REL-32** WHEN the check starts a respin, THE respin SHALL use the release selected by the check and SHALL serialize with this repository's release and respin workflows.
   GitHub can cancel an older pending run when another joins the concurrency group; the next check retries from current inputs.
 - **R-REL-33** WHEN the check cannot identify the release, inspect either image, obtain or interpret the required advisory data, or start a required respin, THE check SHALL fail visibly and SHALL NOT report that no fix is available.
 - **R-REL-34** THE check SHALL make its decision from the images and API responses obtained during that run, without a persistent advisory index.
+  THE workflow SHALL retain the run's image pins, package inventories, comparisons and fix records in a `security-respin-evidence` artifact for seven days, including available evidence when a check fails.
+  Retained evidence SHALL NOT replace fresh inputs for a later check.
+  Why: package changes and advisory exclusions must be inspectable without relying on moving image tags or assuming that later API responses reproduce an earlier run.
+  Rejected: recording only the fix count, or using retained evidence as a persistent advisory index.
 - **R-REL-35** THE automatic respin SHALL retain the existing respin's release artifacts, publication checks, credential boundaries and non-moving numbered tags.
 - **R-REL-36** WHEN an automatically started respin fails, THE respin workflow SHALL report the failure in its run rather than claim that a new image was published.
 

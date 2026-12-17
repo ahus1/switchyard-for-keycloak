@@ -34,6 +34,20 @@ case "$(cat "$dir/result")" in
     count=$(jq '.fixes | length' "$dir/fixes.json")
     base=$(sed -n 's/^base_index=//p' "$dir/pins")
     say "The base moved to \`$base\`."
+    changes=()
+    for architecture in amd64 arm64; do
+      [ ! -f "$dir/changes-$architecture.json" ] || changes+=("$dir/changes-$architecture.json")
+    done
+    if [ "${#changes[@]}" != 0 ]; then
+      say ""
+      say "Changed installed packages (not necessarily security fixes):"
+      say ""
+      say "| Package | Architecture | Installed | Current base |"
+      say "|---|---|---|---|"
+      jq -r '.architecture as $architecture | .changed[] |
+        "| \(.name).\(.arch) | \($architecture) | \(.old.epoch):\(.old.version)-\(.old.release) | \(.new.epoch):\(.new.version)-\(.new.release) |"' "${changes[@]}" | tee -a "$summary"
+      say ""
+    fi
     if [ "$count" = 0 ]; then
       dispatch=false
       say "Red Hat's security data reports no qualifying fix in the changed packages, so no respin starts. This does not prove that the image has no known vulnerabilities."
@@ -46,7 +60,14 @@ case "$(cat "$dir/result")" in
       jq -r '.fixes[] | "| \(.package) | \(.architecture) | \(.old) | \(.new) | \(.advisory) | \(.cve) | \(.severity) |"' "$dir/fixes.json" | tee -a "$summary"
     fi
     ignored=$(jq '.ignored | length' "$dir/fixes.json")
-    [ "$ignored" = 0 ] || say "Fixes ignored because the base has not reached them or their severity is Low: $ignored."
+    if [ "$ignored" != 0 ]; then
+      say ""
+      say "Discarded fix candidates: $ignored."
+      say ""
+      say "| Package | Architecture | Advisory | CVE | Severity | Reason |"
+      say "|---|---|---|---|---|---|"
+      jq -r '.ignored[] | "| \(.package) | \(.architecture) | \(.advisory) | \(.cve) | \(.severity) | \(.reason) |"' "$dir/fixes.json" | tee -a "$summary"
+    fi
     ;;
   *) fail "$dir has an unknown check result." ;;
 esac

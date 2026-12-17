@@ -55,6 +55,10 @@ class CheckError(Exception):
     pass
 
 
+def log(message):
+    print(message, file=sys.stderr)
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8") as handle:
@@ -276,13 +280,16 @@ def search_advisories(api, names):
     advisories (RHBA, RHEA), which are not security fixes; any other id, or a package list that is not a list of strings, fails."""
     found = set()
     for batch in _batches(names, SEARCH_BATCH):
-        for entry in api.pages("/csaf.json", [("package", ",".join(batch))]):
+        entries = api.pages("/csaf.json", [("package", ",".join(batch))])
+        log(f"Advisory search for {', '.join(batch)}: {len(entries)} entries.")
+        for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("RHSA"), str) or not (RHSA.match(entry["RHSA"]) or NON_SECURITY.match(entry["RHSA"])):
                 raise CheckError(f"An entry of the advisory search has no valid advisory id: {str(entry)[:80]!r}.")
             released = entry.get("released_packages")
             if not isinstance(released, list) or not all(isinstance(p, str) for p in released):
                 raise CheckError(f"The search entry {entry['RHSA']} has no list of released packages.")
             if not RHSA.match(entry["RHSA"]):
+                log(f"Discarded {entry['RHSA']}: not a security advisory.")
                 continue
             for package in released:
                 head, at, _ = package.partition("@")
@@ -290,6 +297,9 @@ def search_advisories(api, names):
                 if at and match and match.group(1) in names:
                     found.add(entry["RHSA"])
                     break
+            else:
+                log(f"Discarded {entry['RHSA']}: search metadata has no changed package in the expected name-epoch:version-release@arch format.")
+    log(f"Reading {len(found)} candidate RHSA document(s): {', '.join(sorted(found)) or 'none'}.")
     return sorted(found)
 
 
@@ -397,6 +407,7 @@ def advisory_fixes(doc, rhsa):
     """[(cve, hardened package)] for every CVE whose fixed products include a hardened image binary package of the advisory."""
     packages, hardened = hardened_packages(doc, rhsa)
     if not hardened:
+        log(f"Discarded {rhsa}: its product tree has no Red Hat Hardened Images product.")
         return []
     vulnerabilities = doc.get("vulnerabilities")
     if not isinstance(vulnerabilities, list):
@@ -414,6 +425,7 @@ def advisory_fixes(doc, rhsa):
                     result.append((cve, packages[product_id]))
             elif any(product_id.startswith(h + ":") for h in hardened):
                 raise CheckError(f"The advisory {rhsa} lists the fixed product {product_id!r}, which is no package of the hardened images.")
+    log(f"{rhsa}: {len(result)} CVE/binary-package fixed-product entries for Red Hat Hardened Images.")
     return result
 
 
@@ -461,22 +473,43 @@ def find_fixes(all_changes, api):
         raise CheckError("A platform was given more than once.")
     names = {old["name"] for _, upgrades in platforms for old, _ in upgrades}
     if not names:
+        log("No installed package versions changed; no advisory search is needed.")
         return {"fixes": [], "ignored": []}
     advisories = {rhsa: advisory_fixes(api.get(f"/csaf/{urllib.parse.quote(rhsa)}.json"), rhsa) for rhsa in search_advisories(api, names)}
     matches = []
+    discarded = {}
+
+    def discard(rhsa, reason):
+        counts = discarded.setdefault(rhsa, {})
+        counts[reason] = counts.get(reason, 0) + 1
+
     for architecture, upgrades in platforms:
         native = RPM_ARCH[architecture]
         for old, new in upgrades:
             if evr_cmp(evr_of(old), evr_of(new)) >= 0:
+                log(f"Discarded change {old['name']}.{old['arch']} ({architecture}): {evr_text(evr_of(old))} -> {evr_text(evr_of(new))} is not an upgrade.")
                 continue
             for rhsa, fixes in advisories.items():
                 for cve, fixed in fixes:
-                    if fixed["name"] != old["name"] or fixed["arch"] != old["arch"]:
+                    if fixed["name"] != old["name"]:
+                        continue
+                    if fixed["arch"] != old["arch"]:
+                        discard(rhsa, f"{old['name']} ({architecture}): fixed RPM architecture {fixed['arch']} does not match {old['arch']}")
                         continue
                     if fixed["arch"] == "noarch" and fixed["repository"] != f"public-hummingbird-{native}-rpms":
+                        discard(rhsa, f"{old['name']} ({architecture}): noarch repository {fixed['repository']} does not match {native}")
                         continue
                     if evr_cmp(evr_of(old), evr_of(fixed)) < 0:
                         matches.append((architecture, old, new, fixed, rhsa, cve))
+                    else:
+                        discard(rhsa, f"{old['name']} ({architecture}): installed {evr_text(evr_of(old))} already reaches fixed {evr_text(evr_of(fixed))}")
+    for rhsa, fixes in advisories.items():
+        if fixes and not any(match[4] == rhsa for match in matches) and rhsa not in discarded:
+            log(f"Discarded {rhsa}: no fixed binary package matches an upgraded installed package.")
+    for rhsa, reasons in sorted(discarded.items()):
+        for reason, count in sorted(reasons.items()):
+            log(f"Excluded {rhsa} fixed-product entries: {reason} ({count} entries).")
+    log(f"{len(matches)} matching fix candidate(s) before checking the base version and Red Hat severity.")
     levels = severities(api, sorted({m[5] for m in matches})) if matches else {}
     fixes, ignored = [], []
     for architecture, old, new, fixed, rhsa, cve in matches:
@@ -516,14 +549,22 @@ def main(argv):
             except (OSError, UnicodeError) as error:
                 raise CheckError(f"{args[0]} cannot be read: {error}")
         elif command == "compare" and len(args) == 3 and args[2] in PLATFORMS:
-            print(json.dumps(compare(load(args[0]), load(args[1]), args[2]), indent=1))
+            result = compare(load(args[0]), load(args[1]), args[2])
+            log(f"{args[2]} package comparison: {len(result['changed'])} changed, {len(result['added'])} added, {len(result['removed'])} removed.")
+            for change in result["changed"]:
+                log(f"Changed: {change['name']}.{change['arch']} ({args[2]}) {evr_text(evr_of(change['old']))} -> {evr_text(evr_of(change['new']))}")
+            for kind in ("added", "removed"):
+                for package in result[kind]:
+                    log(f"{kind.capitalize()}: {package['name']}.{package['arch']} ({args[2]}) {evr_text(evr_of(package))}")
+            print(json.dumps(result, indent=1))
         elif command == "fixes" and 1 <= len(args) <= 2:
             result = find_fixes([load(path) for path in args], Api())
             for fix in result["fixes"]:
                 print(f"Fix: {fix['package']}.{fix['rpm_arch']} ({fix['architecture']}) {fix['old']} -> {fix['new']} (fixed in {fix['fixed']}), "
                       f"{fix['advisory']}, {fix['cve']}, {fix['severity']}", file=sys.stderr)
             for fix in result["ignored"]:
-                print(f"Ignored: {fix['package']}.{fix['rpm_arch']} ({fix['architecture']}) {fix['advisory']}, {fix['cve']}, {fix['severity']}: {fix['reason']}", file=sys.stderr)
+                print(f"Ignored: {fix['package']}.{fix['rpm_arch']} ({fix['architecture']}) {fix['old']} -> {fix['new']} (fixed in {fix['fixed']}), "
+                      f"{fix['advisory']}, {fix['cve']}, {fix['severity']}: {fix['reason']}", file=sys.stderr)
             print(json.dumps(result, indent=1))
         else:
             print(__doc__, file=sys.stderr)
