@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -103,6 +104,23 @@ public final class ProxyNode {
             throw new IllegalStateException("Preflight returned " + response.statusCode() + ": " + response.body());
         }
         return read(response.body());
+    }
+
+    /** Waits for a fresh node report after a test clock reset or controller pause. */
+    public void awaitClockAgreement() {
+        Instant after = Instant.now();
+        Await.until(Duration.ofSeconds(30), "fresh node clock reports agree with the controller", () -> {
+            JsonNode targets = status().path("targets");
+            for (String cluster : new String[] {"BLUE", "GREEN"}) {
+                JsonNode nodes = targets.path(cluster).path("nodes");
+                if (nodes.isEmpty() || nodes.valueStream().anyMatch(node -> node.path("silent").asBoolean()
+                        || Instant.parse(node.path("receivedAt").asText()).isBefore(after))) {
+                    return false;
+                }
+            }
+            return preflight().path("checks").valueStream()
+                    .noneMatch(check -> "CLOCK_DIFFERS".equals(check.path("code").asText()) && "ERROR".equals(check.path("status").asText()));
+        });
     }
 
     /** Chooses the route of replication, {@code proxy} or {@code direct}, as an operator would, and returns the response, also when the proxy refuses. */

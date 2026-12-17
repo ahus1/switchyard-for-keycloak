@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +38,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.FakeCluster;
 import org.keycloak.switchyard.proxy.Refusals;
+import org.keycloak.switchyard.proxy.ReportClock;
 import org.keycloak.switchyard.proxy.TestBodies;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
@@ -53,7 +53,7 @@ class RouteRoutesTest {
 
     private static final int BLUE_PORT = 19111;
     private static final int GREEN_PORT = 19112;
-    private static final AtomicLong SENT_AT = new AtomicLong(System.currentTimeMillis());
+    private static final ReportClock REPORT_CLOCK = new ReportClock();
 
     public static class Profile implements QuarkusTestProfile {
         @Override
@@ -165,7 +165,7 @@ class RouteRoutesTest {
     private void report(ClusterName cluster, String node, CaptureRoute route, boolean peerConfigured, Boolean peerReachable) {
         nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, route, peerConfigured, peerReachable, peerReachable == null ? null : 1L, 3_600_000L,
                 "route-kc-" + cluster, new NodeReport.View("v1", List.of(node)), List.of(),
-                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), SENT_AT.incrementAndGet()));
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), REPORT_CLOCK.next()));
     }
 
     private void bothClustersReadyAndReaching() {
@@ -205,7 +205,7 @@ class RouteRoutesTest {
             nodeReports.put(new NodeReport(ClusterName.BLUE, "route-blue-1", CaptureState.RECORDING, CaptureRoute.PROXY, true, true, 1L, 3_600_000L,
                     "route-kc-BLUE", new NodeReport.View("v1", List.of("route-blue-1", "missing-view")),
                     List.of(new NodeReport.CacheCluster("other-cache", List.of("missing-database"))),
-                    new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), SENT_AT.incrementAndGet()));
+                    new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), REPORT_CLOCK.next()));
 
             var response = choose("direct");
             Refusals.assertRefusal(response, 409, StatusCode.ROUTE_NOT_READY, "every node reaching the other cluster", "peer-url");

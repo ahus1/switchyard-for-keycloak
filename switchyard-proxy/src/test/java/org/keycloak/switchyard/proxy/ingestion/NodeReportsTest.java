@@ -76,8 +76,6 @@ class NodeReportsTest {
         assertEquals(2, entries.size());
         assertEquals(CaptureState.RECORDING, entries.get(0).report().captureState());
         assertEquals(clock.now, entries.get(0).receivedAt());
-        assertEquals(10, entries.get(0).previousReport().sentAt());
-        assertEquals(clock.now.minusSeconds(1), entries.get(0).previousReport().receivedAt());
         assertEquals(CaptureState.SLEEPING, entries.get(1).report().captureState());
     }
 
@@ -331,13 +329,45 @@ class NodeReportsTest {
     }
 
     @Test
-    void aReportSentEarlierByTheClockStillCountsByItsSequence() {
+    void aNewerSequenceAfterAClockResetReplacesTheReportAndKeepsTheNodeLive() {
         var incarnation = UUID.randomUUID();
         unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0).withSentAt(100));
+        clock.now = clock.now.plusSeconds(3);
         unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 3, 0).withSentAt(50));
 
         assertEquals(3, live(unit.directTotals(ClusterName.BLUE)));
-        assertEquals(100, unit.reports(ClusterName.BLUE).get(0).report().sentAt());
+        var entry = unit.reports(ClusterName.BLUE).get(0);
+        assertEquals(50, entry.report().sentAt());
+        assertEquals(clock.now, entry.receivedAt());
+        assertFalse(entry.silent());
+    }
+
+    @Test
+    void aDuplicateOrLowerSequenceCannotRestoreStaleStateOrRefreshLiveness() {
+        var incarnation = UUID.randomUUID();
+        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 0, 0, CaptureState.RECORDING).withSentAt(50));
+        Instant received = clock.now;
+        clock.now = clock.now.plusSeconds(3);
+        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0, CaptureState.SLEEPING).withSentAt(100));
+        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 0, 0, CaptureState.SLEEPING).withSentAt(101));
+
+        var entry = unit.reports(ClusterName.BLUE).get(0);
+        assertEquals(CaptureState.RECORDING, entry.report().captureState());
+        assertEquals(received, entry.receivedAt());
+        assertTrue(entry.silent());
+    }
+
+    @Test
+    void aRestartedProcessUsesTimestampsInsteadOfThePreviousProcessesSequence() {
+        var before = UUID.randomUUID();
+        var after = UUID.randomUUID();
+        unit.put(counting(ClusterName.BLUE, "n1", before, 100, 0, 0).withSentAt(50));
+        unit.put(counting(ClusterName.BLUE, "n1", after, 1, 0, 0, CaptureState.SLEEPING).withSentAt(60));
+        unit.put(counting(ClusterName.BLUE, "n1", before, 101, 0, 0).withSentAt(55));
+
+        var entry = unit.reports(ClusterName.BLUE).get(0);
+        assertEquals(after, entry.report().directSends().incarnation());
+        assertEquals(CaptureState.SLEEPING, entry.report().captureState());
     }
 
     @Test

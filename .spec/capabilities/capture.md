@@ -92,6 +92,10 @@ Out of scope:
   Revisit: if the API adopts a common operation resource.
 - **R-CAP-11** (restated, 009) IF a cutover is requested and a cluster does not report `RECORDING`, or a member of a reported view of either cluster does not report `RECORDING` or has not reported, THEN THE proxy SHALL refuse it with `409`, naming the cluster and the nodes (`C-9`); a cutover with a cluster that sleeps is refused too, because nothing was captured for the other one (as `CutoverCheck` does; before this, the text said "while Switchyard records"); today it refuses only while the node that answers the capture report does not record.
 - **R-CAP-15** (restated, 029) WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, an orderly departure removes it (`R-CAP-20`), or the rules of `R-STA-26` remove it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
+  Within the same process incarnation, THE controller SHALL order reports by their existing direct-send report sequence, not their clock timestamp, and SHALL NOT replace a report or refresh its receipt time for a duplicate or lower sequence.
+  WHERE either report lacks an incarnation, or the incarnations differ, THE controller SHALL retain timestamp ordering; sequences from different processes SHALL NOT be compared.
+  Why: a clock adjustment must not make a live node appear silent, while a delayed report must not overwrite newer capture state.
+  Rejected: accepting every arrival, which allows reordered requests to restore stale state, and refreshing liveness for rejected reports, which hides stale facts.
 - **R-CAP-16** THE status SHALL show per cluster, grouped by cache cluster, how many nodes record out of all the members of the reported views, and a cache cluster that shares the database but from which no node has reported as not reporting; THE authenticated status JSON SHALL name the members that have not reported or report another state.
   Why the names only in the status JSON: node names can be internal host names, and the page needs no credentials (`D-84`).
 - **R-CAP-17** WHEN the nodes of one cache cluster report different views, THE status SHALL show that cache cluster as split, the status JSON with the nodes of each view, and the advice SHALL say not to clone or switch until it has merged; different views of different cache clusters are expected.
@@ -384,6 +388,7 @@ Out of scope:
 - **R-SPI-94** THE node report SHALL distinguish a configured peer URL from an absent one, independently of whether a peer check has run or succeeded.
 - **R-SPI-95** THE extension SHALL count direct batch send attempts on each node by origin, live capture, outbox relay or resync, and by outcome, acknowledged, rejected, timeout or other failure, and SHALL include the counts in its node reports even when Keycloak metrics are off.
   Each count SHALL start at zero when the node starts and SHALL count attempts, not distinct batches or entries.
+  Each report SHALL carry the node process's incarnation UUID and a strictly increasing report sequence independent of its wall clock; this is a report counter, not the controller's batch `seqId`.
   A timeout SHALL NOT claim that the peer did or did not apply the batch.
 
 ## Decisions
@@ -480,6 +485,7 @@ Those that do are under their requirement.
 | `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest`, `CaptureBarrierTest` (the pending start, the release after recording stopped), `CutoverRunTest` (refusing to stop recording before every proxy applied a return, `R-PRX-140`) |
 | `R-CAP-23`, `R-CAP-24` | `CaptureBarrierTest` (the start pending and frozen until every proxy applied the freeze, a joining or unavailable proxy, cancelling, a restart keeps the pending start, the release only after the stop was answered), `StatusResponseTest` (the blocking proxies), `ManagementLogTest` (`aFenceThroughTheEndpointLetsAStartBlockedByASilentProxyFinish`), `ProxyHaIT` (`aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
 | `R-CAP-12` … `R-CAP-17` | `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT` step 2, `StatelessIT` |
+| `R-CAP-15` report ordering | `NodeReportsTest` (backward clock with a newer sequence, duplicates and reordered reports without refreshing liveness, timestamp fallback across a restart or without metadata) |
 | `R-CAP-18` | `StatusTest`, `StatusPageTest`, `StateFileTest`, `AdviceTest`, `OperatingIT` |
 | `R-CAP-19`, `R-CAP-21`, `A-87` | `NodeReporterTest`, `OutboxRelayTest`, `WireContractTest`, `NodeDepartureIT` (serving and import processes on both supported versions) |
 | `R-CAP-20`, `R-CAP-22`, `R-CAP-15` | `NodeReportsTest` (matching, absent and mismatched departures, final counts, authentication and the silent fallback), `RouteRoutesTest`, `NodeDepartureIT` |

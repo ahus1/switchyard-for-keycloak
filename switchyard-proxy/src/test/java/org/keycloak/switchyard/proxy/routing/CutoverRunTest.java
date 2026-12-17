@@ -27,7 +27,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -46,6 +45,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.proxy.FakeCluster;
 import org.keycloak.switchyard.proxy.Refusals;
+import org.keycloak.switchyard.proxy.ReportClock;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
@@ -71,7 +71,7 @@ class CutoverRunTest {
     private static final int BLUE_PORT = 19131;
     private static final int GREEN_PORT = 19132;
     private static final String EMPTY = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
-    private static final AtomicLong SENT_AT = new AtomicLong(System.currentTimeMillis());
+    private static final ReportClock REPORT_CLOCK = new ReportClock();
 
     public static class Profile implements QuarkusTestProfile {
         @Override
@@ -155,7 +155,7 @@ class CutoverRunTest {
             String node = cluster.name().toLowerCase(java.util.Locale.ROOT) + "-1";
             nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, route, true, true, 1L, 3_600_000L, "run-kc-" + cluster,
                     new NodeReport.View("v1", List.of(node)), List.of(),
-                    new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of(), 5_000L), SENT_AT.incrementAndGet()));
+                    new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of(), 5_000L), REPORT_CLOCK.next()));
         }
         await("both clusters ready").until(() -> readiness.isReady(ClusterName.BLUE) && readiness.isReady(ClusterName.GREEN));
     }

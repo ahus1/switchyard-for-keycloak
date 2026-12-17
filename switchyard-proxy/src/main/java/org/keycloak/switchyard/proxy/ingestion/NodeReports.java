@@ -38,19 +38,13 @@ public class NodeReports {
      * A stored report, when the proxy received it, how long it took the proxy to receive it and whether the node has stopped reporting.
      * The clock check of the preflight reads the first two (R-PRE-3, D-178).
      */
-    public record ClockReading(long sentAt, Instant receivedAt, long tookMillis) {
-    }
-
-    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent, ClockReading previousReport) {
-        public Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
-            this(report, receivedAt, tookMillis, silent, null);
-        }
+    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
     }
 
     private record Key(ClusterName cluster, String nodeName) {
     }
 
-    private record Stored(NodeReport report, Instant receivedAt, long tookMillis, ClockReading previousReport) {
+    private record Stored(NodeReport report, Instant receivedAt, long tookMillis) {
     }
 
     /** The most incarnation checkpoints kept per source cluster until the proxy restarts (D-308). */
@@ -156,7 +150,7 @@ public class NodeReports {
         }
     }
 
-    /** Keeps the report unless the node's stored one was sent later, which a reordered request can cause. */
+    /** Orders reports by process sequence, falling back to timestamps across incarnations or without a sequence (R-CAP-15). */
     public void put(NodeReport report) {
         put(report, 0);
     }
@@ -165,7 +159,7 @@ public class NodeReports {
     public void put(NodeReport report, long tookMillis) {
         DirectSendCounts direct = report.directSends();
         if (direct != null && direct.incarnation() != null) {
-            // the sequence orders the counts, not the time, and the checkpoints outlive the stored reports (R-STA-34, D-308)
+            // the checkpoints outlive the stored reports (R-STA-34, D-308)
             observed.get(report.cluster()).accept(direct, checkpointLimit);
         }
         var key = new Key(report.cluster(), report.nodeName());
@@ -174,17 +168,33 @@ public class NodeReports {
         latest.compute(key, (k, old) -> {
             if (old == null) {
                 LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
-                return new Stored(report, receivedAt, took, null);
+                return new Stored(report, receivedAt, took);
             }
             LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
-            return report.sentAt() < old.report().sentAt() ? old
-                    : new Stored(report, receivedAt, took, new ClockReading(old.report().sentAt(), old.receivedAt(), old.tookMillis()));
+            if (!newer(report, old.report())) {
+                DirectSendCounts previous = old.report().directSends();
+                LOG.debugf("Ignoring report that is not newer of node %s of %s: incarnation=%s, sequence=%s, storedIncarnation=%s, storedSequence=%s, sentAt=%d, storedSentAt=%d, receivedAt=%s, storedReceivedAt=%s",
+                        report.nodeName(), report.cluster(), direct == null ? null : direct.incarnation(),
+                        direct == null ? null : direct.sequence(), previous == null ? null : previous.incarnation(),
+                        previous == null ? null : previous.sequence(), report.sentAt(), old.report().sentAt(), receivedAt, old.receivedAt());
+                return old;
+            }
+            return new Stored(report, receivedAt, took);
         });
         for (Entry gone : plan(reports(report.cluster())).removed()) {
             // only the report the plan saw, so a report that arrived meanwhile stays
             latest.computeIfPresent(new Key(report.cluster(), gone.report().nodeName()), (k, v) -> v.report() == gone.report() ? null : v);
             LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", gone.report().nodeName(), report.cluster());
         }
+    }
+
+    private static boolean newer(NodeReport report, NodeReport stored) {
+        DirectSendCounts current = report.directSends();
+        DirectSendCounts previous = stored.directSends();
+        if (current != null && previous != null && current.incarnation() != null && current.incarnation().equals(previous.incarnation())) {
+            return current.sequence() > previous.sequence();
+        }
+        return report.sentAt() >= stored.sentAt();
     }
 
     /** Removes only the departing process's report, while keeping its final observed counts. */
@@ -210,7 +220,7 @@ public class NodeReports {
                     NodeReport report = e.getValue().report();
                     Instant received = e.getValue().receivedAt();
                     boolean silent = received.plusMillis(2 * report.refreshIntervalMillis()).isBefore(now);
-                    return new Entry(report, received, e.getValue().tookMillis(), silent, e.getValue().previousReport());
+                    return new Entry(report, received, e.getValue().tookMillis(), silent);
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();

@@ -657,6 +657,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private ProxyNode restartController(boolean keepState) {
         GenericContainer<?> old = proxy.controller();
+        logControllerNetwork("before restart", old);
         List<String> bindings = List.of(old.getMappedPort(8080) + ":8080", old.getMappedPort(9000) + ":9000");
         synchronized (containers) {
             containers.remove(old);
@@ -667,11 +668,19 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         stoppedProxyLogs = old.getLogs();
         old.stop();
         GenericContainer<?> controller = startController(state, bindings);
+        logControllerNetwork("after restart", controller);
         proxy = new ProxyNode(proxy.container(), controller, secrets.switchyardSecret());
         if (secondProxy != null) {
             secondProxy = new ProxyNode(secondProxy.container(), controller, secrets.switchyardSecret());
         }
         return proxy;
+    }
+
+    private static void logControllerNetwork(String phase, GenericContainer<?> controller) {
+        var networks = controller.getContainerInfo().getNetworkSettings().getNetworks();
+        LoggerFactory.getLogger(SwitchyardEnvironment.class).info("Controller {}: container={}, networks={}", phase,
+                controller.getContainerId(), networks.entrySet().stream()
+                        .map(entry -> entry.getKey() + "=" + entry.getValue().getIpAddress()).toList());
     }
 
     /** The log of the proxy that the last {@link #restartProxy()} stopped. */

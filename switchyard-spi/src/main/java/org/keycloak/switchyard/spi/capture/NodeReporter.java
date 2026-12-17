@@ -345,6 +345,9 @@ public final class NodeReporter implements AutoCloseable {
         } catch (IOException e) {
             dispatcher.reached(false);
             failed(e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+            if (LOG.isDebugEnabled()) {
+                LOG.debugf(e, "Node report connection to %s failed (timeout=%s)", url, TIMEOUT);
+            }
             return;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

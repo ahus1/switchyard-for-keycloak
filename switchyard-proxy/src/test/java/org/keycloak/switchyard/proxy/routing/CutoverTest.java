@@ -894,9 +894,6 @@ class CutoverTest {
         report("cutover-a", System.currentTimeMillis());
         report("cutover-b", System.currentTimeMillis());
         report("cutover-skewed", System.currentTimeMillis() - 10_000);
-        var first = nodeReports.reports(ClusterName.GREEN).stream().filter(entry -> entry.report().nodeName().equals("cutover-skewed")).findFirst().orElseThrow();
-        Awaitility.await().pollInterval(Duration.ofMillis(100)).until(() -> Instant.now().isAfter(first.receivedAt().plusSeconds(5)));
-        report("cutover-skewed", System.currentTimeMillis() - 10_000);
         Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLOCK_DIFFERS, "cutover-skewed", "synchronize the clocks");
         assertEquals(Mode.BLUE, modes.current().mode());
 

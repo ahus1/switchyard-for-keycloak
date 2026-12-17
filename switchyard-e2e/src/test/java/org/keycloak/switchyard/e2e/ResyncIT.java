@@ -84,6 +84,7 @@ class ResyncIT {
             body = resyncBody(blueNode, user.id());
         } finally {
             environment.proxy().unpause();
+            environment.proxy().awaitClockAgreement();
         }
         assertEquals("{\"users\":[\"" + user.id() + "\"],\"sessions\":[]}", body);
         awaitDelivered();
@@ -216,6 +217,7 @@ class ResyncIT {
             assertEquals("Live", blueNode.admin().get(path).get("firstName").asText(), "the live write of the same user");
         } finally {
             environment.proxy().unpause();
+            environment.proxy().awaitClockAgreement();
         }
         awaitDelivered();
     }
