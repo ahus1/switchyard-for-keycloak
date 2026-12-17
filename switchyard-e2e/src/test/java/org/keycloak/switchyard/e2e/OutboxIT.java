@@ -90,6 +90,7 @@ class OutboxIT {
             }
         } finally {
             environment.proxy().unpause();
+            environment.proxy().awaitClockAgreement();
         }
 
         awaitNoEntries(greenNode, "session:" + greenSid);
@@ -145,6 +146,7 @@ class OutboxIT {
             }
         } finally {
             environment.proxy().unpause();
+            environment.proxy().awaitClockAgreement();
         }
 
         // each login leaves two entries of its session: the login's, and the token's that waits behind it

@@ -160,14 +160,7 @@ class ApplyIT {
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
         } finally {
             target.setTimeOffset(0);
-            // A report sent with the shifted clock otherwise stays newer than normal reports for a minute.
-            target = environment.restartGreen();
-            Await.until(SharedEnvironment.TIMEOUT, "GREEN reports after its clock test", () -> {
-                JsonNode green = environment.proxy().status().path("targets").path("GREEN");
-                return green.path("ready").asBoolean() && !green.path("nodes").isEmpty()
-                        && green.path("nodes").valueStream().noneMatch(node -> node.path("silent").asBoolean())
-                        && green.path("cacheClusters").valueStream().allMatch(cache -> cache.path("notReporting").isEmpty());
-            });
+            environment.proxy().awaitClockAgreement();
         }
     }
 

@@ -115,6 +115,7 @@ class FullFidelityIT {
                 refreshed = browser.refresh(offline.get("refresh_token").asText(), clientSecret);
             } finally {
                 greenNode.setTimeOffset(0);
+                proxy.awaitClockAgreement();
             }
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
             awaitDelivered();

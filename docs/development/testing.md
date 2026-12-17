@@ -17,6 +17,7 @@ Every locally built image gets a unique tag per build through `SwitchyardEnviron
 Containers in one environment reuse their image-build future; independent builds share Docker's layer cache, never a mutable image tag.
 Every other class and its methods stay sequential; do not opt a shared-environment test into concurrency, because its mode, clocks and containers are shared.
 The test nodes refresh their capture reports every second; the developer sandbox retains its 10-second interval.
+After resetting a test node's clock or unpausing the controller, use `ProxyNode.awaitClockAgreement()` before continuing: it waits for fresh node reports and a preflight without `CLOCK_DIFFERS`, rather than sleeping or restarting a node.
 So each test:
 
 - creates its own users and sessions, and does not rely on what another test created;
@@ -90,6 +91,7 @@ Keep wall time, used for timestamps on the wire, separate from monotonic time, u
 The extension's guard and outbox relay take `RetryTime` for their monotonic deadlines, pauses and jitter; `FakeRetryTime` advances those pauses without sleeping, while production keeps `System.nanoTime()`, `Thread.sleep()` and full jitter.
 A test that consumes its send budget while reading advances fake time during the transaction, rather than relying on a very small real timeout.
 Do not change Keycloak's global time offset to accelerate a unit test: it would affect other tests in the JVM.
+Fake node reports use `ReportClock` to keep timestamps current and increasing: a counter initialized when a test class loads falls behind while other tests or Quarkus profiles run.
 Keep real HTTP timeout, worker shutdown and file-operation checks where those mechanisms themselves are what the test verifies; changing a clock alone neither completes an HTTP exchange nor wakes a blocked thread.
 
 ## Extended profile

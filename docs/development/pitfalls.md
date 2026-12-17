@@ -63,6 +63,13 @@ When you hit a new one, add it here in the same change.
 - **Resolution:** assert that the import logged a successfully sent node report with its own name and `departing=true`, and that its report is absent from status afterward, rather than requiring the departure itself to remove the report.
   Keep the assertions that the serving node remains and the direct route can be selected.
 
+## A clock reset makes a live node appear silent
+
+- **Symptom:** after a test resets Keycloak's time offset, node reports succeed but a cutover or preflight says that the node does not report.
+- **Cause:** timestamp ordering retained the report sent with the advanced clock and ignored later reports until real time caught up.
+- **Resolution:** order reports within one process by their existing incarnation and sequence, retaining timestamp ordering across incarnations or without metadata.
+  After a clock reset or controller pause, tests wait for fresh clock reports with `ProxyNode.awaitClockAgreement()`; they no longer restart a node to discard a future-dated report.
+
 ## Independent environments share an image tag
 
 - **Symptom:** `SandboxIT` cannot find the locally built proxy image and tries to pull it from a registry, while the shared test environment starts containers from the same tag.

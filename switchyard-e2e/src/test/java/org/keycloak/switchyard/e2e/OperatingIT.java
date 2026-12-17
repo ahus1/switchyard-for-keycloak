@@ -131,6 +131,7 @@ class OperatingIT {
             assertNotNull(Browser.codeOf(browser.authorizeWithSso()), "GREEN issues a code without a login form");
         } finally {
             greenNode.setTimeOffset(0);
+            proxy.awaitClockAgreement();
         }
 
         // Step 6: a new proxy with the state file keeps mode GREEN.

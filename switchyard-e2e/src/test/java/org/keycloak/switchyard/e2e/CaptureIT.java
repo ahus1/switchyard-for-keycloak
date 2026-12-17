@@ -120,6 +120,7 @@ class CaptureIT {
             browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         } finally {
             blueNode.setTimeOffset(0);
+            environment.proxy().awaitClockAgreement();
         }
         awaitDelivered();
         JsonNode refreshed = offlineSession(blueNode, user.id(), sid);
@@ -154,6 +155,7 @@ class CaptureIT {
             elapsed = Duration.ofNanos(System.nanoTime() - started);
         } finally {
             environment.proxy().unpause();
+            environment.proxy().awaitClockAgreement();
         }
         assertTrue(elapsed.compareTo(Duration.ofSeconds(6)) < 0, "two dispatches of at most 2 s each, took " + elapsed);
         awaitDelivered();
