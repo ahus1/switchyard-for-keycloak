@@ -11,6 +11,7 @@ mkdir -p dev/.generated
 root=$(mktemp -d dev/.generated/test-security-respin.XXXXXX)
 root=$PWD/$root
 trap 'rm -rf "$root"' EXIT
+export GITHUB_STEP_SUMMARY=$root/summary
 script=$PWD/.github/scripts/check-security-respin.sh
 failures=0
 
@@ -363,6 +364,7 @@ echo '{"workflow_run_id":4242,"run_url":"https://api.github.com/repos/ahus1/swit
 dispatch_run $production refs/heads/main 1.2.3 > "$root/log"
 check "the dispatch records the started run's URL" grep -q 'actions/runs/4242' "$root/log"
 check "the dispatch's output has the run URL" grep -qx "run-url=https://github.com/$production/actions/runs/4242" "$dfix/output"
+check "the dispatch reports to the fixture summary" grep -q 'respin of 1.2.3' "$GITHUB_STEP_SUMMARY"
 check "one request goes to the existing respin workflow" test "$(wc -l < "$dfix/gh.log")" = 1 -a "$(grep -c 'repos/ahus1/switchyard-for-keycloak/actions/workflows/respin.yml/dispatches' "$dfix/gh.log")" = 1
 check "the selected version and main are the only inputs, and the run is requested" \
   jq -e '. == {"ref":"main","inputs":{"version":"1.2.3"},"return_run_details":true}' "$dfix/gh-body.json"

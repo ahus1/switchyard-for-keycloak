@@ -13,6 +13,7 @@ mkdir -p dev/.generated
 root=$(mktemp -d dev/.generated/test-nightly-update.XXXXXX)
 root=$PWD/$root
 trap 'rm -rf "$root"' EXIT
+export GITHUB_STEP_SUMMARY=$root/summary
 update=$PWD/.github/scripts/nightly-update.sh
 failures=0
 
@@ -338,6 +339,7 @@ check "a malformed proposal changes nothing" cmp -s "$root/old-pom.xml" "$root/a
 grep -v '^services.version=' "$prop" > "$root/short.properties"
 expect_fail "a proposal without a value fails" "no single services.version" "$update" apply "$root/apply-pom2.xml" "$root/short.properties"
 check "an incomplete proposal changes nothing" cmp -s "$root/old-pom.xml" "$root/apply-pom2.xml"
+check "invalid proposals report to the fixture summary" grep -q 'no single services.version' "$GITHUB_STEP_SUMMARY"
 
 # --- the branch, the pull request and the dispatch
 
