@@ -30,6 +30,7 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntPredicate;
 import javax.naming.Context;
 import javax.naming.NamingException;
 import javax.naming.directory.InitialDirContext;
@@ -281,19 +282,30 @@ class SandboxIT {
         new InitialDirContext(environment).close();
     }
 
-    /** A free port whose next ten ports are free as well, for the admin consoles, the Jaeger UI, the management interface, the directory,
-     * the debug ports, Prometheus and Grafana. */
+    /** Eleven free consecutive ports outside the host's ephemeral range. */
     private static int freePorts() throws IOException {
-        for (int attempt = 0; attempt < 20; attempt++) {
-            int port;
-            try (ServerSocket socket = new ServerSocket(0)) {
-                port = socket.getLocalPort();
+        Path rangeFile = Path.of("/proc/sys/net/ipv4/ip_local_port_range");
+        if (Files.exists(rangeFile)) {
+            try (BufferedReader reader = Files.newBufferedReader(rangeFile)) {
+                String[] range = reader.readLine().trim().split("\\s+");
+                return freePorts(Integer.parseInt(range[0]), Integer.parseInt(range[1]), SandboxIT::free);
             }
-            if (port < 65520 && java.util.stream.IntStream.rangeClosed(1, 10).allMatch(offset -> free(port + offset))) {
+        }
+        return freePorts(32768, 65535, SandboxIT::free);
+    }
+
+    static int freePorts(int ephemeralFirst, int ephemeralLast, IntPredicate available) {
+        for (int port = 1024; port <= 65525; port++) {
+            if (port <= ephemeralLast && port + 10 >= ephemeralFirst) {
+                port = ephemeralLast;
+                continue;
+            }
+            int first = port;
+            if (java.util.stream.IntStream.rangeClosed(0, 10).allMatch(offset -> available.test(first + offset))) {
                 return port;
             }
         }
-        throw new IllegalStateException("No eleven consecutive free ports");
+        throw new IllegalStateException("No eleven consecutive free ports outside the ephemeral range " + ephemeralFirst + "-" + ephemeralLast);
     }
 
     private static boolean free(int port) {

@@ -78,6 +78,14 @@ When you hit a new one, add it here in the same change.
 - **Resolution:** create every local image through `SwitchyardEnvironment.imageBuild`, which gives each build its own tag, including rebuilds, while containers within one environment reuse the same future.
   Keep parallel execution, Docker's layer cache and Testcontainers' session-scoped cleanup.
 
+## The sandbox's checked ports are taken before Docker binds them
+
+- **Symptom:** `SandboxIT` fails to start a container with `failed to bind host port: address already in use`.
+- **Cause:** checking a port with a temporary socket does not reserve it for Docker; ports chosen with `ServerSocket(0)` come from the host's ephemeral range and can be taken by outgoing connections or automatically mapped containers.
+- **Resolution:** select the sandbox's eleven consecutive test ports outside Linux's configured ephemeral range, checking every port.
+  On other platforms, avoid ports 32768 through 65535 conservatively.
+  This reduces collisions without changing the developer sandbox's fixed addresses, but another explicit listener can still take a checked port before Docker binds it.
+
 ## Docker Hub limits pulls
 
 - **Symptom:** a test, the dev environment or CI fails to pull an image with a rate-limit error, only sometimes.
