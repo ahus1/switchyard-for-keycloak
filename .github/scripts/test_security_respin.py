@@ -4,7 +4,9 @@
 
 The version comparison tests use the real rpm; they are skipped without it unless CI is set."""
 import copy
+import contextlib
 import http.server
+import io
 import json
 import os
 import shutil
@@ -276,10 +278,16 @@ class Fixes(unittest.TestCase):
         fixed = ("pam-libs", 0, "1", "2", "x86_64")
         arm_doc = csaf("RHSA-2026:1", [("pam-libs", 0, "1", "2", "aarch64")], [("CVE-2026-1001", ["pam-libs"])])
         api = FakeApi([entry("RHSA-2026:1", [("pam-libs", 0, "1", "2", "aarch64")])], {"RHSA-2026:1": arm_doc}, {"CVE-2026-1001": "critical"})
-        self.assertEqual([], sr.find_fixes([changes("amd64", (old, new))], api)["fixes"])
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual([], sr.find_fixes([changes("amd64", (old, new))], api)["fixes"])
+        self.assertIn("fixed RPM architecture aarch64 does not match x86_64", output.getvalue())
         no_product = csaf("RHSA-2026:3", [], [("CVE-2026-1002", [])], hardened=False)
         api = FakeApi([entry("RHSA-2026:3", [fixed])], {"RHSA-2026:3": no_product}, {})
-        self.assertEqual([], sr.find_fixes([changes("amd64", (old, new))], api)["fixes"])
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual([], sr.find_fixes([changes("amd64", (old, new))], api)["fixes"])
+        self.assertIn("RHSA-2026:3: its product tree has no Red Hat Hardened Images product", output.getvalue())
         prefix = FakeApi([entry("RHSA-2026:4", [("pam-libs", 0, "1", "2", "x86_64")])], {"RHSA-2026:4": csaf("RHSA-2026:4", [("pam-libs", 0, "1", "2", "x86_64")], [("CVE-2026-1004", ["pam-libs"])])}, {"CVE-2026-1004": "critical"})
         self.assertEqual([], sr.find_fixes([changes("amd64", (A("pam", "1", "1"), A("pam", "1", "2")))], prefix)["fixes"])
 
@@ -291,7 +299,11 @@ class Fixes(unittest.TestCase):
         docs = {r: doc for r in lists}
         docs["RHSA-2026:6"] = csaf("RHSA-2026:6", [("p-doc", 0, "1", "2", "noarch")], [("CVE-2026-1006", ["p-doc"])])
         api = FakeApi([{"RHSA": r, "released_packages": v} for r, v in lists.items()], docs, {"CVE-2026-1001": "low", "CVE-2026-1006": "moderate"})
-        result = sr.find_fixes([changes("amd64", (A("p", "1", "1"), A("p", "1", "2")), (A("p-doc", "1", "1", "noarch"), A("p-doc", "1", "2", "noarch")))], api)
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            result = sr.find_fixes([changes("amd64", (A("p", "1", "1"), A("p", "1", "2")), (A("p-doc", "1", "1", "noarch"), A("p-doc", "1", "2", "noarch")))], api)
+        self.assertIn("RHSA-2026:2: search metadata has no changed package in the expected", output.getvalue())
+        self.assertIn("Reading 2 candidate RHSA document(s): RHSA-2026:1, RHSA-2026:6", output.getvalue())
         self.assertEqual(["/csaf/RHSA-2026%3A1.json", "/csaf/RHSA-2026%3A6.json"], [c[0] for c in api.calls if c[0].startswith("/csaf/")])
         self.assertEqual(["p-doc"], [x["package"] for x in result["fixes"]])
         self.assertEqual(["p"], [x["package"] for x in result["ignored"]])
