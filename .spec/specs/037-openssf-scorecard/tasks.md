@@ -21,10 +21,10 @@ With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
 The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
 T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workload AES-GCM keys, T-395's patched npm resolutions, and T-396's weekly npm updates are implemented.
-The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
-T-397 is approved but awaits separate settings-change permission; the live ruleset remains unchanged.
+The maintainer approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
+After separate authorization, T-397's ruleset change was applied and verified through the GitHub API; no direct push was attempted.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-397, require PRs without self-approval after separate settings-change permission.
+Next: T-389, publish a fresh assessment and recheck the hosted security findings.
 
 ## Phase A: assessment and initial evidence
 
@@ -101,7 +101,7 @@ Next: T-397, require PRs without self-approval after separate settings-change pe
   Done when: the configuration covers both npm manifests with the approved cadence and cooldown, the existing rules are unchanged, and the focused check passes.
   Prerequisites: T-388.
 
-- [ ] **T-397 Main changes go through pull requests without self-approval.**
+- [x] **T-397 Main changes go through pull requests without self-approval.**
   With separate explicit settings-change permission, add a `pull_request` rule with zero required approvals to the active `main` ruleset and change the existing bypass mode from `always` to `pull_request` (`R-CI-45`, `R-CI-51`, `D-351`).
   Preserve the required `summary` check, linear history and protections against force pushes and deletion.
   Verify the exact ruleset and effective branch rules through the GitHub API; do not test by attempting a direct push to `main`.

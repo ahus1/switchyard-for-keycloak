@@ -22,7 +22,7 @@ Do not copy sensitive alert details or credentials into this public guide.
 | Dependency-Update-Tool | 10 | Scorecard detected `.github/dependabot.yml`. | Preserve the verified update schedules and cooldowns. |
 | Maintained | 0 | The repository is less than 90 days old. | Recheck after the repository ages; do not treat this age-based result as a fixable defect. |
 | Security-Policy | 10 | Scorecard detected `SECURITY.md`. | No baseline action identified. |
-| Code-Review | 0 | Scorecard found 0 of 13 approved changesets, and the active ruleset does not require pull requests or approvals. | The sole maintainer selected a proposal to require PRs with zero required approvals; the ruleset change awaits separate settings approval. |
+| Code-Review | 0 | Scorecard found 0 of 13 approved changesets, and the assessed ruleset did not require pull requests or approvals. | T-397 now requires PRs with zero approvals and limits the bypass actor to PRs. |
 | Packaging | -1 | Scorecard v5.7.0 scans workflow YAML for recognized publishing steps, including `setup-java` plus `mvn ... deploy` and Docker publishing actions, but not the repository's `gh release create` script ([matcher source](https://github.com/ossf/scorecard/blob/d7552fb3cdc05e9f6426177d3328887304fce554/checks/fileparser/github_workflow.go#L453-L622)). | The check does not use workflow names, so renaming would not help; open upstream issue [ossf/scorecard#5188](https://github.com/ossf/scorecard/issues/5188) describes this false negative. |
 | Binary-Artifacts | 10 | Scorecard found no binaries in the source repository. | No baseline action identified. |
 | Dangerous-Workflow | 10 | Scorecard detected no dangerous workflow patterns. | Keep the current workflow review and lint checks. |
@@ -33,7 +33,7 @@ Do not copy sensitive alert details or credentials into this public guide.
 | Signed-Releases | 0 | Scorecard found no signed releases, immutable release artifacts or provenance. | This is excluded from the approved scope under D-349; the existing release decision is recorded in D-152, and any change needs a separate task. |
 | License | 10 | Scorecard detected the Apache License 2.0. | No baseline action identified. |
 | Fuzzing | 0 | Scorecard did not detect fuzzing. | Fuzzing is outside the approved scope under D-349; do not add a program solely to raise the score. |
-| Branch-Protection | 3 | The active `main` ruleset prevents deletion and non-fast-forward updates, requires linear history and the `summary` check, but has an always-bypass repository-role actor and no pull-request rule. | The maintainer selected a proposal to require PRs, allow zero approvals and restrict bypass to PRs; the ruleset remains unchanged pending separate settings approval. |
+| Branch-Protection | 3 | The assessed `main` ruleset prevented deletion and non-fast-forward updates, required linear history and the `summary` check, but had an always-bypass repository-role actor and no pull-request rule. | T-397 added a pull-request rule with zero required approvals and restricted bypass to PRs while preserving the existing protections. |
 | Vulnerabilities | 0 | Scorecard reported 10 findings; GitHub had eight open Dependabot alerts (one high, one moderate and six low) plus two auto-dismissed high-severity development-dependency alerts. | The counts reconcile; the two auto-dismissed findings still matched vulnerable versions in the assessed lockfile and are included in T-395. Keep advisory and package details out of this guide. |
 | Contributors | 10 | Scorecard detected contributions from three organizations. | No baseline action identified. |
 | CI-Tests | 10 | Scorecard found CI tests for all 10 of the sampled merged pull requests. | No baseline action identified. |
@@ -44,14 +44,13 @@ These parser diagnostics are recorded for review; they are not treated as confir
 ## Read-only repository inventory
 
 The repository is public and its default branch is `main`.
-The active repository ruleset `main` targets the default branch and requires the `summary` status check.
+At the initial inventory, the active repository ruleset `main` targeted the default branch and required the `summary` status check.
 It also prevents deletion and non-fast-forward updates and requires linear history.
 Its required-status-check policy does not require the branch to be up to date.
-The ruleset has one repository-role bypass actor configured with `always`; verify its effective roles before accepting any residual risk.
+Its repository-role bypass actor was configured with `always`.
 The branch-protection REST endpoint returned 404 because this repository uses a ruleset rather than classic branch protection.
-The ruleset does not require pull-request approvals.
-The sole maintainer selected a proposal to require pull requests with zero required approvals and to limit bypass to pull requests.
-The ruleset remains unchanged pending separate settings approval.
+The ruleset had no pull-request rule.
+The maintainer later approved and separately authorized the T-397 change documented below.
 
 The dependency graph is available; its SBOM endpoint returned 868 packages.
 Dependabot vulnerability alerts and Dependabot security updates are enabled.
@@ -122,9 +121,16 @@ The development-only benchmark now generates a fresh AES-256 key for every size/
 The reduced-record benchmark smoke test passed locally; resolution of the hosted CodeQL alert remains to be verified.
 Do not treat the initial CodeQL severity or a false-positive cache finding as a complete disposition of the affected workflows.
 
-The active ruleset's required summary, linear history and protection against force pushes and deletion remain unchanged.
-GitHub does not allow PR authors to approve their own changes, so the selected proposal requires PRs without reviewer approvals and confines bypass to PRs.
-No ruleset setting has been changed.
+The active ruleset still requires `summary` and linear history and prevents force pushes and deletion.
+T-397's PR requirement, zero-approval count and PR-only bypass are verified below.
+
+## T-397 branch ruleset verification
+
+After separate maintainer authorization, the active `main` ruleset gained a pull-request rule with zero required approvals.
+Its repository-role bypass actor is now limited to pull requests.
+The rule's allowed merge methods match the repository settings: squash and rebase.
+Fresh reads of the ruleset and effective `main` branch rules confirm these changes and preservation of the `summary` check, linear history, deletion protection and non-fast-forward protection.
+No direct push was attempted.
 
 ## Results and follow-up
 
