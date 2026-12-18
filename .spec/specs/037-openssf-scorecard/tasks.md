@@ -20,11 +20,11 @@ The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
 The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
-T-393's trusted-ref guards and default-branch SHA selection are implemented; T-394 through T-397 remain approved and unimplemented.
+T-393's trusted-ref guards and default-branch SHA selection, and T-394's per-workload AES-GCM keys, are implemented; T-395 through T-397 remain approved and unimplemented.
 The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
 The live ruleset remains unchanged pending separate settings-change permission.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-394, give each SpillWriteBench run a fresh AES-GCM key.
+Next: T-395, remediate the npm vulnerability findings.
 
 ## Phase A: assessment and initial evidence
 
@@ -84,7 +84,7 @@ Next: T-394, give each SpillWriteBench run a fresh AES-GCM key.
   Done when: neither workflow can publish from a non-main workflow revision, Nightly follows `R-CI-9`, and the focused checks pass.
   Prerequisites: T-388.
 
-- [ ] **T-394 SpillWriteBench gives each run a fresh AES-GCM key.**
+- [x] **T-394 SpillWriteBench gives each run a fresh AES-GCM key.**
   Prevent the benchmark from reusing a key with a reset nonce counter; leave production `SpillCipher` unchanged because its shared-counter design follows D-225.
   Done when: each benchmark run has an independent key and a reduced-record benchmark smoke test completes.
   Prerequisites: T-388.

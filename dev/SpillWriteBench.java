@@ -26,21 +26,21 @@ public final class SpillWriteBench {
         Path dir = Path.of(args.length > 0 ? args[0] : "dev/.generated/bench");
         int records = args.length > 1 ? Integer.parseInt(args[1]) : 30_000;
         Files.createDirectories(dir);
-        KeyGenerator generator = KeyGenerator.getInstance("AES");
-        generator.init(256);
-        SecretKey key = generator.generateKey();
         System.out.printf("%-8s %-7s %10s %10s %10s %10s%n", "size", "reader", "mean µs", "p99 µs", "max µs", "MB/s");
         for (int size : new int[] {2048, 4096, 16384}) {
             for (boolean reader : new boolean[] {false, true}) {
-                run(dir.resolve("bench-" + size + "-" + reader + ".seg"), key, size, records, reader);
+                run(dir.resolve("bench-" + size + "-" + reader + ".seg"), size, records, reader);
             }
         }
     }
 
-    private static void run(Path file, SecretKey key, int size, int records, boolean withReader) throws Exception {
+    private static void run(Path file, int size, int records, boolean withReader) throws Exception {
         Files.deleteIfExists(file);
         byte[] json = new byte[size];
         new SecureRandom().nextBytes(json);
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        SecretKey key = generator.generateKey();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         byte[] nonce = new byte[12];
         long[] nanos = new long[records];
