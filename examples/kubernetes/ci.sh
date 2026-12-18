@@ -190,10 +190,13 @@ spec:
               set -u
               failed=0
               for _ in $(seq 900); do
-                status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /ca/ca.pem \
-                  https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || status=error
+                # a failure logs its time, the proxy Pod's address and where the time went, to tell a rollout's gap from a stall
+                result=$(curl -sS -o /dev/null -w '%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s' \
+                  --max-time 10 --cacert /ca/ca.pem \
+                  https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || true
+                status=${result%% *}
                 if [ "$status" != 200 ]; then
-                  echo "request failed: $status"
+                  echo "$(date -u +%T) request failed: $result"
                   failed=$((failed + 1))
                 fi
                 sleep 0.2
