@@ -105,11 +105,12 @@ pr_out() {
   local sha; sha=$(tip); [ ! -e "$FIX/pr-head-sha" ] || sha=$(cat "$FIX/pr-head-sha")
   jq --arg s "$sha" '.head.sha = $s | .state //= "open" | .number //= 7' "$FIX/pr.json"
 }
+# The production caller captures both streams; callback diagnostics need a separate log.
 case "$method $path" in
   "GET repos/keycloak-rel/keycloak-rel/actions/runs?head_sha="*) respond src-runs.json ;;
   "GET repos/keycloak-rel/keycloak-rel/actions/runs/"*/jobs*) id=${path#*runs/}; respond "src-jobs-${id%%/*}.json" ;;
   "GET repos/keycloak-rel/keycloak-rel/actions/runs/"*) respond "src-run-${path##*/}.json" ;;
-  "GET $r/pulls?"*) [ ! -x "$FIX/on-pulls" ] || "$FIX/on-pulls"; respond_or pulls.json '[]' ;;
+  "GET $r/pulls?"*) [ ! -x "$FIX/on-pulls" ] || "$FIX/on-pulls" >> "$FIX/callback.log" 2>&1; respond_or pulls.json '[]' ;;
   "POST $r/pulls")
     echo "$body" > "$FIX/pr-create.json"
     if [ -e "$FIX/pr-create-fail" ]; then cat "$FIX/pr-create-fail" >&2; exit 1; fi
@@ -124,7 +125,7 @@ case "$method $path" in
   "GET $r/pulls/7")
     n=$(($(cat "$FIX/get-count" 2> /dev/null || echo 0) + 1)); echo "$n" > "$FIX/get-count"
     pr_init
-    [ ! -x "$FIX/on-pr-get" ] || "$FIX/on-pr-get" "$n"
+    [ ! -x "$FIX/on-pr-get" ] || "$FIX/on-pr-get" "$n" >> "$FIX/callback.log" 2>&1
     pr_out ;;
   "GET $r/actions/workflows/keycloak-nightly.yml/runs?"*) respond_or verif-runs.json '{"workflow_runs":[]}' ;;
   "POST $r/actions/workflows/keycloak-nightly.yml/dispatches")
@@ -364,10 +365,13 @@ mkgit() {
 
 # the environment of one propose run; $G is the repository fixture, $F the API fixture
 run_propose() { # extra args: the proposal and digest default to the first new nightly
-  (cd "$G/work" && rm -f "$F/summary" "$F/output" \
+  local result=0
+  (cd "$G/work" && rm -f "$F/summary" "$F/output" "$F/callback.log" \
     && FIX=$F REMOTE=$G/remote.git PATH="$root/bin:$PATH" GITHUB_REPOSITORY=$repo GITHUB_REF=${REF:-refs/heads/main} NIGHTLY_UPDATE_BASE=main \
       NIGHTLY_UPDATE_SLEEP=0 NIGHTLY_UPDATE_POLLS=2 GITHUB_STEP_SUMMARY=$F/summary GITHUB_OUTPUT=$F/output \
-      "$update" propose "${PROPOSAL:-$prop}" "${DIGEST:-$new_index}" https://example.org/update-run)
+      "$update" propose "${PROPOSAL:-$prop}" "${DIGEST:-$new_index}" https://example.org/update-run) || result=$?
+  [ ! -f "$F/callback.log" ] || cat "$F/callback.log" >&2
+  return "$result"
 }
 remote_tip() { git --git-dir="$G/remote.git" rev-parse --verify -q "refs/heads/$branch"; }
 set_pulls() { # head-sha [login] [raw-body] [title]: without a body, the pull request is sealed as the workflow writes it
@@ -455,7 +459,7 @@ expect_fail "a template that no longer has the filled lines fails" "no longer ha
 # races on the pull request: every mutation and the dispatch revalidate repository, branch, head and body
 hook() { # NAME COUNT COMMAND: runs COMMAND at the COUNTth read of the pull request
   # shellcheck disable=SC2016 # the script written is meant to expand $1 itself
-  printf '#!/usr/bin/env bash\n[ "$1" = %s ] || exit 0\n%s\n' "$2" "$3" > "$F/on-pr-get"
+  printf '#!/usr/bin/env bash\n[ "$1" = %s ] || exit 0\necho "fixture callback diagnostic"\n%s\n' "$2" "$3" > "$F/on-pr-get"
   chmod +x "$F/on-pr-get"
 }
 setup race-body-before-patch
@@ -483,6 +487,7 @@ setup race-head
 hook x 1 "git -C '$G/work' switch -q -c late-human && echo late > '$G/work/LATE.md' && git -C '$G/work' add -A && git -C '$G/work' -c user.name=h -c user.email=h@example.org commit -q -s -m late && git -C '$G/work' push -q origin late-human:$branch"
 expect_fail "a branch moved after the pull request was opened is not dispatched for" "no longer this workflow's open pull request|moved" run_propose
 check "nothing is dispatched for the moved branch" test ! -e "$F/dispatch.json"
+check "callback diagnostics are retained outside the API response" grep -qx "fixture callback diagnostic" "$F/callback.log"
 setup race-repo
 hook x 1 "jq '.head.repo.full_name = \"someone/fork\"' '$F/pr.json' > '$F/pr.tmp' && mv '$F/pr.tmp' '$F/pr.json'"
 expect_fail "a pull request from another repository is not used" "no longer this workflow's open pull request" run_propose
