@@ -12,14 +12,17 @@ Do not push, merge, change GitHub settings or accept security exceptions without
 
 ## Handover
 
-The spec and plan are accepted; no implementation or settings changes have started.
-The task list is approved.
-Next: T-383.
-The first hosted assessment needs the maintainer's approval to publish and merge the workflow onto the default branch.
+The spec and plan are accepted, and the task list is approved.
+T-383 is complete; the standalone workflow, ten focused reporting tests and `dev/ci.sh lint docs` pass.
+The approved nightly-update fixture correction keeps callback diagnostics outside the mocked API response and preserves the Git hook.
+The maintainer authorized pushing a draft PR, but retained review and merge authority.
+No hosted assessment or settings change has started.
+Next: T-384, after the maintainer reviews and merges the workflow onto the default branch.
+A trusted default-branch assessment, not PR checks, must establish the initial baseline.
 
 ## Phase A: assessment and initial evidence
 
-- [ ] **T-383 Scorecard reports scan and publication outcomes independently.**
+- [x] **T-383 Scorecard reports scan and publication outcomes independently.**
   Add `.github/workflows/scorecard.yml` with the accepted weekly and trusted-push triggers, canonical/default-branch guards, SHA-pinned allowlisted actions and narrow job permissions (`R-CI-36` to `R-CI-43`).
   Publish results, retain a produced SARIF report for seven days and upload it under a distinct category.
   Put additional outcome reporting in the unprivileged job and add focused fixtures for failed analysis, rejected publication, transient publication failure and completed low scores.
