@@ -109,7 +109,9 @@ The Nightly and Release workflows now gate their first jobs on the repository's 
 Nightly resolves the current `main` head through the GitHub API instead of selecting the dispatch event's `GITHUB_SHA`.
 The local `test-nightly.sh` and `test-release.sh` fixtures cover these guards and the Nightly SHA selection; no hosted off-main dispatch was run.
 
-The two static-IV CodeQL findings have different dispositions: the production spill design follows D-225, while the development-only benchmark issue is tracked in approved task T-394.
+The production spill design follows D-225, using a shared nonce counter under its in-memory key.
+The development-only benchmark now generates a fresh AES-256 key for every size/reader workload before its nonce counter resets.
+The reduced-record benchmark smoke test passed locally; resolution of the hosted CodeQL alert remains to be verified.
 Do not treat the initial CodeQL severity or a false-positive cache finding as a complete disposition of the affected workflows.
 
 The active ruleset's required summary, linear history and protection against force pushes and deletion remain unchanged.
