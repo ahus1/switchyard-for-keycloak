@@ -20,11 +20,11 @@ The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
 The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
-T-393's trusted-ref guards and default-branch SHA selection, and T-394's per-workload AES-GCM keys, are implemented; T-395 through T-397 remain approved and unimplemented.
+T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workload AES-GCM keys, and T-395's patched npm resolutions are implemented; T-396 and T-397 remain approved and unimplemented.
 The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
 The live ruleset remains unchanged pending separate settings-change permission.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-395, remediate the npm vulnerability findings.
+Next: T-396, add weekly Dependabot updates for the npm manifests.
 
 ## Phase A: assessment and initial evidence
 
@@ -89,7 +89,7 @@ Next: T-395, remediate the npm vulnerability findings.
   Done when: each benchmark run has an independent key and a reduced-record benchmark smoke test completes.
   Prerequisites: T-388.
 
-- [ ] **T-395 Npm vulnerability findings are remediated.**
+- [x] **T-395 Npm vulnerability findings are remediated.**
   Update the root and `docs/slides` dependency trees for all ten Scorecard findings, including the eight open and two auto-dismissed Dependabot alerts, to patched compatible versions without unrelated dependency churn.
   Run the relevant npm and documentation or slide checks, plus `dev/ci.sh lint docs`.
   Done when: the affected lockfiles resolve patched versions, the findings are resolved or explicitly dispositioned, and all focused checks pass.
