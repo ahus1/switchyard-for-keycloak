@@ -36,5 +36,8 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 # fixtures of dependency-review coverage, required-summary gating and missing-graph guidance (R-CI-45, R-CI-47)
 .github/scripts/test-dependency-review.sh
 
+# fixtures of weekly npm updates and the preserved Actions and Maven Dependabot policies (R-CI-50, D-350)
+.github/scripts/test-dependabot-config.sh
+
 # fixtures of the security respin's release selection, image pinning, label checks, RPM inventories, comparison, cleanup, advisory matching, the decision, the dispatch and the workflow's job boundaries (R-REL-27 to R-REL-36)
 .github/scripts/test-security-respin.sh
