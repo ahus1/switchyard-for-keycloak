@@ -20,7 +20,8 @@ In scope:
 - Published Scorecard results, a downloadable report, GitHub code-scanning findings and a linked README badge.
 - Least-privilege credentials, action pins and visible scan and publication outcomes.
 - Reviewing the initial findings and correcting repository settings and workflows needed for the security baseline.
-- Default-branch protection, safe workflow permissions, pinned actions, Dependabot alerts and security updates, secret scanning with push protection, CodeQL and dependency review.
+- Default-branch protection requiring pull requests, safe workflow permissions, pinned actions, Dependabot alerts and security updates, secret scanning with push protection, CodeQL and dependency review.
+- Scheduled npm dependency updates for the root and `docs/slides` manifests, including remediation of reviewed npm vulnerability findings.
 - Evidence of enabled controls, a repeat assessment after remediation, and documented exceptions for checks that are inapplicable or need a separate feature.
 
 Out of scope:
@@ -86,6 +87,12 @@ Out of scope:
 - **R-CI-49** WHEN baseline remediation is complete, THE maintainer SHALL rerun the assessment, verify the enabled settings and scanner results, and record the before-and-after scores, remaining findings and approved exceptions without overriding badge colors or suppressing checks solely to reach the green target.
   Why: the target guides improvement, but evidence and explicit risk acceptance determine whether the baseline is adequate.
 
+- **R-CI-50** WHEN the canonical repository has npm manifests at `/` and `/docs/slides`, THE Dependabot configuration SHALL propose npm dependency updates for both directories weekly with a seven-day default cooldown, while preserving the existing GitHub Actions and Maven update rules.
+  Why: reviewed npm vulnerabilities need a remediation path and ongoing update coverage without changing the existing update policies.
+
+- **R-CI-51** WHEN a change targets `main`, THE ruleset SHALL require a pull request without requiring reviewer approvals for the single-maintainer model, and SHALL limit the repository-role bypass to pull requests only while preserving the required summary, linear history and protection against force pushes and deletion.
+  Why: GitHub does not allow PR authors to approve their own changes, but direct pushes to `main` should still be prevented.
+
 ### [Docs](../../capabilities/docs.md)
 
 - **R-DOC-63** WHEN the feature is delivered, THE README SHALL display one badge labelled "OpenSSF Scorecard" for `ahus1/switchyard-for-keycloak`, link it to that repository's public Scorecard viewer, and explain that it assesses repository practices rather than certifying the software.
@@ -112,7 +119,8 @@ No accepted requirement is restated or withdrawn.
 - Verify the actual first published result, badge and viewer before declaring implementation complete; static workflow checks cannot prove publication.
 - The technical plan maps each requirement to workflow checks or hosted verification and chooses the weekly schedule, exact permission set and first-run trigger.
 - Establish the baseline through maintainer-reviewed changes, not a workflow that rewrites settings automatically.
-- Reuse existing security controls where effective; do not add duplicate scanning or weaken the existing build, release and dependency-update policies.
+- Reuse existing security controls where effective; do not add duplicate scanning or weaken the existing build and release policies.
+  Preserve existing dependency-update rules while adding the npm coverage of `R-CI-50`.
 - The initial settings inspection on 2026-12-18 found an active `main` ruleset, but Dependabot vulnerability alerts and security updates, secret scanning and push protection were disabled, and CodeQL default setup was not configured.
   Recheck those settings and any existing custom scanning workflows during planning rather than treating this snapshot as the eventual baseline.
 

@@ -22,19 +22,19 @@ Do not copy sensitive alert details or credentials into this public guide.
 | Dependency-Update-Tool | 10 | Scorecard detected `.github/dependabot.yml`. | Preserve the verified update schedules and cooldowns. |
 | Maintained | 0 | The repository is less than 90 days old. | Recheck after the repository ages; do not treat this age-based result as a fixable defect. |
 | Security-Policy | 10 | Scorecard detected `SECURITY.md`. | No baseline action identified. |
-| Code-Review | 0 | Scorecard found 0 of 13 approved changesets. | Review actual maintainer review practice and whether the branch rules should require reviews; current rules do not require them. |
-| Packaging | -1 | Scorecard did not detect a packaging workflow. | Review applicability to the published Maven and container artifacts before disposition. |
+| Code-Review | 0 | Scorecard found 0 of 13 approved changesets, and the active ruleset does not require pull requests or approvals. | The sole maintainer selected a proposal to require PRs with zero required approvals; the ruleset change awaits separate settings approval. |
+| Packaging | -1 | Scorecard v5.7.0 scans workflow YAML for recognized publishing steps, including `setup-java` plus `mvn ... deploy` and Docker publishing actions, but not the repository's `gh release create` script ([matcher source](https://github.com/ossf/scorecard/blob/d7552fb3cdc05e9f6426177d3328887304fce554/checks/fileparser/github_workflow.go#L453-L622)). | The check does not use workflow names, so renaming would not help; open upstream issue [ossf/scorecard#5188](https://github.com/ossf/scorecard/issues/5188) describes this false negative. |
 | Binary-Artifacts | 10 | Scorecard found no binaries in the source repository. | No baseline action identified. |
 | Dangerous-Workflow | 10 | Scorecard detected no dangerous workflow patterns. | Keep the current workflow review and lint checks. |
-| Token-Permissions | 10 | The overall score is high, but Scorecard reported write permissions in the nightly-update, nightly, release and security-respin workflows. | Review each write permission against its job's purpose and reduce only where safe; the aggregate score does not disposition these warnings. |
-| CII-Best-Practices | 0 | No OpenSSF Best Practices badge was detected. | Decide whether this governance program is wanted; do not pursue a badge solely to raise the score. |
+| Token-Permissions | 10 | Write permissions are limited to update, publish and dispatch jobs; the nightly-update and security-respin write jobs are restricted to `main`. | Nightly and Release dispatches also need a trusted-ref guard; approved task T-393 addresses them. |
+| CII-Best-Practices | 0 | No OpenSSF Best Practices badge was detected. | This governance program is outside the approved scope; do not pursue a badge solely to raise the score. |
 | SAST | 0 | Scorecard reported that SAST did not run on all commits. | Enable and verify GitHub-managed CodeQL for Java and GitHub Actions under T-386. |
-| Pinned-Dependencies | 8 | All 99 GitHub-owned and 10 third-party GitHub Actions were pinned; four container images were not pinned by digest. | Review container-image pinning and the parser's incomplete-shell findings before deciding on a correction. |
-| Signed-Releases | 0 | Scorecard found no signed releases, immutable release artifacts or provenance. | This is outside the approved implementation scope; obtain explicit risk acceptance or propose a separate task. |
+| Pinned-Dependencies | 8 | All 99 GitHub-owned and 10 third-party GitHub Actions were pinned; four container images used vendor or version tags, and Scorecard reported incomplete parsing in test scripts. | The mutable production base-image tag lets respins receive vendor updates (D-136); example images follow supported Keycloak and UBI tags. No digest-pinning change is proposed; revisit if the patch-update process changes. |
+| Signed-Releases | 0 | Scorecard found no signed releases, immutable release artifacts or provenance. | This is excluded from the approved scope under D-349; the existing release decision is recorded in D-152, and any change needs a separate task. |
 | License | 10 | Scorecard detected the Apache License 2.0. | No baseline action identified. |
-| Fuzzing | 0 | Scorecard did not detect fuzzing. | Review whether fuzzing is appropriate or should be explicitly handled as a separate task. |
-| Branch-Protection | 3 | The active `main` ruleset prevents deletion and non-fast-forward updates, requires linear history and the `summary` check, but has an always-bypass repository-role actor and no required review or up-to-date-branch rule. | Review bypass and review requirements against the maintainer model before changing settings; preserve the required summary and existing protections. |
-| Vulnerabilities | 0 | Scorecard reported 10 existing vulnerabilities; GitHub reported eight open Dependabot alerts: one high, one moderate and six low. | Reconcile the different scanner counts and triage the alerts without copying advisory or package details into this guide. |
+| Fuzzing | 0 | Scorecard did not detect fuzzing. | Fuzzing is outside the approved scope under D-349; do not add a program solely to raise the score. |
+| Branch-Protection | 3 | The active `main` ruleset prevents deletion and non-fast-forward updates, requires linear history and the `summary` check, but has an always-bypass repository-role actor and no pull-request rule. | The maintainer selected a proposal to require PRs, allow zero approvals and restrict bypass to PRs; the ruleset remains unchanged pending separate settings approval. |
+| Vulnerabilities | 0 | Scorecard reported 10 findings; GitHub had eight open Dependabot alerts (one high, one moderate and six low) plus two auto-dismissed high-severity development-dependency alerts. | The counts reconcile; the two auto-dismissed findings still matched vulnerable versions in the assessed lockfile and are included in T-395. Keep advisory and package details out of this guide. |
 | Contributors | 10 | Scorecard detected contributions from three organizations. | No baseline action identified. |
 | CI-Tests | 10 | Scorecard found CI tests for all 10 of the sampled merged pull requests. | No baseline action identified. |
 
@@ -49,6 +49,9 @@ It also prevents deletion and non-fast-forward updates and requires linear histo
 Its required-status-check policy does not require the branch to be up to date.
 The ruleset has one repository-role bypass actor configured with `always`; verify its effective roles before accepting any residual risk.
 The branch-protection REST endpoint returned 404 because this repository uses a ruleset rather than classic branch protection.
+The ruleset does not require pull-request approvals.
+The sole maintainer selected a proposal to require pull requests with zero required approvals and to limit bypass to pull requests.
+The ruleset remains unchanged pending separate settings approval.
 
 The dependency graph is available; its SBOM endpoint returned 868 packages.
 Dependabot vulnerability alerts and Dependabot security updates are enabled.
@@ -89,6 +92,27 @@ It does not build the project or post pull-request comments.
 The existing required `summary` fails for any unsuccessful or unexpectedly skipped review on a pull request; the intentional skip on non-pull-request runs is allowed.
 If the action fails because dependency data is unavailable, its follow-up diagnostic directs maintainers to enable the dependency graph and allow dependency submissions to populate it.
 Local fixtures cover the review and summary outcomes; the first hosted pull-request run will verify the action integration.
+
+## T-388 vulnerability reconciliation
+
+The ten vulnerabilities reported by the initial Scorecard scan reconcile with eight open Dependabot alerts and two auto-dismissed alerts.
+The two auto-dismissed alerts concerned development dependencies still present at vulnerable versions in the assessed lockfile, so auto-dismissal is not treated as remediation.
+Approved task T-395 tracks remediation of all ten findings; advisory identifiers and package details remain in the private maintainer workflow.
+
+## T-388 workflow and code findings
+
+The five CodeQL cache findings were reviewed against [GitHub's cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache).
+Pull-request caches use merge-ref scope and cannot be restored by the base branch, while caches from other branches cannot be restored by `main`.
+The cache findings do not establish a cross-branch route into `main`; the Keycloak nightly workflow also has no repository-content write permission.
+Separately, GitHub permits a maintainer to select a branch for [manual workflow dispatch](https://docs.github.com/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+The Nightly and Release workflows currently allow their dispatch ref to supply workflow code to publisher jobs, so approved task T-393 will restrict those privileged paths to trusted `main` workflow code and correct the Nightly commit selection.
+
+The two static-IV CodeQL findings have different dispositions: the production spill design follows D-225, while the development-only benchmark issue is tracked in approved task T-394.
+Do not treat the initial CodeQL severity or a false-positive cache finding as a complete disposition of the affected workflows.
+
+The active ruleset's required summary, linear history and protection against force pushes and deletion remain unchanged.
+GitHub does not allow PR authors to approve their own changes, so the selected proposal requires PRs without reviewer approvals and confines bypass to PRs.
+No ruleset setting has been changed.
 
 ## Results and follow-up
 

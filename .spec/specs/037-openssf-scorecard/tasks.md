@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard: tasks
 
-Status: in progress; tasks approved.
+Status: in progress.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -19,8 +19,12 @@ With the maintainer's approval, T-385 enabled secret-scanning push protection an
 The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
+The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
+T-393 through T-396 are approved remediation tasks inserted after T-388 and before T-389; none has been implemented.
+The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
+The live ruleset remains unchanged pending separate settings-change permission.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-388, reconcile the CodeQL and dependency findings, review workflow permissions and branch rules, and obtain maintainer dispositions before any further correction.
+Next: T-393, restrict privileged Nightly and Release dispatches to trusted `main` workflow code.
 
 ## Phase A: assessment and initial evidence
 
@@ -63,7 +67,7 @@ Next: T-388, reconcile the CodeQL and dependency findings, review workflow permi
   Done when: fixtures and `dev/ci.sh lint docs` pass, and the required check remains the existing summary without a Scorecard dependency.
   Prerequisites: T-386.
 
-- [ ] **T-388 Remaining baseline findings have maintainer-reviewed dispositions.**
+- [x] **T-388 Remaining baseline findings have maintainer-reviewed dispositions.**
   Reconcile the initial findings with the verified controls and inspect any dangerous workflows, excessive token permissions, unpinned actions or missing branch protections (`R-CI-44`, `R-CI-45`, `R-CI-48`).
   Preserve summary/DCO enforcement and protection against force pushes and deletion; review bypass and approval policies against the maintainer model.
   For each remaining finding, record a verified correction, an inapplicability reason or a maintainer-approved exception with its risk and follow-up.
@@ -71,14 +75,47 @@ Next: T-388, reconcile the CodeQL and dependency findings, review workflow permi
   Done when: every finding has a disposition and every required correction has an approved task or is already verified; unresolved fixes block T-389.
   Prerequisites: T-387.
 
-## Phase C: evidence, maintainer acceptance and living requirements
+## Phase C: approved remediation
+
+- [ ] **T-393 Privileged workflow dispatches execute trusted main-branch code only.**
+  Restrict the Nightly and Release workflows so a dispatch from a non-main ref cannot reach any publisher with write permissions or registry credentials (`R-CI-9`, `R-REL-21`, `R-REL-24`).
+  Ensure a manual Nightly run uses the latest eligible `main` commit rather than the dispatch ref.
+  Add focused regression checks for off-main dispatch and run `dev/ci.sh lint docs`.
+  Done when: neither workflow can publish from a non-main workflow revision, Nightly follows `R-CI-9`, and the focused checks pass.
+  Prerequisites: T-388.
+
+- [ ] **T-394 SpillWriteBench gives each run a fresh AES-GCM key.**
+  Prevent the benchmark from reusing a key with a reset nonce counter; leave production `SpillCipher` unchanged because its shared-counter design follows D-225.
+  Done when: each benchmark run has an independent key and a reduced-record benchmark smoke test completes.
+  Prerequisites: T-388.
+
+- [ ] **T-395 Npm vulnerability findings are remediated.**
+  Update the root and `docs/slides` dependency trees for all ten Scorecard findings, including the eight open and two auto-dismissed Dependabot alerts, to patched compatible versions without unrelated dependency churn.
+  Run the relevant npm and documentation or slide checks, plus `dev/ci.sh lint docs`.
+  Done when: the affected lockfiles resolve patched versions, the findings are resolved or explicitly dispositioned, and all focused checks pass.
+  Prerequisites: T-388.
+
+- [ ] **T-396 Dependabot proposes weekly npm updates.**
+  Add npm updates for `/` and `/docs/slides` with the seven-day default cooldown, preserving the existing GitHub Actions and Maven rules (`R-CI-50`, `D-350`).
+  Add or extend a focused configuration check and run `dev/ci.sh lint docs`.
+  Done when: the configuration covers both npm manifests with the approved cadence and cooldown, the existing rules are unchanged, and the focused check passes.
+  Prerequisites: T-388.
+
+- [ ] **T-397 Main changes go through pull requests without self-approval.**
+  With separate explicit settings-change permission, add a `pull_request` rule with zero required approvals to the active `main` ruleset and change the existing bypass mode from `always` to `pull_request` (`R-CI-45`, `R-CI-51`, `D-351`).
+  Preserve the required `summary` check, linear history and protections against force pushes and deletion.
+  Verify the exact ruleset and effective branch rules through the GitHub API; do not test by attempting a direct push to `main`.
+  Done when: the ruleset requires PRs, has zero required approvals, restricts bypass to PRs, preserves existing protections and is confirmed by a fresh API read.
+  Prerequisites: T-388 and separate explicit settings-change permission.
+
+## Phase D: evidence, maintainer acceptance and living requirements
 
 - [ ] **T-389 The remediated baseline has a fresh published assessment.**
   After every approved correction, obtain a fresh hosted scan and publication and recheck actual settings and CodeQL results (`R-CI-40` to `R-CI-43`, `R-CI-48`, `R-CI-49`).
   Record before-and-after scores, tested commits and runs, remaining findings and approved exceptions.
   Check the real public badge and viewer without overriding colors, hiding checks or treating eight out of ten as a mandatory gate.
   Done when: fresh publication and controls are verified, required evidence is retained, and no important finding remains without a verified fix or explicit acceptance.
-  Prerequisites: T-388 and every approved remediation task.
+  Prerequisites: T-388 and T-393 through T-397.
 
 - [ ] **T-390 Maintainers and reviewers can find the baseline and its limits.**
   Add the linked README badge and limitation statement, and complete `docs/development/security-baseline.md` with the review procedure, results locations and accepted baseline evidence (`R-DOC-63`, `R-DOC-64`).
@@ -94,7 +131,7 @@ Next: T-388, reconcile the CodeQL and dependency findings, review workflow permi
   Prerequisites: every earlier task and any added remediation task.
 
 - [ ] **T-392 The living requirements describe the delivered baseline.**
-  Fold the accepted requirements into the CI/release and docs capability files, moving single-requirement decisions into their requirements and removing those rows from the decision log.
+  Fold the accepted requirements, including R-CI-50 and R-CI-51, into the CI/release and docs capability files, moving single-requirement decisions including D-350 and D-351 into their requirements and removing those rows from the decision log.
   Review the personas, roadmap, 010 references and other living documents under [Keeping the documents current](../../../docs/development/keeping-docs-current.md).
   Freeze the spec, plan and task list only after all delivery and acceptance requirements hold.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass, every requirement resolves in its capability file, and all tasks are complete.
