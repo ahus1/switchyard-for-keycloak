@@ -13,12 +13,13 @@ Do not push, merge, change GitHub settings or accept security exceptions without
 ## Handover
 
 The spec and plan are accepted, and the task list is approved.
-T-383 is complete; the standalone workflow, ten focused reporting tests and `dev/ci.sh lint docs` pass.
-The approved nightly-update fixture correction keeps callback diagnostics outside the mocked API response and preserves the Git hook.
-The maintainer authorized pushing a draft PR, but retained review and merge authority.
-No hosted assessment or settings change has started.
-Next: T-384, after the maintainer reviews and merges the workflow onto the default branch.
-A trusted default-branch assessment, not PR checks, must establish the initial baseline.
+T-383 is complete and merged.
+T-384 verified the successful hosted scan and publication, downloaded the report, checked the public API, badge and viewer, inspected code-scanning uploads, and recorded the initial score and all check dispositions in [the maintainer baseline](../../../docs/development/security-baseline.md).
+With the maintainer's approval, T-385 enabled secret-scanning push protection and verified it alongside the already enabled alerts, security updates, secret scanning and dependency graph.
+The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
+With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
+No other repository setting has been changed, and no custom CodeQL workflow was added.
+Next: T-387, add dependency review to the existing CI summary without changing the branch's required-check contract.
 
 ## Phase A: assessment and initial evidence
 
@@ -30,7 +31,7 @@ A trusted default-branch assessment, not PR checks, must establish the initial b
   Done when: `dev/ci.sh lint docs` passes and fixtures exercise the outcome and upload paths without requiring upstream services.
   Prerequisites: task-list approval.
 
-- [ ] **T-384 The initial repository assessment has inspectable evidence.**
+- [x] **T-384 The initial repository assessment has inspectable evidence.**
   Obtain approval to push and merge T-383's workflow, then run it on the canonical default branch; a PR or local lint result is not sufficient (`R-CI-36` to `R-CI-42`, `R-CI-44`).
   Inspect the hosted result, report artifact, code-scanning upload, public API, badge and viewer.
   Using the maintainer's authorized access, inventory current rulesets, scanning and update settings and existing workflows.
@@ -40,14 +41,14 @@ A trusted default-branch assessment, not PR checks, must establish the initial b
 
 ## Phase B: verified baseline controls
 
-- [ ] **T-385 Dependency and secret protections are enabled and verified.**
+- [x] **T-385 Dependency and secret protections are enabled and verified.**
   Obtain permission for the planned settings changes; enable the dependency graph, Dependabot vulnerability alerts and security updates, secret scanning and push protection (`R-CI-46`).
   Preserve existing update schedules, cooldowns, platform exclusions and maintainer merge policy.
   Record fresh settings evidence without posting credentials, secret examples or sensitive alert contents.
   Done when: each required control is verified as enabled and the existing update policy is unchanged; unavailable access or service support is reported rather than assumed.
   Prerequisites: T-384 and explicit settings-change permission.
 
-- [ ] **T-386 CodeQL successfully assesses Java and GitHub Actions.**
+- [x] **T-386 CodeQL successfully assesses Java and GitHub Actions.**
   Check for existing custom analysis and, with permission, configure GitHub-managed default setup for both languages and the default query suite (`R-CI-47`).
   Inspect completed analyses and their results, not just the setup status.
   Done when: both languages have successful hosted analyses with inspectable results and no duplicate custom analysis was introduced.
