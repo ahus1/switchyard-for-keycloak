@@ -5,9 +5,9 @@ A patch release of these minor releases works too.
 
 CI tests these upgrade paths, from the version `BLUE` runs to the version `GREEN` runs:
 
-- 26.6.4 to 26.8.2, the default path of the tests;
+- 26.6.4 to 26.8.3, the default path of the tests;
 - 26.6.4 to 26.7.5;
-- 26.7.5 to 26.8.2;
-- 26.8.0 to 26.8.2.
+- 26.7.5 to 26.8.3;
+- 26.8.0 to 26.8.3.
 
 <!-- Rendered from .github/supported-versions.json by `java .github/scripts/CheckIds.java --fix`; edit the JSON, not this page. -->

@@ -28,7 +28,7 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
 
    ```shell
    docker build -f examples/compose/keycloak/Dockerfile --build-arg KEYCLOAK_VERSION=26.6.4 --build-arg CLUSTER=blue -t switchyard-example/keycloak-blue:26.6.4 .
-   docker build -f examples/compose/keycloak/Dockerfile --build-arg KEYCLOAK_VERSION=26.8.2 --build-arg CLUSTER=green -t switchyard-example/keycloak-green:26.8.2 .
+   docker build -f examples/compose/keycloak/Dockerfile --build-arg KEYCLOAK_VERSION=26.8.3 --build-arg CLUSTER=green -t switchyard-example/keycloak-green:26.8.3 .
    ```
 
    On minikube, run `minikube image load` for these two images; on another cluster, push them to a registry it reads, and change `spec.image` in [`keycloak-blue.yaml`](keycloak-blue.yaml) and [`keycloak-green.yaml`](keycloak-green.yaml).
@@ -73,7 +73,7 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
    kubectl -n switchyard wait --for=condition=Ready keycloak/kc-blue --timeout=600s
    ```
 
-   The Operator's manifests come from the release `26.8.2` of [keycloak-k8s-resources](https://github.com/keycloak/keycloak-k8s-resources), so the cluster that applies them needs access to GitHub.
+   The Operator's manifests come from the release `26.8.3` of [keycloak-k8s-resources](https://github.com/keycloak/keycloak-k8s-resources), so the cluster that applies them needs access to GitHub.
 
 4. Wake Switchyard.
    The controller's port stays inside the cluster; reach it with a port forward, which the certificate allows as `localhost`:
