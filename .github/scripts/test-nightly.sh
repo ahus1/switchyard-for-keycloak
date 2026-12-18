@@ -43,6 +43,12 @@ parts = re.split(r"^  ([a-z-]+):$", body, flags=re.M)
 jobs = dict(zip(parts[1::2], parts[2::2]))
 expected = {"find", "test", "build", "scan", "preflight", "publish-github", "publish-image", "report"}
 assert set(jobs) == expected, f"unexpected jobs {sorted(jobs)}"
+trusted_ref = "github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == 'refs/heads/main'"
+assert re.search(r"^    if: " + re.escape(trusted_ref) + r"$", jobs["find"], re.M), "off-main dispatches must stop before any downstream job"
+find_code = "\n".join(l for l in jobs["find"].splitlines() if not l.lstrip().startswith("#"))
+assert 'main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)' in find_code, "Nightly must resolve the current main head"
+assert '"$main" == "$current"' in find_code and '"$main" == "$previous"' in find_code
+assert 'echo "sha=$main" >> "$GITHUB_OUTPUT"' in find_code and "$GITHUB_SHA" not in find_code, "Nightly must not select the dispatch ref"
 
 def needs(job):
     m = re.search(r"^    needs: (\[([a-z, -]+)\]|[a-z-]+)$", jobs[job], re.M)
@@ -119,12 +125,14 @@ def needs(job):
 cond = {j: re.search(r"^    if: (.*)$", jobs[j], re.M) for j in jobs}
 order = ["find", "test", "build", "scan", "preflight", "publish-github", "publish-image", "report"]
 
-def run(new, failing):
+def run(new, failing, main=True):
     result = {}
     for job in order:
         c = cond[job].group(1) if cond[job] else None
         deps = needs(job)
-        if c == "failure()":
+        if job == "find" and not main:
+            result[job] = "skipped"
+        elif c == "failure()":
             result[job] = "success" if any(result[d] == "failure" for d in deps) else "skipped"
         else:
             if c == "needs.find.outputs.sha != ''" and not new:
@@ -148,6 +156,8 @@ for failing in ("publish-github", "publish-image"):
 skip = run(False, set())
 assert all(v == "skipped" for j, v in skip.items() if j not in ("find", "report")) and skip["report"] == "skipped", skip
 assert skip["publish-github"] == skip["publish-image"] == "skipped"
+off_main = run(True, set(), main=False)
+assert all(v == "skipped" for v in off_main.values()), f"an off-main dispatch still runs a job: {off_main}"
 PY
 
 # --- the failure report names each failed new job and ignores skipped ones

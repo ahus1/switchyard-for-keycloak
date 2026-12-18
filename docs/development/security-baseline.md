@@ -105,7 +105,9 @@ The five CodeQL cache findings were reviewed against [GitHub's cache-access rule
 Pull-request caches use merge-ref scope and cannot be restored by the base branch, while caches from other branches cannot be restored by `main`.
 The cache findings do not establish a cross-branch route into `main`; the Keycloak nightly workflow also has no repository-content write permission.
 Separately, GitHub permits a maintainer to select a branch for [manual workflow dispatch](https://docs.github.com/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-The Nightly and Release workflows currently allow their dispatch ref to supply workflow code to publisher jobs, so approved task T-393 will restrict those privileged paths to trusted `main` workflow code and correct the Nightly commit selection.
+The Nightly and Release workflows now gate their first jobs on the repository's `main` ref, so off-main dispatches skip the jobs that lead to publishers.
+Nightly resolves the current `main` head through the GitHub API instead of selecting the dispatch event's `GITHUB_SHA`.
+The local `test-nightly.sh` and `test-release.sh` fixtures cover these guards and the Nightly SHA selection; no hosted off-main dispatch was run.
 
 The two static-IV CodeQL findings have different dispositions: the production spill design follows D-225, while the development-only benchmark issue is tracked in approved task T-394.
 Do not treat the initial CodeQL severity or a false-positive cache finding as a complete disposition of the affected workflows.

@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read

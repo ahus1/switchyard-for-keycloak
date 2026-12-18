@@ -62,10 +62,18 @@ parts = re.split(r"^  ([a-z-]+):$", body, flags=re.M)
 jobs = dict(zip(parts[1::2], parts[2::2]))
 expected = {"check", "build", "notes", "scan", "preflight", "publish-github", "publish-image", "cleanup"}
 assert set(jobs) == expected, f"unexpected jobs {sorted(jobs)}"
+trusted_ref = "github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == 'refs/heads/main'"
+assert re.search(r"^    if: " + re.escape(trusted_ref) + r"$", jobs["check"], re.M), "off-main dispatches must stop before any downstream job"
 
 def needs(job):
     m = re.search(r"^    needs: (\[([a-z, -]+)\]|[a-z-]+)$", jobs[job], re.M)
     return set() if not m else set((m.group(2) or m.group(1)).replace(" ", "").split(","))
+
+def depends_on_check(job):
+    return job == "check" or any(depends_on_check(dep) for dep in needs(job))
+
+for publisher in ("publish-github", "publish-image"):
+    assert depends_on_check(publisher), f"{publisher} is not gated by the trusted-ref check"
 
 def perms(job):
     m = re.search(r"^    permissions:\n((?:      (?:# .*|[a-z-]+: [a-z]+)\n)+)", jobs[job], re.M)
