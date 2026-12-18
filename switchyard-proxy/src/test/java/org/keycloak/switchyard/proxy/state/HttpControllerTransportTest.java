@@ -230,15 +230,19 @@ class HttpControllerTransportTest {
             response.closeHandler(v -> serverSawClose.set(true));
             byte[] chunk = new byte[256 * 1024];
             java.util.Arrays.fill(chunk, (byte) 'x');
-            long[] timer = new long[1];
-            timer[0] = vertx.setPeriodic(1, id -> {
-                if (response.closed() || chunks[0] > 400) {
-                    vertx.cancelTimer(id);
-                    return;
+            // the writer follows the client's reads, so a slow runner cannot let it run ahead of the reset
+            Runnable[] write = new Runnable[1];
+            write[0] = () -> {
+                while (!response.closed() && chunks[0] <= 400) {
+                    if (response.writeQueueFull()) {
+                        response.drainHandler(v -> write[0].run());
+                        return;
+                    }
+                    chunks[0]++;
+                    response.write(io.vertx.core.buffer.Buffer.buffer(chunk));
                 }
-                chunks[0]++;
-                response.write(io.vertx.core.buffer.Buffer.buffer(chunk));
-            });
+            };
+            write[0].run();
         });
         var operation = transport("http", port).post("/big", "{}", CONNECT, Duration.ofSeconds(20));
 
