@@ -1,0 +1,129 @@
+name: OpenSSF Scorecard
+
+on:
+  schedule:
+    - cron: '23 6 * * 3'
+  push:
+    branches: [main]
+    paths:
+      - '.github/**'
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'docs/development/security-baseline.md'
+
+permissions: {}
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  analysis:
+    if: github.repository == 'ahus1/switchyard-for-keycloak' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+      id-token: write
+    outputs:
+      scan-outcome: ${{ steps.scorecard.outcome }}
+      report-produced: ${{ steps.evidence.outcome == 'success' || steps.evidence.outcome == 'failure' }}
+      results-published: ${{ steps.scorecard.outputs.results_published }}
+      publication-status: ${{ steps.scorecard.outputs.publication_status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assess repository practices
+        id: scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+          fail_on_publish_error: true
+      - name: Keep assessment evidence
+        id: evidence
+        if: always() && hashFiles('results.sarif') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-results
+          path: |
+            results.sarif
+            results.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload Scorecard findings
+        if: always() && hashFiles('results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: results.sarif
+          category: scorecard
+
+  report:
+    needs: analysis
+    if: always() && github.repository == 'ahus1/switchyard-for-keycloak' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Report scan and publication separately
+        env:
+          ANALYSIS_RESULT: ${{ needs.analysis.result }}
+          SCAN_OUTCOME: ${{ needs.analysis.outputs.scan-outcome }}
+          REPORT_PRODUCED: ${{ needs.analysis.outputs.report-produced }}
+          RESULTS_PUBLISHED: ${{ needs.analysis.outputs.results-published }}
+          PUBLICATION_STATUS: ${{ needs.analysis.outputs.publication-status }}
+        run: |
+          set -euo pipefail
+          exit_code=0
+          scan=failed
+          if [[ "$SCAN_OUTCOME" == success || "$PUBLICATION_STATUS" =~ ^[1-5][0-9][0-9]$ || "$PUBLICATION_STATUS" == error ]]; then
+            scan=completed
+          elif [[ "$REPORT_PRODUCED" == true ]]; then
+            scan="report produced; completion unconfirmed"
+          elif [[ "$ANALYSIS_RESULT" == cancelled ]]; then
+            scan=cancelled
+          elif [[ "$ANALYSIS_RESULT" == skipped ]]; then
+            scan=skipped
+          fi
+          if [[ "$RESULTS_PUBLISHED" == true && "$PUBLICATION_STATUS" =~ ^2[0-9][0-9]$ ]]; then
+            publication="published (HTTP $PUBLICATION_STATUS)"
+          elif [[ "$PUBLICATION_STATUS" =~ ^4[0-9][0-9]$ && "$PUBLICATION_STATUS" != 408 && "$PUBLICATION_STATUS" != 429 ]]; then
+            publication="rejected (HTTP $PUBLICATION_STATUS); check the workflow restrictions and analysis log"
+            echo "::error::Scorecard publication was rejected; the badge was not refreshed."
+            exit_code=1
+          elif [[ "$PUBLICATION_STATUS" == error || "$PUBLICATION_STATUS" =~ ^5[0-9][0-9]$ || "$PUBLICATION_STATUS" == 408 || "$PUBLICATION_STATUS" == 429 ]]; then
+            publication="temporarily unavailable ($PUBLICATION_STATUS); the badge was not refreshed"
+            echo "::warning::Scorecard results were not published; inspect the analysis log for the retry diagnostics."
+          elif [[ "$PUBLICATION_STATUS" == skipped ]]; then
+            publication="not attempted; check the publishing configuration"
+            exit_code=1
+          else
+            publication="unconfirmed; inspect the analysis log"
+            exit_code=1
+          fi
+          if [[ "$scan" != completed || "$ANALYSIS_RESULT" != success ]]; then
+            exit_code=1
+          fi
+          case "$ANALYSIS_RESULT" in
+            success | failure | cancelled | skipped) analysis=$ANALYSIS_RESULT ;;
+            *) analysis=unknown ;;
+          esac
+          if [[ "$REPORT_PRODUCED" == true ]]; then
+            report="produced; see the upload steps for artifact and code-scanning status"
+          else
+            report="not confirmed; inspect the analysis log"
+          fi
+          {
+            echo "## OpenSSF Scorecard"
+            printf 'Scan: %s.\n\n' "$scan"
+            printf 'Publication: %s.\n\n' "$publication"
+            printf 'Analysis job: %s; inspect its logs and upload steps if it failed.\n\n' "$analysis"
+            printf 'Report: %s.\n\n' "$report"
+            printf '[Analysis, reports and logs](%s/%s/actions/runs/%s)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            echo "The score assesses repository practices, not a security certification."
+            echo "Scores and findings are informational and do not gate pull requests, snapshots or releases."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$exit_code"

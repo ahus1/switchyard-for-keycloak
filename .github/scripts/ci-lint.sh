@@ -30,5 +30,8 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 # fixtures of the proposal of a matched nightly pin: the image-to-artifact mapping, the owned branch and pull request, the DCO, the dispatch of the read-only verification, head races, failures and the workflow's permissions (R-CI-21 to R-CI-26, D-335, D-336)
 .github/scripts/test-nightly-update.sh
 
+# fixtures of Scorecard's trusted analysis, publication outcomes and evidence uploads (R-CI-36 to R-CI-43)
+.github/scripts/test-scorecard.sh
+
 # fixtures of the security respin's release selection, image pinning, label checks, RPM inventories, comparison, cleanup, advisory matching, the decision, the dispatch and the workflow's job boundaries (R-REL-27 to R-REL-36)
 .github/scripts/test-security-respin.sh
