@@ -81,6 +81,15 @@ The analyses used CodeQL 2.27.7, produced no analysis warnings or errors, and ar
 GitHub code scanning reports seven currently open high-severity CodeQL alerts; review their details in the private maintainer workflow and record dispositions without copying alert contents here.
 No custom CodeQL workflow was added.
 
+## T-387 dependency review
+
+The CI workflow runs the SHA-pinned Dependency Review action on every pull request, independently of the code-change filter.
+It blocks newly introduced vulnerabilities at low severity across runtime, development and unknown dependency scopes, and requests only `contents: read`.
+It does not build the project or post pull-request comments.
+The existing required `summary` fails for any unsuccessful or unexpectedly skipped review on a pull request; the intentional skip on non-pull-request runs is allowed.
+If the action fails because dependency data is unavailable, its follow-up diagnostic directs maintainers to enable the dependency graph and allow dependency submissions to populate it.
+Local fixtures cover the review and summary outcomes; the first hosted pull-request run will verify the action integration.
+
 ## Results and follow-up
 
 The workflow run contains the analysis logs, report artifact and publication summary.

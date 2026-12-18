@@ -33,5 +33,8 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 # fixtures of Scorecard's trusted analysis, publication outcomes and evidence uploads (R-CI-36 to R-CI-43)
 .github/scripts/test-scorecard.sh
 
+# fixtures of dependency-review coverage, required-summary gating and missing-graph guidance (R-CI-45, R-CI-47)
+.github/scripts/test-dependency-review.sh
+
 # fixtures of the security respin's release selection, image pinning, label checks, RPM inventories, comparison, cleanup, advisory matching, the decision, the dispatch and the workflow's job boundaries (R-REL-27 to R-REL-36)
 .github/scripts/test-security-respin.sh
