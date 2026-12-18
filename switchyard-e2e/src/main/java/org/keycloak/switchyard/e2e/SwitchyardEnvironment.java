@@ -77,6 +77,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String LDAP_BIND_DN = "cn=admin," + LDAP_BASE;
 
     private static final int LOG_TAIL_LINES = 60;
+    private static final Object IMAGE_BUILDS = new Object();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PROXY_ALIAS = "switchyard-proxy";
     private static final String CONTROLLER_ALIAS = "switchyard-controller";
@@ -690,7 +691,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     static ImageFromDockerfile imageBuild(String name) {
         DockerImageName image = DockerImageName.parse(name);
-        return new ImageFromDockerfile(image.withTag(image.getVersionPart() + "-" + UUID.randomUUID()).asCanonicalNameString(), true);
+        return new ImageFromDockerfile(image.withTag(image.getVersionPart() + "-" + UUID.randomUUID()).asCanonicalNameString(), true) {
+            @Override
+            public String get() {
+                // concurrent builds that share base layers can fail with "parent snapshot ... does not exist"
+                synchronized (IMAGE_BUILDS) {
+                    return super.get();
+                }
+            }
+        };
     }
 
     private ProxyNode startProxy() {

@@ -78,6 +78,13 @@ When you hit a new one, add it here in the same change.
 - **Resolution:** create every local image through `SwitchyardEnvironment.imageBuild`, which gives each build its own tag, including rebuilds, while containers within one environment reuse the same future.
   Keep parallel execution, Docker's layer cache and Testcontainers' session-scoped cleanup.
 
+## Concurrent image builds lose a layer snapshot
+
+- **Symptom:** an environment fails to start with `Could not build image: NotFound: parent snapshot sha256:… does not exist`, and every test of the class errors at initialisation.
+- **Cause:** the environment builds the proxy, LDAP and Keycloak images at the same time, and they share base layers; on a runner's Docker daemon one build can lose the layer another one depends on.
+- **Resolution:** build local images only through `SwitchyardEnvironment.imageBuild`, whose images build one at a time in a JVM.
+  Containers still start in parallel, and environments still run in parallel once their images exist.
+
 ## The sandbox's checked ports are taken before Docker binds them
 
 - **Symptom:** `SandboxIT` fails to start a container with `failed to bind host port: address already in use`.
