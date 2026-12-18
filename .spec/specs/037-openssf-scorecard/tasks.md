@@ -20,11 +20,11 @@ The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
 The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
-T-393 through T-396 are approved remediation tasks inserted after T-388 and before T-389; none has been implemented.
+T-393's trusted-ref guards and default-branch SHA selection are implemented; T-394 through T-397 remain approved and unimplemented.
 The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
 The live ruleset remains unchanged pending separate settings-change permission.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-393, restrict privileged Nightly and Release dispatches to trusted `main` workflow code.
+Next: T-394, give each SpillWriteBench run a fresh AES-GCM key.
 
 ## Phase A: assessment and initial evidence
 
@@ -77,7 +77,7 @@ Next: T-393, restrict privileged Nightly and Release dispatches to trusted `main
 
 ## Phase C: approved remediation
 
-- [ ] **T-393 Privileged workflow dispatches execute trusted main-branch code only.**
+- [x] **T-393 Privileged workflow dispatches execute trusted main-branch code only.**
   Restrict the Nightly and Release workflows so a dispatch from a non-main ref cannot reach any publisher with write permissions or registry credentials (`R-CI-9`, `R-REL-21`, `R-REL-24`).
   Ensure a manual Nightly run uses the latest eligible `main` commit rather than the dispatch ref.
   Add focused regression checks for off-main dispatch and run `dev/ci.sh lint docs`.
