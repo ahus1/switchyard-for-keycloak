@@ -162,7 +162,12 @@ class TracingIT {
                 Trace trace = jaeger.trace(candidate.id());
                 JsonNode dispatch = trace.first("switchyard dispatch");
                 if (dispatch != null && tag(dispatch, "switchyard.items").contains("SESSION_SYNC")
-                        && HOPS.stream().allMatch(hop -> trace.first(hop) != null)) {
+                        && HOPS.stream().allMatch(hop -> trace.first(hop) != null)
+                        // The spans between the hops, such as a request's span, are exported when they end, so they can arrive after the hops.
+                        && trace.parent(dispatch) != null
+                        && trace.isAncestor(dispatch, trace.first("switchyard ingest"))
+                        && trace.isAncestor(trace.first("switchyard ingest"), trace.first("switchyard deliver"))
+                        && trace.isAncestor(trace.first("switchyard deliver"), trace.first("switchyard apply"))) {
                     found.set(trace);
                     return true;
                 }
