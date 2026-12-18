@@ -3,7 +3,7 @@
 Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-The spec and this plan are accepted; implementation waits for atomic-task approval.
+The spec and plan are accepted; implementation waits for atomic-task approval.
 Its decisions are recorded in [decisions.md](../../decisions.md).
 
 ## Spec changes
@@ -51,11 +51,14 @@ Record every check's applicability, evidence, proposed fix or exception, and pri
 The earlier settings snapshot is a starting point, not proof of current state.
 
 Enable and verify the dependency graph, Dependabot vulnerability alerts and security updates, secret scanning and push protection on the canonical repository.
-Keep the accepted Dependabot schedules, cooldowns, platform exclusions and maintainer merge policy.
+Keep the existing GitHub Actions and Maven schedules, cooldowns, platform exclusions and maintainer merge policy.
+Add weekly npm updates for the root and `docs/slides` manifests with a seven-day default cooldown, without changing those existing rules.
 Enable GitHub-managed CodeQL default setup for Java and GitHub Actions after checking for existing custom analysis; verify successful analyses for both languages, not just the setup flag.
 
-Retain the active `main` ruleset's required CI summary, DCO enforcement and protection against force pushes and deletion.
-Review bypass actors and review requirements against the project's maintainer model, documenting any accepted residual risk instead of silently weakening protection or requiring an unavailable second maintainer.
+Retain the active `main` ruleset's required CI summary, DCO enforcement, linear history and protection against force pushes and deletion.
+Require changes to `main` through pull requests, with zero required approvals for the current single-maintainer model, and limit the existing repository-role bypass to pull requests only.
+This prevents direct pushes while keeping a sole maintainer able to merge a PR; GitHub does not allow PR authors to approve their own changes.
+Revisit the approval requirement when a second maintainer joins.
 Change only settings and workflow defects necessary for the accepted baseline.
 Repository settings are applied deliberately by a maintainer, not by a privileged scheduled workflow.
 
@@ -112,6 +115,16 @@ Treat eight out of ten as an improvement target, not a reason to hide a check or
   Alternatives rejected: changing every practice to score ten or weakening existing controls to make a check pass.
   Revisit: maintainership, the threat model or upstream checks change.
 
+- **D-350** Add weekly Dependabot npm updates for `/` and `/docs/slides` with a seven-day default cooldown, preserving the existing GitHub Actions and Maven update rules.
+  Why: the reviewed npm vulnerabilities need a remediation path and ongoing update coverage, while the existing schedules and exclusions remain stable.
+  Alternatives rejected: relying only on security-update PRs, which does not provide routine updates, or using a daily cadence, which adds noise for documentation and development dependencies.
+  Revisit: package manifests move, the update volume becomes disruptive or the dependency-update policy changes.
+
+- **D-351** Require pull requests for changes to `main` without reviewer approvals while there is one maintainer, and limit the existing repository-role bypass to pull requests only.
+  Why: this blocks direct pushes to `main` while allowing the sole maintainer to merge after the existing required checks; GitHub does not allow PR authors to approve their own changes.
+  Alternatives rejected: requiring an approval that cannot be provided by the PR author, retaining an always-available bypass that permits direct pushes, or removing bypass access entirely and losing the emergency PR bypass.
+  Revisit: a second maintainer joins or the required checks and bypass policy change.
+
 ## Requirement → verification mapping
 
 | Requirement | Verified by |
@@ -130,6 +143,8 @@ Treat eight out of ten as an improvement target, not a reason to hide a check or
 | `R-CI-47` | Successful hosted CodeQL analyses for both languages; dependency-review failure reaches the existing summary, with a skip allowed only off PRs. |
 | `R-CI-48` | Each prioritized finding has a verified fix or explicit maintainer-approved exception. |
 | `R-CI-49` | Fresh published report, settings and scanner results, before-and-after comparison and exception review. |
+| `R-CI-50` | Inspect the weekly npm entries, directories and seven-day cooldown in Dependabot configuration; verify both lockfiles and run the relevant npm/docs checks. |
+| `R-CI-51` | Inspect the active `main` ruleset to confirm pull requests are required with zero approvals, bypass is limited to pull requests, and the existing status and branch protections remain enabled. |
 | `R-DOC-63` | README link and wording checks, plus the actual public badge and viewer. |
 | `R-DOC-64` | Maintainer walkthrough of the security policy, contributor guidance and baseline guide. |
 
@@ -160,6 +175,7 @@ No implementation starts until this plan and the subsequent atomic tasks are app
 - The public API or badge can lag or be unavailable; retain evidence and distinguish that from failed analysis.
 - Default setup can be configured without successful analyses; require actual results for both languages.
 - GitHub's dependency graph can omit dependencies or scopes; report coverage limitations instead of claiming complete vulnerability detection.
+- npm updates can change documentation and slide tooling; verify the affected lockfiles with their relevant checks before merging.
 - Scorecard may not observe every setting with the default token; use maintainer evidence without granting the assessment an administrative credential.
 - New action inputs or workflow syntax may outpace pinned linters; resolve compatibility without weakening workflow lint.
 - Raw code-scanning findings may need private handling under `SECURITY.md`; public baseline records contain only safe summaries and approved disclosures.
