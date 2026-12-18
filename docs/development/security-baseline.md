@@ -96,8 +96,10 @@ Local fixtures cover the review and summary outcomes; the first hosted pull-requ
 ## T-388 vulnerability reconciliation
 
 The ten vulnerabilities reported by the initial Scorecard scan reconcile with eight open Dependabot alerts and two auto-dismissed alerts.
-The two auto-dismissed alerts concerned development dependencies still present at vulnerable versions in the assessed lockfile, so auto-dismissal is not treated as remediation.
-Approved task T-395 tracks remediation of all ten findings; advisory identifiers and package details remain in the private maintainer workflow.
+The two auto-dismissed alerts concerned development dependencies still present at vulnerable versions in the assessed lockfile, so auto-dismissal was not treated as remediation.
+The root lockfile now resolves KaTeX 0.18.2, and the slide lockfile resolves DOMPurify 3.5.0 and image-size 2.0.3 for all dependency paths.
+`npm audit` reports zero vulnerabilities for both lockfiles, and `dev/ci.sh slides lint docs` passes.
+The hosted alert states and a fresh Scorecard assessment remain to be verified in T-389; advisory identifiers and package details stay in the private maintainer workflow.
 
 ## T-388 workflow and code findings
 
