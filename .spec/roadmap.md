@@ -63,6 +63,7 @@ Milestones:
 
 Enhancements:
 
+- A repository-security baseline with reviewed and corrected findings, scanning and protected workflows, assessed weekly by OpenSSF Scorecard and shown in a linked README badge, without making Scorecard a pull-request or release gate ([037](specs/037-openssf-scorecard/spec.md)).
 - A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), before, with or after the move to Antora in [010](specs/010-public/spec.md) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
 - User capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).

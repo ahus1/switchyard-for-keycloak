@@ -25,7 +25,6 @@ Out of scope:
 - Build provenance attestations for each file of a release and a snapshot, and for the container image per architecture, verified with `gh attestation verify`, as `R-REL-6` first asked; respins attest their image too (`D-152`).
 - An SBOM of the container image, generated with Syft and attested with the image, besides the licence list of `R-REL-17`.
 - The operations guide explains how to verify the attestations, next to the checksums.
-- OpenSSF Scorecard as a weekly workflow, with its badge in the README.
 
 ### Respins
 
@@ -34,9 +33,6 @@ Out of scope:
 
 ### Code and dependency scanning
 
-- CodeQL code scanning for Java and for the workflows.
-- Secret scanning with push protection.
-- The dependency review action on pull requests, which fails on a new dependency with a known vulnerability.
 - Dependabot security alerts and security updates for the Maven dependencies, in addition to the action updates that the 007 plan proposes.
 
 ### CI
@@ -53,7 +49,6 @@ From a review of what a public project needs besides the code of conduct (`R-DOC
 - The ruleset on `main` exists: it requires the `summary` check, which includes the DCO check of every commit of a pull request, and it blocks force pushes and deletion; the release branches still need the same ruleset.
 - Labels for newcomers, `good first issue` and `help wanted`, and a few area labels, such as `proxy`, `extension` and `docs`, which the issue forms set where they can.
 - A social preview image made from the [logo](../../../docs/logo/README.md), which the settings accept only once the repository is public.
-- The OpenSSF Best Practices badge, next to the Scorecard's, once the project meets its passing criteria.
 
 ### Visibility
 
