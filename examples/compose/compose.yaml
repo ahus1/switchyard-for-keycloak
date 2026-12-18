@@ -76,9 +76,9 @@ services:
       context: ../..
       dockerfile: examples/compose/keycloak/Dockerfile
       args:
-        KEYCLOAK_VERSION: ${GREEN_VERSION:-26.8.2}
+        KEYCLOAK_VERSION: ${GREEN_VERSION:-26.8.3}
         CLUSTER: green
-    image: switchyard-example/keycloak-green:${GREEN_VERSION:-26.8.2}
+    image: switchyard-example/keycloak-green:${GREEN_VERSION:-26.8.3}
     command: start --optimized
     environment:
       <<: *keycloak-environment

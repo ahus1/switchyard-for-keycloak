@@ -92,7 +92,7 @@ The proxy, the controller and the extension always come from the same release or
 | Variable | Default | Meaning |
 |---|---|---|
 | `BLUE_VERSION` | `26.6.4` | The Keycloak version of `BLUE`. |
-| `GREEN_VERSION` | `26.8.2` | The Keycloak version of `GREEN`. |
+| `GREEN_VERSION` | `26.8.3` | The Keycloak version of `GREEN`. |
 | `REALM_FILE` | `realm-demo.json` | The realm that `BLUE` imports, a file in `realm/`. Use your own to rehearse an upgrade with it. |
 | `SWITCHYARD_HOST` | `switchyard.localhost` | The public host name; `setup` puts it in the certificate, and both clusters use it as their `--hostname`. Run `setup --force` after you change it. |
 
