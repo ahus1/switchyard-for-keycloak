@@ -59,10 +59,16 @@ Secret scanning was enabled, while secret-scanning push protection was disabled 
 GitHub-managed CodeQL default setup is not configured for the available `actions` and `java-kotlin` languages.
 No CodeQL analyses were present; the three code-scanning analyses were produced by Scorecard.
 
-The existing Dependabot policy proposes GitHub Actions updates weekly and Maven updates daily.
-Both ecosystems use a seven-day default cooldown.
+At the initial inventory, the Dependabot policy proposed GitHub Actions updates weekly and Maven updates daily.
+Both ecosystems used a seven-day default cooldown.
 The Maven configuration excludes `io.quarkus.platform:*` from the cooldown and ignores its minor and major updates, along with the documented Keycloak, Jackson, Micrometer and Infinispan groups.
 No dependency-update schedule or policy was changed during this inventory.
+
+## T-396 npm update coverage
+
+The Dependabot policy now proposes npm updates weekly for `/` and `/docs/slides`, each with the seven-day default cooldown.
+The existing GitHub Actions weekly and Maven daily rules remain unchanged.
+The focused configuration fixture verifies both npm entries and the preserved rules, and `dev/ci.sh lint docs` passes.
 
 The active workflows are CI, Keycloak nightly update, Keycloak nightly, Nightly, Release, Respin, Security respin, slides-media, Tool updates, Website, Weekly and OpenSSF Scorecard.
 GitHub also lists the dynamic Dependabot Updates workflow.

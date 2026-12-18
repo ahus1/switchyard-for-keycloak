@@ -1,4 +1,4 @@
-# Proposes updates of the pinned actions (R-CI-18) and of the Maven dependencies and plugins (R-CI-27, R-CI-28, D-338).
+# Proposes weekly updates of the pinned actions and npm dependencies, and daily Maven updates (R-CI-18, R-CI-27, R-CI-28, R-CI-50, D-338, D-350).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -6,6 +6,18 @@ updates:
     schedule:
       interval: weekly
     # a new release waits a week, so a compromised one is likely found before it is proposed
+    cooldown:
+      default-days: 7
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: npm
+    directory: /docs/slides
+    schedule:
+      interval: weekly
     cooldown:
       default-days: 7
   - package-ecosystem: maven

@@ -20,11 +20,11 @@ The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
 T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
 The maintainer approved R-CI-50 for weekly npm updates and D-350 for the matching Dependabot policy; both the amended spec and plan are accepted.
-T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workload AES-GCM keys, and T-395's patched npm resolutions are implemented; T-396 and T-397 remain approved and unimplemented.
+T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workload AES-GCM keys, T-395's patched npm resolutions, and T-396's weekly npm updates are implemented.
 The maintainer also approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
-The live ruleset remains unchanged pending separate settings-change permission.
+T-397 is approved but awaits separate settings-change permission; the live ruleset remains unchanged.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-396, add weekly Dependabot updates for the npm manifests.
+Next: T-397, require PRs without self-approval after separate settings-change permission.
 
 ## Phase A: assessment and initial evidence
 
@@ -95,7 +95,7 @@ Next: T-396, add weekly Dependabot updates for the npm manifests.
   Done when: the affected lockfiles resolve patched versions, the findings are resolved or explicitly dispositioned, and all focused checks pass.
   Prerequisites: T-388.
 
-- [ ] **T-396 Dependabot proposes weekly npm updates.**
+- [x] **T-396 Dependabot proposes weekly npm updates.**
   Add npm updates for `/` and `/docs/slides` with the seven-day default cooldown, preserving the existing GitHub Actions and Maven rules (`R-CI-50`, `D-350`).
   Add or extend a focused configuration check and run `dev/ci.sh lint docs`.
   Done when: the configuration covers both npm manifests with the approved cadence and cooldown, the existing rules are unchanged, and the focused check passes.
