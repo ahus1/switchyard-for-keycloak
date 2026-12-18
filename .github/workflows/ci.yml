@@ -92,6 +92,23 @@ jobs:
       - id: paths
         run: echo "paths=$(jq -c .paths .github/supported-versions.json)" >> "$GITHUB_OUTPUT"
 
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Review dependency changes
+        id: review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          fail-on-scopes: runtime,development,unknown
+      - name: Explain dependency-review failures
+        if: always() && steps.review.outcome == 'failure'
+        run: |
+          echo "::error::Dependency Review failed; inspect its action log. If it reports unavailable dependency data, enable the GitHub dependency graph and wait for it to be populated by dependency submissions."
+
   verify:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -335,17 +352,23 @@ jobs:
 
   summary:
     if: always()
-    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, slides, lint, nightly, dco]
+    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, slides, lint, nightly, dco, dependency-review]
     runs-on: ubuntu-latest
     steps:
       - env:
           FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
           EVENT: ${{ github.event_name }}
+          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
           NIGHTLY_REQUIRED: ${{ needs.changes.outputs.nightly }}
           NIGHTLY: ${{ needs.nightly.result }}
         run: |
           if [[ "$FAILED" == "true" ]]; then
             echo "A job failed or was cancelled."
+            exit 1
+          fi
+          # A review skipped on a pull request is unexpected and must not pass the required summary.
+          if [[ "$EVENT" == "pull_request" && "$DEPENDENCY_REVIEW" != "success" ]]; then
+            echo "Dependency review is required for every pull request but its result is '${DEPENDENCY_REVIEW:-missing}'."
             exit 1
           fi
           # a pull request's pin change needs a successful nightly check; a skipped or missing one does not count

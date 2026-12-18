@@ -290,7 +290,9 @@ script = re.search(r"        run: \|\n((?:          .*\n|\n)+)", job).group(1)
 open(sys.argv[1], "w").write("set -euo pipefail\n" + "\n".join(l[10:] for l in script.splitlines()) + "\n")
 PY
 summarize() { # event required nightly-result failed
-  EVENT=$1 NIGHTLY_REQUIRED=$2 NIGHTLY=$3 FAILED=${4:-false} bash "$summary"
+  local dependency_review=skipped
+  [ "$1" != pull_request ] || dependency_review=success
+  EVENT=$1 DEPENDENCY_REVIEW=$dependency_review NIGHTLY_REQUIRED=$2 NIGHTLY=$3 FAILED=${4:-false} bash "$summary"
 }
 expect_ok "a pull request with a passing pin check is green" summarize pull_request true success
 expect_fail "a failed pin check fails the summary" "required" summarize pull_request true failure

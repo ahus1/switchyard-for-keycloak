@@ -18,8 +18,9 @@ T-384 verified the successful hosted scan and publication, downloaded the report
 With the maintainer's approval, T-385 enabled secret-scanning push protection and verified it alongside the already enabled alerts, security updates, secret scanning and dependency graph.
 The existing Dependabot schedules, cooldowns and exclusions remain unchanged.
 With separate approval, T-386 configured GitHub-managed CodeQL for `actions` and `java-kotlin`; both hosted analyses succeeded and reported seven open high-severity alerts for later triage.
-No other repository setting has been changed, and no custom CodeQL workflow was added.
-Next: T-387, add dependency review to the existing CI summary without changing the branch's required-check contract.
+T-387 added the PR-only dependency-review job to the existing summary and added fixtures for its success, failure, skip and missing-graph behavior; `dev/ci.sh lint docs` passes.
+No custom CodeQL workflow was added, and the required branch check remains `summary`.
+Next: T-388, reconcile the CodeQL and dependency findings, review workflow permissions and branch rules, and obtain maintainer dispositions before any further correction.
 
 ## Phase A: assessment and initial evidence
 
@@ -54,7 +55,7 @@ Next: T-387, add dependency review to the existing CI summary without changing t
   Done when: both languages have successful hosted analyses with inspectable results and no duplicate custom analysis was introduced.
   Prerequisites: T-385 and explicit settings-change permission.
 
-- [ ] **T-387 Dependency review fails the existing summary on introduced vulnerabilities.**
+- [x] **T-387 Dependency review fails the existing summary on introduced vulnerabilities.**
   Add the read-only, SHA-pinned `dependency-review` PR job to `.github/workflows/ci.yml`, independent of the code filter (`R-CI-45`, `R-CI-47`).
   Review runtime, development and unknown scopes at the low-or-higher severity threshold, without PR-comment permissions or a project build.
   Include the job in `summary.needs`; a failed, cancelled or unexpectedly skipped review on a PR must not pass the summary, while its intentional skip off PRs is allowed.
