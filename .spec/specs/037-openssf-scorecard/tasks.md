@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard: tasks
 
-Status: in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -29,7 +29,8 @@ T-389 verified the manual assessment and publication on the merged commit, the p
 The merged commit's main CI failed on one Kubernetes rollout-probe timeout, while its PR CI passed; the cause remains unconfirmed.
 T-390 links the live Scorecard and maintainer baseline from the project guidance, documents the review procedure and assessment trust boundaries, and explains the controls and their limits.
 The maintainer accepted the feature and the documented remaining baseline limitations on 2026-12-19.
-Next: T-392 folds the accepted requirements and decisions into the living documents and freezes the feature.
+T-392 folds the requirements and single-requirement decisions into the CI/release and docs capabilities, reviews the living documents, and freezes the feature.
+The [CI and release capability](../../capabilities/ci-and-release.md) and [docs capability](../../capabilities/docs.md) hold the current requirements.
 
 ## Phase A: assessment and initial evidence
 
@@ -145,7 +146,7 @@ Next: T-392 folds the accepted requirements and decisions into the living docume
   Done when: the maintainer accepts the feature and any remaining exceptions, rather than only approving its design or badge.
   Prerequisites: every earlier task and any added remediation task.
 
-- [ ] **T-392 The living requirements describe the delivered baseline.**
+- [x] **T-392 The living requirements describe the delivered baseline.**
   Fold the accepted requirements, including R-CI-50 through R-CI-52, into the CI/release and docs capability files, moving single-requirement decisions including D-350 through D-352 into their requirements and removing those rows from the decision log.
   Review the personas, roadmap, 010 references and other living documents under [Keeping the documents current](../../../docs/development/keeping-docs-current.md).
   Freeze the spec, plan and task list only after all delivery and acceptance requirements hold.

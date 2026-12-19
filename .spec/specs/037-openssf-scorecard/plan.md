@@ -1,10 +1,10 @@
 # 037 OpenSSF Scorecard: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-The spec and plan are accepted; implementation waits for atomic-task approval.
-Its decisions are recorded in [decisions.md](../../decisions.md).
+The spec, plan and implementation are accepted.
+Single-requirement decisions are folded into the [CI and release capability](../../capabilities/ci-and-release.md); decisions spanning requirements remain in [decisions.md](../../decisions.md).
 
 ## Manual-trigger amendment
 

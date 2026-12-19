@@ -14,9 +14,10 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2i, queue spill: the queue of the cluster that serves no traffic spills to encrypted files beyond its memory, as scratch space, not persistence, and the writes of a cluster behind its spill are forwarded, parked for a resync or dropped by their kind ([018](specs/018-queue-spill/spec.md)).
 - Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
 
-- Release: CI on every commit, and releases of the extension and the proxy as files and a container image, with checksums, signatures, SBOMs and provenance ([007](specs/007-release/spec.md)).
+- Release: CI on every commit, and releases of the extension and the proxy as files and a container image, with checksums and SBOMs; signed provenance remains an idea ([007](specs/007-release/spec.md), [010](specs/010-public/spec.md)).
 - Container publication hardening: release, nightly and respin images are checked before publication, and numbered tags identify their builds ([034](specs/034-container-pipeline-hardening/spec.md)).
 - Automatic security respin: the latest release's image is checked daily for Red Hat OS package fixes and respun when a qualifying fix is available ([035](specs/035-automatic-security-respin/spec.md)).
+- Repository security: a reviewed baseline, dependency and code scanning, protected workflows and a public Scorecard assessment, without a Scorecard release gate ([037](specs/037-openssf-scorecard/spec.md)).
 - Event type compatibility: one extension JAR captures and applies events on Keycloak 26 and on a Keycloak 27 nightly whose `EventType` is an interface, and the tests run against a pinned nightly whose updates a daily workflow proposes for a maintainer to merge; Keycloak 27 is not supported yet ([030](specs/030-event-type-compatibility/spec.md)).
 - Adoption: the user docs give each reader what they need to judge and use Switchyard without the code, the tests or the specs ([008](specs/008-adoption/spec.md)).
 - Hardening: a preflight check before Switchyard acts, an actionable status page, logging and audit, a switch in one request and a forced rollback ([009](specs/009-hardening/spec.md)).
@@ -63,7 +64,6 @@ Milestones:
 
 Enhancements:
 
-- A repository-security baseline with reviewed and corrected findings, scanning and protected workflows, assessed weekly by OpenSSF Scorecard and shown in a linked README badge, without making Scorecard a pull-request or release gate ([037](specs/037-openssf-scorecard/spec.md)).
 - A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), before, with or after the move to Antora in [010](specs/010-public/spec.md) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
 - User capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
