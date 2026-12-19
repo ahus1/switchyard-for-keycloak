@@ -4,7 +4,7 @@
 # current build, runs the smoke test as a Job (R-K8S-2), replaces the proxies with a rolling update while requests keep coming
 # and the controller with Recreate (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
-# Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3 and minikube on the PATH.
+# Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3, timeout and minikube on the PATH.
 # It starts the minikube profile named by MINIKUBE_PROFILE (default switchyard) unless it runs, so a developer's cluster is reused,
 # and runs kubectl in that profile's context only, whatever the current context, which it leaves as it is.
 # "collect" writes the cluster's logs and events.
@@ -19,6 +19,9 @@ generated="$here/.generated"
 profile="${MINIKUBE_PROFILE:-switchyard}"
 kubectl() { command kubectl --context "$profile" "$@"; }
 kc() { kubectl -n "$ns" "$@"; }
+diagnostic_kc() { timeout 8s kubectl --context "$profile" -n "$ns" --request-timeout=5s "$@"; }
+# shellcheck source=examples/kubernetes/rollout-diagnostics.sh
+source "$here/rollout-diagnostics.sh"
 
 if [ "${1:-}" = collect ]; then
   dir="${2:?Usage: $0 collect DIRECTORY}"
@@ -26,6 +29,7 @@ if [ "${1:-}" = collect ]; then
   kc get all,keycloaks,keycloakrealmimports,pvc -o wide > "$dir/resources.txt" 2>&1 || true
   kc get events --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
   kc describe pods > "$dir/describe-pods.txt" 2>&1 || true
+  kc get endpointslices -l kubernetes.io/service-name=proxy -o yaml > "$dir/proxy-endpointslices.yaml" 2>&1 || true
   for pod in $(kc get pods -o name 2>/dev/null); do
     kc logs --all-containers --prefix "$pod" > "$dir/${pod#pod/}.log" 2>&1 || true
   done
@@ -117,7 +121,15 @@ start_forward() {
   sleep 2
 }
 start_forward
-trap 'kill $forward 2>/dev/null || true' EXIT
+rollout_monitor=
+cleanup() {
+  if [ -n "$rollout_monitor" ]; then
+    kill "$rollout_monitor" 2>/dev/null || true
+    wait "$rollout_monitor" 2>/dev/null || true
+  fi
+  kill "$forward" 2>/dev/null || true
+}
+trap cleanup EXIT
 secret="$(value SWITCHYARD_SECRET)"
 manage() {
   curl -sS --max-time 20 --cacert "$generated/certs/ca.pem" -H @<(printf 'Authorization: Bearer %s\n' "$secret") "$@"
@@ -189,14 +201,14 @@ spec:
             - |
               set -u
               failed=0
-              for _ in $(seq 900); do
-                # a failure logs its time, the proxy Pod's address and where the time went, to tell a rollout's gap from a stall
-                result=$(curl -sS -o /dev/null -w '%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s' \
+              for attempt in $(seq 900); do
+                curl_exit=0
+                result=$(curl -sS -o /dev/null -w '%{http_code} ip=%{remote_ip} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s error=%{errormsg}' \
                   --max-time 10 --cacert /ca/ca.pem \
-                  https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || true
+                  https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || curl_exit=$?
                 status=${result%% *}
                 if [ "$status" != 200 ]; then
-                  echo "$(date -u +%T) request failed: $result"
+                  echo "$(date -u +%FT%TZ) request failed: attempt=$attempt curl_exit=$curl_exit $result"
                   failed=$((failed + 1))
                 fi
                 sleep 0.2
@@ -217,6 +229,8 @@ for _ in $(seq 60); do
   sleep 1
 done
 kc wait --for=condition=Ready pod -l job-name=rollout-requests --timeout=120s
+watch_rollout &
+rollout_monitor=$!
 sleep 5
 kc rollout restart deployment/proxy
 kc rollout status deployment/proxy --timeout=300s
@@ -229,8 +243,26 @@ for _ in $(seq 120); do
   fi
   sleep 5
 done
-kc logs job/rollout-requests | tail -n 5
-[ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" = 1 ]
+kc logs job/rollout-requests
+if [ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" != 1 ]; then
+  for _ in $(seq 30); do
+    kill -0 "$rollout_monitor" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$rollout_monitor" 2>/dev/null; then
+    kill "$rollout_monitor" 2>/dev/null || true
+  fi
+  diagnostics_collected=true
+  wait "$rollout_monitor" 2>/dev/null || diagnostics_collected=false
+  rollout_monitor=
+  if [ "$diagnostics_collected" = false ]; then
+    rollout_diagnostics || true
+  fi
+  exit 1
+fi
+kill "$rollout_monitor" 2>/dev/null || true
+wait "$rollout_monitor" 2>/dev/null || true
+rollout_monitor=
 
 # the new controller read the state file that the old one wrote, and each running proxy is known by its Pod's UID
 start_forward
