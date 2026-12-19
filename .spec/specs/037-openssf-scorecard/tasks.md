@@ -28,7 +28,8 @@ The maintainer accepted R-CI-52 and D-352 for manual assessment, and T-398 imple
 T-389 verified the manual assessment and publication on the merged commit, the public badge and viewer, scanner results and repository controls; the evidence and remaining limits are in the maintainer baseline.
 The merged commit's main CI failed on one Kubernetes rollout-probe timeout, while its PR CI passed; the cause remains unconfirmed.
 T-390 links the live Scorecard and maintainer baseline from the project guidance, documents the review procedure and assessment trust boundaries, and explains the controls and their limits.
-Next: T-391 presents the evidence and remaining risks for explicit maintainer acceptance.
+The maintainer accepted the feature and the documented remaining baseline limitations on 2026-12-19.
+Next: T-392 folds the accepted requirements and decisions into the living documents and freezes the feature.
 
 ## Phase A: assessment and initial evidence
 
@@ -138,7 +139,7 @@ Next: T-391 presents the evidence and remaining risks for explicit maintainer ac
   Done when: a maintainer walkthrough finds every control, report and exception, public prose contains no sensitive scanner contents, and `dev/ci.sh lint docs` passes.
   Prerequisites: T-389.
 
-- [ ] **T-391 The maintainer accepts the verified baseline.**
+- [x] **T-391 The maintainer accepts the verified baseline.**
   Present the hosted evidence, remaining risks and before-and-after assessment for explicit feature acceptance.
   Any requested correction becomes an approved task before this one is completed.
   Done when: the maintainer accepts the feature and any remaining exceptions, rather than only approving its design or badge.

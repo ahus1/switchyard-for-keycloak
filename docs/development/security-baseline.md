@@ -1,6 +1,7 @@
 # Switchyard for Keycloak security baseline
 
-This maintainer guide is in progress; it does not claim that every finding is fixed or accepted.
+The maintainer accepted the assessed baseline and its documented limitations on 2026-12-19.
+This guide does not claim that every finding is fixed or that future findings are accepted.
 The [public Scorecard viewer](https://securityscorecards.dev/viewer/?uri=github.com/ahus1/switchyard-for-keycloak) shows the latest published score and individual checks.
 The score assesses repository practices, not the security of a release, and is neither certification nor a CI gate.
 
