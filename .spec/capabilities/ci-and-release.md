@@ -100,8 +100,10 @@ Out of scope:
 
 ### Scheduled runs
 
-- **R-CI-9** WHEN scheduled once a day, or started by a maintainer, THE nightly workflow SHALL run every job of the CI on the latest commit on `main`, with every upgrade path of `R-CI-2` and both examples, and publish a snapshot of that commit when they pass, unless the previous snapshot was built from the same commit, or, when scheduled, the previous nightly run tested the same commit, whatever its result.
-  Why: the snapshot is the pre-release and tag `nightly`, recreated, built from the head of `main` once the nightly run of every CI job passed on it, because the nightly run is the only one that runs every upgrade path and both examples on one commit (`D-148`, as amended by `D-169`).
+- **R-CI-9** WHEN scheduled once a day, or started by a maintainer, THE nightly workflow SHALL stop without testing or publishing if its run commit is no longer the head of `main` when it selects work.
+  Otherwise it SHALL run every job of the CI on that run commit, with every upgrade path of `R-CI-2` and both examples, and publish a snapshot of that same commit when they pass, unless the previous snapshot was built from it, or, when scheduled, the previous nightly run tested it, whatever its result.
+  A later advance of `main` SHALL NOT change the commit under test, build or publication.
+  Why: the snapshot is the pre-release and tag `nightly`, recreated only after every CI job passed on the same commit that is built and published; the nightly run is the only one that runs every upgrade path and both examples on one commit (`D-148`, as amended by `D-169`).
   Rejected: the head of the newest successful CI run on a push to `main`, which no longer runs every job; a branch tracking green commits, which is state to maintain.
   Revisit: if pushes to `main` run every job again.
 - **R-CI-10** WHEN scheduled once a week, or started by a maintainer, THE weekly workflow SHALL run the extended tests (`-Pextended`, `C-15`) on the latest commit on `main`.
@@ -313,7 +315,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-18` | `check-licenses.sh` in the full verify lists the ZIP and the JARs; `podman inspect` of the image's `/licenses` |
 | `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs, with `switchyard-<version>.jar` as the one executable for both roles |
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
-| `R-CI-9` … `R-CI-13` | `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
+| `R-CI-9` … `R-CI-13` | `test-nightly.sh` verifies stale-run refusal and consistent commit selection; `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
 | `R-CI-11`, `R-CI-21` … `R-CI-26` | `test-keycloak-nightly.sh` and `test-nightly-update.sh` in `ci-lint.sh`, for the pin, the exact head, the check, an unchanged digest, the sealed pull request with its rereads and refusals, and the failure reports; the hosted runs in `ahus1/switchyard-030-hosted-test` that the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records; a review of the developer testing guide for `R-CI-24` and `R-CI-26` |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
 | `R-REL-10`, `R-REL-27` … `R-REL-36` | `test-security-respin.sh` and `test_security_respin.py` cover image selection, both architectures, Red Hat advisory matching and dispatch gates; the [035 plan](../specs/035-automatic-security-respin/plan.md#hosted-rpm-evidence) records hosted RPM and isolated dispatch evidence and its limits. |

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Focused checks of the nightly's job boundaries (nightly.yml, report-failure.sh; R-CI-9, R-CI-16, R-REL-19 to R-REL-24, D-324, D-325)
 # without GitHub, a registry or a build: the permissions, credentials, artifacts and gates of the jobs, which jobs run when a check fails,
-# when nothing is new, or when a publisher fails (the previous snapshot is replaced only by publish-github, after every check), the failure
+# when a run is stale, nothing is new, or a publisher fails (the previous snapshot is replaced only by publish-github, after every check), the failure
 # report with fake gh, and the removal of the old one-step image helpers. They need python3 and jq.
 # Usage: test-nightly.sh
 set -euo pipefail
@@ -47,8 +47,9 @@ trusted_ref = "github.repository == 'ahus1/switchyard-for-keycloak' && github.re
 assert re.search(r"^    if: " + re.escape(trusted_ref) + r"$", jobs["find"], re.M), "off-main dispatches must stop before any downstream job"
 find_code = "\n".join(l for l in jobs["find"].splitlines() if not l.lstrip().startswith("#"))
 assert 'main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)' in find_code, "Nightly must resolve the current main head"
-assert '"$main" == "$current"' in find_code and '"$main" == "$previous"' in find_code
-assert 'echo "sha=$main" >> "$GITHUB_OUTPUT"' in find_code and "$GITHUB_SHA" not in find_code, "Nightly must not select the dispatch ref"
+assert '"$GITHUB_SHA" != "$main"' in find_code, "a stale run must stop"
+assert '"$GITHUB_SHA" == "$current"' in find_code and '"$GITHUB_SHA" == "$previous"' in find_code
+assert 'echo "needed=true" >> "$GITHUB_OUTPUT"' in find_code
 
 def needs(job):
     m = re.search(r"^    needs: (\[([a-z, -]+)\]|[a-z-]+)$", jobs[job], re.M)
@@ -83,8 +84,13 @@ gates = {"build", "scan", "preflight"}
 assert gates <= needs("publish-github") and gates <= needs("publish-image"), "a publisher is not gated on the checks"
 assert "publish-github" not in needs("publish-image") and "publish-image" not in needs("publish-github")
 assert needs("report") == expected - {"report"}, "the failure report misses a job"
+assert all("needs.find.outputs.sha" not in job for job in jobs.values())
+assert "uses: ./.github/workflows/ci.yml" in jobs["test"] and "all: true" in jobs["test"]
+ci = open(".github/workflows/ci.yml").read()
+checkouts = re.findall(r"^      - uses: actions/checkout@[^\n]*\n((?:(?!      - |  [a-z-]+:).*\n)*)", ci, re.M)
+assert checkouts and all(not re.search(r"^\s+ref:", step, re.M) for step in checkouts), "CI must check out the caller's commit"
 for name in ("build", "publish-github"):
-    assert "needs.find.outputs.sha" in jobs[name]
+    assert "SHA: ${{ github.sha }}" in jobs[name], f"{name} must use the run commit"
 
 # the publishers download the original artifacts by ID and check their recorded checksums; the scanners download the image only
 def downloads(job):
@@ -102,7 +108,7 @@ for tool in ("build-image.sh", "mvnw", "trivy", "preflight.sh", "scan-secrets"):
 assert "scan-secrets.sh files" in jobs["build"] and "build-image.sh --export" in jobs["build"] and "login-action" not in jobs["build"]
 build = jobs["build"]
 assert build.count("uses: actions/checkout@") == 2, "build must check out helpers and selected source separately"
-assert re.search(r"ref: \$\{\{ needs.find.outputs.sha \}\}\n          path: src", build), "selected source must be in src"
+assert re.search(r"ref: \$\{\{ github.sha \}\}\n          path: src", build), "the run commit must be in src"
 assert "sparse-checkout: |\n            .github/scripts\n            .github/tools.env" in build, "workflow helpers must be checked out"
 assert 'check-licenses.sh "$GITHUB_WORKSPACE/src"' in build
 assert 'scan-secrets.sh files "$GITHUB_WORKSPACE/src/switchyard-dist/target/release"' in build
@@ -135,7 +141,7 @@ def run(new, failing, main=True):
         elif c == "failure()":
             result[job] = "success" if any(result[d] == "failure" for d in deps) else "skipped"
         else:
-            if c == "needs.find.outputs.sha != ''" and not new:
+            if c == "needs.find.outputs.needed == 'true'" and not new:
                 result[job] = "skipped"
             elif any(result[d] != "success" for d in deps):
                 result[job] = "skipped"
@@ -158,6 +164,68 @@ assert all(v == "skipped" for j, v in skip.items() if j not in ("find", "report"
 assert skip["publish-github"] == skip["publish-image"] == "skipped"
 off_main = run(True, set(), main=False)
 assert all(v == "skipped" for v in off_main.values()), f"an off-main dispatch still runs a job: {off_main}"
+PY
+
+# Run the workflow's actual find script against fake GitHub responses.
+mkdir "$root/find-bin"
+cat > "$root/find-bin/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_GH_LOG"
+case "$1 $2" in
+  "api repos/test/repo/git/ref/heads/main")
+    [[ "${FAKE_MAIN_FAIL:-}" != true ]] || exit 1
+    echo "$FAKE_MAIN" ;;
+  "api repos/test/repo/git/ref/tags/nightly")
+    [[ -n "$FAKE_CURRENT" ]] || exit 1
+    echo "$FAKE_CURRENT" ;;
+  "run list") echo "$FAKE_PREVIOUS" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$root/find-bin/gh"
+check "find refuses stale runs and preserves snapshot and scheduled retry rules" python3 - "$root" <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import textwrap
+
+root = Path(sys.argv[1])
+workflow = Path(".github/workflows/nightly.yml").read_text()
+find = workflow.partition("\n  find:\n")[2].partition("\n  # every job")[0]
+script = re.search(r"        run: \|\n((?:          .*\n|\n)+)", find).group(1)
+script = textwrap.dedent(script)
+
+def run(name, event, main="a", current="", previous="", main_fail=False):
+    output = root / "find-output"
+    log = root / "find-gh.log"
+    output.write_text("")
+    log.write_text("")
+    env = dict(os.environ, PATH=f"{root}/find-bin:{os.environ['PATH']}",
+               GITHUB_REPOSITORY="test/repo", GITHUB_SHA="a", GITHUB_RUN_ID="42",
+               GITHUB_OUTPUT=str(output), FAKE_GH_LOG=str(log), FAKE_MAIN=main,
+               FAKE_CURRENT=current, FAKE_PREVIOUS=previous,
+               FAKE_MAIN_FAIL=str(main_fail).lower(), EVENT=event)
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                            env=env, text=True, capture_output=True)
+    return result, output.read_text(), log.read_text()
+
+result, output, log = run("stale", "workflow_dispatch", main="b")
+assert result.returncode == 0 and output == "needed=false\n" and "no longer the head" in result.stdout
+assert "tags/nightly" not in log and "run list" not in log, log
+for event in ("schedule", "workflow_dispatch"):
+    result, output, log = run("new", event)
+    assert result.returncode == 0 and output == "needed=true\n", (event, result.stderr, output)
+    assert log.count("git/ref/heads/main") == 1
+    result, output, _ = run("published", event, current="a")
+    assert result.returncode == 0 and output == "needed=false\n", (event, result.stderr, output)
+result, output, _ = run("previous", "schedule", previous="a")
+assert result.returncode == 0 and output == "needed=false\n"
+result, output, log = run("manual retry", "workflow_dispatch", previous="a")
+assert result.returncode == 0 and output == "needed=true\n" and "run list" not in log
+result, output, log = run("main unavailable", "schedule", main_fail=True)
+assert result.returncode != 0 and output == "" and "tags/nightly" not in log
 PY
 
 # --- the failure report names each failed new job and ignores skipped ones
