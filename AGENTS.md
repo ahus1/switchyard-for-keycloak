@@ -72,6 +72,9 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 - This file is the source of truth for the rules; a stored repository memory that restates a rule goes stale when the rule changes, so the change that changes a rule votes down the memory that states the old one.
 - Commits from the last 60 minutes that are not pushed to `main` may be amended, squashed or reworded without asking.
   Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
+- Before opening or updating a PR, compare with the latest target and rebase when appropriate.
+  Squash adjacent unpublished commits by logical change, especially spec- and documentation-only commits; keep distinct tasks, fixes and decisions separate.
+  Update the PR description for changed decisions or assumptions; get maintainer approval before rewriting pushed commits.
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
 - Pull images as [Pitfalls](docs/development/pitfalls.md#docker-hub-limits-pulls) says: Docker Hub images through Google's mirror, never from Docker Hub directly (`D-137`).
