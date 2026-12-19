@@ -67,6 +67,14 @@ class StatusTest {
     private static Vertx vertx;
     private static FakeCluster blue;
 
+    @Test
+    void theRuntimeHasTheControllerShutdownTimeoutAndNoDelayInTheTestProfile() {
+        var config = ConfigProvider.getConfig();
+        assertEquals("0s", config.getValue("quarkus.shutdown.delay", String.class));
+        assertEquals("5s", config.getValue("quarkus.shutdown.timeout", String.class));
+        assertTrue(config.getValue("quarkus.shutdown.delay-enabled", Boolean.class));
+    }
+
     @BeforeAll
     static void startBlue() throws Exception {
         vertx = Vertx.vertx();

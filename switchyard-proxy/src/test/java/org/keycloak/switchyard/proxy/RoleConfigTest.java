@@ -27,6 +27,7 @@ import io.vertx.core.http.HttpServer;
 import io.vertx.ext.web.Route;
 import io.vertx.ext.web.Router;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.ConfigProvider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -92,6 +93,14 @@ class RoleConfigTest {
     private static void read(Map<String, String> properties) {
         new SmallRyeConfigBuilder().addDefaultInterceptors().addDiscoveredConverters().withMapping(SwitchyardConfig.class)
                 .withSources(new io.smallrye.config.PropertiesConfigSource(properties, "test", 100)).build();
+    }
+
+    @Test
+    void theRuntimeHasTheProxyShutdownTimeoutAndNoDelayInTheTestProfile() {
+        var config = ConfigProvider.getConfig();
+        assertEquals("0s", config.getValue("quarkus.shutdown.delay", String.class));
+        assertEquals("20s", config.getValue("quarkus.shutdown.timeout", String.class));
+        assertTrue(config.getValue("quarkus.shutdown.delay-enabled", Boolean.class));
     }
 
     @Test

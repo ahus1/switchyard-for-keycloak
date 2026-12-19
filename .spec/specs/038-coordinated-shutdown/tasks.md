@@ -12,13 +12,14 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-399, role-specific shutdown defaults.
+Next: T-400, controller poll wakeup and the proxy's shutdown-marked polling.
+The packaged shutdown check holds a controller poll to observe the timeout; change it to hold another request when T-400 wakes polls at shutdown.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
 Preserve unrelated work, including `todo.txt`, and do not push without the maintainer's agreement.
 
 ## Phase A: coordinated shutdown
 
-- [ ] **T-399 Each role gets its own shutdown defaults.**
+- [x] **T-399 Each role gets its own shutdown defaults.**
   Supply the controller's one-second delay and five-second timeout and the proxy's five-second delay and 20-second timeout through the plan's low-priority role-aware configuration source (`R-PRX-145`, `R-PRX-50`, `D-354`).
   Preserve each explicit operator override and the existing development and test profile behavior, without adding an option.
   Update the operator guidance and next release notes where the defaults change.
