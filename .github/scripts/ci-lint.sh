@@ -10,10 +10,13 @@ shellcheck --version
 actionlint
 zizmor .github/
 shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose/setup/setup.sh examples/compose/clone/clone.sh \
-  examples/kubernetes/ci.sh switchyard-e2e/src/main/resources/ldap/start.sh
+  examples/kubernetes/ci.sh examples/kubernetes/rollout-diagnostics.sh switchyard-e2e/src/main/resources/ldap/start.sh
 
 # fixtures of the smoke test's peer and route checks (R-SBX-29)
 .github/scripts/test-smoke-routes.sh
+
+# fixtures of rollout request failures and best-effort Kubernetes diagnostics (R-K8S-3)
+.github/scripts/test-kubernetes-diagnostics.sh
 
 # fixtures of the respin's context, tag numbering and publication order (R-REL-10, R-REL-25, R-REL-26)
 .github/scripts/test-respin.sh
