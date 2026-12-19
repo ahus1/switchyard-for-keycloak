@@ -2,8 +2,10 @@
 package org.keycloak.switchyard.proxy;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -11,6 +13,7 @@ import io.quarkus.arc.ClientProxy;
 import io.quarkus.runtime.ShutdownDelayInitiatedEvent;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
+import io.quarkus.runtime.shutdown.ShutdownConfig;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
@@ -52,7 +55,7 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 class RoleStartup {
 
     private static final Logger LOG = Logger.getLogger(RoleStartup.class);
-    private static final long DEPARTURE_WAIT_SECONDS = 3;
+    private static final String UNCONFIRMED = "; verify this proxy is stopped, then report it as fenced if it remains active";
 
     @Inject
     SwitchyardConfig config;
@@ -62,6 +65,14 @@ class RoleStartup {
 
     @Inject
     MeterRegistry registry;
+
+    @Inject
+    ShutdownConfig shutdownConfig;
+
+    @ConfigProperty(name = "quarkus.shutdown.delay-enabled", defaultValue = "false")
+    boolean shutdownDelayEnabled;
+
+    final ShutdownBudget shutdownBudget = new ShutdownBudget(System::nanoTime);
 
     @Inject
     Instance<SpillDirectory> spill;
@@ -135,10 +146,20 @@ class RoleStartup {
         }
     }
 
-    /** Runs on Quarkus' shutdown thread before the shutdown delay; it only wakes the controller's polls and never waits for them (R-PRX-145). */
+    /**
+     * Runs on Quarkus' shutdown thread before the shutdown delay and never waits: the controller wakes its polls (R-PRX-145), and the proxy starts the shared clock of its
+     * request wait and departure (R-PRX-147), which keeps polling and applying state meanwhile.
+     */
     void onShutdownDelay(@Observes ShutdownDelayInitiatedEvent event) {
         if (config.role() == Role.CONTROLLER) {
             controllerShutdown.begin();
+        } else {
+            try {
+                Duration delay = shutdownDelayEnabled && shutdownConfig.isDelayEnabled() ? shutdownConfig.delay().get() : Duration.ZERO;
+                shutdownBudget.observe(delay, shutdownConfig.isTimeoutEnabled() ? shutdownConfig.timeout().get() : null);
+            } catch (RuntimeException e) {
+                LOG.warnf("Cannot read the shutdown delay and timeout, so the departure gets no time: %s", e.toString());
+            }
         }
     }
 
@@ -152,9 +173,11 @@ class RoleStartup {
                 create(shutdownReport).onShutdown();
             }
             case PROXY -> {
-                LOG.infof("Shutting down the proxy role, instance %s, version %s; waiting up to %d seconds for the controller to record the departure",
-                        instanceId(config), version, DEPARTURE_WAIT_SECONDS);
-                depart();
+                Supplier<Duration> remaining = shutdownBudget.departure();
+                LOG.infof("Shutting down the proxy role, instance %s, version %s; waiting up to %d ms of its shutdown timeout for the controller to record the departure",
+                        instanceId(config), version, remaining.get().toMillis());
+                ControllerClient controllerClient = create(client);
+                depart(instanceId(config), remaining, controllerClient::depart, controllerClient::close);
             }
         }
     }
@@ -203,20 +226,29 @@ class RoleStartup {
         return bean;
     }
 
-    private void depart() {
-        depart(() -> create(client).depart());
-    }
-
-    static void depart(Supplier<CompletableFuture<Boolean>> departure) {
+    /**
+     * Reports the departure within the time that {@code remaining} reports, the rest of the shared shutdown timeout, and waits for it no longer; without time it only closes the client.
+     * The client ends its own attempts at the same moment, so the wait here is a backstop that closes it when the client does not answer.
+     * Everything asks the same source, so time spent in setup or in the call is not given back, and a confirmation that is processed after the time ran out counts as unconfirmed.
+     * The departure call is assumed not to block.
+     */
+    static void depart(String instance, Supplier<Duration> remaining, Function<Supplier<Duration>, CompletableFuture<Boolean>> departure, Runnable close) {
+        if (remaining.get().isZero()) {
+            close.run();
+            LOG.errorf("The departure of proxy %s was not reported: no time of the shutdown timeout remained after the wait for requests" + UNCONFIRMED, instance);
+            return;
+        }
         try {
-            if (departure.get().get(DEPARTURE_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                LOG.info("The controller recorded the departure");
+            CompletableFuture<Boolean> result = departure.apply(remaining);
+            boolean confirmed = result.get(remaining.get().toNanos(), TimeUnit.NANOSECONDS);
+            if (confirmed && !remaining.get().isZero()) {
+                LOG.infof("The controller recorded the departure of proxy %s", instance);
             } else {
-                LOG.error("The controller did not confirm the departure; verify this proxy is stopped, then report it as fenced if it remains active");
+                LOG.errorf("The controller did not confirm the departure of proxy %s" + UNCONFIRMED, instance);
             }
         } catch (Exception e) {
-            LOG.errorf("The controller did not confirm the departure: %s; verify this proxy is stopped, then report it as fenced if it remains active",
-                    e.toString());
+            close.run();
+            LOG.errorf("The controller did not confirm the departure of proxy %s: %s" + UNCONFIRMED, instance, e.toString());
         }
     }
 }

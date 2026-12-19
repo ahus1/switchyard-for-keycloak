@@ -30,7 +30,7 @@ import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
  * The snapshot lives in a {@link LocalAdmission}, which publishes it, admits requests and samples the counts under one lock; routing does not read it yet,
  * and no listener, worker or route starts the client.
  * <p>
- * At most one network operation is unsettled at any time: a timeout, {@link #close()} or {@link #depart()} cancels the operation, and the next one starts only
+ * At most one network operation is unsettled at any time: a timeout, {@link #close()} or {@link #depart(Duration)} cancels the operation, and the next one starts only
  * after the transport has settled the cancelled one, so a transport that is slow to cancel delays the next poll rather than overlapping it.
  * The result of a cancelled operation is discarded.
  * All steps run one at a time on a trampoline, so a transport that completes at once cannot make the client recurse, and an exception from the transport or
@@ -97,7 +97,6 @@ public final class ControllerClient {
 
     private static final Logger LOG = Logger.getLogger(ControllerClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final int MAX_DEPART_ATTEMPTS = 3;
     private static final int IMMEDIATE_RESETS = 2;
     private static final double JITTER_SPREAD = 0.4;
     private static final Duration SHUTDOWN_POLL_DELAY = Duration.ofSeconds(5);
@@ -148,7 +147,8 @@ public final class ControllerClient {
     private long sampleCounter;
     private int failures;
     private int resets;
-    private int departAttempts;
+    private Supplier<Duration> departRemaining = () -> Duration.ZERO;
+    private Cancellable departDeadline;
     private boolean reportNothingApplied;
     // what the log already told, so that a repeated registration, session or failure adds no line
     private boolean lossLogged;
@@ -259,10 +259,22 @@ public final class ControllerClient {
     }
 
     /**
-     * Cancels the poll in progress and tells the controller this incarnation is leaving, retrying a failure a bounded number of times (R-PRX-124).
+     * Cancels the poll and any scheduled retry and tells the controller this incarnation is leaving, retrying failures until it answers or {@code budget} has passed (R-PRX-147).
+     * The budget covers waiting for the cancelled operation to settle, every attempt with its timeouts and every pause between attempts, and nothing waits beyond it.
      * Completes with whether the controller recorded the departure; the caller invokes it after its in-flight requests ended.
+     * A nonpositive budget, a refusal of the incarnation, a budget that runs out and a {@link #close()} complete it with {@code false}.
+     * An attempt that timed out may still have reached the controller, so {@code false} does not prove that the departure was not recorded.
      */
-    public CompletableFuture<Boolean> depart() {
+    public CompletableFuture<Boolean> depart(Duration budget) {
+        long start = admission.nanoTime();
+        return depart(() -> Duration.ofNanos(Math.max(0, saturatedNanos(budget) - Math.max(0, admission.nanoTime() - start))));
+    }
+
+    /**
+     * As {@link #depart(Duration)} with one deadline that the caller fixed earlier: {@code remaining} reports the time left against it, never negative, and every check of the client asks it,
+     * so time that passed before the call, for example in the caller's setup, is not given back.
+     */
+    public CompletableFuture<Boolean> depart(Supplier<Duration> remaining) {
         CompletableFuture<Boolean> future;
         synchronized (this) {
             if (departed != null) {
@@ -272,17 +284,51 @@ public final class ControllerClient {
             departed = future;
         }
         submit(() -> {
-            if (registration == 0 || phase == Phase.REJECTED || phase == Phase.STOPPED) {
+            if (registration == 0 || phase == Phase.REJECTED || phase == Phase.STOPPED || remaining.get().compareTo(Duration.ZERO) <= 0) {
                 stop(phase == Phase.REJECTED ? Phase.REJECTED : Phase.STOPPED);
                 future.complete(false);
                 return;
             }
+            departRemaining = remaining;
             cancelTimers();
             abandonActive();
             phase = Phase.LEAVING;
+            Duration left = departureRemaining();
+            if (left.isZero()) {
+                finished(false).run();
+                return;
+            }
+            try {
+                departDeadline = scheduler.schedule(left, () -> submit(this::departureTimedOut));
+            } catch (RuntimeException e) {
+                stop(Phase.STOPPED);
+                future.complete(false);
+                return;
+            }
             begin();
         });
         return future;
+    }
+
+    private static long saturatedNanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    /** The time left of the departure's budget, never negative. */
+    private Duration departureRemaining() {
+        Duration left = departRemaining.get();
+        return left.isNegative() ? Duration.ZERO : left;
+    }
+
+    private void departureTimedOut() {
+        if (phase != Phase.LEAVING) {
+            return;
+        }
+        finished(false).run();
     }
 
     private void submit(Runnable task) {
@@ -312,6 +358,10 @@ public final class ControllerClient {
 
     private void stop(Phase to) {
         cancelTimers();
+        if (departDeadline != null) {
+            departDeadline.cancel();
+            departDeadline = null;
+        }
         abandonActive();
         deferred = false;
         phase = to;
@@ -354,6 +404,16 @@ public final class ControllerClient {
         String path;
         String body;
         Duration timeout = timing.callTimeout();
+        Duration connectTimeout = timing.connectTimeout();
+        if (phase == Phase.LEAVING) {
+            Duration remaining = departureRemaining();
+            if (remaining.isZero()) {
+                finished(false).run();
+                return;
+            }
+            timeout = timeout.compareTo(remaining) < 0 ? timeout : remaining;
+            connectTimeout = connectTimeout.compareTo(remaining) < 0 ? connectTimeout : remaining;
+        }
         try {
             ObjectNode node = MAPPER.createObjectNode().put("instanceId", instanceId).put("incarnationId", incarnationId);
             switch (phase) {
@@ -411,7 +471,7 @@ public final class ControllerClient {
         active = a;
         try {
             a.watchdog = scheduler.schedule(timeout, () -> submit(() -> timedOut(a)));
-            a.operation = transport.post(path, body, timing.connectTimeout(), timeout);
+            a.operation = transport.post(path, body, connectTimeout, timeout);
             a.operation.result().whenComplete((reply, error) -> submit(() -> settled(a, reply, error)));
         } catch (RuntimeException e) {
             submit(() -> settled(a, null, e));
@@ -454,6 +514,10 @@ public final class ControllerClient {
             return;
         }
         a.abandoned = true;
+        if (phase == Phase.LEAVING && departureRemaining().isZero()) {
+            finished(false).run();
+            return;
+        }
         Runnable after;
         try {
             after = error != null ? failed(a.phase, error.toString()) : reply == null ? failed(a.phase, "no reply") : answered(a.phase, reply);
@@ -524,6 +588,9 @@ public final class ControllerClient {
     }
 
     private Runnable refused(Phase sent, Outcome outcome, long value) {
+        if (sent == Phase.LEAVING && outcome != Outcome.CLOSED) {
+            LOG.warnf("The controller refused the departure of %s as %s and will not record it; it keeps no confirmed departure for this incarnation", identity(), outcome);
+        }
         switch (outcome) {
             case PRIOR_INCARNATION, CLOSED, FENCED -> {
                 if (sent == Phase.LEAVING) {
@@ -610,9 +677,7 @@ public final class ControllerClient {
                             : "Serving mode " + serving.mode() + ", desired state version " + serving.version() + " of controller version " + serving.controllerVersion());
         }
         if (sent == Phase.LEAVING) {
-            if (++departAttempts >= MAX_DEPART_ATTEMPTS) {
-                return finished(false);
-            }
+            return delayed(departureRetryDelay());
         } else if (sent == Phase.POLL) {
             connected = false;
             synchronized (this) {
@@ -624,7 +689,7 @@ public final class ControllerClient {
     }
 
     private Runnable finished(boolean recorded) {
-        phase = Phase.STOPPED;
+        stop(Phase.STOPPED);
         CompletableFuture<Boolean> future = departed;
         return () -> {
             if (future != null) {
@@ -667,6 +732,13 @@ public final class ControllerClient {
             baseNanos = Math.min(timing.maxBackoff().toNanos(), timing.drainRetry().toNanos() << exponent);
         }
         return Duration.ofNanos(Math.min(timing.maxBackoff().toNanos(), (long) (baseNanos * jitterFactor())));
+    }
+
+    /** About a second with jitter between departure attempts, as a departure has little time and no backoff; the budget ends the attempts, not a count. */
+    private Duration departureRetryDelay() {
+        Duration remaining = departureRemaining();
+        Duration jittered = Duration.ofNanos((long) (timing.drainRetry().toNanos() * jitterFactor()));
+        return jittered.compareTo(remaining) < 0 ? jittered : remaining;
     }
 
     /** The delay before the poll that follows a shutdown-marked answer: about five seconds with the retries' jitter, so that proxies do not reconnect in step (R-PRX-146). */

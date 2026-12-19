@@ -138,6 +138,11 @@ Operators plan around a constraint or do extra work.
   The controller logs an `ERROR` line with the resync body of each such batch; resync those users and sessions.
   The window lasts from the controller telling the nodes the new route until every node reports it, usually one capture refresh, and needs the other cluster to take longer than the forward timeout.
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as preventing it needs a version check in the apply; not planned.
+- **L-52** A public proxy that has confirmed its departure can still receive a request before its process stops, for example on a connection that is still open or before a load balancer observes that it is not ready.
+  The controller no longer waits for that proxy, so the request can use stale routing or freeze rules, and a switch or a freeze change in that window can miss it.
+  The window normally ends when the process stops, but its length is not guaranteed, and a departure is not guaranteed after a crash, forced kill or controller outage that outlasts the wait (`R-PRX-147`).
+  The operator avoids a switch or freeze change until the old proxy has stopped, checking its Pod or process and not only the rollout.
+  - Source: [038 spec](specs/038-coordinated-shutdown/spec.md); status: accepted, as a separate admission guard would add a wait and a failure mode (`D-355`); not planned.
 
 ## Removed
 

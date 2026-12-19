@@ -43,6 +43,7 @@ class ControllerClientTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);
     private static final String VERSION = "1.2.3";
+    private static final Duration BUDGET = Duration.ofSeconds(20);
     private static final String RULES_ONE = "rules:\n  - path: /realms/{realm}/one\n    category: frozen\n";
     private static final String RULES_FOUR = "rules:\n  - path: /realms/{realm}/four\n    category: frozen\n";
 
@@ -69,6 +70,7 @@ class ControllerClientTest {
         @Override
         public void cancel() {
             cancelled = true;
+            nanos += cancelCost.toNanos();
             if (!slowCancel) {
                 future.completeExceptionally(new java.util.concurrent.CancellationException());
             }
@@ -123,6 +125,7 @@ class ControllerClientTest {
     private final List<Long> snapshotVersionAtSend = new ArrayList<>();
     private int maxPolls;
     private boolean slowCancels;
+    private Duration cancelCost = Duration.ZERO;
     private int warningResets;
     private long nanos = 1_000;
     private double jitter = 0.5;
@@ -896,8 +899,8 @@ class ControllerClientTest {
         joinAndFirstPoll();
         Pending poll = last();
 
-        CompletableFuture<Boolean> left = client.depart();
-        assertSame(left, client.depart());
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        assertSame(left, client.depart(BUDGET));
         assertEquals(ControllerProtocol.DEPART_PATH, last().path);
         serve(poll);
         assertEquals(1, client.snapshot().version());
@@ -908,24 +911,312 @@ class ControllerClientTest {
         assertEquals(Outcome.CLOSED, membership.issueCounter("pod-1", "inc-1", 0).outcome());
     }
 
+    private int departures() {
+        return (int) calls.stream().filter(c -> c.path.equals(ControllerProtocol.DEPART_PATH)).count();
+    }
+
+    private void failDeparture(Pending p) {
+        p.future.completeExceptionally(new java.io.IOException("down"));
+    }
+
     @Test
-    void aDepartureThatFailsIsRetriedBoundedlyAndThenGivenUp() {
+    void aDepartureRetriesUntilTheControllerIsAvailableAgainWithinItsBudget() {
         publish(1);
         client = newClient("pod-1", "inc-1", Map.of());
         joinAndFirstPoll();
-        CompletableFuture<Boolean> left = client.depart();
-        int before = calls.size();
-        for (int attempt = 0; attempt < 2; attempt++) {
-            last().future.completeExceptionally(new java.io.IOException("down"));
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        for (int attempt = 0; attempt < 6; attempt++) {
+            assertEquals(ControllerProtocol.DEPART_PATH, last().path);
+            failDeparture(last());
             assertFalse(left.isDone());
-            advance(Duration.ofSeconds(1L << attempt));
-            assertEquals(before + attempt + 1, calls.size());
+            untilCallOpen();
         }
-        last().future.completeExceptionally(new java.io.IOException("down"));
+        assertEquals(7, departures(), "more attempts than the former fixed three");
+        serve(last());
+        assertTrue(left.join());
+        assertEquals(ControllerState.MemberState.CLOSED, store.current().controller().members().get("pod-1").state());
+        int before = calls.size();
+        advance(Duration.ofMinutes(1));
+        assertEquals(before, calls.size());
+    }
+
+    @Test
+    void aDepartureThatNeverSucceedsEndsAtItsBudgetAndKeepsTheMember() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        long start = nanos;
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(8));
+        while (!left.isDone()) {
+            if (open.isEmpty()) {
+                advance(Duration.ofMillis(100));
+            } else {
+                failDeparture(last());
+            }
+            assertTrue(nanos - start <= Duration.ofSeconds(8).toNanos(), "no wait beyond the budget");
+        }
+        assertFalse(left.join());
+        assertEquals(Duration.ofSeconds(8).toNanos(), nanos - start);
+        assertEquals(Phase.STOPPED, client.phase());
+        int before = calls.size();
+        advance(Duration.ofMinutes(1));
+        assertEquals(before, calls.size());
+        assertEquals(ControllerState.MemberState.ACTIVE, store.current().controller().members().get("pod-1").state());
+    }
+
+    @Test
+    void eachAttemptIsBoundedByTheTimeLeft() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        CompletableFuture<Boolean> left = client.depart(Duration.ofMillis(2_500));
+        assertEquals(Duration.ofSeconds(1), last().connectTimeout);
+        assertEquals(Duration.ofMillis(2_500), last().responseTimeout);
+
+        advance(Duration.ofMillis(2_500));
+        assertFalse(left.join(), "a silent attempt ends at the budget, not at the call timeout");
+        assertEquals(1, departures());
+    }
+
+    @Test
+    void aBudgetShorterThanTheConnectTimeoutShortensIt() {
+        publish(1);
+        client = newClient("pod-2", "inc-2", Map.of());
+        joinAndFirstPoll();
+        client.depart(Duration.ofMillis(400));
+        assertEquals(Duration.ofMillis(400), last().connectTimeout);
+        assertEquals(Duration.ofMillis(400), last().responseTimeout);
+    }
+
+    @Test
+    void aZeroOrNegativeBudgetCancelsThePollAndSendsNothing() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending poll = last();
+        CompletableFuture<Boolean> left = client.depart(Duration.ZERO);
+        assertFalse(left.join());
+        assertTrue(poll.cancelled);
+        assertEquals(0, departures());
+        assertEquals(Phase.STOPPED, client.phase());
+        advance(Duration.ofMinutes(1));
+        assertEquals(0, departures());
+        assertEquals(ControllerState.MemberState.ACTIVE, store.current().controller().members().get("pod-1").state());
+    }
+
+    @Test
+    void aDepartureDoesNotWaitForAScheduledPollRetry() {
+        publish(1);
+        desired.shuttingDown = true;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertTrue(tasks.stream().anyMatch(t -> !t.cancelled()[0] && t.due() - nanos >= Duration.ofSeconds(3).toNanos() && t.due() - nanos <= Duration.ofSeconds(7).toNanos()),
+                "the shutdown-marked answer left the next poll scheduled about five seconds away");
+        long polls = calls.stream().filter(c -> c.path.equals(ControllerProtocol.POLL_PATH)).count();
+
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        assertEquals(ControllerProtocol.DEPART_PATH, last().path, "sent at once, not after the retry");
+        serve(last());
+        assertTrue(left.join());
+        advance(Duration.ofMinutes(1));
+        assertEquals(polls, calls.stream().filter(c -> c.path.equals(ControllerProtocol.POLL_PATH)).count(), "the cancelled retry starts no poll");
+    }
+
+    @Test
+    void aStalledCancellationConsumesTheBudgetAndLeavesTheDepartureUnconfirmed() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending poll = last();
+        int before = calls.size();
+
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(5));
+        assertTrue(poll.cancelled);
+        advance(Duration.ofSeconds(4));
+        assertFalse(left.isDone());
+        assertEquals(before, calls.size());
+        advance(Duration.ofSeconds(1));
+        assertFalse(left.join());
+        assertEquals(0, departures());
+        assertEquals(Phase.STOPPED, client.phase());
+
+        publish(8);
+        poll.future.complete(new ControllerClient.Reply(200, desired.json()));
+        advance(Duration.ofMinutes(1));
+        assertEquals(before, calls.size(), "the late result starts nothing");
+        assertEquals(1, client.snapshot().version());
+    }
+
+    @Test
+    void aLateResponseAfterTheBudgetChangesNothing() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending poll = last();
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(3));
+        poll.future.completeExceptionally(new java.io.IOException("settled"));
+        Pending departure = last();
+        assertEquals(ControllerProtocol.DEPART_PATH, departure.path);
+        advance(Duration.ofSeconds(3));
+        assertFalse(left.join());
+        assertTrue(departure.cancelled);
+
+        // the controller may record it although the proxy gave up waiting; the proxy neither learns it nor acts on it
+        serve(departure);
         assertFalse(left.join());
         advance(Duration.ofMinutes(1));
-        assertEquals(before + 2, calls.size());
+        assertEquals(1, departures());
+        assertEquals(Phase.STOPPED, client.phase());
+    }
+
+    @Test
+    void aSuccessProcessedAfterTheDeadlineDoesNotConfirmWhenItsTimerHasNotRun() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(3));
+        Pending departure = last();
+        assertEquals(ControllerProtocol.DEPART_PATH, departure.path);
+        nanos += Duration.ofSeconds(4).toNanos();
+        reply(departure, 200, "{}");
+        assertFalse(left.join());
+        assertEquals(Phase.STOPPED, client.phase());
+    }
+
+    @Test
+    void aCancellationSettledAfterTheDeadlineStartsNoAttempt() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending poll = last();
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(3));
+        nanos += Duration.ofSeconds(4).toNanos();
+        int before = calls.size();
+        poll.future.completeExceptionally(new java.io.IOException("settled"));
+        assertFalse(left.join());
+        assertEquals(before, calls.size());
+        assertEquals(0, departures());
+    }
+
+    @Test
+    void timeSpentCancellingCountsAgainstTheBudget() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        serve(last());
+        cancelCost = Duration.ofSeconds(2);
+        long start = nanos;
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(3));
+        Pending departure = last();
+        assertEquals(ControllerProtocol.DEPART_PATH, departure.path);
+        assertTrue(departure.connectTimeout.compareTo(Duration.ofSeconds(1)) <= 0 && departure.responseTimeout.compareTo(Duration.ofSeconds(1)) <= 0);
+        advance(Duration.ofSeconds(1));
+        assertFalse(left.join());
+        assertEquals(Duration.ofSeconds(3).toNanos(), nanos - start);
+    }
+
+    @Test
+    void timeThatPassedBeforeTheClientWasCalledIsNotGivenBack() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        long end = nanos + Duration.ofSeconds(3).toNanos();
+        java.util.function.Supplier<Duration> remaining = () -> Duration.ofNanos(Math.max(0, end - nanos));
+        nanos += Duration.ofSeconds(2).toNanos();
+        CompletableFuture<Boolean> left = client.depart(remaining);
+        Pending departure = last();
+        assertEquals(ControllerProtocol.DEPART_PATH, departure.path);
+        assertTrue(departure.responseTimeout.compareTo(Duration.ofSeconds(1)) <= 0);
+        advance(Duration.ofSeconds(1));
+        assertFalse(left.join());
+        assertEquals(Duration.ZERO, remaining.get());
+    }
+
+    @Test
+    void aDeadlineThatPassedBeforeTheClientWasCalledSendsNothing() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        long end = nanos + Duration.ofSeconds(3).toNanos();
+        nanos += Duration.ofSeconds(4).toNanos();
+        assertFalse(client.depart(() -> Duration.ofNanos(Math.max(0, end - nanos))).join());
+        assertEquals(0, departures());
+    }
+
+    @Test
+    void aBudgetSpentWhileCancellingSendsNothing() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        serve(last());
+        cancelCost = Duration.ofSeconds(5);
+        CompletableFuture<Boolean> left = client.depart(Duration.ofSeconds(3));
+        assertFalse(left.join());
+        assertEquals(0, departures());
+    }
+
+    @Test
+    void aPermanentRefusalEndsTheDepartureAtOnceWithoutRetrying() {
+        for (Outcome outcome : List.of(Outcome.FENCED, Outcome.PRIOR_INCARNATION, Outcome.STALE, Outcome.NOT_ISSUED, Outcome.UNKNOWN_MEMBER)) {
+            calls.clear();
+            open.clear();
+            tasks.clear();
+            publish(1);
+            client = newClient("pod-" + outcome, "inc-r", Map.of());
+            joinAndFirstPoll();
+            CompletableFuture<Boolean> left = client.depart(BUDGET);
+            reply(last(), 409, ControllerProtocol.body(new Result(outcome, 1)));
+            assertFalse(left.join(), outcome.toString());
+            advance(Duration.ofMinutes(1));
+            assertEquals(1, departures(), outcome.toString());
+        }
+    }
+
+    @Test
+    void aDepartureOfAnIncarnationThatWasReplacedIsRefusedAndLeavesTheReplacementActive() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        long replacement = membership.issueCounter("pod-1", "inc-2", 1).value();
+        assertTrue(membership.register("pod-1", "inc-2", replacement).ok());
+
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        serve(last());
+        assertFalse(left.join());
+        assertEquals(1, departures());
         assertEquals(ControllerState.MemberState.ACTIVE, store.current().controller().members().get("pod-1").state());
+        assertEquals("inc-2", store.current().controller().members().get("pod-1").incarnationId());
+        assertTrue(logged(Level.WARNING).stream().anyMatch(l -> l.contains("refused the departure") && l.contains("pod-1")), logged(Level.WARNING).toString());
+    }
+
+    @Test
+    void aClosedRegistrationCountsAsRecordedBecauseTheDepartureIsIdempotent() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        reply(last(), 409, ControllerProtocol.body(new Result(Outcome.CLOSED, 0)));
+        assertTrue(left.join());
+    }
+
+    @Test
+    void closingEndsADepartureInProgressAndIgnoresItsLateResult() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
+        Pending departure = last();
+        client.close();
+        assertFalse(left.join());
+        assertTrue(departure.cancelled);
+        advance(Duration.ofMinutes(1));
+        assertEquals(1, departures());
     }
 
     @Test
@@ -1006,7 +1297,7 @@ class ControllerClientTest {
         Pending poll = last();
         int before = calls.size();
 
-        CompletableFuture<Boolean> left = client.depart();
+        CompletableFuture<Boolean> left = client.depart(BUDGET);
         assertTrue(poll.cancelled);
         assertEquals(before, calls.size());
         assertFalse(left.isDone());
