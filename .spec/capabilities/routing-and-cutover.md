@@ -169,6 +169,8 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to e
   It SHALL include a sanitized path when the endpoint is recognized, replacing request-supplied path segments with placeholders and omitting the query and fragment; otherwise it SHALL omit the path.
   The warning for an oversized key SHALL also name its source, such as a cookie, token parameter, bearer token or path.
   The proxy admits requests locally and calls the controller only for the queue-dependent hold, so routing goes on while the controller is lost and the queue keeps its indexes (`D-314`).
+  Rejected: copying queue keys to the proxies; synchronous calls to the controller for all routing.
+  Revisit: with [017](../specs/017-in-flight-hold/spec.md).
 - **R-PRX-133** (027) WHILE the mode is steady, THE proxy SHALL NOT call the controller for the hold, whether replication uses the `proxy` or `direct` route.
   Why: the hold applies during the drain and closing step, not during steady routing.
 - **R-PRX-134** (027) WHEN a hold call times out, THE proxy SHALL forward the request, as a hold that times out does (`R-PRX-19`).
