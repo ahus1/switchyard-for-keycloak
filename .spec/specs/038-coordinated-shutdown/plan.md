@@ -1,9 +1,9 @@
 # 038 Coordinated controller and proxy shutdown: technical plan
 
-Status: draft; not reviewed.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-The specification is accepted; this plan waits for review.
+The specification and this plan are accepted.
 
 ## Spec changes
 
