@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard: tasks
 
-Status: in progress.
+Status: in progress; manual-trigger task approved.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -24,7 +24,8 @@ T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workloa
 The maintainer approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
 After separate authorization, T-397's ruleset change was applied and verified through the GitHub API; no direct push was attempted.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-Next: T-389, publish a fresh assessment and recheck the hosted security findings.
+The maintainer accepted R-CI-52 and D-352 for manual assessment and approved T-398.
+Next: T-398, then merge the workflow with maintainer permission before the hosted assessment in T-389.
 
 ## Phase A: assessment and initial evidence
 
@@ -108,14 +109,24 @@ Next: T-389, publish a fresh assessment and recheck the hosted security findings
   Done when: the ruleset requires PRs, has zero required approvals, restricts bypass to PRs, preserves existing protections and is confirmed by a fresh API read.
   Prerequisites: T-388 and separate explicit settings-change permission.
 
+- [ ] **T-398 Maintainers can request a trusted Scorecard assessment.**
+  Add manual dispatch to the Scorecard workflow and use full default-branch ref and canonical-repository guards for both jobs (`R-CI-52`, `D-352`).
+  Preserve the existing schedule, path-filtered push trigger, permissions, action allowlist and separate outcome reporting.
+  Add focused checks for the manual trigger and guards, including non-default branches, same-named tags and forks.
+  Document how to start a run on `main` and verify whether it published.
+  Done when: the focused checks and `dev/ci.sh lint docs` pass; hosted publication remains for T-389 after the workflow is merged.
+  Prerequisites: T-397 and approval of this task.
+
 ## Phase D: evidence, maintainer acceptance and living requirements
 
 - [ ] **T-389 The remediated baseline has a fresh published assessment.**
   After every approved correction, obtain a fresh hosted scan and publication and recheck actual settings and CodeQL results (`R-CI-40` to `R-CI-43`, `R-CI-48`, `R-CI-49`).
   Record before-and-after scores, tested commits and runs, remaining findings and approved exceptions.
+  After the manual-trigger workflow is merged, run it manually on `main` and verify the assessed commit, scan, artifact, code-scanning upload and actual publication (`R-CI-52`).
+  Report a rejection or unavailable publication service rather than treating a completed scan as a refreshed public result.
   Check the real public badge and viewer without overriding colors, hiding checks or treating eight out of ten as a mandatory gate.
   Done when: fresh publication and controls are verified, required evidence is retained, and no important finding remains without a verified fix or explicit acceptance.
-  Prerequisites: T-388 and T-393 through T-397.
+  Prerequisites: T-388, T-393 through T-398, and maintainer permission to push and merge the workflow.
 
 - [ ] **T-390 Maintainers and reviewers can find the baseline and its limits.**
   Add the linked README badge and limitation statement, and complete `docs/development/security-baseline.md` with the review procedure, results locations and accepted baseline evidence (`R-DOC-63`, `R-DOC-64`).
@@ -131,7 +142,7 @@ Next: T-389, publish a fresh assessment and recheck the hosted security findings
   Prerequisites: every earlier task and any added remediation task.
 
 - [ ] **T-392 The living requirements describe the delivered baseline.**
-  Fold the accepted requirements, including R-CI-50 and R-CI-51, into the CI/release and docs capability files, moving single-requirement decisions including D-350 and D-351 into their requirements and removing those rows from the decision log.
+  Fold the accepted requirements, including R-CI-50 through R-CI-52, into the CI/release and docs capability files, moving single-requirement decisions including D-350 through D-352 into their requirements and removing those rows from the decision log.
   Review the personas, roadmap, 010 references and other living documents under [Keeping the documents current](../../../docs/development/keeping-docs-current.md).
   Freeze the spec, plan and task list only after all delivery and acceptance requirements hold.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass, every requirement resolves in its capability file, and all tasks are complete.

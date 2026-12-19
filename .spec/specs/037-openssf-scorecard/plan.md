@@ -6,6 +6,31 @@ This plan implements [spec.md](spec.md) within the rules of the [constitution](.
 The spec and plan are accepted; implementation waits for atomic-task approval.
 Its decisions are recorded in [decisions.md](../../decisions.md).
 
+## Manual-trigger amendment
+
+This accepted amendment implements `R-CI-52` and supersedes `D-344`.
+
+Add `workflow_dispatch` to the existing Scorecard workflow without inputs.
+For both jobs, compare `github.ref` to `refs/heads/` followed by the repository's default branch, and retain the canonical-repository guard.
+GitHub compares strings without case sensitivity, so the guard rejects a tag with the default branch's name and other branch names, but accepts a branch name that differs only in case.
+This is an accidental-publication guard, not a security boundary.
+GitHub executes the selected ref's workflow revision, so a separately modified workflow on another branch can remove its own guard; the guard is not a repository-wide policy for arbitrary branch revisions.
+
+Keep the schedule, path-filtered push trigger, action allowlist, permissions, publication behavior and separate reporting unchanged.
+Document how a maintainer selects `main` for a manual run and checks the run's scan and publication outcomes.
+The pinned action labels `workflow_dispatch` experimental; a successful scan alone does not establish that the public service accepted its results.
+
+**D-352**: Allow manual assessment of the canonical default branch alongside the existing scheduled and path-filtered push triggers.
+Why: maintainers can assess dependency and settings changes on demand without waiting for the weekly schedule, while reducing accidental publication from another ref.
+Alternatives rejected: waiting for the schedule, creating an unrelated commit to trigger a push, and treating an unpublished manual assessment as a refreshed public badge.
+Revisit if upstream changes manual-trigger support or rejects a verified default-branch publication.
+
+Verify `R-CI-52` with focused workflow checks for manual dispatch, full branch-ref and repository guards on both jobs, and rejection of other branches, same-named tags and forks.
+Keep the existing outcome fixtures and run `dev/ci.sh lint docs`.
+After the workflow is merged, a separately authorized hosted manual run on `main` must verify the assessed commit, scan, artifact, code-scanning upload and actual publication; record a rejection or unavailable service rather than claiming success.
+Local checks cannot prove the public service accepts a manually dispatched result.
+Any hosted off-branch check must use an authorized, unmodified workflow revision and must not publish.
+
 ## Spec changes
 
 None.
@@ -89,6 +114,7 @@ Treat eight out of ten as an improvement target, not a reason to hide a check or
   Why: settings can change without commits, and Scorecard must not become a release gate.
   Alternatives rejected: integration into the required CI summary, privileged PR triggers and reliance on the experimental manual trigger for publication.
   Revisit: upstream changes its supported publication triggers.
+  Superseded by `D-352`.
 
 - **D-345** Keep analysis within the publishing allowlist and move additional outcome reporting to an unprivileged job.
   Why: arbitrary shell steps in the analysis job can cause the public API to reject otherwise valid results.
@@ -145,6 +171,7 @@ Treat eight out of ten as an improvement target, not a reason to hide a check or
 | `R-CI-49` | Fresh published report, settings and scanner results, before-and-after comparison and exception review. |
 | `R-CI-50` | Inspect the weekly npm entries, directories and seven-day cooldown in Dependabot configuration; verify both lockfiles and run the relevant npm/docs checks. |
 | `R-CI-51` | Inspect the active `main` ruleset to confirm pull requests are required with zero approvals, bypass is limited to pull requests, and the existing status and branch protections remain enabled. |
+| `R-CI-52` | Manual-dispatch and full-ref workflow fixtures; hosted default-branch run verifies the scan, report and publication. |
 | `R-DOC-63` | README link and wording checks, plus the actual public badge and viewer. |
 | `R-DOC-64` | Maintainer walkthrough of the security policy, contributor guidance and baseline guide. |
 
