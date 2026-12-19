@@ -37,9 +37,9 @@ The public proxy has a five-second readiness delay followed by one 20-second bud
 Its departure wait has a fixed maximum of 20 seconds, but a long request can leave less or no time for departure.
 The proxy's poll-retry delay runs independently and does not add to a stopping proxy's departure wait.
 
-The controller also has a five-second delay and a 20-second graceful-shutdown timeout today; the latter is an upper bound, not an unconditional wait.
+The controller will instead have a one-second delay and a five-second graceful-shutdown timeout by default; the latter is an upper bound, not an unconditional wait.
 Finishing a proxy long poll early avoids holding that shutdown open for the poll's normal ten seconds.
-Kubernetes' default 30-second Pod grace period also covers lifecycle hooks and process teardown, so the five seconds beyond these default periods are a margin, not a guarantee.
+Kubernetes' default 30-second Pod grace period also covers lifecycle hooks and process teardown, so the margins beyond these default periods are not guarantees.
 When the controller Pod terminates, Kubernetes marks its Service endpoint unready asynchronously; existing connections and direct Pod access can still reach it during the delay.
 
 ## Requirements
@@ -47,9 +47,11 @@ When the controller Pod terminates, Kubernetes marks its Service endpoint unread
 ### [State and status](../../capabilities/state-and-status.md)
 
 - **R-PRX-145** WHILE the controller is in its shutdown delay, THE controller SHALL continue accepting and processing incoming requests normally, including proxy, extension and operator requests.
-  WHEN a proxy poll is outstanding or arrives during shutdown while the controller can accept it, THE controller SHALL answer it promptly with the normal desired state and a shutdown signal, without holding the poll open.
+  WHEN shutdown starts, THE controller SHALL immediately wake outstanding proxy polls and answer them with the normal desired state and a shutdown signal, without waiting for their normal timeout, another poll or the end of the shutdown delay.
+  WHEN a proxy poll arrives during shutdown while the controller can accept it, THE controller SHALL answer it promptly with the normal desired state and a shutdown signal, without holding the poll open.
   A poll's reported acknowledgement and counters SHALL be processed normally; the response itself SHALL NOT acknowledge a state that the proxy has not yet applied.
-  After the shutdown delay, the controller SHALL stop accepting new connections and let in-flight requests finish within its existing shutdown timeout.
+  After the shutdown delay, the controller SHALL stop accepting new connections and let in-flight requests finish within its shutdown timeout.
+  THE controller SHALL default its shutdown delay to one second and its shutdown timeout to five seconds, while preserving operator overrides of those settings.
   Why: a long poll held for its normal ten seconds can prolong a controller replacement.
 - **R-PRX-146** WHEN an established proxy receives a shutdown signal with desired state, THE proxy SHALL apply that state, continue serving with its applied configuration, wait approximately five seconds with jitter before its next poll, and resume the existing retry and reconnect rules if the controller remains unavailable.
   THE proxy SHALL acknowledge the applied state only in a subsequent poll.
@@ -74,9 +76,10 @@ When the controller Pod terminates, Kubernetes marks its Service endpoint unread
 - **R-TST-28** WHEN a proxy and controller are replaced with overlapping graceful shutdowns and the controller becomes reachable in time for the proxy to confirm its departure within the shared shutdown timeout, THE automated tests SHALL verify that the old proxy's departure is recorded, the replacement proxy applies the controller's state, and public requests continue without a failed response.
   The tests SHALL also cover a controller that remains unavailable beyond the wait and a request drain that exhausts the shared timeout, without marking the unconfirmed proxy safely gone.
   They SHALL verify that the departure wait does not exceed 20 seconds even when the shutdown timeout is longer.
-  They SHALL verify that the controller processes incoming requests normally during its shutdown delay, including the contents of polls, and answers outstanding and new polls without the normal long wait.
+  They SHALL verify that the controller processes incoming requests normally during its shutdown delay, including the contents of polls, wakes outstanding polls as shutdown starts without waiting for the delay or another poll, and answers new polls without the normal long wait.
+  They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
 - **R-SBX-32** THE Kubernetes example SHALL work with the default 30-second Pod termination grace period without extending it for proxy departures.
-  With the defaults, the five-second shutdown delay and shared 20-second shutdown timeout leave five seconds for process and orchestration overhead.
+  With the proxy defaults, the five-second shutdown delay and shared 20-second shutdown timeout leave five seconds for process and orchestration overhead.
   The shutdown work this feature adds SHALL fit inside those existing periods rather than adding another wait after the timeout.
   The example SHALL NOT rely on a Deployment rollout's success alone as proof that an old Pod has terminated or reported its departure.
 
@@ -109,13 +112,8 @@ When the controller Pod terminates, Kubernetes marks its Service endpoint unread
 - Quarkus 3.40.2.1 runs its shutdown-delay notification, the configured delay and the graceful-shutdown timeout before the `ShutdownEvent` observer in `RoleStartup`.
   The current three-second departure wait is therefore additional to those waits; simply increasing it to 20 seconds could consume up to 45 seconds before other shutdown work.
   Integrate the departure into the existing budget and keep shutdown-delay callbacks bounded; see Quarkus' [`ShutdownRecorder`](https://github.com/quarkusio/quarkus/blob/3.40.2.1/core/runtime/src/main/java/io/quarkus/runtime/shutdown/ShutdownRecorder.java), [`Application.stop`](https://github.com/quarkusio/quarkus/blob/3.40.2.1/core/runtime/src/main/java/io/quarkus/runtime/Application.java) and [graceful-shutdown guide](https://quarkus.io/guides/lifecycle#graceful-shutdown).
-- Consider whether the controller needs the same shutdown delay and timeout as the public proxy, while allowing real in-flight work to finish and recording the graceful stop and any discarded queue.
+- Set role-specific defaults without overriding values set by an operator, and continue recording the graceful stop and any discarded controller queue.
+- Quarkus 3.40.2.1 sends HTTP/2 `GOAWAY` for a supported client after a request handled during shutdown completes, not immediately to every existing connection; it waits for active requests, not idle connections.
+  See its [`GracefulShutdownFilter`](https://github.com/quarkusio/quarkus/blob/3.40.2.1/extensions/vertx-http/runtime/src/main/java/io/quarkus/vertx/http/runtime/filters/GracefulShutdownFilter.java).
 - Keep the departure call independent of the delayed poll retry, and ensure the shutdown signal does not prevent the controller from recording departures while it is still reachable.
 - In the Kubernetes test, retain evidence of terminating proxy and controller Pods so a missed departure can be investigated after their Pods disappear.
-
-## Open questions
-
-- Is approximately five seconds with jitter the right poll retry after a shutdown signal?
-- Should the controller use a one-second shutdown delay and a one-second drain timeout, instead of the current five and 20 seconds?
-  The timeout is a maximum, not a mandatory wait, and a one-second limit could interrupt a hold whose default timeout is two seconds or another in-flight operation.
-  A short delay also cannot guarantee that Service endpoint changes have propagated everywhere.
