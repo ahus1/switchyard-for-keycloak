@@ -3,7 +3,7 @@
 Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md) and the security guidance of [037](../specs/037-openssf-scorecard/spec.md) folded in.
 
 This is the current contract of the user-facing documentation: `README.md`, `SECURITY.md` and the pages in `docs/` that operators, application owners, security reviewers and evaluators read, apart from the spike reports.
-It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), restated as the docs hold them now.
+It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [037](../specs/037-openssf-scorecard/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), restated as the docs hold them now.
 Where an older requirement below says the proxy for the state, the queue, the status or the management interface, the docs now name the controller (`R-DOC-62`).
 Those specs stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-DOC-n`)", and none of these means it is live.
@@ -139,6 +139,9 @@ Out of scope:
   Rejected: letting `force` skip the recording refusals, and letting a cutover while Switchyard sleeps change only the mode, because both diverge the clusters.
 - **R-DOC-61** (027) THE operator guidance SHALL explain that a controller whose state storage is lost may no longer know about established proxies, including isolated ones that still serve, and that the operator must check or fence those proxies before relying on a replacement controller (user decision).
   This recovery relies on the operator; the controller does not enforce a separate lost-membership recovery gate.
+- **R-DOC-65** (038) THE operator guidance SHALL describe the shared shutdown timeout, including that in-flight requests consume time available for the departure wait, the need to size an orchestrator's termination grace period for the shutdown delay and timeout, and the recovery when a departure remains unconfirmed.
+  It SHALL state that a shutdown signal or retry cannot guarantee a departure after a crash, forced kill or prolonged controller outage.
+  It SHALL explain that a request can still reach a departed proxy before its process stops, what stale state can cause, and how an operator can avoid a switch or freeze change until the proxy has stopped.
 - **R-DOC-22** THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.
 
 ### Reference
@@ -201,6 +204,7 @@ Those that do are under their requirement.
 | `R-DOC-59` | the `compose` job, which fails when the unpacked ZIP's READMEs hold a marker or a "Developer mode" heading |
 | `R-DOC-61` | the review of the runbook against the spec, for the resync and the external fencing; `ProxyHaIT` and `FileStateStoreTest` for the restart, the lost queue and the absent state it describes |
 | `R-DOC-63`, `R-DOC-64` | README badge and viewer check, and a maintainer walkthrough of `SECURITY.md`, `CONTRIBUTING.md` and the [security baseline](../../docs/development/security-baseline.md) |
+| `R-DOC-65` | review of the operations and architecture guides, release notes and threat model against the administrator and on-call SRE personas, and `dev/ci.sh docs` |
 | `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57`, `R-DOC-58`, `R-DOC-62` (027) | `dev/ci.sh compose docs lint` and the review of the pages against the spec and the personas: TLS, safe rollout, state loss and the operator's recovery |
 | every other `R-DOC-*` here | the review of each page against its persona, markdownlint, lychee and `CheckIds` |
 
@@ -224,3 +228,4 @@ Those that do are under their requirement.
 - [027](../specs/027-proxy-high-availability/spec.md) split the docs into public proxies and a controller (`R-DOC-62`), added the check or fencing of established proxies after a lost controller state (`R-DOC-61`), and restated `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57` and `R-DOC-58` for the controller's state, the rolling of proxies and the fencing of a controller, without `D-60`.
   In the capability, `R-DOC-36` was amended so that the bypass applies when no public proxy can serve.
 - [037](../specs/037-openssf-scorecard/spec.md) added the linked Scorecard badge and security-baseline guidance (`R-DOC-63`, `R-DOC-64`).
+- [038](../specs/038-coordinated-shutdown/spec.md) added the operator guidance for the shared shutdown budget, unconfirmed departure and late-request window (`R-DOC-65`).

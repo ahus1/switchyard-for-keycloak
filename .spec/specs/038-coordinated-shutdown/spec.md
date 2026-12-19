@@ -1,6 +1,8 @@
 # 038 Coordinated controller and proxy shutdown
 
-Status: accepted.
+Status: accepted; frozen.
+
+The living requirements are in [State and status](../../capabilities/state-and-status.md), [Sandbox and tests](../../capabilities/sandbox-and-tests.md) and [User docs](../../capabilities/docs.md).
 
 ## Goal
 

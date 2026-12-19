@@ -3,7 +3,7 @@
 Status: living; a capability file of the living specs (`D-278`).
 
 This is the current contract of what Switchyard keeps about itself and what it tells operators: the controller's state file, the desired state it distributes to the public proxies and their membership, each role's start, readiness and shutdown, the controller's listeners, the status JSON and the status page, the verdicts, the advice, the codes of states, advice and refusals, the versions it reports and the timeline of changes.
-It collects the requirements `R-STA-*` and the `R-PRX-*` of the state, membership and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
+It collects the requirements `R-STA-*` and the `R-PRX-*` of the state, membership and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 Since 027, one controller keeps the state file, the status and the timeline, and one or more public proxies apply the desired state it distributes (`CA-28`); where a requirement below that 027 did not restate names the proxy as the one that keeps the state, answers the status or records the timeline, it holds for the controller.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-STA-n`)", and none of these means it is live.
@@ -82,9 +82,11 @@ Out of scope:
 - **R-PRX-122** (027) WHEN an established proxy loses contact with the controller, THE proxy SHALL continue serving with its last applied state without a time limit (user decision).
   It SHALL NOT derive a new desired state from Keycloak capture reports while the controller is unreachable.
 - **R-PRX-123** (027) WHEN an isolated proxy reconnects, THE proxy SHALL apply and acknowledge the controller's current state.
-- **R-PRX-124** (027) WHEN a proxy shuts down gracefully, THE proxy SHALL become unready and keep serving for the existing shutdown delay, then stop accepting new connections, continue receiving and applying controller configuration while waiting for in-flight requests to finish, and then tell the controller it is leaving (user decision).
-- **R-PRX-125** (027) THE controller SHALL remember each known proxy across controller restarts and SHALL NOT exclude it from acknowledgements merely because it has not been heard from (user decision).
-  A proxy is safely gone after a graceful departure or verified external fencing; the means of fencing remain open.
+- **R-PRX-124** (restated, 038) WHEN a proxy shuts down gracefully, THE proxy SHALL become unready, keep serving through its shutdown delay and follow Quarkus' subsequent graceful request handling.
+  It SHALL continue receiving and applying controller configuration while Quarkus waits for in-flight requests, then tell the controller it is leaving within the remaining shutdown timeout.
+- **R-PRX-125** (restated, 038) THE controller SHALL remember each known proxy across controller restarts and SHALL NOT exclude it from acknowledgements merely because it has not been heard from.
+  A proxy counts as gone for the controller's barriers after a graceful departure or verified external fencing.
+  A graceful departure does not guarantee that the process has stopped or cannot receive another request before it stops (`L-52`, `D-355`).
   Why: an isolated proxy may still serve with stale mode or freeze rules.
 - **R-PRX-126** (027) WHEN an operator has verified that a missing proxy is externally fenced, THE controller SHALL provide an authenticated REST endpoint for the operator to report that proxy as safely gone (user decision).
   THE operator SHALL ensure that the fenced proxy cannot resume serving stale state (user decision).
@@ -101,9 +103,36 @@ Out of scope:
   A departure SHALL advance the counter and close that registration, so a delayed retry cannot register the departed incarnation again.
   A delayed acknowledgement SHALL NOT move the controller's acknowledged counter backwards, and a delayed departure from an earlier incarnation SHALL NOT remove a newer one.
 - **R-PRX-130** (027) THE controller SHALL keep a small history of earlier incarnations for each Pod and SHALL reject their delayed registrations (user decision).
-- **R-PRX-131** (027) THE proxy SHALL keep at most one long poll in flight and retry a failed poll about every second during a drain or its closing step, and outside these steps back off to an interval of at most 10 seconds (user decision).
+- **R-PRX-131** (restated, 038) THE proxy SHALL keep at most one long poll in flight and retry a failed poll about every second during a drain or its closing step, and outside these steps back off to an interval of at most 10 seconds, except for the controller's planned-shutdown signal in `R-PRX-146`.
   Retries use jitter, and a short connection timeout prevents an unreachable controller from indefinitely delaying the next attempt.
   The same poll carries configuration and counts, and a failed poll or hold call starts the hold bypass of `R-PRX-135` (`D-316`).
+- **R-PRX-145** (038) WHILE the controller can accept incoming requests during shutdown, THE controller SHALL continue processing them normally, including proxy, extension and operator requests.
+  WHEN shutdown starts, THE controller SHALL immediately wake outstanding proxy polls and answer them with the normal desired state and a shutdown signal, without waiting for their normal timeout, another poll or the end of the shutdown delay.
+  WHEN a proxy poll arrives during shutdown while the controller can accept it, THE controller SHALL answer it promptly with the normal desired state and a shutdown signal, without holding the poll open.
+  A poll's reported acknowledgement and counters SHALL be processed normally; the response itself SHALL NOT acknowledge a state that the proxy has not yet applied.
+  Every normal poll response carries the required boolean `controllerShuttingDown`; it is transient and peers run the same Switchyard version.
+  After the shutdown delay, the controller SHALL follow Quarkus' graceful request handling within its shutdown timeout; the listener may still accept connections and requests during that wait.
+  THE controller SHALL default its shutdown delay to one second and its shutdown timeout to five seconds, while preserving operator overrides of those settings.
+  Why: a long poll held for its normal ten seconds can prolong a controller replacement (`D-353`, `D-354`).
+- **R-PRX-146** (038) WHEN an established proxy receives a shutdown signal with desired state, THE proxy SHALL apply that state, continue serving with its applied configuration, wait approximately five seconds with jitter before its next poll, and resume the existing retry and reconnect rules if the controller remains unavailable.
+  THE proxy SHALL acknowledge the applied state only in a subsequent poll.
+  Why: established proxies keep public traffic moving without a synchronized burst of reconnects (`D-353`).
+- **R-PRX-147** (038) WHEN a proxy is stopping and cannot confirm its departure because the controller is unavailable or restarting, THE proxy SHALL retry the authenticated departure for at most 20 seconds and no longer than the time remaining in its shutdown timeout after Quarkus' graceful request wait.
+  The timeout is `quarkus.shutdown.timeout`, 20 seconds by default, shared by request draining and the departure wait rather than added to either.
+  The departure wait's 20-second maximum is fixed and has no separate operator option; revisit it if an operator requests one in an RFE.
+  The wait SHALL end promptly when the controller confirms the departure or permanently refuses the incarnation.
+  Starting a departure SHALL NOT wait for a scheduled poll retry.
+  Cancelling an outstanding poll and waiting for it to settle MAY consume the departure budget; IF it does not settle in time, THEN the departure remains unconfirmed.
+  Why: a short controller replacement can otherwise leave a stopped proxy recorded as active (`D-354`, `D-356`).
+- **R-PRX-148** (038) WHILE a proxy waits to report its departure, THE proxy SHALL remain unready and SHALL NOT start a new controller long poll.
+  It SHALL follow Quarkus' graceful HTTP handling without adding a separate public-request admission guard (`D-355`).
+  A retry SHALL use the existing incarnation and ordering protections, and a late departure SHALL NOT close a replacement incarnation.
+- **R-PRX-149** (038) IF the departure wait ends without confirmation, THEN THE proxy SHALL stop and log that the departure was not confirmed, identify the proxy and state that an operator must verify it is stopped before reporting it as fenced.
+  THE controller SHALL retain the proxy as a known member until a valid departure or verified external fencing.
+- **R-PRX-150** (038) WHEN a proxy or controller cannot receive or send a shutdown signal, THE proxy SHALL continue the existing loss-of-contact and retry behavior without treating silence or a failed call as a confirmed departure.
+  Why: shutdown signals are best effort and Kubernetes can remove a terminating controller from its Service before a proxy reaches it.
+- **R-PRX-151** (038) WHEN a controller is shutting down, THE controller SHALL continue to handle a valid proxy departure while its regular listener can still accept it, rather than delaying that departure by the poll retry interval.
+  Why: a retiring proxy needs to close its membership even while other proxies defer polling (`D-356`).
 - **R-STA-35** (027) THE status SHALL derive the freeze as not frozen, freezing or frozen from the desired state and the acknowledgements of known proxies; WHEN every known proxy has applied the freeze or is safely gone, THE controller SHALL report frozen without waiting for requests admitted under the previous rules (user decision).
   Why: the proxy cannot always tell whether a disconnected request has finished its work in Keycloak.
 - **R-STA-36** (027) WHEN the freeze is released but a known proxy has not applied the release, THE status SHALL warn that the proxy may still enforce it.
@@ -129,9 +158,11 @@ Out of scope:
   The public proxy's readiness SHALL require its first controller configuration to be applied and its public routes to be serving, not the clusters to be reachable or ready.
   Why: a cluster that is down must not take the proxy out of its load balancer, as the proxy still routes to the other one.
   Why no separate freeze check at the proxy: the first applied configuration already includes the controller's freeze decision, and no public request is forwarded before that configuration is applied.
-- **R-PRX-50** (restated, 027) WHEN the proxy is asked to stop, THE proxy SHALL report not ready and keep serving for a shutdown delay, `quarkus.shutdown.delay`, then stop accepting connections and let requests in flight finish within a shutdown timeout, `quarkus.shutdown.timeout`, before it stops.
-  It SHALL continue receiving and applying controller configuration while waiting and notify the controller of departure after its requests finish (`R-PRX-124`).
-  Why 5 and 20 seconds (`D-177`): a Kubernetes Service drops the endpoint before the proxy stops accepting, and the requests in flight finish within Kubernetes' default grace period of 30 seconds; the `dev` and `test` profiles set the delay to `0s`.
+- **R-PRX-50** (restated, 038) WHEN the proxy is asked to stop, THE proxy SHALL report not ready and keep serving for `quarkus.shutdown.delay`, five seconds by default, then follow Quarkus' graceful request handling for at most `quarkus.shutdown.timeout`, 20 seconds by default.
+  Within the same timeout, it SHALL attempt its departure after Quarkus' graceful request wait, using any remaining time for retries.
+  It SHALL continue receiving and applying controller configuration while waiting for in-flight requests.
+  IF the timeout expires before the departure is confirmed, THEN it SHALL stop without claiming a confirmed departure (`R-PRX-124`).
+  Why 5 and 20 seconds (`D-177`, `D-354`): the readiness delay gives the load balancer time to notice, and the shared request and departure budget fits inside Kubernetes' default grace period of 30 seconds without an added wait; the `dev` and `test` profiles set the delay to `0s`.
   Rejected: no delay, which drops requests during a rolling update; longer values, which need a longer grace period.
   Revisit: if other load balancers need more.
 - **R-PRX-52** (restated, 027; severity amended by `R-LOG-10`) THE controller SHALL log a `WARN` line WHEN it shuts down while a cluster records, and an `ERROR` line for each target whose queued changes it loses (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, it SHALL log at `INFO`, saying that this is expected only after a restart of the single controller; and WHEN the capture state that the nodes report after its start differs from its state file's, it SHALL log at `WARN`, naming the cluster, the nodes and both states, until it has pushed its own state.
@@ -332,7 +363,8 @@ Those that do are under their requirement.
   (The 001 text said one instance serves all traffic, before `D-130` allowed several while asleep.)
   Since 027, the queue and the `seqId` counter live in the single controller, and several public proxies may serve while recording (`CA-28`, `R-PRX-115`).
 - **A-84** The proxy and every extension run the same Switchyard version (`C-2`), so a changed status or body needs no handling of mixed versions.
-  Since 027, the proxies, the controller and the extensions run the same version, except during an update while Switchyard sleeps (`R-PRX-116`).
+  Since 027, this applies to the proxies, the controller and the extensions.
+  The poll protocol of 038 does not guarantee mixed-version compatibility during an update while Switchyard sleeps.
 
 ## Verification
 
@@ -341,9 +373,12 @@ Those that do are under their requirement.
 | `R-PRX-15` | `CutoverTest`, `StateFileTest` |
 | `R-PRX-28` … `R-PRX-35` | `FileStateStoreTest` (atomic write, unreadable file, unknown format, unwritable directory, formats 1 and 2 read and migrated to format 3, a malformed format 3 refused, the controller's state persisted, a failed write keeps the previous state), `StateFileTest` (Quarkus test with the file enabled, empty controller state persisted before it acts), `ProxyMembershipTest` (a failed write acknowledges nothing), `CaptureAdoptionTest`, `CaptureMonitorTest` (`R-PRX-29`), `RoleConfigTest` (the proxy creates no state file), `OperatingIT` step 5 |
 | `R-PRX-117` … `R-PRX-123` | `ControllerClientTest` (the long poll, applying before acknowledging, the first configuration, reconnecting), `ProxyMembershipTest` (registration before the first configuration, ordered samples, a new incarnation counts only after it reports), `CaptureBarrierTest` and `CutoverRunTest` (waiting for every known proxy), `ManagementLogTest`, `ProxyHaIT` (`bothProxiesRouteTheSameSessionThroughSwitchAndRollback`, `anIsolatedProxyKeepsServingAndBlocksStoppingAfterReturnUntilItReconnects`, `aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
-| `R-PRX-124` | `ControllerClientTest` (`aDepartureClosesTheRegistrationAndIsRetriedAFewTimes`, `aDepartureThatFailsIsRetriedBoundedlyAndThenGivenUp`, `aDepartureCancelsThePollAndIsSentOnlyAfterItSettled`, `closingStopsPollingWithoutADeparture`), `ProxyMembershipTest` (departures and their ordering against registrations), `LifecycleTest` (`readinessIsDownDuringTheDelayWhileARequestInFlightFinishes`); not covered by a test: that the proxy keeps applying configuration while it waits for requests in flight, the order of the departure after those requests in `RoleStartup`, and a graceful departure end to end |
+| `R-PRX-124` | `ControllerClientTest` (departure retries, cancellation and ordering), `ShutdownBudgetTest` and `RoleStartupTest` (shared deadline and shutdown wait), `dev/ShutdownDefaultsCheck.java` (packaged lifecycle and departure), and `dev/ci.sh kubernetes` (graceful departures during overlapping replacement) |
 | `R-PRX-125` … `R-PRX-130` | `ProxyMembershipTest` (persistent members, counters and incarnations, bounded history, the fence and its conditions), `RoleRoutesTest` (the fence endpoint, its secret, confirmation and log line), `StateFileTest` (a fence that cannot be persisted), `ManagementLogTest` (a fence lets a blocked start finish), `ProxyHaIT` (`aMissingClosingAcknowledgementSurvivesRestartUntilAnOperatorFencesTheProxy`) |
 | `R-PRX-131` | `ControllerClientTest` (one poll in flight, the retry interval per step), `HttpControllerTransportTest` (one HTTP/2 connection or HTTP/1.1 without starving holds, timeouts and cancellation) |
+| `R-PRX-145`, `R-PRX-151` | `ControllerShutdownTest` and `ControllerShutdownLifecycleTest` (racing polls, reports and requests over HTTP/1.1 and HTTP/2), `RoleShutdownDefaultsTest`, and `dev/ShutdownDefaultsCheck.java` (packaged defaults and immediate poll wakeup) |
+| `R-PRX-146` | `ControllerClientTest` (apply before the jittered retry, acknowledge on the next poll and recover after loss), and `dev/ShutdownDefaultsCheck.java` (packaged poll retry) |
+| `R-PRX-147` … `R-PRX-150` | `ShutdownBudgetTest`, `RoleStartupTest` and `ControllerClientTest` (shared deadline, retries, stalled cancellation, refusal, late results and membership), and `dev/ShutdownDefaultsCheck.java` (packaged lifecycle, departure and cap) |
 | `R-STA-35`, `R-STA-36` | `CaptureBarrierTest` (the freeze barrier and the release warning), `StatusResponseTest` (`warnsOfAnUnacknowledgedFreezeReleaseUntilTheProxyAppliesIt`, the unconfirmed freeze of a joining proxy) |
 | `R-STA-37` | `ProxyHaIT` (`aRestartShowsTheLostQueueAndResyncHealsIt`), `FileStateStoreTest` (start and stop entries) |
 | `R-STA-38` | `StatusResponseTest` (each proxy's applied state, rules and hash, the proxies that delay the closing step, a proxy without contact), `ProxyMembershipTest`, `ManagementMetricsTest` (the controller's gauge of active proxies without contact) |
@@ -384,3 +419,4 @@ Those that do are under their requirement.
 - [029](../specs/029-node-departure/spec.md) kept the departing process's final direct-send counts under `R-STA-34`.
 - [027](../specs/027-proxy-high-availability/spec.md) split the proxy into public proxies and a single controller (`CA-28`): it added desired-state distribution and proxy membership (`R-PRX-117` to `R-PRX-131`), the freeze, release and lost-queue status (`R-STA-35` to `R-STA-38`) and the controller's listeners and the proxy's identification page (`R-PRX-142` to `R-PRX-144`, `R-STA-39`); restated the state file for the controller in format version 3 (`R-PRX-15`, `R-PRX-28` to `R-PRX-35`, `R-PRX-51`, `R-PRX-100`), the lifecycle (`R-PRX-49`, `R-PRX-50`, `R-PRX-52`), the status JSON with schema version 2 and per-proxy write counts (`R-STA-1`, `R-STA-18`), the status page (`R-STA-2`, `R-STA-19`) and the timeline (`R-STA-16`, `R-STA-17`, `R-STA-21`, `R-STA-22`); withdrew `A-5` and the status fields `writes.refused` and `writes.since`, and superseded `D-60`, `D-130` and `D-180`; with `D-312`, `D-316` and `D-319`.
 - During 027, the readiness refactor folded the initial freeze decision into the controller's state readiness and removed the redundant freeze-readiness check from public proxies (`R-PRX-49`, `R-PRX-100`).
+- [038](../specs/038-coordinated-shutdown/spec.md) added coordinated shutdown (`R-PRX-145` to `R-PRX-151`) and restated `R-PRX-50`, `R-PRX-124`, `R-PRX-125` and `R-PRX-131`; `D-353` to `D-356` span those requirements and remain in the decision log.
