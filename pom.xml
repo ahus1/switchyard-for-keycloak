@@ -92,7 +92,7 @@
         <resources-plugin.version>3.5.0</resources-plugin.version>
         <exec-plugin.version>3.8.0</exec-plugin.version>
         <dependency-plugin.version>3.11.0</dependency-plugin.version>
-        <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
+        <build-helper-plugin.version>3.9.0</build-helper-plugin.version>
         <antrun-plugin.version>3.2.0</antrun-plugin.version>
         <license-plugin.version>2.10.1</license-plugin.version>
         <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
