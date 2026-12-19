@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard: tasks
 
-Status: in progress; manual-trigger task approved.
+Status: in progress.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -24,8 +24,8 @@ T-393's trusted-ref guards and default-branch SHA selection, T-394's per-workloa
 The maintainer approved R-CI-51 and D-351 to require PRs without self-approval and restrict bypass to PRs only, and approved T-397 below.
 After separate authorization, T-397's ruleset change was applied and verified through the GitHub API; no direct push was attempted.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
-The maintainer accepted R-CI-52 and D-352 for manual assessment and approved T-398.
-Next: T-398, then merge the workflow with maintainer permission before the hosted assessment in T-389.
+The maintainer accepted R-CI-52 and D-352 for manual assessment, and T-398 implements the trigger and full-ref guard.
+Next: merge the workflow with maintainer permission, then verify the hosted manual assessment in T-389.
 
 ## Phase A: assessment and initial evidence
 
@@ -109,7 +109,7 @@ Next: T-398, then merge the workflow with maintainer permission before the hoste
   Done when: the ruleset requires PRs, has zero required approvals, restricts bypass to PRs, preserves existing protections and is confirmed by a fresh API read.
   Prerequisites: T-388 and separate explicit settings-change permission.
 
-- [ ] **T-398 Maintainers can request a trusted Scorecard assessment.**
+- [x] **T-398 Maintainers can request a trusted Scorecard assessment.**
   Add manual dispatch to the Scorecard workflow and use full default-branch ref and canonical-repository guards for both jobs (`R-CI-52`, `D-352`).
   Preserve the existing schedule, path-filtered push trigger, permissions, action allowlist and separate outcome reporting.
   Add focused checks for the manual trigger and guards, including non-default branches, same-named tags and forks.

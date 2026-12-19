@@ -134,6 +134,13 @@ No direct push was attempted.
 
 ## Results and follow-up
 
+To request an assessment, open **Actions > OpenSSF Scorecard > Run workflow**, select `main` and start the run.
+Alternatively, run `gh workflow run scorecard.yml --repo ahus1/switchyard-for-keycloak --ref main`.
+The guard skips assessment and reporting for other refs and forks, except branch names differing only in case, because GitHub compares expression strings without case sensitivity.
+It prevents accidental selection, not execution of a modified workflow from another branch.
+Manual dispatch is experimental upstream; check the run summary for both scan completion and successful publication.
+The first hosted manual run and its publication remain to be verified.
+
 The workflow run contains the analysis logs, report artifact and publication summary.
 The public Scorecard viewer shows the latest published assessment; the public API is useful for checking its commit and score.
 The repository's Code scanning page shows the uploaded SARIF findings.

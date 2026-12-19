@@ -1,6 +1,7 @@
 name: OpenSSF Scorecard
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '23 6 * * 3'
   push:
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   analysis:
-    if: github.repository == 'ahus1/switchyard-for-keycloak' && github.ref_name == github.event.repository.default_branch
+    if: github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -63,7 +64,7 @@ jobs:
 
   report:
     needs: analysis
-    if: always() && github.repository == 'ahus1/switchyard-for-keycloak' && github.ref_name == github.event.repository.default_branch
+    if: always() && github.repository == 'ahus1/switchyard-for-keycloak' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

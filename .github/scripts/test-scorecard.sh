@@ -111,9 +111,11 @@ class ScorecardTest(unittest.TestCase):
 
     def test_workflow_preserves_trust_and_publication_boundaries(self):
         guard = ("github.repository == 'ahus1/switchyard-for-keycloak' && "
-                 "github.ref_name == github.event.repository.default_branch")
-        self.assertIn("    if: " + guard, analysis)
-        self.assertIn("    if: always() && " + guard, reporting)
+                 "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
+        self.assertEqual(re.search(r"(?m)^    if: (.+)$", analysis).group(1), guard)
+        self.assertEqual(re.search(r"(?m)^    if: (.+)$", reporting).group(1),
+                         "always() && " + guard)
+        self.assertRegex(workflow, r"(?m)^  workflow_dispatch:$")
         self.assertNotRegex(workflow, r"(?m)^  (pull_request|pull_request_target):")
         self.assertIn("permissions: {}", workflow.split("jobs:", 1)[0])
         self.assertIn("    permissions: {}", reporting)
@@ -139,6 +141,25 @@ class ScorecardTest(unittest.TestCase):
         self.assertIn("steps.evidence.outcome == 'success'", analysis)
         ci = Path(".github/workflows/ci.yml").read_text()
         self.assertNotRegex(ci, r"(?m)^\s+needs:.*scorecard")
+
+    def test_manual_guard_for_repositories_and_refs(self):
+        guard = re.search(r"(?m)^    if: (.+)$", analysis).group(1)
+        match = re.fullmatch(
+            r"github\.repository == '([^']+)' && github\.ref == "
+            r"format\('([^']+)', github\.event\.repository\.default_branch\)", guard)
+        self.assertIsNotNone(match)
+        repository, branch_format = match.groups()
+        for actual_repository, ref, allowed in [
+            ("ahus1/switchyard-for-keycloak", "refs/heads/main", True),
+            ("ahus1/switchyard-for-keycloak", "refs/heads/MAIN", True),
+            ("ahus1/switchyard-for-keycloak", "refs/heads/feature", False),
+            ("ahus1/switchyard-for-keycloak", "refs/tags/main", False),
+            ("other/switchyard-for-keycloak", "refs/heads/main", False),
+        ]:
+            with self.subTest(repository=actual_repository, ref=ref):
+                matches = (actual_repository.lower() == repository.lower()
+                           and ref.lower() == branch_format.format("main").lower())
+                self.assertEqual(matches, allowed)
 
 
 unittest.main(verbosity=2)
