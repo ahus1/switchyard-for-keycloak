@@ -94,7 +94,7 @@
         <dependency-plugin.version>3.11.0</dependency-plugin.version>
         <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
         <antrun-plugin.version>3.2.0</antrun-plugin.version>
-        <license-plugin.version>2.9.0</license-plugin.version>
+        <license-plugin.version>2.10.1</license-plugin.version>
         <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
         <assembly-plugin.version>3.8.0</assembly-plugin.version>
         <versions-plugin.version>2.26.0</versions-plugin.version>
