@@ -1,6 +1,6 @@
 # 038 Coordinated controller and proxy shutdown: tasks
 
-Status: in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items and focused checks pass.
@@ -12,7 +12,7 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-404, fold the accepted requirements into the living documents and freeze the feature.
+The maintainer accepted the feature, and its requirements and verification are in the living capability files.
 The full verify passed in 8m51s, above the 7m30s budget.
 The Kubernetes job passed in the isolated `switchyard-038-t402` profile; its retained overlap evidence is named by `examples/kubernetes/.generated/rollout-evidence-switchyard-038-t402.path`.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
@@ -57,7 +57,7 @@ Preserve unrelated work, including `todo.txt`, and do not push without the maint
   Done when: the maintainer has approved the feature.
   Prerequisites: T-402.
 
-- [ ] **T-404 The living documents describe coordinated shutdown.**
+- [x] **T-404 The living documents describe coordinated shutdown.**
   Fold the new and restated requirements and their verification into the relevant capability files, and fold single-requirement decisions into their requirements.
   Review the PRFAQ, roadmap, personas, feedback, release notes, user guides, threat model and slides as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Done when: the full verify and documentation checks pass, `CheckIds.java` passes, every requirement is in a capability file, and the spec, plan and tasks are frozen.

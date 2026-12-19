@@ -531,6 +531,7 @@ Readiness does not say whether the clusters are ready, so a cluster that is down
 When the proxy is asked to stop, for example with `SIGTERM`, it reports not ready and keeps serving for 5 seconds, so the load balancer or the Kubernetes Service stops sending it traffic.
 It then waits for the requests in flight to finish, for at most 20 seconds, before it stops; its listener can still accept requests during that wait.
 Both fit within Kubernetes' default grace period of 30 seconds.
+If you change either setting, size the orchestrator's termination grace period for the delay and timeout together, plus any lifecycle hooks and process teardown.
 
 The proxy also tells the controller that it departs, so that the controller no longer waits for it.
 It does so after the wait for requests, within the same 20 seconds, so a request that takes a long time leaves less time for the departure, and a request that uses all of it leaves none.

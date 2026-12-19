@@ -38,6 +38,12 @@ Tell us:
 The controller warns if the proxies' last reports still show requests on the old cluster after the bounded closing wait; a late write can overwrite a newer change on the new cluster ([known limitation](../.spec/known-limitations.md#users)). <!-- L-37 -->
 Tell us whether you see these warnings, whether the requests were still running, and whether you had to reconcile any changes.
 
+## Do the shutdown waits fit your rollout?
+
+A stopping proxy shares its shutdown timeout between finishing requests and reporting its departure; after the controller records the departure, a late request can still reach the proxy before it stops ([known limitation](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-52 -->
+That request can use stale routing or freeze rules, so wait until the proxy stops before switching or changing the freeze.
+Tell us whether the default waits leave enough time to report departure during your controller replacements, and whether waiting for the old proxy to stop before a switch or freeze change is practical.
+
 ## Does the clock check refuse on clocks you keep in sync?
 
 The controller refuses to wake Switchyard or start a cutover while a Keycloak node's clock differs from its own by more than 2 seconds, as a cluster then refuses batches that it would apply too late (see the [preconditions](operations.md#preconditions)). <!-- D-276 -->

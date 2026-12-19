@@ -1,9 +1,10 @@
 # 038 Coordinated controller and proxy shutdown: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-The specification and this plan are accepted.
+The specification, plan and implementation are accepted.
+Decisions spanning requirements remain in [decisions.md](../../decisions.md); the living requirements are in the capability files named by the [specification](spec.md).
 
 ## Spec changes
 

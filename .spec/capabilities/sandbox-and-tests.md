@@ -4,7 +4,7 @@ Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019
 
 This is the current contract of the places where people try Switchyard and where its tests run: the developer sandbox and its helper scripts, the container environment that the sandbox and the end-to-end tests share, the rules every test follows, the tests that later features asked for, the Docker Compose example with its smoke test, and the Kubernetes example.
 Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the modules `switchyard-e2e-providers` and `switchyard-e2e-nightly-providers`, `examples/compose/` with `examples/smoke-test.sh`, `examples/kubernetes/`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
-It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [030](../specs/030-event-type-compatibility/spec.md), as they hold now, with the latest restatement of each.
+It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [030](../specs/030-event-type-compatibility/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), as they hold now, with the latest restatement of each.
 Where an older requirement below says the proxy for the state, the queue or the management interface, the controller role now holds it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)).
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SBX-n`)", and none of these means it is live.
@@ -161,6 +161,12 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
 
 - **R-TST-21** (027) THE tests SHALL exercise multiple proxies and a controller, their desired-state acknowledgements and in-flight counts, joining and departure including delayed messages, pending and cancelled recording, freeze and rules propagation, hold bypass and recovery, a switch and rollback with an isolated proxy, drain countdown expiry during controller loss, controller recovery, and the configuration and authentication changes.
   The end-to-end test with two public proxies, `ProxyHaIT`, runs in the extended profile, as it owns its environment; the unit and Quarkus tests of the proxy module cover each step on its own.
+- **R-TST-28** (038) WHEN a proxy and controller are replaced with overlapping graceful shutdowns and the controller becomes reachable in time for the proxy to confirm its departure within the shared shutdown timeout, THE automated tests SHALL verify that the old proxy's departure is recorded, the replacement proxy applies the controller's state, and public requests continue without a failed response.
+  The tests SHALL also cover a controller that remains unavailable beyond the wait, a request drain that exhausts the shared timeout, and a poll cancellation that does not settle within the departure budget, without marking the unconfirmed proxy safely gone.
+  They SHALL verify that the departure wait does not exceed 20 seconds even when the shutdown timeout is longer.
+  They SHALL verify that the controller processes incoming requests normally while its listener accepts them during shutdown, including the contents of polls, wakes outstanding polls as shutdown starts without waiting for the delay or another poll, and answers new polls without the normal long wait.
+  They SHALL verify that the proxy attempts departure after Quarkus' graceful request wait, without assuming that readiness or departure prevents a later request from reaching it.
+  They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
 
 ### Keycloak nightly compatibility
 
@@ -226,6 +232,10 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
   THE operator guidance SHALL require fencing the old controller before forcing a replacement when its termination cannot be established; these settings alone do not prevent overlap after a node partition or force deletion.
 - **R-SBX-31** (027) THE Kubernetes example SHALL provide an internal Service for proxy and extension calls and an internal ingress for operator access to the controller's whole regular HTTP port, protected by network access controls or ingress authentication (user decision).
   Operators can also use port-forwarding.
+- **R-SBX-32** (038) THE Kubernetes example SHALL work with the default 30-second Pod termination grace period without extending it for proxy departures.
+  With the proxy defaults, the five-second shutdown delay and shared 20-second shutdown timeout leave five seconds for process and orchestration overhead.
+  The shutdown work this feature adds SHALL fit inside those existing periods rather than adding another wait after the timeout.
+  The example SHALL NOT rely on a Deployment rollout's success alone as proof that an old Pod has terminated or reported its departure.
 
 ### The examples' peers
 
@@ -293,6 +303,10 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 
 - **A-93** (030) A Keycloak 27 nightly image is available, but its snapshot version and contents can change before the release.
   Passing tests against one nightly does not establish support for Keycloak 27.
+- **A-97** (038) The orchestrator allows the configured grace period to elapse during an orderly shutdown.
+  A force deletion, node loss or a shorter operator-configured grace period may still end the process before its departure is confirmed.
+  Kubernetes also counts a `preStop` hook against the grace period, and a terminating Pod may stop receiving new Service connections before its process stops.
+  The five-second margin is not a guarantee against delayed scheduling, a blocking hook or a stalled process.
 
 ## Verification
 
@@ -328,6 +342,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-26` | `EventTypesTest` |
 | `R-TST-27` | `NightlyEventsIT` with the pinned nightly; the hosted runs of `keycloak-nightly.yml` that the 030 plan records |
 | `R-TST-21` | `ProxyHaIT` (extended profile: two public proxies and a controller with real Keycloak), `ProxyMembershipTest`, `ControllerClientTest`, `CaptureBarrierTest`, `ControllerHoldTest`, `ProxyRulesTest`, `RoleRoutesTest`, `RoleConfigTest` and `SwitchyardConfigTest` (extension) |
+| `R-TST-28`, `R-SBX-32`, `A-97` | `ControllerShutdownLifecycleTest`, `ControllerClientTest`, `ShutdownBudgetTest`, `RoleStartupTest`, `RoleShutdownDefaultsTest`, `dev/ShutdownDefaultsCheck.java` (packaged lifecycle), `.github/scripts/test-kubernetes-diagnostics.sh`, and `dev/ci.sh kubernetes` (observed overlapping replacement, confirmed departures, applied state and traffic) |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 | `R-K8S-3`, `R-SBX-30`, `R-SBX-31` | `dev/ci.sh kubernetes` (the roles, the Service, the Ingress, the volume, `Recreate` and the proxies' rolling update under load), `RoleRoutesTest` (the protected controller port and the management endpoints); review of the fencing and the port-forward in the guides |
 | `R-SBX-28` | `dev/ci.sh lint`; the scripts ran against the sandbox once, by hand |
@@ -356,3 +371,4 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [027](../specs/027-proxy-high-availability/spec.md) split the process into public proxies and a controller: restated the sandbox (`R-SBX-2`, `R-SBX-22`, `R-SBX-26`), the Compose example (`R-CMP-1`, `R-CMP-2`) and the Kubernetes example (`R-K8S-3`), added the controller's deployment and access in the Kubernetes example (`R-SBX-30`, `R-SBX-31`) and the tests of several proxies (`R-TST-21`), and amended the reason of `R-K8S-2`; during 027 the sandbox's final teardown also became concurrent (`R-SBX-6`).
   In the capability, `R-K8S-1` was amended to list the public proxies, the controller and its internal Ingress.
 - [030](../specs/030-event-type-compatibility/spec.md) added the tests against a pinned Keycloak 27 nightly (`R-TST-22` to `R-TST-27`, `A-93`) and folded `D-333` into `R-TST-27`; `D-335` stays in the decision log, as it shapes the CI too.
+- [038](../specs/038-coordinated-shutdown/spec.md) added the coordinated-shutdown checks and Kubernetes grace-period requirement (`R-TST-28`, `R-SBX-32`, `A-97`).

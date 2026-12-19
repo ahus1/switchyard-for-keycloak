@@ -30,6 +30,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
 - Durable replication: a failed send leaves an outbox entry in the cluster's own database that a relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy, so the proxy carries no replication in the steady state ([026](specs/026-durable-replication/spec.md)).
 - Proxy high availability: several public proxies keep serving through a proxy loss or a controller outage, while one controller coordinates routing and sequencing ([027](specs/027-proxy-high-availability/spec.md)).
+- Coordinated shutdown: a stopping controller releases proxy polls, and a stopping proxy retries its departure within the shared request-drain budget ([038](specs/038-coordinated-shutdown/spec.md)).
 - Orderly node departure: a Keycloak process that exits cleanly attempts to remove its report from the proxy, so it need not hold a switch or a direct route back ([029](specs/029-node-departure/spec.md)).
 
 ## Milestone 2, hardening: remaining parts
