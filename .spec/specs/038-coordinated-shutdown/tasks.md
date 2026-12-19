@@ -12,8 +12,7 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-400, controller poll wakeup and the proxy's shutdown-marked polling.
-The packaged shutdown check holds a controller poll to observe the timeout; change it to hold another request when T-400 wakes polls at shutdown.
+Next: T-401, the proxy's shared shutdown budget and bounded departure.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
 Preserve unrelated work, including `todo.txt`, and do not push without the maintainer's agreement.
 
@@ -26,7 +25,7 @@ Preserve unrelated work, including `todo.txt`, and do not push without the maint
   Done when: focused configuration tests and a packaged-runtime check verify both roles, independent overrides, profiles and required-role validation, and the documentation checks pass.
   Prerequisites: task-list approval and the feature work based on the updated `main`.
 
-- [ ] **T-400 Controller shutdown wakes polls without interrupting normal requests.**
+- [x] **T-400 Controller shutdown wakes polls without interrupting normal requests.**
   Add the pre-shutdown signal and race-safe registry of pending controller polls; answer each with its current desired state and the boolean shutdown flag (`R-PRX-145`, `R-PRX-151`, `D-353`).
   Process each poll's report normally, release disconnected polls and timers, and keep departures and all other requests normal while the controller can accept them.
   Teach `ControllerClient` to validate and apply the response before scheduling the five-second jittered retry, acknowledge only in the next poll and retain the existing failure and reconnect paths (`R-PRX-146`, `R-PRX-131`).

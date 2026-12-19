@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.arc.ClientProxy;
+import io.quarkus.runtime.ShutdownDelayInitiatedEvent;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.annotation.Priority;
@@ -17,6 +18,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.proxy.common.Role;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
 import org.keycloak.switchyard.proxy.freeze.RulesDistribution;
@@ -107,6 +109,8 @@ class RoleStartup {
     Instance<ControllerClient> client;
     @Inject
     Instance<ControllerHoldCaller> holdCaller;
+    @Inject
+    ControllerShutdown controllerShutdown;
 
     /** The URL of the controller's regular listener, which the proxy role needs (R-CFG-1). */
     static URI controllerUrl(SwitchyardConfig config) {
@@ -128,6 +132,13 @@ class RoleStartup {
         switch (config.role()) {
             case CONTROLLER -> startController();
             case PROXY -> startProxy();
+        }
+    }
+
+    /** Runs on Quarkus' shutdown thread before the shutdown delay; it only wakes the controller's polls and never waits for them (R-PRX-145). */
+    void onShutdownDelay(@Observes ShutdownDelayInitiatedEvent event) {
+        if (config.role() == Role.CONTROLLER) {
+            controllerShutdown.begin();
         }
     }
 

@@ -472,12 +472,18 @@ An unchanged long poll ends after one second during draining or closing, and aft
 The controller then switches to the new mode and restores the chosen route.
 For the direct route, it keeps delivery before the answer without a gap through the route handover, bounded by the forward timeout.
 An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the controller refuses to start a cutover while an outbox holds an entry, and reads both clusters' capture reports at that moment.
+
 The closing step does not wait for an entry that arises during the drain, as a send that keeps failing would hold the switch for the outbox's retry time.
 Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
 With a drain long enough for ordinary requests to finish, requests to the old cluster near its end are mostly login-flow continuations, marked code exchanges and logout confirmations.
 An unusually long request routed before the drain can still be running too.
 Each proxy counts a request at the moment it routes it, but one still running after the bounded wait can write after the switch, and its batch can overwrite a newer change on the new cluster.
 A disconnected request can also continue in Keycloak after it is no longer counted.
+
+When the controller stops, Quarkus announces the shutdown delay before it waits for requests, and the controller answers every pending long poll at once and each new poll immediately.
+Each answer carries the desired state as usual and `controllerShuttingDown: true`, which every answer of a running controller carries as `false`; a missing or non-boolean value is an invalid state.
+The proxy applies the state first and acknowledges it in its next poll, which it sends about five seconds later with the usual jitter, so a stopping controller holds no poll and the controller's public requests are not affected.
+A poll that arrives while the controller wakes the others is either woken or answered at once, never held.
 
 ### Protocol steps while draining
 

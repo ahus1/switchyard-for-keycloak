@@ -36,6 +36,9 @@ import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
  * All steps run one at a time on a trampoline, so a transport that completes at once cannot make the client recurse, and an exception from the transport or
  * from decoding a reply is a failed attempt that is retried, never a stalled state machine.
  * The transport, scheduler, clock and jitter are injected.
+ * <p>
+ * Every desired state must say whether the controller is shutting down (feature 038, R-PRX-145, R-PRX-146); the client applies a marked state first and
+ * sends the next poll, which acknowledges it, about five seconds later with the usual jitter, instead of at once.
  */
 public final class ControllerClient {
 
@@ -97,6 +100,7 @@ public final class ControllerClient {
     private static final int MAX_DEPART_ATTEMPTS = 3;
     private static final int IMMEDIATE_RESETS = 2;
     private static final double JITTER_SPREAD = 0.4;
+    private static final Duration SHUTDOWN_POLL_DELAY = Duration.ofSeconds(5);
     /** Longest drain time taken from a reply, so that its deadline cannot overflow the monotonic clock. */
     private static final long MAX_DRAIN_MILLIS = Long.MAX_VALUE / 4 / 1_000_000;
 
@@ -662,11 +666,23 @@ public final class ControllerClient {
             long exponent = Math.min(Math.max(failures, 1) - 1, 20);
             baseNanos = Math.min(timing.maxBackoff().toNanos(), timing.drainRetry().toNanos() << exponent);
         }
-        double factor = 1 - JITTER_SPREAD / 2 + JITTER_SPREAD * Math.min(Math.max(jitter.getAsDouble(), 0), 0.999999);
-        return Duration.ofNanos(Math.min(timing.maxBackoff().toNanos(), (long) (baseNanos * factor)));
+        return Duration.ofNanos(Math.min(timing.maxBackoff().toNanos(), (long) (baseNanos * jitterFactor())));
+    }
+
+    /** The delay before the poll that follows a shutdown-marked answer: about five seconds with the retries' jitter, so that proxies do not reconnect in step (R-PRX-146). */
+    Duration shutdownPollDelay() {
+        return Duration.ofNanos((long) (SHUTDOWN_POLL_DELAY.toNanos() * jitterFactor()));
+    }
+
+    private double jitterFactor() {
+        return 1 - JITTER_SPREAD / 2 + JITTER_SPREAD * Math.min(Math.max(jitter.getAsDouble(), 0), 0.999999);
     }
 
     private Runnable applied(JsonNode body) {
+        JsonNode shuttingDown = body.path("controllerShuttingDown");
+        if (!shuttingDown.isBoolean()) {
+            return failed(Phase.POLL, "invalid desired state");
+        }
         ProxySnapshot next = snapshotOf(body, admission.nanoTime());
         if (next == null) {
             return failed(Phase.POLL, "invalid desired state");
@@ -703,7 +719,8 @@ public final class ControllerClient {
                     identity(), next.version(), next.controllerVersion(), next.mode(), next.captureState());
         }
         lossLogged = false;
-        return this::begin;
+        // the applied state is acknowledged only by the next poll, which the controller's shutdown delays instead of retrying at once
+        return shuttingDown.asBoolean() ? delayed(shutdownPollDelay()) : this::begin;
     }
 
     private ProxySnapshot snapshotOf(JsonNode body, long receivedAt) {

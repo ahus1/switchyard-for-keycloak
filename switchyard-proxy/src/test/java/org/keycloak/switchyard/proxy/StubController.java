@@ -177,6 +177,7 @@ public final class StubController {
         routes.mapper = new ObjectMapper();
         routes.vertx = vertx;
         routes.membership = membership;
+        routes.shutdown = new ControllerShutdown();
         routes.store = store;
         applyRules("");
         routes.hold = ControllerHoldFixture.create(vertx, config, events, store);

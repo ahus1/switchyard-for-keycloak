@@ -133,10 +133,10 @@ It runs at most four scenarios at once, takes about 30 seconds, and uses a worki
 Without a request in flight, the time between Quarkus's debug line and the role's stop line is the delay.
 With a request in flight, the time to the exit is the delay plus the timeout.
 For the proxy that request is a public request with its own path that a backend never answers, and the check waits until the backend has seen that path.
-For the controller it is the long poll of a connected proxy; a forwarder between them shows that a poll has been pending for a second before the check signals the stop.
+For the controller it is a request whose body the client has not finished sending; the check waits for the controller to accept its headers before it signals the stop.
 It checks both roles' defaults, an override of either value on its own, the `dev` and `test` profiles' delay, and that a missing or invalid role refuses the start.
 It does not check the timeout in the `dev` and `test` profiles.
-Once the controller wakes polls at shutdown, a held poll no longer keeps the controller waiting, so the controller's timeout check needs another request that the controller holds until its timeout ends, such as a request to the controller whose body the test client has not finished sending.
+A separate scenario checks that a stopping controller wakes a held poll and that the proxy polls again after the jittered delay.
 
 ## Runtime budget
 
