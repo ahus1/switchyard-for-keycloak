@@ -159,7 +159,10 @@ Out of scope:
 - **R-STA-14** WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL be a JSON body with the code of `R-STA-15`, the reason and the next step, such as `{"code":"BACKLOG","reason":"…","next":"…"}`.
   A refused write on the public listener is the exception, as its caller learns only that the change is blocked (`R-PRX-59`).
 - **R-STA-15** THE status JSON and every refusal SHALL carry a stable, documented code for each state, piece of advice and refusal reason, and the status JSON a schema version, `schemaVersion`, which rises only when a field is removed or changes meaning, not when a field or a code is added.
-  The codes are one enum in the proxy, never renamed or reused, documented on the reference page and checked against it by a unit test (`D-175`).
+  The codes are one enum in the proxy, never renamed or reused, documented on the reference page and checked against it by a unit test (`D-175`), like the options (`D-159`).
+  Why: a script can match a code across releases, but not free text.
+  Rejected: free text only.
+  Revisit: with the first rename of a code.
 - **R-STA-18** (restated, 027) THE controller's status JSON SHALL show each known proxy's last reported refused-write counts per code since that proxy last applied recording, with the time its counts began, and its unknown-write keys and counts since that proxy started.
   It SHALL identify each sample as current, stale or unavailable, and show when an available sample was received; a missing sample SHALL NOT be shown as zero.
   The status JSON SHALL use schema version `2` and remove the former aggregate `writes.refused` and `writes.since` fields rather than combine counts with different start times (user decision).

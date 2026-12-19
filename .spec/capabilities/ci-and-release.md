@@ -226,6 +226,9 @@ Out of scope:
   Why the module: a module `switchyard-dist` builds the ZIP, so Maven builds every file that a release publishes, and the workflow only uploads them (`D-144`).
   Rejected: zipping in the workflow, untested locally.
   Revisit: if the ZIP goes away.
+  Why the examples, the helper scripts and the user docs of the release, with the links to files outside the ZIP rewritten to the release's tag (`D-167`): what an operator runs and reads then matches the JARs, also without access to GitHub.
+  Rejected: links to the guides at the tag only; a partial copy of `.spec/`.
+  Revisit: when the docs move to Antora.
 - **R-REL-4** THE release SHALL publish Switchyard, which runs either the proxy or the controller role, as one container image on `quay.io/ahus1/switchyard`, which is public also while the repository is private, tagged `<version>-0` and `<version>`, and move `latest` to it when it is the highest release.
   A snapshot publishes the image with the tag `nightly`.
 - **R-REL-5** (restated, 027) THE container image SHALL run the standalone `switchyard.jar` for either role on the Red Hat Hardened Image with the Java 21 runtime, the smallest of them (`registry.access.redhat.com/hi/openjdk:21-runtime`), and the end-to-end tests and the sandbox SHALL build the image from the same image definition, on the same base image, so CI tests what a release ships.
