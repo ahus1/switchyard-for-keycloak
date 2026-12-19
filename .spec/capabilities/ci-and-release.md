@@ -108,6 +108,7 @@ Out of scope:
   Revisit: if pushes to `main` run every job again.
 - **R-CI-10** WHEN scheduled once a week, or started by a maintainer, THE weekly workflow SHALL run the extended tests (`-Pextended`, `C-15`) on the latest commit on `main`.
 - **R-CI-11** (restated, 030) WHEN started by a maintainer, THE Keycloak nightly workflow SHALL run the end-to-end tests from the latest supported Keycloak version to the pinned Keycloak nightly image and back.
+  Every job SHALL use the dispatch commit or, for a pull request call, the triggering pull request head, even if the branch advances; a requested head that differs SHALL fail the check.
   It SHALL use the test framework's remote providers of version `999.0.0-SNAPSHOT` from the Maven Central snapshot repository (`https://central.sonatype.com/repository/maven-snapshots/`), which only this run adds to the build.
   Why: a change in the Keycloak internals that Switchyard uses, and the next major version, show up before Keycloak releases them; the pin in `pom.xml` gives the default and extended results one image, as the tag `nightly` moves (`D-335`, which stays in the decision log because it shapes the tests and the pin's update too).
   Rejected: the moving tag across runs; declaring the nightly supported.

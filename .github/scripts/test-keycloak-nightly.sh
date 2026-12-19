@@ -240,8 +240,10 @@ def needs(job):
 assert needs("providers") == {"pin"} and needs("default") == needs("extended") == {"pin", "providers"}
 assert needs("result") == {"pin", "providers", "default", "extended"} and "if: always()" in jobs["result"]
 assert "resolve" in jobs["pin"] and "nightly-pin.sh resolve" in jobs["pin"]
-for name in ("providers", "default", "extended"):
-    assert "ref: ${{ needs.pin.outputs.head }}" in jobs[name], f"{name} does not test the verified head"
+for name, job in jobs.items():
+    assert "ref: ${{ github.event.pull_request.head.sha || github.sha }}" in job, f"{name} does not check out the event commit"
+    assert job.count("ref: ${{ github.event.pull_request.head.sha || github.sha }}") == job.count("uses: actions/checkout@")
+    assert "ref: ${{ needs." not in job and "ref: ${{ inputs." not in job, f"{name} selects a checkout from an output or input"
 jar = "keycloak-test-framework-remote-providers-999.0.0-SNAPSHOT.jar"
 assert jobs["providers"].count("upload-artifact@") == 1 and "name: keycloak-nightly-provider" in jobs["providers"] and jar in jobs["providers"]
 assert "nightly-pin.sh verify-jar" in jobs["providers"], "the provider JAR is not checked where it is fetched"
