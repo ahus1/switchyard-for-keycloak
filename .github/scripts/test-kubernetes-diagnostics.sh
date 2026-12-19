@@ -73,7 +73,7 @@ watch_rollout || status=$?
 [[ "$status" = 1 ]]
 
 # The Job still fails when the monitor or diagnostics cannot obtain evidence.
-finish="$(sed -n '/^kc logs job\/rollout-requests$/,/^# the new controller/{ /^# the new controller/d; p; }' examples/kubernetes/ci.sh)"
+finish="$(sed -n '/^kc logs job\/rollout-requests$/,/^# the old proxies stopped/{ /^# the old proxies stopped/d; p; }' examples/kubernetes/ci.sh)"
 status=0
 output="$(
   kc() { [ "$1" != logs ] || echo "request failed: attempt=1"; }
@@ -86,4 +86,139 @@ output="$(
   bash -s <<< "$finish"
 )" || status=$?
 [[ "$status" = 1 && "$output" == *"diagnostics attempted"* ]]
+
+# The overlapping replacement judges observed Pod state, not the rollout's completion.
+mkdir -p dev/.generated
+evidence_dir="$(mktemp -d dev/.generated/test-kubernetes-evidence.XXXXXX)"
+seq() { echo 1; }
+sleep() { :; }
+followed=
+follow_pod_logs() { followed="$followed $1"; }
+proxy_pods=$'proxy-a uidA \nproxy-b uidB '
+controller_pods=$'controller-old uidC '
+pod_grace=30
+diagnostic_kc() {
+  case "$*" in
+    "get pods -l app=proxy -o jsonpath="*) printf '%s\n' "$proxy_pods" ;;
+    "get pods -l app=controller -o jsonpath="*) printf '%s\n' "$controller_pods" ;;
+    "get pods -l app in (proxy,controller) -o jsonpath="*) printf '%s\n' "$both_pods" ;;
+    "get pod "*"jsonpath="*) printf "%s" "$pod_grace" ;;
+    "get pod "*) echo "pod yaml" ;;
+    *) return 1 ;;
+  esac
+}
+fails() { ! ( "$@" ) 2>/dev/null; }
+
+capture_original_proxies > /dev/null
+[[ "$original_uids" == $'uidA\nuidB' && "$original_controller_uid" = uidC && "$followed" = " proxy-a proxy-b" && -f "$evidence_dir/proxy-a.yaml" ]]
+pod_grace=40
+fails capture_original_proxies
+pod_grace=30
+proxy_pods=
+fails capture_original_proxies
+proxy_pods=$'proxy-a uidA \nproxy-b uidB '
+original_uids=$'uidA\nuidB'
+original_controller_uid=uidC
+
+# the replacement starts only next to a proxy that terminates with a running container and a controller that has not been touched
+running=2026-01-01T00:00:00Z
+both_pods="proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+proxy|proxy-b|uidB||$running
+controller|controller-old|uidC||$running"
+wait_for_terminating_proxy > /dev/null
+[[ "$terminating_uid" = uidA && -f "$evidence_dir/before-restart.txt" && -f "$evidence_dir/proxy-a.terminating.yaml" ]]
+# a new Pod, a running original or a stopped container is not a terminating original proxy
+both_pods="proxy|proxy-a|uidA||$running
+proxy|proxy-new|uidN|2026-01-01T00:00:00Z|$running
+proxy|proxy-b|uidB|2026-01-01T00:00:00Z|
+controller|controller-old|uidC||$running"
+fails wait_for_terminating_proxy
+# a controller that is already terminating, gone or replaced does not qualify
+for controller in "controller|controller-old|uidC|2026-01-01T00:00:00Z|$running" "controller|controller-new|uidD||$running" "controller|controller-old|uidC||"; do
+  both_pods="proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+$controller"
+  fails wait_for_terminating_proxy
+done
+
+terminating_name=proxy-a
+terminating_uid=uidA
+both_pods="proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+controller|controller-old|uidC|2026-01-01T00:00:01Z|$running
+controller|controller-new|uidD||$running"
+confirm_overlap > /dev/null
+[ -f "$evidence_dir/overlap.txt" ]
+# a gone or replaced controller, a controller that still runs, a stopped or gone proxy, or a controller that terminated first is no overlap
+for case in "proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+controller|controller-new|uidD||$running" \
+  "proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+controller|controller-old|uidC||$running" \
+  "proxy|proxy-a|uidA|2026-01-01T00:00:00Z|
+controller|controller-old|uidC|2026-01-01T00:00:01Z|$running" \
+  "proxy|proxy-b|uidB||$running
+controller|controller-old|uidC|2026-01-01T00:00:01Z|$running" \
+  "proxy|proxy-a|uidA|2026-01-01T00:00:02Z|$running
+controller|controller-old|uidC|2026-01-01T00:00:01Z|$running" \
+  "proxy|proxy-a|uidA|2026-01-01T00:00:00Z|$running
+controller|controller-old|uidC|2026-01-01T00:00:01Z|"; do
+  both_pods="$case"
+  fails confirm_overlap
+done
+both_pods=
+
+# a Pod that is still listed has not stopped, and an unavailable API server proves nothing
+proxy_pods=$'proxy-a uidA 2026-01-01T00:00:00Z\nproxy-new uidN '
+fails wait_for_old_proxies_gone
+proxy_pods=$'proxy-new uidN '
+wait_for_old_proxies_gone
+diagnostic_kc() { return 1; }
+fails wait_for_old_proxies_gone
+
+# the controller's status proves a departure only as CLOSED, and a replacement only as ACTIVE with an applied version
+diagnostic_kc() { printf 'proxy-new uidN \n'; }
+status='{"proxies":[{"instanceId":"uidA","state":"CLOSED","appliedVersion":3},{"instanceId":"uidB","state":"CLOSED"},{"instanceId":"uidN","state":"ACTIVE","connection":"CONNECTED","appliedVersion":4,"counters":{"x":{}}}]}'
+departures_recorded "$status"
+fails departures_recorded "${status/uidA\",\"state\":\"CLOSED/uidA\",\"state\":\"ACTIVE}"
+fails departures_recorded "${status/,\"appliedVersion\":4/}"
+fails departures_recorded '{"proxies":[{"instanceId":"uidN","state":"ACTIVE","appliedVersion":4}]}'
+fails departures_recorded 'not json'
+
+# the failure keeps the retained logs
+echo "old proxy log line" > "$evidence_dir/proxy-a.log"
+rollout_diagnostics() { echo "diagnostics attempted"; }
+output="$(overlap_failure)"
+[[ "$output" == *"old proxy log line"* && "$output" == *"diagnostics attempted"* ]]
+rm -rf "$evidence_dir"
+
+# The script's entry runs "collect" with a profile and a fake kubectl, on a copy of the scripts so that it touches no real .generated directory.
+entry="$(mktemp -d dev/.generated/test-kubernetes-collect.XXXXXX)"
+mkdir -p "$entry/examples/kubernetes" "$entry/bin"
+cp examples/kubernetes/ci.sh examples/kubernetes/rollout-diagnostics.sh "$entry/examples/kubernetes/"
+fake_kubectl="$entry/bin/kubectl"
+# shellcheck disable=SC2016 # the fake's lines expand when it runs
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$KUBECTL_CALLS"' \
+  'case "$*" in *"get pods -o name"*) echo pod/proxy-a ;; esac' 'echo "output of $*"' > "$fake_kubectl"
+chmod +x "$fake_kubectl"
+collect() {
+  KUBECTL_CALLS="$entry/calls" MINIKUBE_PROFILE=fixture PATH="$PWD/$entry/bin:$PATH" bash "$entry/examples/kubernetes/ci.sh" collect "$entry/$1"
+}
+collected="$entry/examples/kubernetes/.generated"
+mkdir -p "$collected"
+
+collect without-evidence
+[[ ! -e "$entry/without-evidence/rollout-evidence" && -f "$entry/without-evidence/resources.txt" && -f "$entry/without-evidence/proxy-a.log" ]]
+grep -q -- "--context fixture -n switchyard get all" "$entry/calls"
+
+mkdir -p "$collected/rollout-evidence.abc123" "$collected/rollout-evidence.other"
+echo kept > "$collected/rollout-evidence.abc123/proxy-a.log"
+echo other > "$collected/rollout-evidence.other/proxy-a.log"
+printf '%s\n' "$PWD/$collected/rollout-evidence.abc123" > "$collected/rollout-evidence-fixture.path"
+printf '%s\n' "$PWD/$collected/rollout-evidence.other" > "$collected/rollout-evidence-another.path"
+collect with-evidence
+[[ "$(cat "$entry/with-evidence/rollout-evidence/proxy-a.log")" = kept ]]
+
+# a pointer to a directory outside of .generated is not followed
+printf '%s\n' "$PWD/$entry" > "$collected/rollout-evidence-fixture.path"
+collect outside
+[[ ! -e "$entry/outside/rollout-evidence" ]]
+rm -rf "$entry"
 echo "Kubernetes rollout diagnostics fixtures passed"

@@ -182,6 +182,6 @@ To serve users outside the cluster, pick the name users resolve, run the setup w
 `ci.sh` is the developer mode too.
 In a checkout, run `examples/kubernetes/ci.sh`: it builds the extension and Switchyard, starts the minikube profile `switchyard` with the Docker driver unless it runs, and deletes the namespace `switchyard` of an earlier run first.
 It runs `kubectl` in that profile's context only and leaves your current context as it is; set `MINIKUBE_PROFILE=<name>` to use another profile.
-It builds the three images, replaces the proxies and then the controller while requests keep coming, loads them into the cluster, and runs steps 2 to 6.
-`ci.sh collect <directory>` writes the logs and the events of the namespace into the directory.
+It builds the three images, replaces the proxies and, once it sees an old proxy terminating with a running container, the controller while requests keep coming, checks that the controller's shutdown started while that proxy was still stopping and that the controller recorded the departure of each old proxy, loads them into the cluster, and runs steps 2 to 6.
+`ci.sh collect <directory>` writes the logs and the events of the namespace, and the logs and Pod descriptions it kept of the old proxies, into the directory; each run keeps them in its own directory `.generated/rollout-evidence.*`, and `collect` copies the one of the latest run of the profile.
 <!-- checkout-only:end -->

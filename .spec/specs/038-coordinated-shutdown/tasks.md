@@ -12,7 +12,9 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-402, overlapping Kubernetes replacement and the feature's required checks.
+Next: T-403, the maintainer's trial and acceptance.
+The full verify passed in 8m51s, above the 7m30s budget.
+The Kubernetes job passed in the isolated `switchyard-038-t402` profile; its retained overlap evidence is named by `examples/kubernetes/.generated/rollout-evidence-switchyard-038-t402.path`.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
 Preserve unrelated work, including `todo.txt`, and do not push without the maintainer's agreement.
 
@@ -41,7 +43,7 @@ Preserve unrelated work, including `todo.txt`, and do not push without the maint
   Done when: fake-clock tests cover successful and unavailable controllers, exhausted and extended timeouts, the 20-second departure cap, pending retry and stalled cancellation, permanent refusal and late results; a packaged-process test verifies Quarkus lifecycle ordering and a usable client at departure; documentation checks pass.
   Prerequisites: T-400.
 
-- [ ] **T-402 Overlapping replacement records real departures.**
+- [x] **T-402 Overlapping replacement records real departures.**
   Extend the Kubernetes rollout test to capture the old proxy UIDs and evidence, trigger controller replacement while an old proxy is actually terminating, keep public requests flowing, and verify the stopped proxy's departure and the replacement's applied state (`R-TST-28`, `R-SBX-32`).
   Preserve failure diagnostics, do not fence a proxy to pass the test, and do not treat rollout completion as proof of termination.
   Exercise unavailable-then-reachable controller behavior deterministically in the focused lifecycle or client tests as the plan requires.
