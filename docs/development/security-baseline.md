@@ -118,6 +118,8 @@ The local `test-nightly.sh` and `test-release.sh` fixtures cover these guards an
 The CodeQL 2.27.7 Actions cache-poisoning query reproduced the Nightly finding before this change and did not report it afterward; the hosted result remains to be verified.
 Keycloak nightly now checks out the triggering pull request head or dispatch commit in every job rather than selecting a checkout from an input or a job output; it still verifies the requested head and digest.
 The same local CodeQL query no longer reports its three cache-poisoning findings; the hosted result remains to be verified.
+Release still permits a CI-tested ancestor of `main`, but its build and notes jobs now check that the commit is on their own fetched `main` before switching to it, and both publishers wait for the notes job.
+The same local CodeQL query no longer reports the Release finding; the query result does not verify the shell guard, and the hosted result remains to be verified.
 
 The production spill design follows D-225, using a shared nonce counter under its in-memory key.
 The development-only benchmark now generates a fresh AES-256 key for every size/reader workload before its nonce counter resets.

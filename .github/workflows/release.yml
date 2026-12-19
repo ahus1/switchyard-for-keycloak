@@ -86,10 +86,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: main
           path: src
           fetch-depth: 0
           persist-credentials: false
+      - name: Select the checked commit
+        working-directory: src
+        env:
+          BASE: ${{ needs.check.outputs.sha }}
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/release-bundle.sh" select "$BASE"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -177,10 +183,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: main
           path: src
           fetch-depth: 0
           persist-credentials: false
+      - name: Select the checked commit
+        working-directory: src
+        env:
+          BASE: ${{ needs.check.outputs.sha }}
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/release-bundle.sh" select "$BASE"
       - id: notes
         working-directory: src
         env:
@@ -308,7 +320,7 @@ jobs:
             --latest="$LATEST" --notes-file "$RUNNER_TEMP/artifacts/release-notes/notes.md" "$RUNNER_TEMP"/release/*
 
   publish-image:
-    needs: [build, scan, preflight]
+    needs: [build, notes, scan, preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: quay
