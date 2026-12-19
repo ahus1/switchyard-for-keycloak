@@ -3,7 +3,7 @@
 Status: living; capability file of the living specs (`D-278`).
 
 This is the current contract of how Switchyard is built, tested and released: the CI on `main` and on pull requests, the scheduled runs, the release, the snapshot and the respin, their artifacts, and what contributors find to report and propose a change.
-It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md), the publication hardening of [034](../specs/034-container-pipeline-hardening/spec.md), the automatic security respin of [035](../specs/035-automatic-security-respin/spec.md) and the pinned Keycloak nightly with its update proposals of [030](../specs/030-event-type-compatibility/spec.md).
+It collects the requirements of [007](../specs/007-release/spec.md) (CI, releases, contributing, the sandbox's debug ports) and the reference page's check of [008](../specs/008-adoption/spec.md) (`R-CI-19`), as they hold now, with the one JAR and image for both roles of [027](../specs/027-proxy-high-availability/spec.md), the publication hardening of [034](../specs/034-container-pipeline-hardening/spec.md), the automatic security respin of [035](../specs/035-automatic-security-respin/spec.md), the pinned Keycloak nightly with its update proposals of [030](../specs/030-event-type-compatibility/spec.md), and the repository-security baseline of [037](../specs/037-openssf-scorecard/spec.md).
 The 007 spec is frozen history; 008 keeps requirements of other capabilities and stays as it is, with a note that names what moved.
 The code lives in `.github/` (the workflows, the scripts, `supported-versions.json`, the issue and pull request templates, Dependabot), `dev/ci.sh`, which runs CI's jobs locally, the module `switchyard-dist` and the Dockerfile of `switchyard-proxy`, which builds the image of both roles, `docs/release-notes/` and `CONTRIBUTING.md`.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CI-n`)", and none of these means it is live.
@@ -13,7 +13,7 @@ A **Why** under a requirement holds the decision that shaped it, with its ID, so
 
 Every commit on `main` is built and tested in CI, and a maintainer releases any commit whose CI passed, without testing it again (`D-134`).
 Operators download a released Switchyard extension and proxy, as files or as a container image, and can verify with checksums that the files they run are the ones this repository published.
-The first releases go to preview users while the repository is still private; everything here works for a private repository (`D-153`).
+The CI and release controls also serve private repositories (`D-153`); the public Scorecard assessment needs a public repository (`A-96`).
 Contributors, who mostly contribute to the specifications, know how to report a bug, request a feature or propose a change.
 
 Personas: the [security reviewer](../personas.md#security-reviewer), who checks the supply chain; the [new contributor](../personas.md#new-contributor); the [Keycloak maintainer](../personas.md#keycloak-maintainer), who watches the test against Keycloak's nightly build; the [community evangelist](../personas.md#community-evangelist), for ownership, feedback channels and the changelog; and the [migration consultant](../personas.md#migration-consultant), for compatibility and support.
@@ -23,6 +23,7 @@ Personas: the [security reviewer](../personas.md#security-reviewer), who checks 
 In scope:
 
 - GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a test against a pinned Keycloak nightly build that a maintainer or a pin update starts, a daily proposal of a new pin, a release workflow, a respin workflow and a daily security respin check.
+- A public Scorecard assessment and verified repository-security controls, with a maintainer-reviewed baseline rather than a score gate ([037](../specs/037-openssf-scorecard/spec.md)).
 - Checks for pull requests that change only the docs and specifications, the sign-off check, the check of the reference page, and the hardening of the workflows.
 - The test matrix of supported Keycloak versions.
 - The artifacts of a release and of a snapshot, their checksums and their SBOMs.
@@ -38,7 +39,7 @@ Out of scope:
 - JDK 25 in CI; it is untested.
 - Container images for `ppc64le` and `s390x`, which the hardened base image does not offer (`D-138`).
 - A support policy for older Switchyard releases; it is too early for one.
-- Build provenance attestations, which GitHub creates in a private repository only with Enterprise Cloud; they wait until the repository is public (`D-152`, [010](../specs/010-public/spec.md)).
+- Build provenance attestations, which remain an idea for separate work now that the repository is public (`D-152`, [010](../specs/010-public/spec.md)).
 - Automatic respins for the `nightly` image, older releases, non-security package changes and vulnerabilities in bundled JAR dependencies ([035](../specs/035-automatic-security-respin/spec.md)).
 - The smoke tests of the Compose and Kubernetes examples, which CI runs as jobs of its own (`R-CMP-4`, `R-K8S-2` in [Sandbox and tests](sandbox-and-tests.md)).
 - The local runner `dev/ci.sh` and the weekly check of the pinned tools, which belong to the developer guide ([014](../specs/014-developer-guide/spec.md)); this file names the jobs they run.
@@ -155,8 +156,58 @@ Out of scope:
   Revisit: if Dependabot starts to apply a cooldown to security updates.
 - **R-CI-35** (036) WHEN Dependabot reports a finding or cannot complete an update, THE result SHALL NOT block pull requests, releases or snapshots.
   Why: dependency updates are housekeeping rather than a quality gate; the ruleset `main` requires only `summary` and no workflow reads Dependabot's results (`D-341`).
+  Dependency review of newly introduced known vulnerabilities remains a required part of that summary (`R-CI-47`).
   Rejected: a required check on the alerts, a scheduled scan that fails the build, and a promised review period.
   Revisit: if the maintainer wants a release to wait for a fix.
+
+### Repository-security assessment and baseline
+
+- **R-CI-36** (037) WHEN scheduled once a week, THE Scorecard workflow SHALL assess the latest commit on the repository's default branch, independently of the build and test workflows.
+  WHEN a push to `main` changes `.github/`, `README.md`, `SECURITY.md` or the security baseline guide, THE workflow SHALL assess that push's commit.
+  Why: repository settings and maintenance activity can change without a source commit.
+- **R-CI-37** (037) WHEN the Scorecard workflow runs, THE workflow SHALL run only for the canonical public repository's default branch, without executing pull-request code or building and running the project.
+  The full-ref comparison and its case-insensitive limitation are specified by `R-CI-52`.
+  Why: publishing needs a trusted workflow, not a privileged check of an untrusted contribution.
+- **R-CI-38** (037) WHEN the Scorecard workflow authenticates, THE workflow SHALL use the repository's `GITHUB_TOKEN` and short-lived OIDC identity with only the job permissions needed to read repository metadata, publish results and upload code-scanning findings, with no workflow-level write permissions, personal access token or release credentials.
+  Why: inaccessible settings remain assessment limitations rather than verified controls, and the badge does not justify a maintainer credential.
+- **R-CI-39** (037) WHEN the Scorecard workflow uses an action, THE workflow SHALL pin it by its full commit SHA, permit Dependabot to propose updates under the existing action-update policy, and comply with the public service's workflow restrictions.
+  Why: Scorecard's publishing job permits only approved actions and does not permit arbitrary `run` steps.
+- **R-CI-40** (037) WHEN a scan produces a report, THE workflow SHALL retain its SARIF file as a downloadable artifact for at least seven days, associate it with the assessed commit and workflow run, and upload its findings to GitHub code scanning, including when publication fails.
+  Why: maintainers need the findings and evidence even when the badge cannot be refreshed.
+- **R-CI-41** (037) WHEN a scan completes, THE workflow SHALL attempt to publish its results to the public Scorecard service and report scan completion and publication success separately.
+  Why: a successful scan alone does not mean the badge reflects it.
+- **R-CI-42** (037) WHEN a scan fails or publication does not succeed, THE workflow SHALL identify the failed stage and available diagnostic in its run output, fail on a rejected publication caused by invalid workflow configuration, and distinguish a transient service failure from a completed assessment with low scores.
+  Why: maintainers must not mistake a green job for an updated badge.
+- **R-CI-43** (037) WHEN Scorecard reports findings, a low score, a scan failure or a publication failure, THE result SHALL NOT block pull requests, snapshots or releases or alter their required CI summary.
+  Why: Scorecard supplies evidence for maintainer review rather than certifying releases or imposing a score threshold.
+- **R-CI-44** (037) WHEN the initial assessment completes, THE maintainer SHALL review every check, record its evidence and applicability, and identify the repository-setting or workflow changes needed for the baseline.
+  Why: a low aggregate score alone does not identify the most important risks, and unavailable evidence is not a verified control.
+- **R-CI-45** (037) WHEN baseline changes affect default-branch protection or workflow execution, THE repository SHALL retain the required CI summary and DCO checks, protection against force pushes and branch deletion, SHA-pinned actions and least-privilege job credentials, without weakening existing checks to improve the score.
+- **R-CI-46** (037) WHEN the baseline is delivered, THE canonical repository SHALL have GitHub Dependabot vulnerability alerts and security updates, secret scanning and secret-scanning push protection enabled and verified, with dependency-update handling consistent with the existing policy.
+  Why: weekly assessment does not detect and prevent every vulnerable dependency or accidentally committed secret itself.
+- **R-CI-47** (037) WHEN the baseline is delivered, THE repository SHALL assess Java and GitHub Actions with CodeQL and review dependency changes in pull requests, failing dependency review on newly introduced known vulnerabilities, with actionable results and credentials consistent with the existing workflow-security requirements.
+  Why (`D-347`, `D-348`): GitHub-managed CodeQL default setup avoids a duplicate analysis pipeline; dependency review covers runtime, development and unknown scopes and fails the existing required CI summary without write-enabled pull-request comments.
+  The dependency graph and advisory data may be incomplete, so passing review is not proof of safe dependencies.
+  Rejected: bespoke CodeQL before default setup proves insufficient, an optional or runtime-only review, and a Scorecard score gate.
+  Revisit: if analysis misses required sources or needs custom queries, or graph coverage or platform constraints require another scanner.
+- **R-CI-48** (037) WHEN a baseline finding identifies a dangerous workflow, excessive token permissions, an unpinned action or missing branch protection, THE maintainer SHALL correct it or approve a documented exception with its risk, reason and follow-up before declaring the baseline complete.
+  Why: an aggregate green score can hide an important individual weakness.
+- **R-CI-49** (037) WHEN baseline remediation is complete, THE maintainer SHALL rerun the assessment, verify the enabled settings and scanner results, and record the before-and-after scores, remaining findings and approved exceptions without overriding badge colors or suppressing checks solely to reach the green target.
+  Why: evidence and explicit risk acceptance determine whether the baseline is adequate, not the aggregate target.
+- **R-CI-50** (037) WHEN the canonical repository has npm manifests at `/` and `/docs/slides`, THE Dependabot configuration SHALL propose npm dependency updates for both directories weekly with a seven-day default cooldown, while preserving the existing GitHub Actions and Maven update rules.
+  Why (`D-350`): reviewed npm vulnerabilities need ongoing update coverage without changing existing policies.
+  Rejected: relying only on security-update pull requests, or daily updates that add noise for documentation and development dependencies.
+  Revisit: if manifests move, update volume becomes disruptive or the policy changes.
+- **R-CI-51** (037) WHEN a change targets `main`, THE ruleset SHALL require a pull request without requiring reviewer approvals for the single-maintainer model, and SHALL limit the repository-role bypass to pull requests only while preserving the required summary, linear history and protection against force pushes and deletion.
+  Why (`D-351`): this prevents direct pushes while a sole maintainer can merge after the required checks; GitHub does not allow authors to approve their own pull requests.
+  Rejected: an approval the author cannot provide, an always-available bypass permitting direct pushes, and removing the emergency pull-request bypass.
+  Revisit: when another maintainer joins or the required checks and bypass policy change.
+- **R-CI-52** (037) WHEN a maintainer manually requests a Scorecard assessment on the canonical repository's default branch, THE workflow SHALL assess that branch at the requested run's commit, attempt publication and report the scan and publication outcomes independently.
+  WHEN a manual request runs this workflow revision on a ref other than the default branch's full ref, compared without case sensitivity, or on a fork, THE workflow SHALL NOT run the assessment or publish results.
+  Why (`D-352`, superseding `D-344`): maintainers can assess dependency and settings changes without waiting for the weekly schedule, while reducing accidental publication from another ref.
+  The pinned action labels manual dispatch experimental, so publication needs hosted verification; the guard is not a security boundary against a modified workflow.
+  Rejected: waiting for the schedule, creating an unrelated commit to trigger a push, and treating an unpublished assessment as a refreshed badge.
+  Revisit: if upstream changes manual-trigger support or rejects a verified default-branch publication.
 
 ### Release
 
@@ -308,6 +359,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 - **A-92** A newer base image retains the security fixes of the candidate base, and the next daily run checks for changes made after a respin.
 - **A-94** Dependabot and its advisory data have incomplete coverage and may report false positives or miss vulnerabilities; an absence of alerts or pull requests is not a clean bill of health.
 - **A-95** A fix may be unavailable or incompatible with a supported Keycloak or Quarkus version, so zero known findings may not be immediately achievable without changing the supported platforms.
+- **A-96** The canonical repository is public and uses GitHub-hosted Actions, so the public Scorecard action, API and badge can be used without private-repository Advanced Security support.
 
 ## Verification
 
@@ -324,6 +376,8 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-10`, `R-REL-27` … `R-REL-36` | `test-security-respin.sh` and `test_security_respin.py` cover image selection, both architectures, Red Hat advisory matching and dispatch gates; the [035 plan](../specs/035-automatic-security-respin/plan.md#hosted-rpm-evidence) records hosted RPM and isolated dispatch evidence and its limits. |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18`, `R-CI-30` | Review |
 | `R-CI-27` … `R-CI-35` | The Dependabot CLI on a copy of the POMs proposes only Quarkus patches, the test libraries and the plugins; the draft pull request ran CI with the entry, the page and the Keycloak 26.8.3 target; `CheckIds.java` fails until the supported versions follow a changed `keycloak.latest.version`; the update log after the merge shows the entry (`A-94`) |
+| `R-CI-36` … `R-CI-43`, `R-CI-52` | `test-scorecard.sh` checks triggers, guards, permissions, report uploads and scan/publication outcomes; the hosted runs and public viewer are recorded in the [security baseline](../../docs/development/security-baseline.md), including manual publication. |
+| `R-CI-44` … `R-CI-51` | The [security baseline](../../docs/development/security-baseline.md) records the initial and repeat assessments, scanner results and accepted limitations; settings and ruleset inspection verified the controls, and `ci-lint.sh` runs dependency-review and Dependabot fixtures. |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-CI-20` | `check-licenses.sh` in the full verify; once with an unlisted license and once with a stale exception |
 | `R-SBX-13`, `R-SBX-14` | `SandboxIT` for the progress lines; `dev/sandbox.sh --debug` by hand, with `jdb` attached to each of the three ports |
@@ -344,3 +398,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
   It folded `D-337` into `R-CI-22`; `D-335` and `D-336` remain in the decision log, and `D-335` supersedes the manual-only nightly testing of `D-153`.
 - [036](../specs/036-maven-dependency-updates/spec.md) restated `R-CI-18` and added `R-CI-27` to `R-CI-35` and `A-94` to `A-95`.
   It folded `D-338`, `D-339`, `D-341`, `D-342` and `D-343` into the requirements, replaced `D-151`'s manual Maven updates and dropped `D-340`, the check of what Dependabot sees, which `T-377` did.
+- [037](../specs/037-openssf-scorecard/spec.md) added `R-CI-36` to `R-CI-52` and `A-96` for the public Scorecard assessment and repository-security baseline.
+  It folded `D-347`, `D-348` and `D-350` to `D-352` into their requirements; `D-345`, `D-346` and `D-349` span requirements and remain in the decision log.

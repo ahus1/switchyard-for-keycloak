@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard for Switchyard for Keycloak
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 
@@ -129,7 +129,7 @@ No accepted requirement is restated or withdrawn.
 - Reuse existing security controls where effective; do not add duplicate scanning or weaken the existing build and release policies.
   Preserve existing dependency-update rules while adding the npm coverage of `R-CI-50`.
 - The initial settings inspection on 2026-12-18 found an active `main` ruleset, but Dependabot vulnerability alerts and security updates, secret scanning and push protection were disabled, and CodeQL default setup was not configured.
-  Recheck those settings and any existing custom scanning workflows during planning rather than treating this snapshot as the eventual baseline.
+  The later T-384 inventory corrected this preliminary snapshot: Dependabot alerts and security updates and secret scanning were already enabled; push protection and CodeQL default setup were not.
 
 ## Open questions
 

@@ -1,6 +1,6 @@
 # User docs
 
-Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md) folded in.
+Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md) and the security guidance of [037](../specs/037-openssf-scorecard/spec.md) folded in.
 
 This is the current contract of the user-facing documentation: `README.md`, `SECURITY.md` and the pages in `docs/` that operators, application owners, security reviewers and evaluators read, apart from the spike reports.
 It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), restated as the docs hold them now.
@@ -54,6 +54,8 @@ Out of scope:
   Rejected: a group of its own, such as `io.github.ahus1.switchyard`, until Keycloak adopts it, which needs a second rename then.
   Revisit: if Keycloak decides not to adopt Switchyard.
 - **R-DOC-33** THE README SHALL list the five limitations that matter most when judging Switchyard, with a link to the full list in the operations guide.
+- **R-DOC-63** (037) WHEN the feature is delivered, THE README SHALL display one badge labelled "OpenSSF Scorecard" for `ahus1/switchyard-for-keycloak`, link it to that repository's public Scorecard viewer, and explain that it assesses repository practices rather than certifying the software.
+  Why: readers need to inspect the findings and understand the limits of the score.
 - **R-DOC-57** (restated, 027) THE README SHALL describe briefly that a controller restart can lose the queue even though public proxies can be rolled (`L-4`), without needing to mention the spill, because the queue spills to disk only to save memory and a restart still loses it; THE PRFAQ SHALL answer what happens while the new cluster is built for hours; and the feedback page's question on a lost queue SHALL also ask whether the defaults, `64M` in memory and `2G` in all, fit the time a build of the new cluster takes, and say that the spill is there.
   Why: the spill bridges a build that takes hours, but it is no store; the README's reader needs to know only that a controller restart loses the queue (user input, 023 review; was: the README says that the queue spills).
 
@@ -62,6 +64,7 @@ Out of scope:
 - **R-DOC-34** `SECURITY.md` SHALL say which Switchyard releases get security fixes, at first only the latest release, next to the link that reports a vulnerability privately through GitHub's security advisories, the only channel for reports about Switchyard, and says that a vulnerability in Keycloak itself goes to Keycloak's security policy.
   The repository's settings SHALL have private vulnerability reporting on, so the link works.
   Why: GitHub offers it only for public repositories, so it was switched on when the repository went public, on 2026-12-04; until then the link did not work, and `SECURITY.md` named no other channel.
+- **R-DOC-64** (037) WHEN the baseline is delivered, THE security and contributor guidance SHALL explain the enabled controls, where maintainers review their results, and the remaining limitations without claiming that a badge certifies Switchyard.
 
 ### All pages: the proxy and the controller
 
@@ -197,6 +200,7 @@ Those that do are under their requirement.
 | `R-DOC-30` | the findings in the 008 plan's "Custom extensions" |
 | `R-DOC-59` | the `compose` job, which fails when the unpacked ZIP's READMEs hold a marker or a "Developer mode" heading |
 | `R-DOC-61` | the review of the runbook against the spec, for the resync and the external fencing; `ProxyHaIT` and `FileStateStoreTest` for the restart, the lost queue and the absent state it describes |
+| `R-DOC-63`, `R-DOC-64` | README badge and viewer check, and a maintainer walkthrough of `SECURITY.md`, `CONTRIBUTING.md` and the [security baseline](../../docs/development/security-baseline.md) |
 | `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57`, `R-DOC-58`, `R-DOC-62` (027) | `dev/ci.sh compose docs lint` and the review of the pages against the spec and the personas: TLS, safe rollout, state loss and the operator's recovery |
 | every other `R-DOC-*` here | the review of each page against its persona, markdownlint, lychee and `CheckIds` |
 
@@ -219,3 +223,4 @@ Those that do are under their requirement.
 - [026](../specs/026-durable-replication/spec.md) added the outbox, the routes and their switch to the operations guide, the architecture guide and the threat model (`R-DOC-60`).
 - [027](../specs/027-proxy-high-availability/spec.md) split the docs into public proxies and a controller (`R-DOC-62`), added the check or fencing of established proxies after a lost controller state (`R-DOC-61`), and restated `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57` and `R-DOC-58` for the controller's state, the rolling of proxies and the fencing of a controller, without `D-60`.
   In the capability, `R-DOC-36` was amended so that the bypass applies when no public proxy can serve.
+- [037](../specs/037-openssf-scorecard/spec.md) added the linked Scorecard badge and security-baseline guidance (`R-DOC-63`, `R-DOC-64`).

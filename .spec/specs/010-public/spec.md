@@ -33,7 +33,8 @@ Out of scope:
 
 ### Code and dependency scanning
 
-- Dependabot security alerts and security updates for the Maven dependencies, in addition to the action updates that the 007 plan proposes.
+- [037](../037-openssf-scorecard/spec.md) delivered Dependabot alerts and security updates, secret scanning with push protection, CodeQL, pull-request dependency review and a public Scorecard assessment.
+  The current controls and their limits are in the [security baseline](../../../docs/development/security-baseline.md).
 
 ### CI
 
@@ -46,7 +47,7 @@ Out of scope:
 From a review of what a public project needs besides the code of conduct (`R-DOC-42`):
 
 - `GOVERNANCE.md`: how decisions are made, through the specifications and their reviews, how a contributor becomes a maintainer, and the path to a sub-project of Keycloak (`D-157`), modelled on Keycloak's governance.
-- The ruleset on `main` exists: it requires the `summary` check, which includes the DCO check of every commit of a pull request, and it blocks force pushes and deletion; the release branches still need the same ruleset.
+- The ruleset on `main` requires pull requests without reviewer approvals for the single-maintainer model, limits the bypass to pull requests, requires the `summary` check with DCO, and blocks force pushes and deletion ([037](../037-openssf-scorecard/spec.md)); the release branches still need their own ruleset.
 - Labels for newcomers, `good first issue` and `help wanted`, and a few area labels, such as `proxy`, `extension` and `docs`, which the issue forms set where they can.
 - A social preview image made from the [logo](../../../docs/logo/README.md), which the settings accept only once the repository is public.
 

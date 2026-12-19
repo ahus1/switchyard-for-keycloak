@@ -24,9 +24,9 @@ Is on call during the migration window, did not set Switchyard up, and has to de
 
 Approves Switchyard before it may touch production, since it carries password hashes, credentials and sessions.
 
-- Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key and for protecting controller endpoints, audit attribution, and a supply chain they can verify.
-- Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened), [027](specs/027-proxy-high-availability/spec.md) (controller trust boundary), [034](specs/034-container-pipeline-hardening/spec.md) (checked release images and publication credentials).
+- Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key and for protecting controller endpoints, audit attribution, and supply-chain evidence with its limits.
+- Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`, `docs/development/security-baseline.md`.
+- Specified in: [007](specs/007-release/spec.md) (checksums and SBOMs), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened), [027](specs/027-proxy-high-availability/spec.md) (controller trust boundary), [034](specs/034-container-pipeline-hardening/spec.md) (checked release images and publication credentials), [037](specs/037-openssf-scorecard/spec.md) (repository-security controls and assessment).
 
 ## Application owner
 
@@ -48,9 +48,9 @@ Runs Keycloak with its own providers: user storage, authenticators, required act
 
 An experienced Java developer, often from the Keycloak community, who wants to fix a bug or add a Keycloak version.
 
-- Needs: a contributing guide for humans, how to build, run one test and debug the extension, when a change needs a spec, and CI on their pull request.
+- Needs: a contributing guide for humans, how to build, run one test and debug the extension, when a change needs a spec, and CI and dependency review on their pull request.
 - Reads: `README.md`, a contributing guide, `docs/architecture.md`, `.spec/`.
-- Specified in: [007](specs/007-release/spec.md), [014](specs/014-developer-guide/spec.md) (developer guide).
+- Specified in: [007](specs/007-release/spec.md), [014](specs/014-developer-guide/spec.md) (developer guide), [037](specs/037-openssf-scorecard/spec.md) (dependency review and contributor guidance).
 
 ## Contributor without the history
 
