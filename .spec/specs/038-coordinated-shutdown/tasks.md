@@ -12,7 +12,7 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-403, the maintainer's trial and acceptance.
+Next: T-404, fold the accepted requirements into the living documents and freeze the feature.
 The full verify passed in 8m51s, above the 7m30s budget.
 The Kubernetes job passed in the isolated `switchyard-038-t402` profile; its retained overlap evidence is named by `examples/kubernetes/.generated/rollout-evidence-switchyard-038-t402.path`.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
@@ -52,7 +52,7 @@ Preserve unrelated work, including `todo.txt`, and do not push without the maint
   Done when: the tests prove actual shutdown overlap and confirmed departure, public traffic succeeds in the observed rollout, the default grace is unchanged and the required checks pass.
   Prerequisites: T-401 and an appropriate Kubernetes test environment.
 
-- [ ] **T-403 The maintainer accepts the feature.**
+- [x] **T-403 The maintainer accepts the feature.**
   The maintainer tries the result and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: T-402.
