@@ -7,7 +7,7 @@
 # Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3, timeout and minikube on the PATH.
 # It starts the minikube profile named by MINIKUBE_PROFILE (default switchyard) unless it runs, so a developer's cluster is reused,
 # and runs kubectl in that profile's context only, whatever the current context, which it leaves as it is.
-# "collect" writes the cluster's logs and events.
+# "collect" writes the cluster's logs and events, and the evidence of the overlapping replacement.
 # It deletes the namespace of an earlier run first, so each run starts from new images and an empty database.
 set -euo pipefail
 
@@ -17,6 +17,7 @@ ns=switchyard
 host="proxy.$ns.svc.cluster.local"
 generated="$here/.generated"
 profile="${MINIKUBE_PROFILE:-switchyard}"
+evidence_pointer="$generated/rollout-evidence-$profile.path"
 kubectl() { command kubectl --context "$profile" "$@"; }
 kc() { kubectl -n "$ns" "$@"; }
 diagnostic_kc() { timeout 8s kubectl --context "$profile" -n "$ns" --request-timeout=5s "$@"; }
@@ -30,6 +31,11 @@ if [ "${1:-}" = collect ]; then
   kc get events --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
   kc describe pods > "$dir/describe-pods.txt" 2>&1 || true
   kc get endpointslices -l kubernetes.io/service-name=proxy -o yaml > "$dir/proxy-endpointslices.yaml" 2>&1 || true
+  # the pointer names the directory of the latest run of this profile; earlier runs' directories stay
+  evidence_dir="$(cat "$evidence_pointer" 2>/dev/null)" || evidence_dir=
+  if [[ "$evidence_dir" == "$generated"/rollout-evidence.* && -d "$evidence_dir" ]]; then
+    cp -r "$evidence_dir" "$dir/rollout-evidence" 2>/dev/null || true
+  fi
   for pod in $(kc get pods -o name 2>/dev/null); do
     kc logs --all-containers --prefix "$pod" > "$dir/${pod#pod/}.log" 2>&1 || true
   done
@@ -122,7 +128,17 @@ start_forward() {
 }
 start_forward
 rollout_monitor=
+log_followers=()
+# kubectl itself, not a function, so that $! is the process that follows the log; it ends with the container
+follow_pod_logs() {
+  command kubectl --context "$profile" -n "$ns" logs -f "$1" >> "$evidence_dir/$1.log" 2>&1 &
+  log_followers+=($!)
+}
 cleanup() {
+  local follower
+  for follower in ${log_followers[@]+"${log_followers[@]}"}; do
+    kill "$follower" 2>/dev/null || true
+  done
   if [ -n "$rollout_monitor" ]; then
     kill "$rollout_monitor" 2>/dev/null || true
     wait "$rollout_monitor" 2>/dev/null || true
@@ -175,7 +191,7 @@ done
 kc logs job/smoke-test
 [ "$(kc get job smoke-test -o jsonpath='{.status.succeeded}')" = 1 ]
 
-echo "Putting Switchyard to sleep, replacing the proxies with a rolling update and the controller with Recreate …"
+echo "Putting Switchyard to sleep, replacing the proxies with a rolling update and, while an old proxy terminates, the controller with Recreate …"
 manage -X POST -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' https://localhost:9443/q/switchyard/capture
 echo
 kc delete job rollout-requests --ignore-not-found
@@ -229,13 +245,21 @@ for _ in $(seq 60); do
   sleep 1
 done
 kc wait --for=condition=Ready pod -l job-name=rollout-requests --timeout=120s
+# the evidence of each original proxy stays here, as its Pod disappears with the rollout; each run has its own directory, which stays for the diagnosis
+evidence_dir="$(mktemp -d "$generated/rollout-evidence.XXXXXX")"
+printf '%s\n' "$evidence_dir" > "$evidence_pointer"
+echo "Keeping the evidence of the replacement in $evidence_dir"
+capture_original_proxies || { overlap_failure; exit 1; }
 watch_rollout &
 rollout_monitor=$!
 sleep 5
 kc rollout restart deployment/proxy
-kc rollout status deployment/proxy --timeout=300s
+# an old proxy Pod must be observed terminating with a running container, next to an untouched controller, before the controller is replaced, and the controller must be observed terminating next to it; a finished rollout proves neither
+wait_for_terminating_proxy || { overlap_failure; exit 1; }
 # a Recreate stops the controller before it starts the new one; the proxies keep serving meanwhile, and the new controller reads the state file
 kc rollout restart deployment/controller
+confirm_overlap || { overlap_failure; exit 1; }
+kc rollout status deployment/proxy --timeout=300s
 kc rollout status deployment/controller --timeout=300s
 for _ in $(seq 120); do
   if [ -n "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" ] || [ -n "$(kc get job rollout-requests -o jsonpath='{.status.failed}')" ]; then
@@ -264,6 +288,9 @@ kill "$rollout_monitor" 2>/dev/null || true
 wait "$rollout_monitor" 2>/dev/null || true
 rollout_monitor=
 
+# the old proxies stopped for real, which the API server shows by no longer listing their Pods
+wait_for_old_proxies_gone || { overlap_failure; exit 1; }
+
 # the new controller read the state file that the old one wrote, and each running proxy is known by its Pod's UID
 start_forward
 expected="$(kc get pods -l app=proxy -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}')"
@@ -273,12 +300,14 @@ for _ in $(seq 60); do
   for uid in $expected; do
     grep -q "\"instanceId\":\"$uid\"[^}]*\"state\":\"ACTIVE\"" <<< "$status" || complete=false
   done
+  departures_recorded "$status" || complete=false
   [ "$complete" = true ] && break
   sleep 5
 done
 if ! grep -q '"mode":"BLUE"' <<< "$status" || ! grep -q '"capture":"SLEEPING"' <<< "$status" || [ "$complete" != true ] \
   || [ "$(grep -o '"state":"ACTIVE"' <<< "$status" | wc -l)" != "$(wc -w <<< "$expected")" ]; then
-  echo "the controller did not keep the mode and capture state, or not every running proxy is registered by its Pod UID $expected: $status" >&2
+  echo "the controller did not keep the mode and capture state, did not record the departure of each original proxy Pod ($original_uids), or not every running proxy is registered by its Pod UID $expected and has applied a state: $status" >&2
+  overlap_failure
   exit 1
 fi
-echo "PASS: rolling update of the proxies and Recreate of the controller without a failed request"
+echo "PASS: overlapping rolling update of the proxies and Recreate of the controller, with the departure of each old proxy recorded and without a failed request"
