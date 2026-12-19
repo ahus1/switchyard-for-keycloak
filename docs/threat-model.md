@@ -15,7 +15,8 @@ In scope:
 - the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture, resync and outbox endpoints, its capture record, its outbox entries in the cluster's database, and the metrics it adds to Keycloak's;
 - the calls from one cluster's nodes to the other cluster with the direct route;
 - the trace data that the extension, controller and public proxies export;
-- the data that the extension replicates, and how the two clusters can disagree during the migration window.
+- the data that the extension replicates, and how the two clusters can disagree during the migration window;
+- the build, release and repository-security assessment paths that contributors and operators rely on.
 
 Out of scope:
 
@@ -42,6 +43,8 @@ Out of scope:
   While Switchyard sleeps, no change reaches the other cluster.
 - **The consistency of the clusters.**
   Security decisions on the inactive cluster, such as a disabled user, a changed password or a revoked session, must hold after a switch or a rollback.
+- **The integrity of releases and security assessments.**
+  Operators rely on published artifacts and maintainers use scanner findings to assess changes and repository practices.
 
 ## Trust boundaries
 
@@ -64,6 +67,8 @@ Out of scope:
 | The controller's state directory | The controller, operators | File system permissions |
 | The controller's spill directory | The controller | File system permissions; each record encrypted and authenticated under a key only in the controller's memory |
 | Trace collector | The extension, controller and proxies export to it | As the collector is configured |
+| GitHub dependency review and code scanning | Pull request checks and GitHub-managed CodeQL | GitHub job permissions and repository security settings |
+| Scorecard reports and public assessment service | Scorecard workflow on the canonical default branch | GitHub security-events permission for SARIF and OIDC for publication |
 
 ## Threats
 
@@ -252,6 +257,7 @@ A wrong key on one cluster, by mistake or on purpose, makes it reject every batc
 ### TM-21 A compromised build or release path
 
 An attacker who changes a workflow, a third-party action or a dependency, or who steals the credentials of the release path, publishes an extension, a proxy JAR or an image that leaks the shared secret, the encryption key or the replicated data, or writes them into the clusters, and operators install it as a release.
+An attacker who compromises an assessment or its inputs can also hide findings or publish a misleading result that a maintainer relies on.
 
 - Mitigation: every third-party action is pinned to a commit, each workflow and job has the least permissions it needs, <!-- R-CI-16 --> and the analysis of the workflows runs on every change to them; the push of an image needs the GitHub environment `quay`, limited to `main`, whose robot account can push only to the repository `quay.io/ahus1/switchyard`, and only a short publication job that does not build or scan uses it. <!-- R-REL-7, R-REL-21 -->
   The daily security check of the latest release's image is read-only and has no registry credential; only a separate job with `actions: write` starts the existing respin for the version it selected, and only for this repository on `main`, so the respin keeps its release lock, scans, `quay` environment and credentials. <!-- R-REL-30, R-REL-32, R-REL-35 -->
@@ -264,7 +270,10 @@ An attacker who changes a workflow, a third-party action or a dependency, or who
   The publishers independently download the original artifacts by immutable ID and verify their recorded SHA-256, so the previous nightly snapshot stays until the checks pass and a scanner cannot change what is published. <!-- R-REL-19, R-REL-20, R-REL-22, R-REL-23, R-REL-24 -->
   A release builds only a commit on `main` that passed CI, without the Maven cache, and tags it in the repository; <!-- R-REL-1 --> each file of a release has a SHA-256 checksum and an SBOM, and each image names its commit and base image digest in its labels, so operators can [verify the files](operations.md#download) and trace them to their source. <!-- R-REL-5, R-REL-6 -->
   The release build and notes jobs independently confirm that the selected commit is still on their fetched `main` before switching to it; both publishers wait for the notes check. <!-- R-REL-1 -->
-- Residual: a compromised build job can still put a secret or malicious code into the artifact before the checks see it, and a compromised scanner can report a clean result for it, so the checks lower the risk of a leaked secret but do not prove that the build is trustworthy; a failure after one publisher has started can leave the GitHub Release and the image out of step until the next run; the checksums sit next to the files in the same release, so they detect a broken download but not a release that the attacker replaced; Red Hat's security data can lag or omit an advisory, and a package-list format change can cause the automatic check to miss a fix, so the automatic respin does not guarantee a current base; there are no signed provenance attestations until the repository is public, as drafted in [010](../.spec/specs/010-public/spec.md).
+  Dependency review fails the required pull-request summary for newly introduced known vulnerabilities across runtime, development and unknown scopes; GitHub-managed CodeQL and the repository's other enabled controls are described in the [security baseline](development/security-baseline.md). <!-- R-CI-47 -->
+  The separate Scorecard analysis job uses pinned actions, no repository-code execution or cache, and only the permissions needed to read the repository, upload findings and publish with OIDC; its reporting job has no permissions.
+  Its default-branch guard avoids accidental publication from another ref, but compares case-insensitively and a modified workflow on another branch can remove its own guard.
+- Residual: a compromised build job can still put a secret or malicious code into the artifact before the checks see it, and a compromised scanner can report a clean result for it, so the checks lower the risk of a leaked secret but do not prove that the build is trustworthy; dependency review covers only what GitHub's graph and advisories contain, and Scorecard is an informational assessment rather than a release gate; a failure after one publisher has started can leave the GitHub Release and the image out of step until the next run; the checksums sit next to the files in the same release, so they detect a broken download but not a release that the attacker replaced; Red Hat's security data can lag or omit an advisory, and a package-list format change can cause the automatic check to miss a fix, so the automatic respin does not guarantee a current base; releases have no signed provenance attestations.
 
 ### TM-22 What a refused write tells its caller
 

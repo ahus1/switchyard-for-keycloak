@@ -49,6 +49,10 @@ The [operations guide](docs/operations.md#download) says how to verify the files
 
 ## Status
 
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/ahus1/switchyard-for-keycloak/badge)](https://securityscorecards.dev/viewer/?uri=github.com/ahus1/switchyard-for-keycloak)
+
+The OpenSSF Scorecard assesses repository practices; it does not certify the software.
+
 Switchyard is a young project under active development.
 Every release passes the tests in CI, but expect bugs in early releases: test an upgrade and the rollback thoroughly in a rehearsal before you rely on them in production, and tell us how it went in the [experience reports](https://github.com/ahus1/switchyard-for-keycloak/discussions/new?category=experience-reports).
 It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported Keycloak versions](docs/supported-versions.md).

@@ -106,6 +106,14 @@ It fails a job whose tool is missing rather than skipping it, and writes each jo
 CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor and podman-compose at their versions there.
 A weekly workflow opens an issue when one of them has a release that is a week old; update the version and its checksum together.
 
+## Repository security checks
+
+Pull requests run dependency review; newly introduced known vulnerabilities at low severity or above fail the required CI summary.
+The review uses GitHub's dependency graph, which may not include every dependency or advisory, so a passing check is not proof that all dependencies are safe.
+OpenSSF Scorecard reports repository practices separately and does not gate pull requests or certify the software.
+The [security baseline](docs/development/security-baseline.md) explains the controls, where to find their results and their remaining limits.
+Report a suspected vulnerability privately as the [security policy](SECURITY.md) describes, not in a public pull request or issue.
+
 ## Website deployment
 
 The [website](https://www.switchyard-for-keycloak.org/) builds the logos and slide decks from this repository.
