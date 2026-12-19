@@ -17,6 +17,7 @@ Personas: the [security reviewer](../../personas.md#security-reviewer) needs evi
 In scope:
 
 - A weekly GitHub Actions workflow that assesses the latest commit on the public repository's default branch.
+- A maintainer-requested assessment of the default branch without waiting for the weekly schedule.
 - Published Scorecard results, a downloadable report, GitHub code-scanning findings and a linked README badge.
 - Least-privilege credentials, action pins and visible scan and publication outcomes.
 - Reviewing the initial findings and correcting repository settings and workflows needed for the security baseline.
@@ -92,6 +93,12 @@ Out of scope:
 
 - **R-CI-51** WHEN a change targets `main`, THE ruleset SHALL require a pull request without requiring reviewer approvals for the single-maintainer model, and SHALL limit the repository-role bypass to pull requests only while preserving the required summary, linear history and protection against force pushes and deletion.
   Why: GitHub does not allow PR authors to approve their own changes, but direct pushes to `main` should still be prevented.
+
+- **R-CI-52** WHEN a maintainer manually requests a Scorecard assessment on the canonical repository's default branch, THE workflow SHALL assess that branch at the requested run's commit, attempt publication and report the scan and publication outcomes independently.
+  WHEN a manual request runs this workflow revision on a ref other than the default branch's full ref, compared without case sensitivity, or on a fork, THE workflow SHALL NOT run the assessment or publish results.
+  Why: maintainers need a fresh assessment after changes that do not trigger the path-filtered workflow, without waiting for the weekly schedule or weakening the trusted-branch boundary.
+  The pinned Scorecard action labels manual dispatch experimental, so publication must be verified with a hosted run rather than assumed.
+  The branch guard prevents accidental publication from another ref; it is not a security boundary against a modified workflow.
 
 ### [Docs](../../capabilities/docs.md)
 
