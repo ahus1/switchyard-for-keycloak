@@ -4,12 +4,13 @@ name: Keycloak nightly
 # the default and the extended end-to-end tests run on the same image and on the same provider JAR, once downloaded and checked by its SHA-256 in every job.
 # CI calls it for a pull request that changes the pin, and a maintainer or the update workflow dispatches it on a branch; it never gets a write credential,
 # so what it tests, the pull request's code, never runs with one.
-# The result binds the exact head that was tested to the image digest; a requested head or digest that the checkout does not show fails the run.
+# Every job checks out the triggering pull request head or dispatch commit, even if the branch moves.
+# The result binds that head to the image digest; a requested head or digest that the checkout does not show fails the run.
 on:
   workflow_dispatch:
     inputs:
       head:
-        description: The full SHA that this run must test; defaults to the branch head, and any other value fails
+        description: The full SHA that this run must test; defaults to the dispatch commit, and any other value fails
         type: string
         required: false
       digest:
@@ -50,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.head || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - id: resolve
         env:
@@ -68,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pin.outputs.head }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -91,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pin.outputs.head }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -137,7 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pin.outputs.head }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -188,7 +189,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.head || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - id: download
         if: needs.default.result == 'success' && needs.extended.result == 'success'
