@@ -67,8 +67,8 @@ Options of the other role are read and ignored: the proxy role ignores, for exam
 | `switchyard.status.require-secret` | `SWITCHYARD_STATUS_REQUIRE_SECRET` | Whether the status page shows in full only with the shared secret as a bearer token; without it, the page shows only the name Switchyard, the logo and that the proxy runs; default `false`. |
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The regular port: the public port of the proxy role, and the controller role's port for the operators, the extension and the proxies; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port of both roles, with health and metrics, and on the proxy an identification page at `/`; default `9000`. |
-| `quarkus.shutdown.delay` | `QUARKUS_SHUTDOWN_DELAY` | How long the proxy reports not ready and keeps serving after it is asked to stop, see [Health and shutdown](operations.md#health-and-shutdown); default `5s`, and `0s` in the Quarkus `dev` and `test` profiles. |
-| `quarkus.shutdown.timeout` | `QUARKUS_SHUTDOWN_TIMEOUT` | How long the proxy then waits for the requests in flight before it stops; default `20s`. |
+| `quarkus.shutdown.delay` | `QUARKUS_SHUTDOWN_DELAY` | How long the process reports not ready and keeps serving after it is asked to stop, see [Health and shutdown](operations.md#health-and-shutdown); default `1s` for the controller and `5s` for the proxy, and `0s` in the Quarkus `dev` and `test` profiles. |
+| `quarkus.shutdown.timeout` | `QUARKUS_SHUTDOWN_TIMEOUT` | How long the process then waits for the requests in flight before it stops; default `5s` for the controller and `20s` for the proxy. |
 
 ### Quarkus options Switchyard relies on
 

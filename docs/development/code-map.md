@@ -38,7 +38,7 @@ A capability's readiness check sits in its package, and each test sits in the pa
 
 | Package | Classes | May import |
 |---|---|---|
-| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `Role`, `BearerAuth`, `BearerCaller`, `Tracing`, `ObservedCapture`, `Blocker` | no other package of the proxy |
+| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `Role`, `RoleShutdownDefaults`, `BearerAuth`, `BearerCaller`, `Tracing`, `ObservedCapture`, `Blocker` | no other package of the proxy |
 | `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `ControllerState`, `ProxyMembership`, `ProxyCounters`, `AppliedState`, `ControllerProtocol`, `ControllerClient`, `HttpControllerTransport`, `DesiredState`, `ProxySnapshot`, `LocalAdmission`, `CaptureBarrier`, `CaptureChange`, `Timeline`, `StateReadiness`, `StateMetrics`, `ControllerStatus`, `ControllerMetrics`, `ProxyRoleMetrics` | `common` |
 | `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync`, `QueueMetrics` | `common`, `state` |
 | `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, `RulesFile`, `RulesDistribution`, `ProxyRules`, `FreezeMetrics` | `common`, `state` |

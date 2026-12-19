@@ -126,6 +126,18 @@ The decks use the screenshots as described in the [slides' README](../../docs/sl
 `-Dswitchyard.equivalence.sequences=N` runs more sequences, such as 3,000 for a long run.
 `EventStoreScalingTest` runs a fixed number of calls on a queue of 3,000 and on one of 30,000 batches, and fails when a call costs more than 5 times as much on the larger one; `-Dswitchyard.scaling.store=reference` runs it on the reference store, where it fails.
 
+## The packaged proxy's shutdown
+
+`java dev/ShutdownDefaultsCheck.java switchyard-proxy/target/switchyard-proxy-<version>-runner.jar` starts the packaged JAR as separate processes and stops each with `SIGTERM`; it needs `./mvnw package` first and is not part of CI.
+It runs at most four scenarios at once, takes about 30 seconds, and uses a working directory of its own under `dev/.generated/shutdown-check` that stays only after a failure; it ends every process and server it started, also on a failure or a timeout.
+Without a request in flight, the time between Quarkus's debug line and the role's stop line is the delay.
+With a request in flight, the time to the exit is the delay plus the timeout.
+For the proxy that request is a public request with its own path that a backend never answers, and the check waits until the backend has seen that path.
+For the controller it is the long poll of a connected proxy; a forwarder between them shows that a poll has been pending for a second before the check signals the stop.
+It checks both roles' defaults, an override of either value on its own, the `dev` and `test` profiles' delay, and that a missing or invalid role refuses the start.
+It does not check the timeout in the `dev` and `test` profiles.
+Once the controller wakes polls at shutdown, a held poll no longer keeps the controller waiting, so the controller's timeout check needs another request that the controller holds until its timeout ends, such as a request to the controller whose body the test client has not finished sending.
+
 ## Runtime budget
 
 Report the runtime after each full verify.

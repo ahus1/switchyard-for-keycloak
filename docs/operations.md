@@ -529,8 +529,13 @@ An established proxy keeps serving its last applied state when contact is lost.
 Readiness does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
 
 When the proxy is asked to stop, for example with `SIGTERM`, it reports not ready and keeps serving for 5 seconds, so the load balancer or the Kubernetes Service stops sending it traffic.
-It then stops accepting connections and lets the requests in flight finish, for at most 20 seconds, before it stops.
-Both fit within Kubernetes' default grace period of 30 seconds; set `QUARKUS_SHUTDOWN_DELAY` and `QUARKUS_SHUTDOWN_TIMEOUT` to change them, and give the load balancer a health check interval shorter than the delay.
+It then waits for the requests in flight to finish, for at most 20 seconds, before it stops; its listener can still accept requests during that wait.
+Both fit within Kubernetes' default grace period of 30 seconds.
+
+The controller reports not ready for 1 second and then waits at most 5 seconds for the requests in flight, because no load balancer sends it public traffic.
+
+Set `QUARKUS_SHUTDOWN_DELAY` and `QUARKUS_SHUTDOWN_TIMEOUT` to change the delay and the timeout of either role; each setting replaces only its own default.
+Give the load balancer a health check interval shorter than the delay.
 
 ### Trusted proxies
 
