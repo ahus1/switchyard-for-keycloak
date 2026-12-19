@@ -485,6 +485,19 @@ Each answer carries the desired state as usual and `controllerShuttingDown: true
 The proxy applies the state first and acknowledges it in its next poll, which it sends about five seconds later with the usual jitter, so a stopping controller holds no poll and the controller's public requests are not affected.
 A poll that arrives while the controller wakes the others is either woken or answered at once, never held.
 
+A public proxy that stops uses one monotonic deadline for Quarkus's request wait and its departure.
+When Quarkus announces the shutdown delay, the proxy records the time and adds the effective delay and timeout; it does not wait or call the controller in that callback, and it keeps polling and applying state while Quarkus waits for requests.
+Quarkus fires the shutdown event after the delay and the wait for requests, and the proxy then gives the departure the time left of the deadline, at most 20 seconds, with saturating arithmetic.
+Without a recorded time (the callback is unavailable), with the timeout disabled or nonpositive, or with the deadline passed, it sends no departure and does not wait; a disabled or nonpositive delay counts as no delay.
+The proxy fixes that capped deadline once when it starts the stop, and logging, creating the client, cancelling, every attempt and the proxy's own wait for the result all calculate the time left against it, so none of them restarts the budget; the departure call is assumed not to block.
+A confirmation that is processed after the deadline counts as unconfirmed.
+A late success or a late settlement of the cancelled call, after the deadline passed, does not confirm and starts no attempt, also when the deadline timer has not run yet.
+The departure cancels a scheduled retry of a poll and the poll in flight, waits for that cancellation to settle, and then retries the call about every second, so it does not wait for the poll's retry delay.
+Cancelling is local: the transport settles it at once and the controller may still process the request that was sent.
+Everything inside the budget counts, including the wait for a cancellation that does not settle, each call's timeouts and the pauses, and a call that completes after the budget is ignored.
+The retries keep the incarnation and registration checks, so a departure of a replaced incarnation is refused and does not close its replacement, and a permanent refusal ends the wait at once.
+A timed-out call may have reached the controller, so an unconfirmed departure does not prove that the controller did not record it.
+
 ### Protocol steps while draining
 
 While draining, each protocol step goes to the cluster where it works:

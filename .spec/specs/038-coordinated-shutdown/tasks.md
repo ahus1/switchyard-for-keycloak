@@ -12,7 +12,7 @@ Stop and report a verified fact that contradicts the spec or plan.
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-401, the proxy's shared shutdown budget and bounded departure.
+Next: T-402, overlapping Kubernetes replacement and the feature's required checks.
 PR [#48](https://github.com/ahus1/switchyard-for-keycloak/pull/48) is merged on `main`, and the feature branch is based on that merge.
 Preserve unrelated work, including `todo.txt`, and do not push without the maintainer's agreement.
 
@@ -33,7 +33,7 @@ Preserve unrelated work, including `todo.txt`, and do not push without the maint
   Done when: focused controller and client tests cover outstanding, new and racing polls, report contents, malformed flags, delayed retries, preserved state and normal requests during shutdown, including HTTP/1.1 and HTTP/2; documentation checks pass.
   Prerequisites: T-399.
 
-- [ ] **T-401 Proxy departure uses the remaining shutdown budget.**
+- [x] **T-401 Proxy departure uses the remaining shutdown budget.**
   Record the effective delay and timeout at pre-shutdown and use one conservative monotonic deadline for Quarkus's request wait and the later departure (`R-PRX-147` to `R-PRX-150`, `R-PRX-50`, `R-PRX-124`, `R-PRX-125`, `D-354` to `D-356`).
   Replace the fixed three-attempt departure with bounded retries, keeping the incarnation, cancellation and ordering protections, cancelling any scheduled poll retry, and never waiting again after the deadline.
   Continue applying controller state while Quarkus waits for requests; follow Quarkus's request handling without an additional admission guard.

@@ -136,6 +136,8 @@ For the proxy that request is a public request with its own path that a backend 
 For the controller it is a request whose body the client has not finished sending; the check waits for the controller to accept its headers before it signals the stop.
 It checks both roles' defaults, an override of either value on its own, the `dev` and `test` profiles' delay, and that a missing or invalid role refuses the start.
 It does not check the timeout in the `dev` and `test` profiles.
+Four more scenarios check the proxy's departure: one that the controller records it after the delay, one that it is retried while the controller refuses, one that a request in flight leaves little or no time, and one that a long timeout still ends the departure after 20 seconds and logs it as unconfirmed.
+Each also checks that the logged departure time is the smaller of 20 seconds and the timeout, which shows that the delay comes from Quarkus's configuration.
 A separate scenario checks that a stopping controller wakes a held poll and that the proxy polls again after the jittered delay.
 
 ## Runtime budget

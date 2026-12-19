@@ -532,6 +532,22 @@ When the proxy is asked to stop, for example with `SIGTERM`, it reports not read
 It then waits for the requests in flight to finish, for at most 20 seconds, before it stops; its listener can still accept requests during that wait.
 Both fit within Kubernetes' default grace period of 30 seconds.
 
+The proxy also tells the controller that it departs, so that the controller no longer waits for it.
+It does so after the wait for requests, within the same 20 seconds, so a request that takes a long time leaves less time for the departure, and a request that uses all of it leaves none.
+The departure gets at most 20 seconds, also when you set a longer timeout, and it retries about every second while the controller is unavailable, for example while it is being replaced.
+It ends as soon as the controller confirms it or refuses it for good.
+The wait never goes beyond the timeout, but it does not make the stop faster either: neither the timeout nor the grace period guarantees that the departure is confirmed, and an orchestrator that ends the process earlier, a crash or a controller that stays unavailable for longer leaves it unconfirmed.
+
+If the departure is not confirmed, the proxy logs an `ERROR` line with its instance.
+Usually the controller then still counts the proxy as active, so a switch keeps waiting for it.
+A request that was sent can reach the controller although its answer is lost, so the controller may already have recorded the departure; check the controller's proxy list before you act.
+If it still lists the proxy as active, verify that the proxy has stopped, and then [report it as fenced](#a-proxy-that-lost-contact); do not report a proxy that still runs.
+
+A request can reach a proxy after it has confirmed its departure and before its process stops, for example on a connection that is still open or before the load balancer notices that the proxy is not ready.
+The controller no longer waits for such a proxy, so the request can use routing or freeze rules that are out of date.
+The window normally ends when the process stops, but its length is not guaranteed.
+When that exposure is not acceptable, do not change the route or the freeze while a proxy is stopping, and wait until its process has ended; with Kubernetes, check that the old Pod is gone and not only that the rollout finished.
+
 The controller reports not ready for 1 second and then waits at most 5 seconds for the requests in flight, because no load balancer sends it public traffic.
 
 Set `QUARKUS_SHUTDOWN_DELAY` and `QUARKUS_SHUTDOWN_TIMEOUT` to change the delay and the timeout of either role; each setting replaces only its own default.

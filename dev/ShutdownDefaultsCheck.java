@@ -31,6 +31,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 /**
@@ -96,6 +97,10 @@ public class ShutdownDefaultsCheck {
             scenarios.put("controller delay 3s, request in flight: exit after 3s plus the default 5s", () -> controller("c-delay", Map.of("QUARKUS_SHUTDOWN_DELAY", "3s"), 8));
             scenarios.put("controller timeout 2s, request in flight: exit after the default 1s plus 2s", () -> controller("c-timeout", Map.of("QUARKUS_SHUTDOWN_TIMEOUT", "2s"), 3));
             scenarios.put("controller delay 8s: the held poll is answered with the signal at the stop and the proxy polls again about five seconds later", () -> wake("c-wake", 8));
+            scenarios.put("proxy delay 1s, controller reachable: the departure comes after the delay and is recorded", () -> departure("d-ok", Map.of("QUARKUS_SHUTDOWN_DELAY", "1s", "QUARKUS_SHUTDOWN_TIMEOUT", "8s"), 0, false, 1, 1, true, 3));
+            scenarios.put("proxy delay 1s, controller unavailable for 4s: the departure is retried and recorded", () -> departure("d-retry", Map.of("QUARKUS_SHUTDOWN_DELAY", "1s", "QUARKUS_SHUTDOWN_TIMEOUT", "12s"), 4.5, false, 3, 20, true, 9));
+            scenarios.put("proxy delay 1s, timeout 3s, request in flight: no extra wait after the shared timeout", () -> departure("d-drain", Map.of("QUARKUS_SHUTDOWN_DELAY", "1s", "QUARKUS_SHUTDOWN_TIMEOUT", "3s"), 0, true, 0, 1, null, 5.5));
+            scenarios.put("proxy delay 1s, timeout 60s, controller unavailable: the departure ends 20s after the request wait", () -> departure("d-cap", Map.of("QUARKUS_SHUTDOWN_DELAY", "1s", "QUARKUS_SHUTDOWN_TIMEOUT", "60s"), 1_000, false, 10, 40, false, 23));
             scenarios.put("idle proxy: delay 5s", () -> idle("pi-default", "proxy", sharedPort, Map.of(), List.of(), 5));
             scenarios.put("idle proxy with delay 1s", () -> idle("pi-delay", "proxy", sharedPort, Map.of("QUARKUS_SHUTDOWN_DELAY", "1s"), List.of(), 1));
             scenarios.put("idle controller: delay 1s", () -> idle("ci-default", "controller", 0, Map.of(), List.of(), 1));
@@ -198,23 +203,38 @@ public class ShutdownDefaultsCheck {
     }
 
     /** Forwards everything to the controller and records each poll, and the ones that it has not answered yet, as the controller holds them. */
-    record Tap(int port, Map<Integer, Long> pendingPolls, List<PollRecord> polls) {
+    record Tap(int port, Map<Integer, Long> pendingPolls, List<PollRecord> polls, List<PollRecord> departures, AtomicLong refuseDeparturesUntil) {
 
         static Tap inFrontOf(int controllerPort) throws IOException {
             Map<Integer, Long> pending = new ConcurrentHashMap<>();
             List<PollRecord> polls = new CopyOnWriteArrayList<>();
+            List<PollRecord> departures = new CopyOnWriteArrayList<>();
+            AtomicLong refuseUntil = new AtomicLong(Long.MIN_VALUE);
             AtomicInteger ids = new AtomicInteger();
             HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/", exchange -> forward(exchange, client, controllerPort, pending, polls, ids.incrementAndGet()));
-            return new Tap(serve(server).getAddress().getPort(), pending, polls);
+            server.createContext("/", exchange -> forward(exchange, client, controllerPort, pending, polls, departures, refuseUntil, ids.incrementAndGet()));
+            return new Tap(serve(server).getAddress().getPort(), pending, polls, departures, refuseUntil);
         }
 
-        private static void forward(HttpExchange exchange, HttpClient client, int controllerPort, Map<Integer, Long> pending, List<PollRecord> polls, int id) throws IOException {
+        private static void forward(HttpExchange exchange, HttpClient client, int controllerPort, Map<Integer, Long> pending, List<PollRecord> polls, List<PollRecord> departures,
+                AtomicLong refuseUntil, int id) throws IOException {
             boolean poll = exchange.getRequestURI().getPath().endsWith("/proxy/poll");
-            PollRecord record = poll ? new PollRecord() : null;
+            boolean departure = exchange.getRequestURI().getPath().endsWith("/proxy/depart");
+            PollRecord record = poll || departure ? new PollRecord() : null;
             if (poll) {
                 polls.add(record);
+            }
+            if (departure) {
+                departures.add(record);
+                if (System.nanoTime() - refuseUntil.get() < 0) {
+                    exchange.getRequestBody().readAllBytes();
+                    record.status = 503;
+                    record.end = System.nanoTime();
+                    exchange.sendResponseHeaders(503, -1);
+                    exchange.close();
+                    return;
+                }
             }
             try {
                 var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + controllerPort + exchange.getRequestURI()))
@@ -229,6 +249,10 @@ public class ShutdownDefaultsCheck {
                     pending.put(id, System.nanoTime());
                 }
                 HttpResponse<byte[]> response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                if (departure) {
+                    record.status = response.statusCode();
+                    record.end = System.nanoTime();
+                }
                 if (poll) {
                     var signal = java.util.regex.Pattern.compile("\"controllerShuttingDown\":(true|false)").matcher(new String(response.body(), StandardCharsets.UTF_8));
                     record.status = response.statusCode();
@@ -445,6 +469,81 @@ public class ShutdownDefaultsCheck {
             }
         }
         problems.addAll(within("the exit", stop.exitSeconds(), delaySeconds));
+        proxy.destroyForcibly();
+        return problems;
+    }
+
+    /**
+     * A proxy behind a forwarder to a running controller, stopped with the given delay and timeout: the forwarder records its departure attempts and can refuse them for a while.
+     * The first attempt may come only after the delay, as Quarkus waits for it before the shutdown event, so the client is still usable at that point.
+     * {@code recorded} is null when either result is acceptable.
+     */
+    static List<String> departure(String name, Map<String, String> env, double refuseSeconds, boolean requestInFlight, int minAttempts, int maxAttempts, Boolean recorded,
+            double maxExit) throws Exception {
+        Process controller = launch(name, "controller", Map.of(), List.of(), null);
+        waitReady(name, controller);
+        Tap tap = Tap.inFrontOf(PORTS.get(name)[0]);
+        Process proxy = launch(name + "-proxy", "proxy", env, List.of(), tap.port());
+        waitReady(name + "-proxy", proxy);
+        tap.awaitHeldPoll(name);
+        HttpClient publicClient = requestInFlight ? HttpClient.newHttpClient() : null;
+        long signalled;
+        Stop stop;
+        try {
+            if (requestInFlight) {
+                String path = "/realms/slow-" + name;
+                publicClient.sendAsync(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + PORTS.get(name + "-proxy")[0] + path)).build(), HttpResponse.BodyHandlers.discarding());
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (!SLOW_PATHS.contains(path) && System.nanoTime() < deadline) {
+                    Thread.sleep(50);
+                }
+                if (!SLOW_PATHS.contains(path)) {
+                    return List.of("the public request " + path + " did not reach the backend");
+                }
+            }
+            signalled = System.nanoTime();
+            tap.refuseDeparturesUntil().set(signalled + (long) (refuseSeconds * 1e9));
+            stop = stop(name + "-proxy", proxy);
+        } finally {
+            if (publicClient != null) {
+                proxy.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+                publicClient.close();
+            }
+        }
+        List<String> problems = new ArrayList<>(stop.exitSeconds() <= maxExit ? List.of() : List.of(String.format("the exit came after %.2fs, expected within %.1fs", stop.exitSeconds(), maxExit)));
+        List<PollRecord> attempts = tap.departures();
+        if (attempts.size() < minAttempts || attempts.size() > maxAttempts) {
+            problems.add(attempts.size() + " departure attempts, expected " + minAttempts + " to " + maxAttempts);
+        }
+        if (!attempts.isEmpty()) {
+            double first = (attempts.get(0).start - signalled) / 1e9;
+            double last = (attempts.get(attempts.size() - 1).start - signalled) / 1e9;
+            double delay = Double.parseDouble(env.get("QUARKUS_SHUTDOWN_DELAY").replace("s", ""));
+            if (first < delay - 0.2) {
+                problems.add(String.format("the first departure attempt came after %.2fs, before the delay of %.0fs", first, delay));
+            }
+            if (!requestInFlight && last > delay + 20.5) {
+                problems.add(String.format("the last departure attempt came after %.2fs, beyond the 20s cap after the delay", last));
+            }
+            if (recorded != null && recorded != (attempts.get(attempts.size() - 1).status == 200)) {
+                problems.add("the last attempt's status was " + attempts.get(attempts.size() - 1).status);
+            }
+        }
+        String log = Files.readString(work.resolve(name + "-proxy.log"));
+        boolean confirmed = log.contains("The controller recorded the departure of proxy");
+        if (recorded != null && confirmed != recorded) {
+            problems.add("the log " + (confirmed ? "confirms" : "does not confirm") + " the departure; see " + work.resolve(name + "-proxy.log"));
+        }
+        if (!confirmed && !log.contains("verify this proxy is stopped")) {
+            problems.add("an unconfirmed departure does not tell the operator to verify the proxy is stopped");
+        }
+        var waiting = java.util.regex.Pattern.compile("waiting up to (\\d+) ms of its shutdown timeout").matcher(log);
+        double timeout = Double.parseDouble(env.get("QUARKUS_SHUTDOWN_TIMEOUT").replace("s", ""));
+        if (!waiting.find()) {
+            problems.add("the log does not say how long the departure may wait");
+        } else if (!requestInFlight && (Long.parseLong(waiting.group(1)) > Math.min(20, timeout) * 1000 || Long.parseLong(waiting.group(1)) < Math.min(20, timeout) * 1000 - 600)) {
+            problems.add("the departure was given " + waiting.group(1) + " ms, expected the timeout up to 20s, as the delay and the idle wait are spent");
+        }
         proxy.destroyForcibly();
         return problems;
     }
