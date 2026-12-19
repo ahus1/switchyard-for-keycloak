@@ -1,0 +1,98 @@
+# 038 Coordinated controller and proxy shutdown
+
+Status: draft; not reviewed.
+
+## Goal
+
+A planned controller restart releases its proxies' long polls promptly, and a public proxy stopping at the same time has time to tell the replacement controller that it departed.
+The controller still remembers an unconfirmed proxy, and an established proxy keeps serving its last configuration while the controller is unavailable.
+This builds on the membership and shutdown rules of [027](../027-proxy-high-availability/spec.md).
+
+Personas: the administrator needs an ordinary rolling replacement to finish without a stranded proxy registration; the on-call SRE needs an unconfirmed departure and its recovery to stay visible.
+
+## Scope
+
+In scope:
+
+- The controller's normal processing of proxy requests during shutdown, without holding polls open.
+- The public proxy's retry after that signal and its bounded departure retry when it is shutting down.
+- Compatibility with Kubernetes' default termination grace period and an automated test of overlapping proxy and controller replacement.
+- Operator guidance for the wait, the grace period and an unconfirmed departure.
+
+Out of scope:
+
+- Automatically removing or fencing a proxy whose departure the controller did not confirm.
+- Guaranteeing a departure after a crash, forced kill, a partition longer than the wait, or loss of the controller's state file.
+- Replicating the controller's queue or running more than one controller, which remain later ideas on the [roadmap](../../roadmap.md#not-scheduled).
+- Changing the forwarding, capture, freeze or cutover rules, or treating the earlier Kubernetes request timeout as explained by this failure.
+
+## Terms
+
+- **Shutdown signal**: an indication on a normal proxy poll response that the controller is stopping; the response still carries desired state.
+- **Departure wait**: the remainder of the proxy's shutdown timeout after it has stopped accepting requests and drained its in-flight work.
+
+## Requirements
+
+### [State and status](../../capabilities/state-and-status.md)
+
+- **R-PRX-145** WHILE the controller is shutting down and can accept requests, THE controller SHALL process proxy requests normally.
+  WHEN a proxy poll is outstanding or arrives during that shutdown, THE controller SHALL answer it promptly with the normal desired state and a shutdown signal, without holding the poll open.
+  A poll's reported acknowledgement and counters SHALL be processed normally; the response itself SHALL NOT acknowledge a state that the proxy has not yet applied.
+  Why: a long poll held for its normal ten seconds can prolong a controller replacement.
+- **R-PRX-146** WHEN an established proxy receives a shutdown signal with desired state, THE proxy SHALL apply that state, continue serving with its applied configuration, wait approximately five seconds with jitter before its next poll, and resume the existing retry and reconnect rules if the controller remains unavailable.
+  THE proxy SHALL acknowledge the applied state only in a subsequent poll.
+  Why: established proxies keep public traffic moving without a synchronized burst of reconnects.
+- **R-PRX-147** WHEN a proxy is stopping and cannot confirm its departure because the controller is unavailable or restarting, THE proxy SHALL retry the authenticated departure for at most 20 seconds and no longer than the time remaining in its shutdown timeout after its in-flight requests have finished.
+  The timeout is `quarkus.shutdown.timeout`, 20 seconds by default, shared by request draining and the departure wait rather than added to either.
+  The departure wait's 20-second maximum is fixed and has no separate operator option; revisit it if an operator requests one in an RFE.
+  The wait SHALL end promptly when the controller confirms the departure or permanently refuses the incarnation.
+  Why: a short controller replacement can otherwise leave a stopped proxy recorded as active.
+- **R-PRX-148** WHILE a proxy waits to report its departure, THE proxy SHALL remain unready and SHALL NOT resume accepting public requests or start a new controller long poll.
+  A retry SHALL use the existing incarnation and ordering protections, and a late departure SHALL NOT close a replacement incarnation.
+- **R-PRX-149** IF the departure wait ends without confirmation, THEN THE proxy SHALL stop and log that the departure was not confirmed, identify the proxy and state that an operator must verify it is stopped before reporting it as fenced.
+  THE controller SHALL retain the proxy as a known member until a valid departure or verified external fencing.
+- **R-PRX-150** WHEN a proxy or controller cannot receive or send a shutdown signal, THE proxy SHALL continue the existing loss-of-contact and retry behavior without treating silence or a failed call as a confirmed departure.
+  Why: shutdown signals are best effort and Kubernetes can remove a terminating controller from its Service before a proxy reaches it.
+- **R-PRX-151** WHEN a controller is shutting down, THE controller SHALL continue to handle a valid proxy departure while its regular listener can still accept it, rather than delaying that departure by the poll retry interval.
+  Why: a retiring proxy needs to close its membership even while other proxies defer polling.
+
+### [Sandbox and tests](../../capabilities/sandbox-and-tests.md)
+
+- **R-TST-28** WHEN a proxy and controller are replaced with overlapping graceful shutdowns and the controller becomes reachable in time for the proxy to confirm its departure within the shared shutdown timeout, THE automated tests SHALL verify that the old proxy's departure is recorded, the replacement proxy applies the controller's state, and public requests continue without a failed response.
+  The tests SHALL also cover a controller that remains unavailable beyond the wait and a request drain that exhausts the shared timeout, without marking the unconfirmed proxy safely gone.
+  They SHALL verify that the departure wait does not exceed 20 seconds even when the shutdown timeout is longer.
+- **R-SBX-32** THE Kubernetes example SHALL work with the default 30-second Pod termination grace period without extending it for proxy departures.
+  With the defaults, the five-second shutdown delay and shared 20-second shutdown timeout leave five seconds for process and orchestration overhead.
+  The example SHALL NOT rely on a Deployment rollout's success alone as proof that an old Pod has terminated or reported its departure.
+
+### [Docs](../../capabilities/docs.md)
+
+- **R-DOC-65** THE operator guidance SHALL describe the shared shutdown timeout, including that in-flight requests consume time available for the departure wait, the need to size an orchestrator's termination grace period for the shutdown delay and timeout, and the recovery when a departure remains unconfirmed.
+  It SHALL state that a shutdown signal or retry cannot guarantee a departure after a crash, forced kill or prolonged controller outage.
+
+## Restated and withdrawn from earlier specs
+
+- **R-PRX-50** (restated) WHEN the proxy is asked to stop, THE proxy SHALL report not ready and keep serving for `quarkus.shutdown.delay`, five seconds by default, then stop accepting connections and let in-flight requests finish within `quarkus.shutdown.timeout`, 20 seconds by default.
+  Within the same timeout, it SHALL attempt its departure after those requests finish, using any remaining time for retries.
+  It SHALL continue receiving and applying controller configuration while waiting for in-flight requests.
+  IF the timeout expires before the departure is confirmed, THEN it SHALL stop without claiming a confirmed departure.
+- **R-PRX-131** (restated) THE proxy SHALL keep at most one long poll in flight and retry a failed poll about every second during a drain or its closing step, and outside these steps back off to an interval of at most 10 seconds, except for the controller's planned-shutdown signal in `R-PRX-146`.
+  Retries use jitter, and a short connection timeout prevents an unreachable controller from indefinitely delaying the next attempt.
+
+## Assumptions
+
+- **A-97** The orchestrator allows the configured grace period to elapse during an orderly shutdown.
+  A force deletion, node loss or a shorter operator-configured grace period may still end the process before its departure is confirmed.
+  Still open: verify the time spent in lifecycle hooks and process termination against the example's margin.
+
+## Ideas for the plan
+
+- Include a distinguishable shutdown indication in the normal desired-state response before the listener stops; older peers should continue to process the response as usual.
+- Wake outstanding polls as a group rather than waiting for each poll's normal timeout.
+- Use one monotonic deadline for the request drain and departure wait, short per-attempt timeouts and retry backoff, and test the error paths with a fake clock.
+- Keep the departure call independent of the delayed poll retry, and ensure the shutdown signal does not prevent the controller from recording departures while it is still reachable.
+- In the Kubernetes test, retain evidence of terminating proxy and controller Pods so a missed departure can be investigated after their Pods disappear.
+
+## Open questions
+
+- Is approximately five seconds with jitter the right poll retry after a shutdown signal?
