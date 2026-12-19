@@ -36,6 +36,7 @@ Out of scope:
 ### Capture state (extension)
 
 - **R-CAP-1** (restated, 009) WHEN the extension receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE extension SHALL store `RECORDING` with the current time as the capture record in `SERVER_CONFIG`, or remove the record for `SLEEPING`, notify the other nodes of its cluster, and respond with its capture report.
+  WHEN a request changes the route while recording, THE extension SHALL store the new route with the capture state and time, and act on it and notify the other nodes after commit; a request without a route keeps the stored route, or uses `proxy` when there is none (`D-304`).
   Why remove it: a sleeping cluster then keeps nothing of Switchyard in its database, and removing Switchyard is to let it sleep and take the extension out; a `SLEEPING` record of an earlier release stays until the next wake replaces it and the next sleep removes it.
   Why one record without an epoch: the last write wins, as the proxy runs as a single instance and a restarted proxy adopts what the clusters report (`D-71`); since 027 the single writer is the controller, while the public proxies push no capture state (`CA-28`); one capture state for both clusters under a key that names no cluster, so a cluster started on a clone of a recording cluster records from its first request (`D-72`).
   Rejected: an epoch with compare-and-set, and a capture state per cluster with the clone starting asleep (`D-14`).
@@ -481,7 +482,7 @@ Those that do are under their requirement.
 
 | Requirements | Verified by |
 |---|---|
-| `R-CAP-1` … `R-CAP-6` | `CaptureStateTest`, `OperatingIT` steps 1–3, `ApplyIT` |
+| `R-CAP-1` … `R-CAP-6` | `CaptureSwitchTest` for the record, route and post-commit notification; `CaptureStateTest`, `OperatingIT` steps 1–3, `ApplyIT` |
 | `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest`, `CaptureBarrierTest` (the pending start, the release after recording stopped), `CutoverRunTest` (refusing to stop recording before every proxy applied a return, `R-PRX-140`) |
 | `R-CAP-23`, `R-CAP-24` | `CaptureBarrierTest` (the start pending and frozen until every proxy applied the freeze, a joining or unavailable proxy, cancelling, a restart keeps the pending start, the release only after the stop was answered), `StatusResponseTest` (the blocking proxies), `ManagementLogTest` (`aFenceThroughTheEndpointLetsAStartBlockedByASilentProxyFinish`), `ProxyHaIT` (`aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
 | `R-CAP-12` … `R-CAP-17` | `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT` step 2, `StatelessIT` |
@@ -529,6 +530,7 @@ Those that do are under their requirement.
 - [011](../specs/011-metrics/spec.md) restated `R-SPI-12`, which [Observability](observability.md) holds.
 - [023](../specs/023-review-findings/spec.md) added `R-SPI-71` and restated `R-SPI-8`, with `D-267`.
 - [026](../specs/026-durable-replication/spec.md) added the failure outbox and the direct route (`R-SPI-72` to `R-SPI-95`), with `D-302`, `D-303`, `D-305` and `D-306`, and restated `R-SPI-12`, which [Observability](observability.md) holds.
+  It also added route changes to the capture record (`D-304`); `R-CAP-1` now states how nodes learn them after commit.
 - [027](../specs/027-proxy-high-availability/spec.md) moved the capture state's receiving side to the controller (`CA-28`): it added the freeze barrier before recording and its pending, cancellable start (`R-CAP-23`, `R-CAP-24`) and restated `R-CAP-7`, `R-CAP-10`, `R-CAP-12`, `R-CAP-18` and `R-SPI-16`, with `D-315`.
 - [029](../specs/029-node-departure/spec.md) added orderly node departure (`R-CAP-19` to `R-CAP-22`, `A-87`), with `D-309` and `D-310`, and restated `R-CAP-15`.
 - [030](../specs/030-event-type-compatibility/spec.md) added the capture with either shape of Keycloak's `EventType` (`R-SPI-98` to `R-SPI-100`) and amended `A-42` with the nightly's event store; `D-332` stays in the decision log, as it shapes the apply too.

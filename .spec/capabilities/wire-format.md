@@ -80,7 +80,8 @@ Out of scope:
 
 ### Capture state
 
-- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`) and the time it was stored, and a capture report as the reporting cluster's name, its capture record, how long ago the record was stored, and the cluster's capture refresh interval.
+- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`), its route (`proxy` or `direct`) and the time it was stored, and a capture report as the reporting cluster's name, its capture record, how long ago the record was stored, and the cluster's capture refresh interval.
+  A record without a route SHALL use `proxy`, so a record from before the direct route was added remains readable (`D-304`).
 
 ### Module
 
@@ -121,6 +122,7 @@ Those that do are under their requirement.
 | Requirements | Verified by |
 |---|---|
 | `R-WIRE-1` … `R-WIRE-4`, `R-WIRE-7` … `R-WIRE-16` | `WireContractTest` (common, unit: round trip of every item type and field, of `SwitchyardItem` and of `FederatedUserUpsert`; absent fields and flags keep their meaning; unknown fields ignored; an unknown type fails the body; stored events with unknown types as strings and `userId()` `null`; the capture report; `ClearFields.of` per type; `AssociatedData` independent of the JSON's field order and of the batch ID, source, time and position) |
+| `R-WIRE-12` route | `CaptureSwitchTest` checks the stored route and the default for an older record. |
 | `R-WIRE-5` | The Enforcer rule, checked by `./mvnw verify` |
 | `R-WIRE-6` | `OperatingIT`: the status names both clusters' versions, `BLUE` reported on ingestion and `GREEN` on its apply responses |
 
@@ -132,4 +134,5 @@ Those that do are under their requirement.
 - [004](../specs/004-operating/spec.md) added `sourceVersion` and the capture record and report (`R-WIRE-12`), and restated `R-WIRE-1`, with `D-65` and `D-70`.
 - [005](../specs/005-completeness/spec.md) added the stored events (`R-WIRE-13`, `R-WIRE-14`) and restated `R-WIRE-2`, with `D-88`.
 - [006](../specs/006-federated-users/spec.md) added `FEDERATED_USER_UPSERT` and the encrypted items (`R-WIRE-15`, `R-WIRE-16`), and restated `R-WIRE-1` and `R-WIRE-2`, with `D-97`, `D-106`, `D-107` and `D-123`.
+- [026](../specs/026-durable-replication/spec.md) added the direct route to the capture record (`D-304`); the capability now states the field and the default for older records.
 - A change to the wire format adds its requirements to its own spec as a delta against this file, and the feature's last task folds it in here.

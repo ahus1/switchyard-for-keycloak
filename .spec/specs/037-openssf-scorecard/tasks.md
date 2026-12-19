@@ -1,6 +1,6 @@
 # 037 OpenSSF Scorecard: tasks
 
-Status: in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement the accepted [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -25,7 +25,12 @@ The maintainer approved R-CI-51 and D-351 to require PRs without self-approval a
 After separate authorization, T-397's ruleset change was applied and verified through the GitHub API; no direct push was attempted.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
 The maintainer accepted R-CI-52 and D-352 for manual assessment, and T-398 implements the trigger and full-ref guard.
-Next: merge the workflow with maintainer permission, then verify the hosted manual assessment in T-389.
+T-389 verified the manual assessment and publication on the merged commit, the public badge and viewer, scanner results and repository controls; the evidence and remaining limits are in the maintainer baseline.
+The merged commit's main CI failed on one Kubernetes rollout-probe timeout, while its PR CI passed; the cause remains unconfirmed.
+T-390 links the live Scorecard and maintainer baseline from the project guidance, documents the review procedure and assessment trust boundaries, and explains the controls and their limits.
+The maintainer accepted the feature and the documented remaining baseline limitations on 2026-12-19.
+T-392 folds the requirements and single-requirement decisions into the CI/release and docs capabilities, reviews the living documents, and freezes the feature.
+The [CI and release capability](../../capabilities/ci-and-release.md) and [docs capability](../../capabilities/docs.md) hold the current requirements.
 
 ## Phase A: assessment and initial evidence
 
@@ -119,7 +124,7 @@ Next: merge the workflow with maintainer permission, then verify the hosted manu
 
 ## Phase D: evidence, maintainer acceptance and living requirements
 
-- [ ] **T-389 The remediated baseline has a fresh published assessment.**
+- [x] **T-389 The remediated baseline has a fresh published assessment.**
   After every approved correction, obtain a fresh hosted scan and publication and recheck actual settings and CodeQL results (`R-CI-40` to `R-CI-43`, `R-CI-48`, `R-CI-49`).
   Record before-and-after scores, tested commits and runs, remaining findings and approved exceptions.
   After the manual-trigger workflow is merged, run it manually on `main` and verify the assessed commit, scan, artifact, code-scanning upload and actual publication (`R-CI-52`).
@@ -128,20 +133,20 @@ Next: merge the workflow with maintainer permission, then verify the hosted manu
   Done when: fresh publication and controls are verified, required evidence is retained, and no important finding remains without a verified fix or explicit acceptance.
   Prerequisites: T-388, T-393 through T-398, and maintainer permission to push and merge the workflow.
 
-- [ ] **T-390 Maintainers and reviewers can find the baseline and its limits.**
+- [x] **T-390 Maintainers and reviewers can find the baseline and its limits.**
   Add the linked README badge and limitation statement, and complete `docs/development/security-baseline.md` with the review procedure, results locations and accepted baseline evidence (`R-DOC-63`, `R-DOC-64`).
   Update `SECURITY.md`, contributor guidance, the next release notes and the threat model as the accepted plan requires.
   State the dependency graph's coverage limits and the distinction between Scorecard reporting and dependency-review enforcement.
   Done when: a maintainer walkthrough finds every control, report and exception, public prose contains no sensitive scanner contents, and `dev/ci.sh lint docs` passes.
   Prerequisites: T-389.
 
-- [ ] **T-391 The maintainer accepts the verified baseline.**
+- [x] **T-391 The maintainer accepts the verified baseline.**
   Present the hosted evidence, remaining risks and before-and-after assessment for explicit feature acceptance.
   Any requested correction becomes an approved task before this one is completed.
   Done when: the maintainer accepts the feature and any remaining exceptions, rather than only approving its design or badge.
   Prerequisites: every earlier task and any added remediation task.
 
-- [ ] **T-392 The living requirements describe the delivered baseline.**
+- [x] **T-392 The living requirements describe the delivered baseline.**
   Fold the accepted requirements, including R-CI-50 through R-CI-52, into the CI/release and docs capability files, moving single-requirement decisions including D-350 through D-352 into their requirements and removing those rows from the decision log.
   Review the personas, roadmap, 010 references and other living documents under [Keeping the documents current](../../../docs/development/keeping-docs-current.md).
   Freeze the spec, plan and task list only after all delivery and acceptance requirements hold.
