@@ -118,7 +118,7 @@ The controller no longer waits for that proxy, so such a request may use stale r
 
 ## Ideas for the plan
 
-- Include a distinguishable shutdown indication in the normal desired-state response before the listener stops; older peers should continue to process the response as usual.
+- Include a distinguishable shutdown indication in the normal desired-state response before the listener stops; assume all instances run the same version.
 - Wake outstanding polls as a group rather than waiting for each poll's normal timeout.
 - Use one monotonic deadline for the request drain and departure wait, short per-attempt timeouts and retry backoff, and test the error paths with a fake clock.
 - Quarkus 3.40.2.1 runs its shutdown-delay notification, the configured delay and the graceful-shutdown timeout before the `ShutdownEvent` observer in `RoleStartup`.
