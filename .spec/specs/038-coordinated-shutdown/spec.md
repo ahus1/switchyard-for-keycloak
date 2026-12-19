@@ -1,6 +1,6 @@
 # 038 Coordinated controller and proxy shutdown
 
-Status: draft; not reviewed.
+Status: accepted.
 
 ## Goal
 
@@ -61,6 +61,7 @@ When the controller Pod terminates, Kubernetes marks its Service endpoint unread
   The departure wait's 20-second maximum is fixed and has no separate operator option; revisit it if an operator requests one in an RFE.
   The wait SHALL end promptly when the controller confirms the departure or permanently refuses the incarnation.
   Starting a departure SHALL NOT wait for a scheduled poll retry.
+  Cancelling an outstanding poll and waiting for it to settle MAY consume the departure budget; IF it does not settle in time, THEN the departure remains unconfirmed.
   Why: a short controller replacement can otherwise leave a stopped proxy recorded as active.
 - **R-PRX-148** WHILE a proxy waits to report its departure, THE proxy SHALL remain unready and SHALL NOT resume accepting public requests or start a new controller long poll.
   A retry SHALL use the existing incarnation and ordering protections, and a late departure SHALL NOT close a replacement incarnation.
@@ -74,7 +75,7 @@ When the controller Pod terminates, Kubernetes marks its Service endpoint unread
 ### [Sandbox and tests](../../capabilities/sandbox-and-tests.md)
 
 - **R-TST-28** WHEN a proxy and controller are replaced with overlapping graceful shutdowns and the controller becomes reachable in time for the proxy to confirm its departure within the shared shutdown timeout, THE automated tests SHALL verify that the old proxy's departure is recorded, the replacement proxy applies the controller's state, and public requests continue without a failed response.
-  The tests SHALL also cover a controller that remains unavailable beyond the wait and a request drain that exhausts the shared timeout, without marking the unconfirmed proxy safely gone.
+  The tests SHALL also cover a controller that remains unavailable beyond the wait, a request drain that exhausts the shared timeout, and a poll cancellation that does not settle within the departure budget, without marking the unconfirmed proxy safely gone.
   They SHALL verify that the departure wait does not exceed 20 seconds even when the shutdown timeout is longer.
   They SHALL verify that the controller processes incoming requests normally during its shutdown delay, including the contents of polls, wakes outstanding polls as shutdown starts without waiting for the delay or another poll, and answers new polls without the normal long wait.
   They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
