@@ -8,6 +8,7 @@ import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
@@ -77,6 +78,9 @@ public class ControllerProtocolRoutes {
 
     @Inject
     CaptureOperations captureOperations;
+
+    @Inject
+    ControllerShutdown shutdown;
 
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
 
@@ -258,35 +262,53 @@ public class ControllerProtocolRoutes {
         }).onFailure(e -> fail(ctx, e));
     }
 
-    /** Holds the poll until the desired version differs from the one the proxy applied, for at most the long poll; the version is read from memory, never from a file. */
+    /**
+     * Holds the poll until the desired version differs from the one the proxy applied, for at most the long poll; the version is read from memory, never from a file.
+     * The shutdown of the controller ends the hold at once, and a poll that meets it here is answered at once (R-PRX-145).
+     * All of the poll's state belongs to its Vert.x context, which the timer, the disconnect and the wake-up all run on.
+     */
     private void longPoll(RoutingContext ctx, long applied, boolean draining) {
+        io.vertx.core.Context context = vertx.getOrCreateContext();
         long deadline = System.nanoTime() + (draining ? ControllerProtocol.DRAIN_LONG_POLL : ControllerProtocol.LONG_POLL).toNanos();
         long[] timer = new long[1];
         boolean[] done = new boolean[1];
-        ctx.response().closeHandler(v -> {
-            done[0] = true;
-            vertx.cancelTimer(timer[0]);
-        });
-        timer[0] = vertx.setPeriodic(LONG_POLL_STEP_MILLIS, id -> {
+        Runnable[] finish = new Runnable[1];
+        ControllerShutdown.Waiter waiter = () -> context.runOnContext(v -> finish[0].run());
+        finish[0] = () -> {
             if (done[0]) {
                 return;
             }
-            if (store.current().controller().desiredVersion() != applied || System.nanoTime() - deadline >= 0) {
-                done[0] = true;
-                vertx.cancelTimer(id);
-                vertx.<org.keycloak.switchyard.proxy.state.DesiredState>executeBlocking(desiredStates::current, false)
-                        .onSuccess(desired -> send(ctx, desired)).onFailure(e -> fail(ctx, e));
+            done[0] = true;
+            vertx.cancelTimer(timer[0]);
+            shutdown.unregister(waiter);
+            vertx.<org.keycloak.switchyard.proxy.state.DesiredState>executeBlocking(desiredStates::current, false)
+                    .onSuccess(desired -> send(ctx, desired)).onFailure(e -> fail(ctx, e));
+        };
+        ctx.response().closeHandler(v -> {
+            done[0] = true;
+            vertx.cancelTimer(timer[0]);
+            shutdown.unregister(waiter);
+        });
+        timer[0] = vertx.setPeriodic(LONG_POLL_STEP_MILLIS, id -> {
+            if (!done[0] && (store.current().controller().desiredVersion() != applied || System.nanoTime() - deadline >= 0)) {
+                finish[0].run();
             }
         });
+        if (!shutdown.register(waiter)) {
+            finish[0].run();
+        }
     }
 
+    /** Answers with the desired state and whether the controller is shutting down at this moment, which only tells the proxy when to poll next. */
     private void send(RoutingContext ctx, org.keycloak.switchyard.proxy.state.DesiredState desired) {
         if (ctx.response().ended() || ctx.response().closed()) {
             return;
         }
         try {
-            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(mapper.writeValueAsString(desired));
-        } catch (IOException e) {
+            ObjectNode node = mapper.valueToTree(desired);
+            node.put("controllerShuttingDown", shutdown.stopping());
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(mapper.writeValueAsString(node));
+        } catch (IOException | RuntimeException e) {
             fail(ctx, e);
         }
     }

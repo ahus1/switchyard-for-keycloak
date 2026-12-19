@@ -4,10 +4,12 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -38,9 +40,13 @@ import java.util.stream.Stream;
  * The delay is measured without a request in flight, as the time between Quarkus's debug line "Attempting to gracefully shutdown" and the role's own stop line.
  * The timeout is measured with a request in flight, as the time from the stop signal to the exit, which is the delay plus the timeout.
  * For the proxy the request is a public request with a path of its own that a backend never answers, and the check waits until the backend has seen that path.
- * For the controller it is the long poll of a connected proxy, which the controller holds for ten seconds and does not yet wake on a stop;
- * a forwarder between the proxy and the controller shows that a poll has been pending for a second before the check signals the stop.
+ * For the controller it is an authenticated request whose body never arrives: the check sends its headers with {@code Expect: 100-continue}, so the controller's {@code 100 Continue}
+ * shows that its route runs, and Quarkus's line "Waiting for HTTP requests to complete" shows that the stop waits for it.
+ * The controller wakes the polls of its proxies at the stop, so a long poll cannot serve for this.
  * With each delay known from the idle runs, an exit at their sum proves the timeout, and that an override of one value leaves the other at its role's default.
+ * <p>
+ * A separate scenario checks the wake-up itself (feature 038, T-400, R-PRX-145, R-PRX-146): a forwarder between a real proxy and the controller records each poll,
+ * and shows that the held poll is answered with the shutdown signal right after the stop signal although the delay is long, and that the proxy polls again about five seconds later.
  * <p>
  * At most four scenarios run at once, each with one or two JVMs, and the run takes about half a minute.
  * The working files are in a directory of their own under {@code dev/.generated/shutdown-check}, which stays only after a failure, and every process, server and thread ends with the run.
@@ -86,9 +92,10 @@ public class ShutdownDefaultsCheck {
             scenarios.put("proxy defaults, request in flight: exit after delay 5s plus timeout 20s", () -> proxy("p-default", sharedPort, Map.of(), 25));
             scenarios.put("proxy delay 1s, request in flight: exit after 1s plus the default 20s", () -> proxy("p-delay", sharedPort, Map.of("QUARKUS_SHUTDOWN_DELAY", "1s"), 21));
             scenarios.put("proxy timeout 3s, request in flight: exit after the default 5s plus 3s", () -> proxy("p-timeout", sharedPort, Map.of("QUARKUS_SHUTDOWN_TIMEOUT", "3s"), 8));
-            scenarios.put("controller defaults, poll in flight: exit after delay 1s plus timeout 5s", () -> controller("c-default", Map.of(), 6));
-            scenarios.put("controller delay 3s, poll in flight: exit after 3s plus the default 5s", () -> controller("c-delay", Map.of("QUARKUS_SHUTDOWN_DELAY", "3s"), 8));
-            scenarios.put("controller timeout 2s, poll in flight: exit after the default 1s plus 2s", () -> controller("c-timeout", Map.of("QUARKUS_SHUTDOWN_TIMEOUT", "2s"), 3));
+            scenarios.put("controller defaults, request in flight: exit after delay 1s plus timeout 5s", () -> controller("c-default", Map.of(), 6));
+            scenarios.put("controller delay 3s, request in flight: exit after 3s plus the default 5s", () -> controller("c-delay", Map.of("QUARKUS_SHUTDOWN_DELAY", "3s"), 8));
+            scenarios.put("controller timeout 2s, request in flight: exit after the default 1s plus 2s", () -> controller("c-timeout", Map.of("QUARKUS_SHUTDOWN_TIMEOUT", "2s"), 3));
+            scenarios.put("controller delay 8s: the held poll is answered with the signal at the stop and the proxy polls again about five seconds later", () -> wake("c-wake", 8));
             scenarios.put("idle proxy: delay 5s", () -> idle("pi-default", "proxy", sharedPort, Map.of(), List.of(), 5));
             scenarios.put("idle proxy with delay 1s", () -> idle("pi-delay", "proxy", sharedPort, Map.of("QUARKUS_SHUTDOWN_DELAY", "1s"), List.of(), 1));
             scenarios.put("idle controller: delay 1s", () -> idle("ci-default", "controller", 0, Map.of(), List.of(), 1));
@@ -182,20 +189,33 @@ public class ShutdownDefaultsCheck {
         return serve(backend).getAddress().getPort();
     }
 
-    /** Forwards everything to the controller and records the polls that it has not answered yet, as the controller holds them. */
-    record Tap(int port, Map<Integer, Long> pendingPolls) {
+    /** One poll of a proxy as the forwarder saw it; {@code end} is zero while the controller holds it, and {@code signal} is the value of {@code controllerShuttingDown} in the answer. */
+    static final class PollRecord {
+        final long start = System.nanoTime();
+        volatile long end;
+        volatile int status;
+        volatile String signal;
+    }
+
+    /** Forwards everything to the controller and records each poll, and the ones that it has not answered yet, as the controller holds them. */
+    record Tap(int port, Map<Integer, Long> pendingPolls, List<PollRecord> polls) {
 
         static Tap inFrontOf(int controllerPort) throws IOException {
             Map<Integer, Long> pending = new ConcurrentHashMap<>();
+            List<PollRecord> polls = new CopyOnWriteArrayList<>();
             AtomicInteger ids = new AtomicInteger();
             HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/", exchange -> forward(exchange, client, controllerPort, pending, ids.incrementAndGet()));
-            return new Tap(serve(server).getAddress().getPort(), pending);
+            server.createContext("/", exchange -> forward(exchange, client, controllerPort, pending, polls, ids.incrementAndGet()));
+            return new Tap(serve(server).getAddress().getPort(), pending, polls);
         }
 
-        private static void forward(HttpExchange exchange, HttpClient client, int controllerPort, Map<Integer, Long> pending, int id) throws IOException {
+        private static void forward(HttpExchange exchange, HttpClient client, int controllerPort, Map<Integer, Long> pending, List<PollRecord> polls, int id) throws IOException {
             boolean poll = exchange.getRequestURI().getPath().endsWith("/proxy/poll");
+            PollRecord record = poll ? new PollRecord() : null;
+            if (poll) {
+                polls.add(record);
+            }
             try {
                 var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + controllerPort + exchange.getRequestURI()))
                         .method(exchange.getRequestMethod(), HttpRequest.BodyPublishers.ofByteArray(exchange.getRequestBody().readAllBytes()));
@@ -209,6 +229,12 @@ public class ShutdownDefaultsCheck {
                     pending.put(id, System.nanoTime());
                 }
                 HttpResponse<byte[]> response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                if (poll) {
+                    var signal = java.util.regex.Pattern.compile("\"controllerShuttingDown\":(true|false)").matcher(new String(response.body(), StandardCharsets.UTF_8));
+                    record.status = response.statusCode();
+                    record.signal = signal.find() ? signal.group(1) : null;
+                    record.end = System.nanoTime();
+                }
                 response.headers().firstValue("Content-Type").ifPresent(type -> exchange.getResponseHeaders().set("Content-Type", type));
                 exchange.sendResponseHeaders(response.statusCode(), response.body().length == 0 ? -1 : response.body().length);
                 if (response.body().length > 0) {
@@ -294,10 +320,21 @@ public class ShutdownDefaultsCheck {
         throw new IllegalStateException(name + " did not become ready; see " + work.resolve(name + ".log"));
     }
 
+    interface Observation {
+        void run() throws Exception;
+    }
+
     /** Sends the stop signal, waits for the exit, and reads the delay from the log. */
     static Stop stop(String name, Process process) throws Exception {
+        return stop(name, process, () -> {
+        });
+    }
+
+    /** As above, and {@code meanwhile} observes what happens after the signal, before the wait for the exit. */
+    static Stop stop(String name, Process process, Observation meanwhile) throws Exception {
         long start = System.nanoTime();
         process.destroy();
+        meanwhile.run();
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
             throw new IllegalStateException(name + " did not exit within 60 seconds");
         }
@@ -340,15 +377,76 @@ public class ShutdownDefaultsCheck {
         }
     }
 
-    /** A controller with a connected proxy, whose long poll is in flight: the exit comes at the delay plus the timeout, as the poll outlasts both. */
+    /**
+     * A controller with a request in flight that never completes, as its body does not arrive: the exit comes at the delay plus the timeout.
+     * The controller's {@code 100 Continue} shows that the request reached its route before the stop signal.
+     */
     static List<String> controller(String name, Map<String, String> env, double exit) throws Exception {
         Process process = launch(name, "controller", env, List.of(), null);
+        waitReady(name, process);
+        try (Socket socket = new Socket("127.0.0.1", PORTS.get(name)[0])) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write(("POST /q/switchyard/queue/purge HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + SECRET
+                    + "\r\nContent-Type: application/json\r\nContent-Length: 1000\r\nExpect: 100-continue\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            String answer = new String(socket.getInputStream().readNBytes(25), StandardCharsets.US_ASCII);
+            if (!answer.startsWith("HTTP/1.1 100")) {
+                return List.of("the controller did not accept the request before its body: " + answer.strip() + "; see " + work.resolve(name + ".log"));
+            }
+            socket.getOutputStream().write("{\"target\":".getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            List<String> problems = new ArrayList<>(within("the exit", stop(name, process).exitSeconds(), exit));
+            if (!Files.readString(work.resolve(name + ".log")).contains("Waiting for HTTP requests to complete")) {
+                problems.add("Quarkus did not wait for the request in flight; see " + work.resolve(name + ".log"));
+            }
+            return problems;
+        }
+    }
+
+    /**
+     * A controller with a connected proxy behind a forwarder, in a long delay.
+     * The held poll is answered with the signal soon after the stop signal and not at the end of the delay, the next one at once with the signal, and the proxy polls again about five seconds later.
+     */
+    static List<String> wake(String name, int delaySeconds) throws Exception {
+        Process process = launch(name, "controller", Map.of("QUARKUS_SHUTDOWN_DELAY", delaySeconds + "s"), List.of(), null);
         waitReady(name, process);
         Tap tap = Tap.inFrontOf(PORTS.get(name)[0]);
         Process proxy = launch(name + "-proxy", "proxy", Map.of(), List.of(), tap.port());
         waitReady(name + "-proxy", proxy);
         tap.awaitHeldPoll(name);
-        return within("the exit", stop(name, process).exitSeconds(), exit);
+        List<String> problems = new ArrayList<>();
+        PollRecord held = tap.polls().stream().filter(poll -> poll.end == 0).findFirst().orElseThrow(() -> new IllegalStateException("no poll was held"));
+        if (tap.polls().stream().filter(poll -> poll.end != 0).anyMatch(poll -> !"false".equals(poll.signal))) {
+            problems.add("a poll before the stop carried the signal");
+        }
+        long signalled = System.nanoTime();
+        Stop stop = stop(name, process, () -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (tap.polls().stream().noneMatch(poll -> poll.start > held.start && poll.end != 0) && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+        });
+        double woken = (held.end - signalled) / 1e9;
+        if (held.end == 0 || woken > 2.5 || woken < 0 || !"true".equals(held.signal) || held.status != 200) {
+            problems.add(String.format("the held poll was answered after %.2fs with status %d and signal %s, expected within 2.5s, 200 and true", woken, held.status, held.signal));
+        }
+        List<PollRecord> next = tap.polls().stream().filter(poll -> poll.start > held.start).toList();
+        if (next.isEmpty()) {
+            problems.add("the proxy did not poll again before the controller stopped");
+        } else {
+            PollRecord again = next.get(0);
+            double gap = (again.start - held.end) / 1e9;
+            double answered = (again.end - again.start) / 1e9;
+            if (gap < 3.0 || gap > 7.5) {
+                problems.add(String.format("the proxy polled again after %.2fs, expected about five seconds", gap));
+            }
+            if (again.end == 0 || answered > 2.0 || !"true".equals(again.signal)) {
+                problems.add(String.format("the new poll was answered after %.2fs with signal %s, expected at once and true", answered, again.signal));
+            }
+        }
+        problems.addAll(within("the exit", stop.exitSeconds(), delaySeconds));
+        proxy.destroyForcibly();
+        return problems;
     }
 
     /** A role without a request in flight, in a profile or with an override: the gap between the signal and the stop line is the delay. */

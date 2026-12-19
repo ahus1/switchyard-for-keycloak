@@ -148,12 +148,14 @@ class ControllerClientTest {
         String hash;
         String rules;
         long rulesRevision;
+        boolean shuttingDown;
 
         String capture = "SLEEPING";
 
         String json() {
             ObjectNode n = MAPPER.createObjectNode().put("version", version).put("controllerVersion", controllerVersion).put("mode", mode)
-                    .put("closing", closing).put("frozen", frozen).put("rulesRevision", rulesRevision);
+                    .put("closing", closing).put("frozen", frozen).put("rulesRevision", rulesRevision)
+                    .put("controllerShuttingDown", shuttingDown);
             if (capture != null) {
                 n.put("captureState", capture);
             }
@@ -748,7 +750,7 @@ class ControllerClientTest {
         serve(last());
         serve(last());
         serve(last());
-        reply(last(), 200, "{\"version\":5,\"controllerVersion\":\"2.0.0\",\"mode\":\"CANARY\",\"extra\":[1]}");
+        reply(last(), 200, "{\"version\":5,\"controllerVersion\":\"2.0.0\",\"mode\":\"CANARY\",\"extra\":[1],\"controllerShuttingDown\":false}");
         assertTrue(client.snapshot().versionMismatch());
         assertEquals(Mode.BLUE, client.snapshot().mode());
         assertEquals(5, client.snapshot().version());
@@ -773,6 +775,99 @@ class ControllerClientTest {
         }
         serve(last());
         assertTrue(client.connected());
+    }
+
+    @Test
+    void aShutdownMarkedAnswerIsAppliedAtOnceAndAcknowledgedOnlyByThePollAboutFiveSecondsLater() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of("BLUE", 1L));
+        joinAndFirstPoll();
+        publish(2);
+        desired.shuttingDown = true;
+        jitter = 0.5;
+        int sent = calls.size();
+        serve(last());
+
+        assertEquals(2, client.snapshot().version());
+        assertTrue(client.connected());
+        assertEquals(sent, calls.size(), "no poll follows at once, so nothing acknowledges the state in the answer");
+        assertFalse(membership.acknowledged(2));
+        advance(Duration.ofMillis(4900));
+        assertEquals(sent, calls.size());
+        advance(Duration.ofMillis(200));
+        assertEquals(sent + 1, calls.size());
+        assertEquals(2, last().body.path("appliedVersion").asLong());
+        assertEquals(1, last().body.path("inFlight").path("BLUE").asLong());
+        desired.shuttingDown = false;
+        serve(last());
+        assertTrue(membership.acknowledged(2));
+        assertEquals(sent + 2, calls.size(), "an answer without the signal is followed by the next poll at once");
+    }
+
+    @Test
+    void theShutdownPollDelayIsFiveSecondsSpreadByTheRetryJitter() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        desired.shuttingDown = true;
+        client.start();
+        for (int step = 0; step < 3; step++) {
+            serve(last());
+        }
+        for (double[] sample : new double[][] {{0, 4000}, {0.5, 5000}, {0.999999, 6000}}) {
+            jitter = sample[0];
+            int sent = calls.size();
+            serve(last());
+            long waited = 0;
+            while (calls.size() == sent && waited < 10_000) {
+                advance(Duration.ofMillis(100));
+                waited += 100;
+            }
+            assertEquals(sample[1], waited, 100, "jitter " + sample[0]);
+        }
+    }
+
+    @Test
+    void anEstablishedProxyKeepsServingAfterAShutdownSignalAndUsesTheExistingBackoffWhenTheControllerStaysAway() {
+        publish(1);
+        desired.hash = hash(RULES_ONE);
+        desired.rules = RULES_ONE;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        desired.shuttingDown = true;
+        serve(last());
+        ProxySnapshot serving = client.snapshot();
+        advance(Duration.ofSeconds(5));
+        assertEquals(1, open.size());
+
+        assertEquals(1000L, failPollAndMeasure());
+        assertTrue(client.isolated());
+        assertSame(serving, client.snapshot());
+        assertTrue(client.ready());
+        assertEquals(2000L, failPollAndMeasure());
+        desired.shuttingDown = false;
+        publish(2);
+        serve(lastOpen(ControllerProtocol.POLL_PATH));
+        assertFalse(client.isolated());
+        assertEquals(2, client.snapshot().version());
+    }
+
+    @Test
+    void aSuccessfulAnswerWithoutAValidShutdownFlagIsAMalformedReplyThatKeepsTheSnapshot() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        ProxySnapshot kept = client.snapshot();
+        String ok = desired.json();
+        for (String bad : List.of(ok.replace(",\"controllerShuttingDown\":false", ""), ok.replace("\"controllerShuttingDown\":false", "\"controllerShuttingDown\":null"),
+                ok.replace("\"controllerShuttingDown\":false", "\"controllerShuttingDown\":\"true\""),
+                ok.replace("\"controllerShuttingDown\":false", "\"controllerShuttingDown\":1"))) {
+            publish(1);
+            reply(lastOpen(ControllerProtocol.POLL_PATH), 200, bad.replace("\"version\":1", "\"version\":7"));
+            assertFalse(client.connected(), bad);
+            assertSame(kept, client.snapshot());
+            assertFalse(membership.acknowledged(7));
+            untilCallOpen();
+        }
     }
 
     @Test
