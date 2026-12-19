@@ -113,8 +113,9 @@ Pull-request caches use merge-ref scope and cannot be restored by the base branc
 The cache findings do not establish a cross-branch route into `main`; the Keycloak nightly workflow also has no repository-content write permission.
 Separately, GitHub permits a maintainer to select a branch for [manual workflow dispatch](https://docs.github.com/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 The Nightly and Release workflows now gate their first jobs on the repository's `main` ref, so off-main dispatches skip the jobs that lead to publishers.
-Nightly resolves the current `main` head through the GitHub API instead of selecting the dispatch event's `GITHUB_SHA`.
+Nightly now compares the run's `GITHUB_SHA` with the current `main` head before testing, then uses that same run commit for the test, build and publication even if `main` advances.
 The local `test-nightly.sh` and `test-release.sh` fixtures cover these guards and the Nightly SHA selection; no hosted off-main dispatch was run.
+The CodeQL 2.27.7 Actions cache-poisoning query reproduced the Nightly finding before this change and did not report it afterward; the hosted result remains to be verified.
 
 The production spill design follows D-225, using a shared nonce counter under its in-memory key.
 The development-only benchmark now generates a fresh AES-256 key for every size/reader workload before its nonce counter resets.

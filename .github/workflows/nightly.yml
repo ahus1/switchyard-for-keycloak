@@ -3,7 +3,7 @@ name: Nightly
 on:
   schedule:
     - cron: '23 3 * * *'
-  # a run by hand tests and publishes the head of main, unless the snapshot already has it (R-CI-9)
+  # a run by hand tests and publishes its main commit, unless it is stale or the snapshot already has it (R-CI-9)
   workflow_dispatch:
 
 permissions:
@@ -22,37 +22,41 @@ jobs:
       # reads the previous nightly run
       actions: read
     outputs:
-      sha: ${{ steps.find.outputs.sha }}
+      needed: ${{ steps.find.outputs.needed }}
     steps:
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-        # the head of main, unless the snapshot already has it, or, on the schedule, the previous nightly run tested it,
-        # whatever its result, so an unchanged main costs nothing; a run by hand tests it again (D-148, D-169)
+        # reject a stale run before testing, then skip the commit if it was already published or tested on the schedule (R-CI-9)
         run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" -q .object.sha 2>/dev/null || true)
           main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
+          if [[ "$GITHUB_SHA" != "$main" ]]; then
+            echo "This run's commit $GITHUB_SHA is no longer the head of main ($main); start a new run."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" -q .object.sha 2>/dev/null || true)
           previous=""
           if [[ "$EVENT" == "schedule" ]]; then
             previous=$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main -L 10 --json databaseId,headSha,status,conclusion \
               -q "[.[] | select(.databaseId != $GITHUB_RUN_ID and .status == \"completed\" and .conclusion != \"cancelled\")][0].headSha // empty")
           fi
-          if [[ "$main" == "$current" ]]; then
-            echo "The snapshot already has $main."
-            echo "sha=" >> "$GITHUB_OUTPUT"
-          elif [[ "$EVENT" == "schedule" && "$main" == "$previous" ]]; then
+          if [[ "$GITHUB_SHA" == "$current" ]]; then
+            echo "The snapshot already has $GITHUB_SHA."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT" == "schedule" && "$GITHUB_SHA" == "$previous" ]]; then
             echo "The previous nightly run tested $main, and main has not changed since."
-            echo "sha=" >> "$GITHUB_OUTPUT"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Testing $main."
-            echo "sha=$main" >> "$GITHUB_OUTPUT"
+            echo "Testing $GITHUB_SHA."
+            echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
   # every job of the CI, with every upgrade path and both examples, which pushes and pull requests run only on their changes (D-169)
   test:
     needs: find
-    if: needs.find.outputs.sha != ''
+    if: needs.find.outputs.needed == 'true'
     permissions:
       contents: read
       actions: read
@@ -66,7 +70,7 @@ jobs:
   # the build runs the tested commit with a read-only token, and the checks gate both publishers (R-REL-24, D-325)
   build:
     needs: [find, test]
-    if: needs.find.outputs.sha != ''
+    if: needs.find.outputs.needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -88,7 +92,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.find.outputs.sha }}
+          ref: ${{ github.sha }}
           path: src
           fetch-depth: 0
           persist-credentials: false
@@ -140,7 +144,7 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/notes"
           {
-            echo "A snapshot of $(git rev-parse HEAD), the latest commit on \`main\` whose CI passed; the next snapshot replaces it."
+            echo "A snapshot of $(git rev-parse HEAD), a commit on \`main\` that passed the nightly checks; the next snapshot replaces it."
             echo
             if [[ -n "$notes" ]]; then cat "$notes"; fi
           } > "$RUNNER_TEMP/notes/notes.md"
@@ -156,7 +160,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - id: image
         env:
-          SHA: ${{ needs.find.outputs.sha }}
+          SHA: ${{ github.sha }}
           VERSION: ${{ steps.version.outputs.version }}
         # R-REL-19, D-324: the one OCI archive that the scans and the registry publication use
         run: |
@@ -258,7 +262,7 @@ jobs:
       - name: Pre-release
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.find.outputs.sha }}
+          SHA: ${{ github.sha }}
         run: |
           gh release delete nightly -R "$GITHUB_REPOSITORY" --cleanup-tag -y 2>/dev/null || true
           gh release create nightly -R "$GITHUB_REPOSITORY" --prerelease --target "$SHA" --title nightly \
