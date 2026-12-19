@@ -98,7 +98,8 @@ assert needs("build") == {"check"} and needs("notes") == {"check"}
 assert needs("scan") == {"build"} and needs("preflight") == {"build"}
 gates = {"build", "scan", "preflight"}
 assert gates <= needs("publish-github") and gates <= needs("publish-image"), "a publisher is not gated on the checks"
-assert "notes" in needs("publish-github") and "check" in needs("publish-github")
+assert "notes" in needs("publish-github") and "notes" in needs("publish-image"), "both publishers must wait for the notes job's commit check"
+assert "check" in needs("publish-github")
 assert "publish-github" not in needs("publish-image") and "publish-image" not in needs("publish-github")
 assert needs("cleanup") == {"build", "publish-github"}
 assert re.search(r"^    if: always\(\) && needs\.publish-github\.outputs\.branch-created == 'true'$", jobs["cleanup"], re.M)
@@ -122,6 +123,13 @@ assert "trivy" not in jobs["publish-image"].lower() and "preflight.sh" not in jo
 assert "scan-secrets.sh files" in jobs["build"] and "build-image.sh --export" in jobs["build"]
 assert re.search(r"release-bundle\.sh\" create", jobs["build"]) and "login-action" not in jobs["build"]
 assert "release-bundle.sh cleanup" in jobs["cleanup"] and 'COMMIT: ${{ needs.build.outputs.commit }}' in jobs["cleanup"]
+for name in ("build", "notes"):
+    job = jobs[name]
+    assert re.search(r"ref: main\n          path: src\n          fetch-depth: 0", job), f"{name} must fetch main with its history"
+    assert 'BASE: ${{ needs.check.outputs.sha }}' in job
+    assert 'release-bundle.sh" select "$BASE"' in job, f"{name} must independently check the selected commit"
+    assert "ref: ${{ needs.check.outputs.sha }}" not in job
+    assert job.index('release-bundle.sh" select "$BASE"') < job.index('release-bundle.sh" create' if name == "build" else 'release-notes.sh"')
 PY
 
 # --- the artifact checksum
@@ -136,6 +144,35 @@ expect_fail "a missing artifact is rejected" "missing" "$scripts/verify-artifact
 # --- the version commit, tag and bundle
 
 git_() { git -c user.name=Tester -c user.email=tester@example.org -c init.defaultBranch=main "$@"; }
+
+# --- each release consumer selects only a commit on its freshly fetched main
+
+git_ init -q "$root/select"
+echo first > "$root/select/file"
+git_ -C "$root/select" add file
+git_ -C "$root/select" commit -q -m first
+first=$(git_ -C "$root/select" rev-parse HEAD)
+echo second > "$root/select/file"
+git_ -C "$root/select" commit -q -am second
+second=$(git_ -C "$root/select" rev-parse HEAD)
+git_ -C "$root/select" update-ref refs/remotes/origin/main "$second"
+git_ -C "$root/select" switch -q -c side "$first"
+echo side > "$root/select/file"
+git_ -C "$root/select" commit -q -am side
+side=$(git_ -C "$root/select" rev-parse HEAD)
+git_ -C "$root/select" switch -q main
+select_commit() { (cd "$root/select" && "$scripts/release-bundle.sh" select "$1"); }
+expect_ok "a tested older main commit can be selected" "" select_commit "$first"
+check "the selected commit is checked out" test "$(git_ -C "$root/select" rev-parse HEAD)" = "$first"
+expect_ok "the current main commit can be selected" "" select_commit "$second"
+expect_fail "a malformed selected commit is rejected" "not a full commit ID" select_commit abc
+expect_fail "a commit outside main is rejected" "not on the fetched main" select_commit "$side"
+check "a rejected commit does not change the checkout" test "$(git_ -C "$root/select" rev-parse HEAD)" = "$second"
+git_ -C "$root/select" update-ref refs/remotes/origin/main "$first"
+expect_fail "a commit removed by a main rewrite is rejected" "not on the fetched main" select_commit "$second"
+git_ -C "$root/select" update-ref -d refs/remotes/origin/main
+expect_fail "a missing fetched main is rejected" "not on the fetched main" select_commit "$first"
+
 cat > "$root/mvnw" <<'SH'
 #!/usr/bin/env bash
 # fake versions:set; FAKE_TOUCH names another file that it changes, FAKE_NOOP makes it change nothing, FAKE_NOISE writes to stdout like Maven

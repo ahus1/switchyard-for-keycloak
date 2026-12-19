@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The Git side of a release, which the jobs hand over as a Git bundle (R-REL-1, R-REL-2, R-REL-7, A-88, D-325):
+#   select <base-commit>: in a fresh main checkout, checks that the full commit ID is still on the fetched main and switches to it.
 #   create <version> <base-commit> <bundle>: in the checkout of the selected commit, makes the signed-off version commit on the temporary branch
 #     release/<version> and the annotated tag v<version> without any credential or push, and writes both into the bundle; prints the version commit.
 #   verify <version> <base-commit> <commit> <bundle> <sha256> <repository>: checks the bundle against its recorded checksum, the expected refs
@@ -16,7 +17,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "Usage: release-bundle.sh create <version> <base-commit> <bundle> | verify <version> <base-commit> <commit> <bundle> <sha256> <repository>" >&2
+  echo "Usage: release-bundle.sh select <base-commit> | create <version> <base-commit> <bundle> | verify <version> <base-commit> <commit> <bundle> <sha256> <repository>" >&2
   echo "       release-bundle.sh push <repository> <version> <remote> | cleanup <version> <commit> <remote>" >&2
   exit 2
 }
@@ -29,6 +30,14 @@ command=$1
 shift
 
 case "$command" in
+  select)
+    [ $# = 1 ] || usage
+    base=$1
+    check_commit "$base"
+    git merge-base --is-ancestor "$base" refs/remotes/origin/main \
+      || fail "The commit $base is not on the fetched main."
+    git switch -q --detach "$base"
+    ;;
   create)
     [ $# = 3 ] || usage
     version=$1 base=$2 bundle=$3

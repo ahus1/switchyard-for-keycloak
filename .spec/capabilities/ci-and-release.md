@@ -161,6 +161,8 @@ Out of scope:
 ### Release
 
 - **R-REL-1** WHEN a maintainer starts the release workflow with a commit ID and a version `<major>.<minor>.<patch>`, THE release workflow SHALL refuse the release, unless the commit is on `main`, its CI passed, and no tag for that version exists.
+  The build and notes jobs SHALL independently check that the selected commit is on their fetched `main` before switching to it; if either fetch no longer contains it, THE workflow SHALL stop the release.
+  Both publishers SHALL wait for the notes job, so a failed notes commit check cannot publish only the image.
 - **R-REL-2** WHEN the release workflow accepts a release, it SHALL create a temporary branch from the commit, set the version in all POMs in one commit there, create the tag `v<version>` on that commit, build the artifacts without running the tests, publish them, and delete the temporary branch; `main` stays unchanged.
   Why: the release creates the branch `release/<version>` for the commit of `versions:set`, signed off by the GitHub Actions bot, tags it and deletes the branch, so `main` stays unchanged and the sign-off keeps the DCO (`D-149`).
   Rejected: a release without a version commit, whose JARs would carry `999.0.0-SNAPSHOT`.
