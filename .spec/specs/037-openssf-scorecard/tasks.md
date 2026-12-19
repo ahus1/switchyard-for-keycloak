@@ -25,7 +25,9 @@ The maintainer approved R-CI-51 and D-351 to require PRs without self-approval a
 After separate authorization, T-397's ruleset change was applied and verified through the GitHub API; no direct push was attempted.
 No custom CodeQL workflow was added, and the required branch check remains `summary`.
 The maintainer accepted R-CI-52 and D-352 for manual assessment, and T-398 implements the trigger and full-ref guard.
-Next: merge the workflow with maintainer permission, then verify the hosted manual assessment in T-389.
+T-389 verified the manual assessment and publication on the merged commit, the public badge and viewer, scanner results and repository controls; the evidence and remaining limits are in the maintainer baseline.
+The merged commit's main CI failed on one Kubernetes rollout-probe timeout, while its PR CI passed; the cause remains unconfirmed.
+Next: T-390 completes the maintainer and contributor guidance.
 
 ## Phase A: assessment and initial evidence
 
@@ -119,7 +121,7 @@ Next: merge the workflow with maintainer permission, then verify the hosted manu
 
 ## Phase D: evidence, maintainer acceptance and living requirements
 
-- [ ] **T-389 The remediated baseline has a fresh published assessment.**
+- [x] **T-389 The remediated baseline has a fresh published assessment.**
   After every approved correction, obtain a fresh hosted scan and publication and recheck actual settings and CodeQL results (`R-CI-40` to `R-CI-43`, `R-CI-48`, `R-CI-49`).
   Record before-and-after scores, tested commits and runs, remaining findings and approved exceptions.
   After the manual-trigger workflow is merged, run it manually on `main` and verify the assessed commit, scan, artifact, code-scanning upload and actual publication (`R-CI-52`).
