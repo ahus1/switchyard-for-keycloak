@@ -27,7 +27,8 @@ No custom CodeQL workflow was added, and the required branch check remains `summ
 The maintainer accepted R-CI-52 and D-352 for manual assessment, and T-398 implements the trigger and full-ref guard.
 T-389 verified the manual assessment and publication on the merged commit, the public badge and viewer, scanner results and repository controls; the evidence and remaining limits are in the maintainer baseline.
 The merged commit's main CI failed on one Kubernetes rollout-probe timeout, while its PR CI passed; the cause remains unconfirmed.
-Next: T-390 completes the maintainer and contributor guidance.
+T-390 links the live Scorecard and maintainer baseline from the project guidance, documents the review procedure and assessment trust boundaries, and explains the controls and their limits.
+Next: T-391 presents the evidence and remaining risks for explicit maintainer acceptance.
 
 ## Phase A: assessment and initial evidence
 
@@ -130,7 +131,7 @@ Next: T-390 completes the maintainer and contributor guidance.
   Done when: fresh publication and controls are verified, required evidence is retained, and no important finding remains without a verified fix or explicit acceptance.
   Prerequisites: T-388, T-393 through T-398, and maintainer permission to push and merge the workflow.
 
-- [ ] **T-390 Maintainers and reviewers can find the baseline and its limits.**
+- [x] **T-390 Maintainers and reviewers can find the baseline and its limits.**
   Add the linked README badge and limitation statement, and complete `docs/development/security-baseline.md` with the review procedure, results locations and accepted baseline evidence (`R-DOC-63`, `R-DOC-64`).
   Update `SECURITY.md`, contributor guidance, the next release notes and the threat model as the accepted plan requires.
   State the dependency graph's coverage limits and the distinction between Scorecard reporting and dependency-review enforcement.

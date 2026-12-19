@@ -16,6 +16,17 @@ The report artifact contains JSON and SARIF and is retained for seven days.
 The public API or viewer can lag or be unavailable; distinguish that from a failed scan or rejected publication.
 Do not copy sensitive alert details or credentials into this public guide.
 
+## Review the baseline
+
+1. Check the latest assessed commit and date in the viewer, then inspect each check and its evidence.
+   Compare them with the relevant workflow run, including scan, report upload and publication; a completed scan alone does not refresh the public result.
+2. Review CodeQL and Scorecard findings in code scanning, and Dependabot and secret-scanning alerts in GitHub Security.
+   Check dispositions against the underlying analysis, including dismissed findings, rather than assuming a badge or an empty list proves there are no vulnerabilities.
+3. In repository settings, verify the `main` ruleset, dependency graph, Dependabot alerts and security updates, secret scanning and push protection, and CodeQL's default setup for Java and Actions.
+   Inspect the dependency-review job and required CI summary on a pull request; its failure or unexpected skip fails the summary.
+4. Compare the results and settings with the controls and limitations below.
+   Record a maintainer-approved exception with its risk, reason and follow-up without publishing sensitive scanner details; revisit it when its conditions change.
+
 ## Request an assessment
 
 The workflow also runs weekly and on relevant changes to `main`; its [definition](../../.github/workflows/scorecard.yml) lists the triggers.
@@ -35,6 +46,7 @@ It prevents accidental selection, not execution of a modified workflow from anot
 GitHub-managed CodeQL assesses Java and GitHub Actions with the default query suite.
 Dependency review runs on pull requests and makes the required CI `summary` fail for newly introduced known vulnerabilities at low severity or above, across runtime, development and unknown scopes.
 The dependency graph does not necessarily see every dependency or advisory, so a passing review does not prove that dependencies are free of vulnerabilities.
+Scorecard reports practices independently and does not enforce the dependency-review result or gate a pull request or release.
 Dependabot alerts and security updates, secret scanning and push protection are enabled; review their current state and alerts in the repository's security settings.
 The schedules, cooldowns and platform exclusions for dependency updates are in [`.github/dependabot.yml`](../../.github/dependabot.yml).
 

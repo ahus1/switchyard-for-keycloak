@@ -8,6 +8,7 @@ The [architecture guide](../architecture.md) explains how Switchyard works, and 
 | [Code map](code-map.md) | You touch code you have not worked on, and need its module and package. |
 | [Testing](testing.md) | You add, change or remove a test. |
 | [Pitfalls](pitfalls.md) | You change capture, apply or the tests' environment. |
+| [Security baseline](security-baseline.md) | You review repository controls, scanner results or their limitations. |
 | [Keeping the documents current](keeping-docs-current.md) | Your change is visible to users or operators, or you finish a task or a feature. |
 | [Release notes template](release-notes-template.md) | You start the notes of the next release, or wonder where a line goes. |
 | [Researching Keycloak's internals](keycloak-research.md) | Your change depends on how Keycloak behaves inside, or a new Keycloak version comes out. |
