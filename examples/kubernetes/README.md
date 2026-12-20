@@ -17,6 +17,8 @@ Don't reuse the example's settings in production without reading the [operations
 
 The CI of the repository runs these manifests on a single-node minikube cluster with the Docker driver with the images it builds and the [smoke test](../smoke-test.sh), every night and on each change to the example, so they stay current.
 It runs the steps below with [`ci.sh`](ci.sh), which you can run on a minikube cluster of your own.
+The script uses a separate CI-only overlay to trace and log synthetic requests for rollout diagnostics; the manifests below do not enable it.
+Do not use the CI diagnostics in production: debug and access logs can contain sensitive operational data.
 
 ## Steps
 

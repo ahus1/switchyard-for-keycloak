@@ -107,6 +107,15 @@ They run where a feature's plan says, at the end of each feature's implementatio
 `MetricsIT` checks that the names and label values these queries use appear in a real scrape; the fixtures check what the expressions compute.
 Add a fixture there when a dashboard panel or an alert rule aggregates, and mirror the expression it uses.
 
+## Kubernetes rollout diagnostics
+
+The Kubernetes CI script builds tracing into its Keycloak images and uses `examples/kubernetes-ci/` to enable tracing without a collector and narrowly scoped access logs on the proxy and Keycloak.
+The administrator example remains unchanged; do not enable the CI diagnostics in production, as debug and access logs can contain sensitive operational data.
+Each rollout request has its own `traceparent` and records curl's connection timings and addresses; the request pod samples pending TCP connections to port 8443.
+The job checks a successful trace ID in both access logs, and the failure diagnostics preserve the rollout evidence, EndpointSlices, DNS lookup and bounded direct Pod probes.
+An absent access log does not prove which network hop failed, and a connection that never reaches the proxy cannot carry a trace ID to it.
+`.github/scripts/test-kubernetes-diagnostics.sh` tests the probe and diagnostics without a cluster.
+
 ## Screenshots and the recording
 
 The slides job runs `docs/slides/tests/lightbox.mjs` with the installed Playwright Chromium against the built conference deck.

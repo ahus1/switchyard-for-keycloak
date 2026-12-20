@@ -9,7 +9,12 @@ probe="$(sed -n '/^              set -u$/,/^          volumeMounts:$/p' examples
 probe_status=0
 probe_output="$(
   curl() {
-    printf '%s' "$PROBE_RESULT"
+    local header=
+    for arg in "$@"; do
+      [[ "$arg" != traceparent:* ]] || header="$arg"
+    done
+    [[ "$header" =~ ^traceparent:\ 00-([0-9a-f]{32})-([0-9a-f]{16})-01$ ]] || return 1
+    printf '%s header_trace_id=%s' "$PROBE_RESULT" "${BASH_REMATCH[1]}"
     return "$PROBE_EXIT"
   }
   seq() { echo 1; }
@@ -18,18 +23,21 @@ probe_output="$(
   PROBE_RESULT='000 ip= dns=0.005s connect=0s tls=0s total=10s error=Connection timed out' \
     PROBE_EXIT=28 bash -s <<< "$probe"
 )" || probe_status=$?
-[[ "$probe_status" = 1 && "$probe_output" == *"request failed: attempt=1 curl_exit=28 000 ip= dns=0.005s"* \
+[[ "$probe_status" = 1 && "$probe_output" == *"request failed: attempt=1 trace_id="*" curl_exit=28 000 ip= dns=0.005s"* \
   && "$probe_output" == *"error=Connection timed out"* && "$probe_output" == *"1 failed requests"* ]]
+[[ "$probe_output" =~ trace_id=([0-9a-f]{32}).*header_trace_id=([0-9a-f]{32}) ]]
+[[ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]]
 
 probe_status=0
 probe_output="$(
   curl() { printf '200 ip=10.0.0.1 dns=0s connect=0s tls=0s total=0s error='; }
-  seq() { echo 1; }
+  seq() { printf '1\n2\n'; }
   sleep() { :; }
   export -f curl seq sleep
   bash -s <<< "$probe"
 )" || probe_status=$?
-[[ "$probe_status" = 0 && "$probe_output" == "0 failed requests" ]]
+[[ "$probe_status" = 0 && "$probe_output" == *"request completed: attempt=1 trace_id="* && "$probe_output" == *"0 failed requests"* ]]
+[[ "$(grep -o 'trace_id=[0-9a-f]\{32\} started=' <<< "$probe_output" | sort -u | wc -l)" = 2 ]]
 
 # The existing Job judges the HTTP status, even if curl exits nonzero after a 200 response.
 probe_status=0
@@ -40,7 +48,7 @@ probe_output="$(
   export -f curl seq sleep
   bash -s <<< "$probe"
 )" || probe_status=$?
-[[ "$probe_status" = 0 && "$probe_output" == "0 failed requests" ]]
+[[ "$probe_status" = 0 && "$probe_output" == *"request completed: attempt=1 trace_id="* && "$probe_output" == *"0 failed requests"* ]]
 
 ns=switchyard
 # shellcheck source=examples/kubernetes/rollout-diagnostics.sh
@@ -73,7 +81,8 @@ watch_rollout || status=$?
 [[ "$status" = 1 ]]
 
 # The Job still fails when the monitor or diagnostics cannot obtain evidence.
-finish="$(sed -n '/^kc logs job\/rollout-requests$/,/^# the old proxies stopped/{ /^# the old proxies stopped/d; p; }' examples/kubernetes/ci.sh)"
+# shellcheck disable=SC2016 # Match the literal shell expressions in ci.sh.
+finish="$(sed -n '/^probe_log="$(kc logs job\/rollout-requests)"$/,/^# the old proxies stopped/{ /^# the old proxies stopped/d; p; }' examples/kubernetes/ci.sh)"
 status=0
 output="$(
   kc() { [ "$1" != logs ] || echo "request failed: attempt=1"; }
@@ -86,6 +95,24 @@ output="$(
   bash -s <<< "$finish"
 )" || status=$?
 [[ "$status" = 1 && "$output" == *"diagnostics attempted"* ]]
+
+# shellcheck disable=SC2016 # Match the literal variable in ci.sh.
+tracecheck="$(sed -n '/^last_trace=/,/^kill "\$rollout_monitor"/{ /^kill "\$rollout_monitor"/d; p; }' examples/kubernetes/ci.sh)"
+probe_log="request completed: attempt=1 trace_id=0123456789abcdef0123456789abcdef started=now"
+export probe_log
+kc() {
+  if [[ "$*" == *"kc-blue-0"* && "${MISSING_BLUE:-}" = true ]]; then
+    echo "traceId=0123456789abcdef0123456789abcdef"
+  else
+    echo "traceparent=[00-0123456789abcdef0123456789abcdef-0123456789abcdef-01, 00-0123456789abcdef0123456789abcdef-abcdef0123456789-01]"
+  fi
+}
+export -f kc
+bash -s <<< "$tracecheck"
+if MISSING_BLUE=true bash -s <<< "$tracecheck" 2>/dev/null; then
+  echo "trace correlation accepted a missing BLUE access log" >&2
+  exit 1
+fi
 
 # The overlapping replacement judges observed Pod state, not the rollout's completion.
 mkdir -p dev/.generated

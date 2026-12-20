@@ -166,6 +166,10 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
   They SHALL verify that the departure wait does not exceed 20 seconds even when the shutdown timeout is longer.
   They SHALL verify that the controller processes incoming requests normally while its listener accepts them during shutdown, including the contents of polls, wakes outstanding polls as shutdown starts without waiting for the delay or another poll, and answers new polls without the normal long wait.
   They SHALL verify that the proxy attempts departure after Quarkus' graceful request wait, without assuming that readiness or departure prevents a later request from reaching it.
+- **R-TST-29** THE Kubernetes rollout test SHALL send a distinct W3C trace ID on each public request, record its timing and connection details, and enable tracing and narrowly scoped access logs through a CI-only overlay.
+  THE test SHALL check that a successful request's trace ID appears in both proxy and Keycloak access logs, and retain connection and rollout evidence on failure without weakening the zero-failure check.
+  The administrator example SHALL remain free of these CI-only diagnostic settings.
+  Why: a missing application log cannot by itself distinguish a failed connection from incomplete logging; client and socket evidence complement request correlation without requiring a trace collector.
   They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
 
 ### Keycloak nightly compatibility
@@ -343,6 +347,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-27` | `NightlyEventsIT` with the pinned nightly; the hosted runs of `keycloak-nightly.yml` that the 030 plan records |
 | `R-TST-21` | `ProxyHaIT` (extended profile: two public proxies and a controller with real Keycloak), `ProxyMembershipTest`, `ControllerClientTest`, `CaptureBarrierTest`, `ControllerHoldTest`, `ProxyRulesTest`, `RoleRoutesTest`, `RoleConfigTest` and `SwitchyardConfigTest` (extension) |
 | `R-TST-28`, `R-SBX-32`, `A-97` | `ControllerShutdownLifecycleTest`, `ControllerClientTest`, `ShutdownBudgetTest`, `RoleStartupTest`, `RoleShutdownDefaultsTest`, `dev/ShutdownDefaultsCheck.java` (packaged lifecycle), `.github/scripts/test-kubernetes-diagnostics.sh`, and `dev/ci.sh kubernetes` (observed overlapping replacement, confirmed departures, applied state and traffic) |
+| `R-TST-29` | `.github/scripts/test-kubernetes-diagnostics.sh` (probe and failure diagnostics), `dev/ci.sh kubernetes` (request correlation and rollout) |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 | `R-K8S-3`, `R-SBX-30`, `R-SBX-31` | `dev/ci.sh kubernetes` (the roles, the Service, the Ingress, the volume, `Recreate` and the proxies' rolling update under load), `RoleRoutesTest` (the protected controller port and the management endpoints); review of the fencing and the port-forward in the guides |
 | `R-SBX-28` | `dev/ci.sh lint`; the scripts ran against the sandbox once, by hand |

@@ -21,8 +21,10 @@ RUN jars="$(ls /in/switchyard-spi/target/switchyard-spi-${SWITCHYARD_VERSION:-*}
 
 FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
 ARG CLUSTER=blue
+ARG TRACING_ENABLED=false
+ARG TRACING_EXPORTER=cdi
 COPY --from=extension /switchyard-spi.jar /opt/keycloak/providers/
 COPY examples/compose/providers/ /opt/keycloak/providers/
 COPY examples/compose/keycloak/theme/account/theme.properties /opt/keycloak/themes/switchyard/account/theme.properties
 COPY examples/compose/keycloak/theme/account/resources/${CLUSTER}.svg /opt/keycloak/themes/switchyard/account/resources/switchyard-cluster.svg
-RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true
+RUN QUARKUS_OTEL_TRACES_EXPORTER=${TRACING_EXPORTER} /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true --tracing-enabled=${TRACING_ENABLED}
