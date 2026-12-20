@@ -67,7 +67,7 @@ while IFS= read -r file; do
     examples/compose/* | examples/*.sh) on compose; on kubernetes ;;
     # the ZIP that the Compose job unpacks, and the helper scripts that its bin/ links to
     switchyard-dist/* | dev/*) on compose ;;
-    examples/kubernetes/*) on kubernetes ;;
+    examples/kubernetes/* | examples/kubernetes-ci/*) on kubernetes ;;
     .github/tools.env) on compose; on kubernetes ;;
     .github/supported-versions.json) on matrix ;;
   esac

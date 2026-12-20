@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kubernetes
+patches:
+  - path: keycloak.yaml
+    target:
+      group: k8s.keycloak.org
+      version: v2beta1
+      kind: Keycloak
+      name: kc-blue
+  - path: proxy.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: proxy
+  - path: controller.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: controller

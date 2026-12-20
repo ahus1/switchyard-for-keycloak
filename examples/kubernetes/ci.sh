@@ -53,7 +53,7 @@ if ! minikube -p "$profile" status >/dev/null 2>&1; then
 fi
 
 echo "Building the modules …"
-(cd "$repo" && ./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am)
+(cd "$repo" && ./mvnw -B package -DskipTests -Dquarkus.otel.traces.exporter=none -pl switchyard-spi,switchyard-proxy -am)
 
 echo "Deleting the namespace $ns of an earlier run …"
 kubectl delete namespace "$ns" --ignore-not-found --wait=true
@@ -63,7 +63,8 @@ docker build -q -t "$proxy_image" "$repo/switchyard-proxy/target/image"
 for cluster in blue green; do
   image="$(image_of "$cluster")"
   docker build -q -f "$repo/examples/compose/keycloak/Dockerfile" -t "$image" \
-    --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" --build-arg "SWITCHYARD_VERSION=$proxy_tag" "$repo"
+    --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" --build-arg "SWITCHYARD_VERSION=$proxy_tag" \
+    --build-arg TRACING_ENABLED=true --build-arg TRACING_EXPORTER=none "$repo"
 done
 docker build -q -t switchyard-example/setup:latest "$repo/examples/compose/setup"
 # minikube keeps an image of the same tag that a pod of an earlier run still uses, so remove it first and check that it is gone;
@@ -108,7 +109,7 @@ done
 echo "Applying the manifests …"
 kubectl apply --server-side -k "$here/operator"
 kubectl wait --for=condition=Established crd/keycloaks.k8s.keycloak.org crd/keycloakrealmimports.k8s.keycloak.org crd/keycloakoidcclients.k8s.keycloak.org crd/keycloaksamlclients.k8s.keycloak.org --timeout=60s
-kubectl apply -k "$here"
+kubectl kustomize "$repo/examples/kubernetes-ci" | apply
 kc wait --for=condition=Available deployment/keycloak-operator --timeout=300s
 kc wait --for=condition=Available deployment/controller deployment/proxy --timeout=300s
 kc rollout status statefulset/postgres --timeout=300s
@@ -174,7 +175,7 @@ echo "Cloning the database and starting GREEN …"
 kc delete job clone --ignore-not-found
 kc apply -f "$here/clone-job.yaml"
 kc wait --for=condition=Complete job/clone --timeout=300s
-kc apply -f "$here/keycloak-green.yaml"
+kubectl kustomize --load-restrictor LoadRestrictionsNone "$repo/examples/kubernetes-ci/green" | apply
 kc wait --for=condition=Ready keycloak/kc-green --timeout=600s
 ready GREEN
 
@@ -217,15 +218,33 @@ spec:
             - |
               set -u
               failed=0
+              watch_connections() {
+                while :; do
+                  sockets=$(awk '$4 == "02" && $3 ~ /:20FB$/ { print $2, $3, $6, $7 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)
+                  if [ -n "$sockets" ]; then
+                    printf '%s pending TCP sockets (local remote timer retransmits):\n%s\n' "$(date -u +%FT%T.%3NZ)" "$sockets"
+                  fi
+                  sleep 1
+                done
+              }
+              watch_connections &
+              watcher=$!
+              trap 'kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null' EXIT
               for attempt in $(seq 900); do
                 curl_exit=0
-                result=$(curl -sS -o /dev/null -w '%{http_code} ip=%{remote_ip} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s error=%{errormsg}' \
+                trace_id=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+                started=$(date -u +%FT%T.%3NZ)
+                result=$(curl -sS -o /dev/null -w '%{http_code} ip=%{remote_ip} local_ip=%{local_ip} local_port=%{local_port} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s error=%{errormsg}' \
+                  -H "traceparent: 00-$trace_id-${trace_id:0:16}-01" \
                   --max-time 10 --cacert /ca/ca.pem \
                   https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || curl_exit=$?
                 status=${result%% *}
+                ended=$(date -u +%FT%T.%3NZ)
                 if [ "$status" != 200 ]; then
-                  echo "$(date -u +%FT%TZ) request failed: attempt=$attempt curl_exit=$curl_exit $result"
+                  echo "$ended request failed: attempt=$attempt trace_id=$trace_id started=$started curl_exit=$curl_exit $result"
                   failed=$((failed + 1))
+                else
+                  echo "$ended request completed: attempt=$attempt trace_id=$trace_id started=$started curl_exit=$curl_exit $result"
                 fi
                 sleep 0.2
               done
@@ -267,7 +286,8 @@ for _ in $(seq 120); do
   fi
   sleep 5
 done
-kc logs job/rollout-requests
+probe_log="$(kc logs job/rollout-requests)"
+printf '%s\n' "$probe_log"
 if [ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" != 1 ]; then
   for _ in $(seq 30); do
     kill -0 "$rollout_monitor" 2>/dev/null || break
@@ -282,6 +302,12 @@ if [ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" != 1 ]; 
   if [ "$diagnostics_collected" = false ]; then
     rollout_diagnostics || true
   fi
+  exit 1
+fi
+last_trace="$(sed -n 's/.*request completed:.*trace_id=\([0-9a-f]*\) .*/\1/p' <<< "$probe_log" | tail -n 1)"
+if [ -z "$last_trace" ] || ! kc logs -l app=proxy --all-containers=true --prefix --tail=-1 --max-log-requests=10 | grep -F 'traceparent=' | grep -F "00-$last_trace-" > /dev/null \
+  || ! kc logs kc-blue-0 --all-containers=true --prefix | grep -F 'traceparent=' | grep -F "00-$last_trace-" > /dev/null; then
+  echo "The final rollout request's trace ID was not found in both the proxy and BLUE access logs: $last_trace" >&2
   exit 1
 fi
 kill "$rollout_monitor" 2>/dev/null || true
