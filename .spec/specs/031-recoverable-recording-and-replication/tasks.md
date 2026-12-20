@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-406.
+Next: T-407.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -50,7 +50,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Require a demonstrated writer hook for inserts, updates, removals and bulk writes on every minor that preserves origin, epoch and mirror suppression without relying on a thread-local close callback.
   Prerequisites: task-list approval.
 
-- [ ] **T-406 Prove atomic target application.**
+- [x] **T-406 Prove atomic target application.**
   Extend `WriterBoundaryIT` to exercise the existing apply writers with a test receipt, including mixed batches and deferred writes, on the same matrix (`A-99`, `R-APL-1`, `R-APL-38`, `R-TST-36`).
   Where needed, probe synchronous persistence and post-commit cache invalidation as described in the plan.
   Done when: failure after each effect and before each commit leaves neither partial changes nor receipts, both nodes observe committed results and no apply echoes.

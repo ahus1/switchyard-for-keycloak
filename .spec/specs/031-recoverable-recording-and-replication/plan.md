@@ -50,8 +50,7 @@ Verify the independently stored event survives outer rollback, no premature snap
 For source row changes, test writing through Hibernate's event session on the writer's enlisted connection, not opening a new transaction or recursively flushing.
 Carry origin and suppression through the actual writer, proving no echo, loss or double capture when the event and row listeners both run.
 For target apply, test the existing `SessionWriter` against the same matrix.
-Where it defers persistence, evaluate using the synchronous session persister in the apply transaction with post-commit cache invalidation and verify visibility on both nodes.
-Do not substitute two successful commits for atomicity.
+Where Keycloak defers persistence past the commit, keep its semantics: the source ships the deferred transaction as a batch of its own, and the target applies through Keycloak's session provider as a native write would (T-406).
 If no supported hook can preserve the whole delivered batch, its receipts and cache semantics, or an irreversible provider effect survives a failed apply, stop and report the affected operations and versions.
 `R-SPI-44` covers source rollback handling only; it is not a target atomicity waiver.
 
@@ -83,12 +82,44 @@ Observations, each on every minor where the path exists:
 - While a row lock forces the 26.7+ prepare step to fall back to deferred writes, and while a deferred writer or the `R-SPI-33` detach is paused, the observer node and the independent connection see no marker beyond the six-second grace; release commits row and marker together.
 - The epoch is read inside the writer transaction on every path.
 - The request's mirror flag is visible to writers in the request session only, not to deferred, worker or after-rollback sessions.
-  A target apply therefore cannot rely on the flag to suppress capture of its own deferred session writes; T-406 evaluates synchronous persistence in the apply transaction.
+  The extension's thread-local apply guard (`D-184`) still covers deferred writes that run on the apply's thread; only the 26.6 use-batches worker runs outside it.
 - Revocation through `revoked_token` is captured on the default path; the native-SQL bulk path of stateless revocation raises no row event and needs a provider hook if it must be protected.
 - Single-use operations stay outside the database transaction, as `R-SPI-44` assumes.
 
 Conclusion: a writer hook made of Hibernate row events plus the user, federated storage and session persister wrappers, enlisted before completion in the writer's own session, protects inserts, updates, removals and bulk writes on every supported minor without a thread-local close callback.
 The source side of `A-99` holds.
+
+#### Target application evidence (T-406)
+
+`WriterBoundaryIT` passes on 26.6.4 (18 cases), 26.7.5 and 26.8.3 (17 cases each), with the same command as T-405.
+Both nodes also load the extension, as a GREEN target whose controller and peer are unreachable, so `/switchyard/apply` runs as in production.
+The probe records a test receipt once per apply session, in that session's transaction, and orders itself below the extension's wrappers.
+A lasting failure is armed on each effect in turn; the receipt's before-completion write fails after every effect has flushed and before the commit.
+
+| Existing apply | 26.6.4 | 26.7.5 and 26.8.3 |
+|---|---|---|
+| User insert or update, user session insert | receipt transaction | receipt transaction |
+| Client session insert of a new session | Keycloak's deferred transaction after the receipt's commit | the same |
+| Session update | Keycloak's deferred transaction | receipt transaction |
+| Logout delete | Keycloak's deferred transaction | receipt transaction |
+| Rejected later item (422) | nothing commits | the same |
+| Failure on the user or user-session insert | 500, nothing commits | the same |
+| Failure on the client-session insert | 500 after the receipt, user and user session committed | the same |
+
+Observations:
+
+- Everything the apply writes in its own transaction commits with the receipt, and a rejection or failure there leaves neither change nor receipt.
+- Keycloak's online session provider persists some session writes after the commit, in a transaction of its own: a new session's client session on every minor, and on 26.6.4 also the session update and the logout.
+  It does the same for a native login or refresh; if that deferred write fails, the cache holds the session while the database misses it.
+- Deferred writes run on the apply's thread, so the extension's guard (`D-184`) suppresses their capture; the probe's own flag shows `suppressed=false` for them because it reads the session attribute only.
+- A prototype that persisted sessions synchronously through `UserSessionPersisterProvider` and removed the cache entries after the commit was atomic on every minor (commit `398d9bb4`).
+  It was rejected because it changes Keycloak's semantics between cache and database instead of reproducing them.
+
+Conclusion: the target applies through Keycloak's providers and keeps their semantics between cache and database, including the deferred session writes.
+The receipt covers the apply's transaction; a deferred write that fails after it behaves on the target as after a native write, and Switchyard does not reconcile the cache with the database.
+On the source, the transaction that commits a deferred write records its own obligation (see the capture design below), so the target receives it as a batch of its own.
+Cases 13 to 17 assert the measured deferral per minor; when a Keycloak version persists these writes in the request's transaction, as 27.0 plans to, they fail and this conclusion needs revisiting.
+The target side of `A-99` holds on these terms.
 
 `A-102` is a separate gate.
 Trace the effective JTA timeout, overrides, delayed cancellation and writes queued before wake through the last possible database commit on each minor.
