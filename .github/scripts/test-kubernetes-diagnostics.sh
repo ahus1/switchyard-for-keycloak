@@ -103,14 +103,20 @@ export probe_log
 kc() {
   if [[ "$*" == *"kc-blue-0"* && "${MISSING_BLUE:-}" = true ]]; then
     echo "traceId=0123456789abcdef0123456789abcdef"
-  else
+  elif [[ "$*" == *"kc-blue-0"* && "${DUPLICATE_BLUE:-}" = true ]]; then
     echo "traceparent=[00-0123456789abcdef0123456789abcdef-0123456789abcdef-01, 00-0123456789abcdef0123456789abcdef-abcdef0123456789-01]"
+  else
+    echo "traceparent=00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
   fi
 }
 export -f kc
 bash -s <<< "$tracecheck"
 if MISSING_BLUE=true bash -s <<< "$tracecheck" 2>/dev/null; then
   echo "trace correlation accepted a missing BLUE access log" >&2
+  exit 1
+fi
+if DUPLICATE_BLUE=true bash -s <<< "$tracecheck" 2>/dev/null; then
+  echo "trace correlation accepted duplicate BLUE trace headers" >&2
   exit 1
 fi
 

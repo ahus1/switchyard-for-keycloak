@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -72,6 +73,9 @@ public class HoldTest {
     private static Vertx vertx;
     private static final AtomicInteger FORWARDED = new AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicReference<String> LAST_BODY = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<List<String>> TRACEPARENTS = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<List<String>> TRACESTATES = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<List<String>> BAGGAGE = new java.util.concurrent.atomic.AtomicReference<>();
     private static final List<HttpServer> STUBS = new java.util.ArrayList<>();
 
     @TestHTTPResource
@@ -105,6 +109,9 @@ public class HoldTest {
                     return;
                 }
                 FORWARDED.incrementAndGet();
+                TRACEPARENTS.set(request.headers().getAll("traceparent"));
+                TRACESTATES.set(request.headers().getAll("tracestate"));
+                BAGGAGE.set(request.headers().getAll("baggage"));
                 request.body().onComplete(body -> {
                     LAST_BODY.set(body.succeeded() ? body.result().toString() : null);
                     request.response().setStatusCode(204).end();
@@ -134,6 +141,42 @@ public class HoldTest {
 
     private void setMode(Mode mode) {
         assertTrue(modes.compareAndSet(modes.mode(), mode, "test"));
+    }
+
+    @Test
+    void publicRequestCarriesOneChildTraceContext() throws Exception {
+        String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String parentId = "00f067aa0ba902b7";
+        String traceparent = "00-" + traceId + "-" + parentId + "-01";
+        spans.reset();
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + "/tracing-test"))
+                .header("traceparent", traceparent).header("tracestate", "vendor=value").header("baggage", "key=value").GET().build();
+        assertEquals(204, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals(1, TRACEPARENTS.get().size(), "the upstream receives one traceparent");
+        assertEquals(List.of("vendor=value"), TRACESTATES.get());
+        assertEquals(List.of("key=value"), BAGGAGE.get());
+        String forwarded = TRACEPARENTS.get().getFirst();
+        assertTrue(forwarded.startsWith("00-" + traceId + "-"), forwarded);
+        assertFalse(forwarded.equals(traceparent), forwarded);
+        Awaitility.await("the proxy server and client spans").untilAsserted(() -> {
+            var server = spans.getFinishedSpanItems().stream()
+                    .filter(s -> s.getKind() == SpanKind.SERVER && s.getTraceId().equals(traceId) && s.getParentSpanId().equals(parentId))
+                    .findFirst().orElseThrow();
+            var client = spans.getFinishedSpanItems().stream()
+                    .filter(s -> s.getKind() == SpanKind.CLIENT && s.getTraceId().equals(traceId) && s.getParentSpanId().equals(server.getSpanId()))
+                    .findFirst().orElseThrow();
+            assertEquals("00-" + traceId + "-" + client.getSpanId() + "-01", forwarded);
+        });
+    }
+
+    @Test
+    void publicRequestWithoutTraceHeadersGetsANewTrace() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + "/tracing-test")).GET().build();
+        assertEquals(204, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals(1, TRACEPARENTS.get().size());
+        assertTrue(TRACEPARENTS.get().getFirst().matches("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}"), TRACEPARENTS.toString());
+        assertTrue(TRACESTATES.get().isEmpty());
+        assertTrue(BAGGAGE.get().isEmpty());
     }
 
     private static String jwt(String payload) {

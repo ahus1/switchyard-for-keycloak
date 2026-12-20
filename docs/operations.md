@@ -1939,6 +1939,8 @@ Sample all traces while you measure: with a ratio below one, each component samp
 
 The controller and public proxy include `traceId` in their default console logs when a span is current; it is empty outside a span or when tracing is off.
 To change the format, set `QUARKUS_LOG_CONSOLE_FORMAT` on each role.
+With HTTP tracing enabled, a public proxy propagates the request's trace to Keycloak as a child of its own outbound span.
+With tracing off, it passes the incoming tracing headers through unchanged.
 
 A trace of a batch has these spans:
 

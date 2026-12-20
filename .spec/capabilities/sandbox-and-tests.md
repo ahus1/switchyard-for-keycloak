@@ -167,7 +167,7 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
   They SHALL verify that the controller processes incoming requests normally while its listener accepts them during shutdown, including the contents of polls, wakes outstanding polls as shutdown starts without waiting for the delay or another poll, and answers new polls without the normal long wait.
   They SHALL verify that the proxy attempts departure after Quarkus' graceful request wait, without assuming that readiness or departure prevents a later request from reaching it.
 - **R-TST-29** THE Kubernetes rollout test SHALL send a distinct W3C trace ID on each public request, record its timing and connection details, and enable tracing and narrowly scoped access logs through a CI-only overlay.
-  THE test SHALL check that a successful request's trace ID appears in both proxy and Keycloak access logs, and retain connection and rollout evidence on failure without weakening the zero-failure check.
+  THE test SHALL check that a successful request's trace ID appears as a single `traceparent` in both proxy and Keycloak access logs, and retain connection and rollout evidence on failure without weakening the zero-failure check.
   The administrator example SHALL remain free of these CI-only diagnostic settings.
   Why: a missing application log cannot by itself distinguish a failed connection from incomplete logging; client and socket evidence complement request correlation without requiring a trace collector.
   They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
