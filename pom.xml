@@ -52,13 +52,13 @@
             The workflow Keycloak nightly update proposes a new pin in a pull request that names that run; only the pin lines below change.
             The tests fail when the providers differ from the pin. Only tests use these properties, never a production image.
         -->
-        <keycloak.nightly.image.digest>sha256:bfa1897b6c31651c96a730ddfabdadc36cc49bfdf990935c54b3e36a369e2473</keycloak.nightly.image.digest>
-        <keycloak.nightly.platform.amd64.digest>sha256:ddbec20c89f1ca8345b46c3d729d5a0008b071a339c9347a3de110e9d77b6880</keycloak.nightly.platform.amd64.digest>
-        <keycloak.nightly.platform.arm64.digest>sha256:045359dcc0970a3ce286639351d9746826c24d5f2d5d695e64c94c9df53143ac</keycloak.nightly.platform.arm64.digest>
-        <keycloak.nightly.providers.version>999.0.0-20261217.051048-169</keycloak.nightly.providers.version>
-        <keycloak.nightly.providers.sha256>d8cad24ec3753626137b0e94dbbf9b1e55c3d7017a198452f283249414c1966b</keycloak.nightly.providers.sha256>
-        <keycloak.nightly.private.version>999.0.0-20261217.051048-22</keycloak.nightly.private.version>
-        <keycloak.nightly.services.version>999.0.0-20261217.051048-514</keycloak.nightly.services.version>
+        <keycloak.nightly.image.digest>sha256:35599db9d67ed2db11042ce1d5d22d7f7f478bc6141371895a35d82649ddd039</keycloak.nightly.image.digest>
+        <keycloak.nightly.platform.amd64.digest>sha256:c65e69305abbd2411681c522d55834e54049f392961de6a5dbf8f2e1ba8ea8f6</keycloak.nightly.platform.amd64.digest>
+        <keycloak.nightly.platform.arm64.digest>sha256:5627e22383c0b5ce0afea186398fad80d189b1ebd12ecce40f16cc767dd85d4f</keycloak.nightly.platform.arm64.digest>
+        <keycloak.nightly.providers.version>999.0.0-20261220.041506-172</keycloak.nightly.providers.version>
+        <keycloak.nightly.providers.sha256>eeed0fafe3db532afd30935db15c0cbbf2dacb572a37f1285d9a99ea0072788d</keycloak.nightly.providers.sha256>
+        <keycloak.nightly.private.version>999.0.0-20261220.041506-25</keycloak.nightly.private.version>
+        <keycloak.nightly.services.version>999.0.0-20261220.041506-517</keycloak.nightly.services.version>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
