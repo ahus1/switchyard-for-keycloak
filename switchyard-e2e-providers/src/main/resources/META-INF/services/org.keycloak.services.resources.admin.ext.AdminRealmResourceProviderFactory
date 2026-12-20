@@ -1,1 +1,2 @@
 org.keycloak.switchyard.e2e.providers.TestResourceProviderFactory
+org.keycloak.switchyard.e2e.providers.probe.ProbeResourceProviderFactory

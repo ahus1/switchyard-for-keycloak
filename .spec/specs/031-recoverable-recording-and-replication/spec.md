@@ -504,7 +504,7 @@ The proposal does not claim to solve `L-37`, `L-41` or `L-43`.
 - **A-98** The source databases survive process replacement and operators fence replaced instances, including the single controller.
   Verified by: still open for the restart scenarios; recovery of recording and routing must not require a surviving controller state file, queue or spill files.
 - **A-99** Each supported Keycloak version can persist obligations and receipts atomically with the changes it captures and applies respectively.
-  Verified by: still open for real Keycloak transactions, especially changes outside ordinary database-backed user writes.
+  Verified by: `WriterBoundaryIT` for the source side on 26.6.4, 26.7.5 and 26.8.3 (plan, [source boundary evidence](plan.md#source-boundary-evidence-t-405)); still open for target application.
 - **A-100** Source nodes have clocks synchronized closely enough to measure the initial dispatch grace period.
   Verified by: `R-PRE-17` checks reported clock offsets at wake and cutover, not continuously during delivery.
 - **A-101** Operators upgrade Switchyard itself only while it sleeps, with no recording cycle or outstanding obligations to carry across versions.
