@@ -284,6 +284,19 @@ class RoutingTest {
     }
 
     @Test
+    void passesTraceHeadersUnchangedWhenTracingIsDisabled() throws Exception {
+        String parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        send("GET", "/tracing-test", null, "traceparent", parent, "tracestate", "vendor=value", "baggage", "key=value");
+        assertEquals(parent, seen.getLast().header("traceparent"));
+        assertEquals("vendor=value", seen.getLast().header("tracestate"));
+        assertEquals("key=value", seen.getLast().header("baggage"));
+        send("GET", "/tracing-test", null);
+        assertNull(seen.getLast().header("traceparent"));
+        assertNull(seen.getLast().header("tracestate"));
+        assertNull(seen.getLast().header("baggage"));
+    }
+
+    @Test
     void replacesForwardedAndRemovesXForwardedHeadersOfAnUntrustedPeer() throws Exception {
         // the test configuration trusts 127.0.0.1 only
         var untrusted = java.net.http.HttpClient.newBuilder().localAddress(java.net.InetAddress.getByName("127.0.0.2")).build();

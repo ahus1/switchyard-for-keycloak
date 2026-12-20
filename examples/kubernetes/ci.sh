@@ -305,9 +305,9 @@ if [ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" != 1 ]; 
   exit 1
 fi
 last_trace="$(sed -n 's/.*request completed:.*trace_id=\([0-9a-f]*\) .*/\1/p' <<< "$probe_log" | tail -n 1)"
-if [ -z "$last_trace" ] || ! kc logs -l app=proxy --all-containers=true --prefix --tail=-1 --max-log-requests=10 | grep -F 'traceparent=' | grep -F "00-$last_trace-" > /dev/null \
-  || ! kc logs kc-blue-0 --all-containers=true --prefix | grep -F 'traceparent=' | grep -F "00-$last_trace-" > /dev/null; then
-  echo "The final rollout request's trace ID was not found in both the proxy and BLUE access logs: $last_trace" >&2
+if [ -z "$last_trace" ] || ! kc logs -l app=proxy --all-containers=true --prefix --tail=-1 --max-log-requests=10 | grep -F "traceparent=00-$last_trace-" > /dev/null \
+  || ! kc logs kc-blue-0 --all-containers=true --prefix | grep -F "traceparent=00-$last_trace-" > /dev/null; then
+  echo "The final rollout request's trace ID was not found as a single traceparent in both the proxy and BLUE access logs: $last_trace" >&2
   exit 1
 fi
 kill "$rollout_monitor" 2>/dev/null || true

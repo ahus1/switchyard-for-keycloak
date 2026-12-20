@@ -163,6 +163,9 @@ Out of scope:
   Why: a change that reaches the other cluster late stays connected to the request that caused it.
 - **R-TRC-10** THE default console log format of the proxy and controller SHALL include the current span's trace ID, or an empty value when there is no current span, while leaving tracing disabled by default.
   An operator SHALL be able to override the console format.
+- **R-TRC-11** WHILE the public proxy's HTTP tracing is enabled, WHEN a request carries valid W3C trace context, THE proxy SHALL send one `traceparent` for its outbound client span and propagate valid `tracestate` and baggage without duplicating them.
+  WHILE the tracing SDK or its HTTP instrumentation is disabled, THE proxy SHALL pass the incoming tracing headers through unchanged.
+  Why: Vert.x copies incoming headers and the tracing instrumentation injects its own, so leaving both loses unambiguous parentage downstream.
 
 ### Around the metrics: sandbox, tests and documentation
 
@@ -230,6 +233,7 @@ Those that do are under their requirement.
 | `R-MET-28`, `R-MET-30` … `R-MET-32` | `MetricsIT`, the Prometheus rule and query fixtures |
 | `R-TRC-9` | `OutboxIT` |
 | `R-TRC-10` | `LogTraceIdTest` (current span and no span), configuration review (default and override) |
+| `R-TRC-11` | `HoldTest` (public request's single context and span parentage), `RoutingTest` and `TracePassthroughTest` (disabled SDK and HTTP instrumentation), `dev/ci.sh kubernetes` (proxy and Keycloak access logs) |
 
 ## History
 

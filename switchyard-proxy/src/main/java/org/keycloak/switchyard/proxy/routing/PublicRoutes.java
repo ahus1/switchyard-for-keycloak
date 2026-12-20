@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
+import io.opentelemetry.api.OpenTelemetry;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
@@ -36,11 +37,13 @@ import io.vertx.httpproxy.ProxyResponse;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.HttpClients;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.ProxySnapshot;
@@ -78,6 +81,15 @@ public class PublicRoutes {
 
     @Inject
     WriteGate gate;
+
+    @Inject
+    Tracing tracing;
+
+    @Inject
+    OpenTelemetry telemetry;
+
+    @ConfigProperty(name = "quarkus.otel.instrument.vertx-http", defaultValue = "true")
+    boolean httpTracing;
 
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
@@ -419,6 +431,10 @@ public class PublicRoutes {
             if (name.equalsIgnoreCase("Forwarded") || name.regionMatches(true, 0, "X-Forwarded-", 0, 12)) {
                 request.headers().remove(name);
             }
+        }
+        if (tracing.enabled() && httpTracing) {
+            // Vert.x copied the incoming headers; the HTTP tracer injects the outgoing context.
+            telemetry.getPropagators().getTextMapPropagator().fields().forEach(request.headers()::remove);
         }
         switch (config.proxyHeaders()) {
             case FORWARDED -> request.putHeader("Forwarded", forwarded(client, incoming, authority));
