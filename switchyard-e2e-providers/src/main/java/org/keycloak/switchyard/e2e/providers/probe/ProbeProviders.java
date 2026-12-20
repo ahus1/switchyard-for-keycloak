@@ -34,7 +34,14 @@ import org.keycloak.storage.federated.UserFederatedStorageProviderFactory;
  */
 final class ProbeProviders {
 
-    static final int ORDER = 200;
+    /**
+     * Below the Switchyard extension's wrappers, order 100, so the extension stays the provider Keycloak selects and wraps the probe, and
+     * above Keycloak's own factories; with the extension installed the probe sees the writes that the extension passes on.
+     */
+    static final int ORDER = 50;
+
+    /** The ID of the Switchyard extension's wrappers, which the probe never wraps, as they wrap the probe. */
+    private static final String SWITCHYARD = "switchyard";
 
     private static final Set<String> READS = Set.of("close", "equals", "hashCode", "toString");
 
@@ -51,6 +58,7 @@ final class ProbeProviders {
             if (name.equals("close") && (args == null || args.length == 0)) {
                 return null;
             }
+            Probe.receipt(session);
             if (write(name) && !name.equals("close")) {
                 record(session, spi.getSimpleName(), argument(args), owner(args), name);
             }
@@ -131,7 +139,7 @@ final class ProbeProviders {
     }
 
     static String delegate(KeycloakSessionFactory factory, Class<? extends Provider> spi, ProviderFactory<?> wrapper) {
-        return factory.getProviderFactoriesStream(spi).filter(candidate -> candidate != wrapper)
+        return factory.getProviderFactoriesStream(spi).filter(candidate -> candidate != wrapper && !candidate.getId().equals(SWITCHYARD))
                 .max(Comparator.comparingInt(ProviderFactory::order)).map(ProviderFactory::getId)
                 .orElseThrow(() -> new IllegalStateException("no " + spi.getSimpleName() + " to wrap"));
     }

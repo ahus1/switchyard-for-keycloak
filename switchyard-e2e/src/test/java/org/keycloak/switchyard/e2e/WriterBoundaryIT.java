@@ -3,6 +3,7 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,10 +22,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -42,6 +46,13 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClientSessionSnapshot;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.DockerClientFactory;
@@ -67,7 +78,8 @@ class WriterBoundaryIT {
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterBoundaryIT.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String REALM = "probe";
+    /** The realm that {@link Sealing} and {@link SharedEnvironment#apply} name, so the extension applies batches to the probe's realm. */
+    private static final String REALM = SwitchyardEnvironment.REALM;
     private static final String CLIENT = "probe-client";
     private static final String DATABASE = "keycloak";
     /** Longer than the 5 s dispatch grace, so a pause shows what a competing relay would see after it. */
@@ -108,8 +120,11 @@ class WriterBoundaryIT {
         String base = settings.keycloakImage(version);
         ImageFromDockerfile image = SwitchyardEnvironment.imageBuild("switchyard-probe-e2e-" + E2eSettings.imageTag(version))
                 .withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar())
+                .withFileFromPath("switchyard-spi.jar", settings.spiJar())
                 .withDockerfileFromBuilder(builder -> builder.from(base)
                         .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
+                        // the extension's apply endpoint is the target writer under test (T-406)
+                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
                         // Keycloak decides at build time whether the probe's providers are supported; each node names itself at runtime
                         .env("PROBE_NODE", "build")
                         .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
@@ -148,6 +163,12 @@ class WriterBoundaryIT {
                 .withEnv("KC_HOSTNAME_STRICT", "false")
                 .withEnv("KC_SHUTDOWN_DELAY", "0")
                 .withEnv("PROBE_NODE", name)
+                // a GREEN target whose controller and peer do not answer; capture stays asleep, so the extension only applies
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", "GREEN")
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CONTROLLER_URL", "http://controller.invalid:9000")
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PEER_URL", "http://peer.invalid:8080")
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY", secrets.encryptionKey())
                 .withEnv(env)
                 .withCommand("start", "--optimized")
                 .withExposedPorts(8080, 9000)
@@ -461,6 +482,135 @@ class WriterBoundaryIT {
 
     @Test
     @Order(13)
+    void anAppliedBatchCommitsEveryChangeInTheTransactionOfItsReceipt() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        String sid = UUID.randomUUID().toString();
+        int now = now();
+        long since = lastMarker();
+        HttpResponse<String> response = apply(upsert(userId, "applied", "Applied", List.of()), sync(sid, userId, "applied", now, now, Map.of()));
+        assertEquals(204, response.statusCode(), response.body());
+        await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
+        assertAppliedTogether("apply-new", since, userId, sid, Map.of(
+                "user", xmin("SELECT xmin FROM user_entity WHERE id = ?", userId),
+                "userSession", xmin("SELECT xmin FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'", sid),
+                "clientSession", xmin("SELECT xmin FROM offline_client_session WHERE user_session_id = ? AND offline_flag = '0'", sid)),
+                Set.of("clientSession"));
+        await(() -> observedSession(node2, userId, sid) != null);
+    }
+
+    @Test
+    @Order(14)
+    void anAppliedUpdateCommitsInTheTransactionOfItsReceiptAndIsVisibleOnTheOtherNode() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        String sid = UUID.randomUUID().toString();
+        int now = now() - 60;
+        assertEquals(204, apply(upsert(userId, "updated", "Updated", List.of()), sync(sid, userId, "updated", now, now, Map.of())).statusCode());
+        await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
+        // the other node caches the session as it was, so a stale entry would show the old refresh time
+        await(() -> observedSession(node2, userId, sid) != null);
+
+        long since = lastMarker();
+        HttpResponse<String> response = apply(upsert(userId, "updated", "Changed", List.of()), sync(sid, userId, "updated", now, now + 30,
+                Map.of("probe", "1")));
+        assertEquals(204, response.statusCode(), response.body());
+        await(() -> "1".equals(value("SELECT data::jsonb->'notes'->>'probe' FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'",
+                sid)));
+        assertAppliedTogether("apply-update", since, userId, sid, Map.of(
+                "user", xmin("SELECT xmin FROM user_entity WHERE id = ?", userId),
+                "userSession", xmin("SELECT xmin FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'", sid)),
+                version.startsWith("26.6.") ? Set.of("userSession") : Set.of());
+        long expected = (now + 30) * 1000L;
+        await(() -> {
+            JsonNode observed = observedSession(node2, userId, sid);
+            return observed != null && observed.path("lastAccess").asLong() == expected;
+        });
+    }
+
+    @Test
+    @Order(15)
+    void anAppliedLogoutCommitsInTheTransactionOfItsReceipt() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        String sid = UUID.randomUUID().toString();
+        int now = now();
+        assertEquals(204, apply(upsert(userId, "removed", "Removed", List.of()), sync(sid, userId, "removed", now, now, Map.of())).statusCode());
+        await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
+        await(() -> observedSession(node2, userId, sid) != null);
+
+        long since = lastMarker();
+        HttpResponse<String> response = apply(upsert(userId, "removed", "Removed", List.of()), new SessionLogout(sid, userId));
+        assertEquals(204, response.statusCode(), response.body());
+        await(() -> count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid) == 0
+                && count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 0);
+        // a removed row has no xmin left; the transactions of its DELETE markers stand for it
+        Map<String, Long> rows = new LinkedHashMap<>();
+        for (Marker marker : markersSince(since, sid)) {
+            if (marker.op().equals("DELETE")) {
+                rows.put(marker.entity() + ":DELETE", marker.tx() & LOW_32_BITS);
+            }
+        }
+        assertFalse(rows.isEmpty(), "the removal left its DELETE markers: " + markersSince(since, sid));
+        assertAppliedTogether("apply-logout", since, userId, sid, rows, version.startsWith("26.6.") ? rows.keySet() : Set.of());
+        await(() -> observedSession(node2, userId, sid) == null);
+    }
+
+    @Test
+    @Order(16)
+    void aRejectedLaterItemCommitsNothingOfItsBatch() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        String sid = UUID.randomUUID().toString();
+        int now = now();
+        long since = lastMarker();
+        HttpResponse<String> response = apply(upsert(userId, "rejected", "Rejected", List.of()), sync(sid, userId, "rejected", now, now, Map.of()),
+                upsert(userId, "rejected", "Rejected", List.of("no-such-role")));
+        assertEquals(422, response.statusCode(), response.body());
+        // a deferred session write runs only when its transaction commits, so give it the time it would take
+        Thread.sleep(BEYOND_GRACE.toMillis());
+        LOG.info("EVIDENCE apply-rejected status={} receipts={} user={} sessions={}", response.statusCode(), receipts(since),
+                count("SELECT count(*) FROM user_entity WHERE id = ?", userId),
+                count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
+        assertEquals(List.of(), receipts(since), "a rejected batch commits no receipt");
+        assertEquals(0, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
+        assertEquals(0, count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
+        assertEquals(0, count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid));
+    }
+
+    @Test
+    @Order(17)
+    void aFailedChangeCommitsNeitherTheReceiptNorAnyOtherChangeOfItsBatch() throws Exception {
+        List<String> escapes = new ArrayList<>();
+        for (String[] effect : new String[][] {{"UserEntity", "INSERT", "user"}, {"PersistentUserSessionEntity", "INSERT", "session"},
+                {"PersistentClientSessionEntity", "INSERT", "session"}}) {
+            String userId = UUID.randomUUID().toString();
+            String sid = UUID.randomUUID().toString();
+            int now = now();
+            long since = lastMarker();
+            arm(node1, "FAIL", effect[0], effect[2].equals("user") ? userId : sid, effect[1], 1000);
+            HttpResponse<String> response;
+            try {
+                response = apply(upsert(userId, "failed-" + effect[0].toLowerCase(Locale.ROOT), "Failed", List.of()),
+                        sync(sid, userId, "failed-" + effect[0].toLowerCase(Locale.ROOT), now, now, Map.of()));
+                Thread.sleep(BEYOND_GRACE.toMillis());
+            } finally {
+                probe(node1, "DELETE", "arms", null);
+            }
+            long users = count("SELECT count(*) FROM user_entity WHERE id = ?", userId);
+            long sessions = count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid);
+            long clients = count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid);
+            List<Long> receipts = receipts(since);
+            LOG.info("EVIDENCE apply-failed {} {} status={} receipts={} user={} userSession={} clientSession={}", effect[0], effect[1],
+                    response.statusCode(), receipts.size(), users, sessions, clients);
+            if (response.statusCode() == 204 || !receipts.isEmpty() || users + sessions + clients > 0) {
+                escapes.add(effect[0] + " " + effect[1] + ": status " + response.statusCode() + ", receipts " + receipts.size() + ", user " + users
+                        + ", userSession " + sessions + ", clientSession " + clients);
+            }
+        }
+        // Keycloak's own deferred client-session insert fails after the receipt committed, as it would after a native login
+        assertEquals(List.of("PersistentClientSessionEntity INSERT: status 500, receipts 1, user 1, userSession 1, clientSession 0"), escapes,
+                "only Keycloak's deferred client-session insert commits apart from the batch");
+    }
+
+    @Test
+    @Order(30)
     void aKilledWriterCommitsNeitherRowNorMarker() throws Exception {
         String user = createUser("killed");
         int before = markers(user).size();
@@ -531,6 +681,99 @@ class WriterBoundaryIT {
 
     private record Marker(String entity, String entityId, String owner, String op, String path, String node, boolean suppressed, long epoch,
             long tx) {
+    }
+
+    // every change of the apply committed in the one transaction that committed its receipt, and none of its markers lost the mirror flag;
+    // the rows in deferred are Keycloak's own deferred session writes, which commit in a later transaction of their own
+    private void assertAppliedTogether(String scenario, long since, String userId, String sid, Map<String, Long> rows, Set<String> deferred)
+            throws Exception {
+        List<Long> receipts = receipts(since);
+        List<Marker> markers = new ArrayList<>(markersSince(since, userId));
+        markersSince(since, sid).stream().filter(m -> !markers.contains(m)).forEach(markers::add);
+        LOG.info("EVIDENCE {} receipts={} rows={}", scenario, receipts, rows);
+        for (Marker marker : markers) {
+            LOG.info("EVIDENCE {} entity={} op={} path={} suppressed={} receiptTx={}", scenario, marker.entity(), marker.op(), marker.path(),
+                    marker.suppressed(), receipts.contains(marker.tx() & LOW_32_BITS));
+        }
+        assertEquals(1, receipts.size(), "one receipt per applied batch: " + receipts);
+        rows.forEach((row, tx) -> {
+            if (deferred.contains(row)) {
+                assertNotEquals(receipts.getFirst(), tx, row + " commits after the receipt, as measured");
+            } else {
+                assertEquals(receipts.getFirst(), tx, row + " commits with the receipt");
+            }
+        });
+        List<Marker> outside = markers.stream().filter(m -> !receipts.contains(m.tx() & LOW_32_BITS)).toList();
+        assertEquals(deferred.isEmpty(), outside.isEmpty(), "only the measured deferred writes commit outside the receipt: " + outside);
+        assertTrue(markers.stream().filter(m -> !outside.contains(m)).allMatch(Marker::suppressed),
+                "every change in the receipt's transaction carries the mirror flag: " + markers);
+    }
+
+    private static List<Long> receipts(long since) throws SQLException {
+        List<Long> receipts = new ArrayList<>();
+        try (Connection connection = jdbc(); PreparedStatement select = connection.prepareStatement(
+                "SELECT tx FROM probe_marker WHERE entity = 'RECEIPT' AND id > ? ORDER BY id")) {
+            select.setLong(1, since);
+            try (ResultSet result = select.executeQuery()) {
+                while (result.next()) {
+                    receipts.add(result.getLong(1) & LOW_32_BITS);
+                }
+            }
+        }
+        return receipts;
+    }
+
+    private static long lastMarker() throws SQLException {
+        return Long.parseLong(value("SELECT coalesce(max(id), 0) FROM probe_marker"));
+    }
+
+    private static List<Marker> markersSince(long since, String key) throws SQLException {
+        List<Marker> all = markers(key);
+        long before = count("SELECT count(*) FROM probe_marker WHERE (owner = ? OR entity_id LIKE ?) AND id <= ?", key, "%" + key + "%", since);
+        return all.subList((int) before, all.size());
+    }
+
+    private static HttpResponse<String> apply(SwitchyardPayload... items) {
+        List<String> users = Arrays.stream(items).map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
+        List<String> sessions = Arrays.stream(items).map(item -> switch (item) {
+            case SessionSync sync -> sync.sessionId();
+            case SessionLogout logout -> logout.sessionId();
+            default -> null;
+        }).filter(Objects::nonNull).distinct().toList();
+        SwitchyardBatch batch = Sealing.batch(secrets.encryptionKey(), ClusterName.BLUE, version, users, sessions, null, List.of(items), null, null);
+        return SharedEnvironment.apply(node1, secrets.switchyardSecret(), batch, System.currentTimeMillis() + 30_000);
+    }
+
+    private static UserUpsert upsert(String userId, String username, String firstName, List<String> realmRoles) {
+        return new UserUpsert(userId, username, username + "@example.org", true, firstName, "User", true, null, realmRoles, 0, null, Map.of(),
+                List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
+    }
+
+    private static SessionSync sync(String sid, String userId, String username, int started, int refreshed, Map<String, String> notes) {
+        Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(started), "userSessionStartedAt", Integer.toString(started));
+        return new SessionSync(sid, userId, username, "127.0.0.1", "openid-connect", false, started, refreshed, "LOGGED_IN", notes,
+                List.of(new ClientSessionSnapshot(CLIENT, null, null, started, refreshed, clientNotes)), null);
+    }
+
+    private static JsonNode observedSession(KeycloakNode node, String userId, String sid) {
+        HttpResponse<String> response = node.admin().send("GET", "/" + REALM + "/users/" + userId + "/sessions", "");
+        if (response.statusCode() != 200) {
+            return null;
+        }
+        try {
+            for (JsonNode session : MAPPER.readTree(response.body())) {
+                if (session.path("id").asText().equals(sid)) {
+                    return session;
+                }
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return null;
+    }
+
+    private static int now() {
+        return (int) (System.currentTimeMillis() / 1000);
     }
 
     private static List<Marker> markers(String key) throws SQLException {

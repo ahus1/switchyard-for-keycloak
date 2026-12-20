@@ -170,6 +170,7 @@ These are proposed changes to the living capabilities, not a description of the 
 - **R-APL-38** WHEN applying a protected item on any supported Keycloak version, THE target SPI SHALL commit a receipt for its epoch, source, realm and obligation ID in the same transaction as the change.
   Store only those identifiers in the receipt, never the item or its payload.
   A failed transaction leaves neither change nor receipt.
+  A session write that Keycloak defers past the commit keeps Keycloak's semantics, as after a native write: the source sends it as a batch of its own, and if it fails on the target, the receipt stands and Switchyard does not reconcile the cache with the database.
   After validating the request, acknowledge an already receipted item as applied without repeating its effects, including for concurrent retries on different nodes.
   Apply all remaining items in order and commit their changes and new receipts together, or roll them all back.
   Return one outcome for the delivered batch, never a partial success.
@@ -504,7 +505,7 @@ The proposal does not claim to solve `L-37`, `L-41` or `L-43`.
 - **A-98** The source databases survive process replacement and operators fence replaced instances, including the single controller.
   Verified by: still open for the restart scenarios; recovery of recording and routing must not require a surviving controller state file, queue or spill files.
 - **A-99** Each supported Keycloak version can persist obligations and receipts atomically with the changes it captures and applies respectively.
-  Verified by: `WriterBoundaryIT` for the source side on 26.6.4, 26.7.5 and 26.8.3 (plan, [source boundary evidence](plan.md#source-boundary-evidence-t-405)); still open for target application.
+  Verified by: `WriterBoundaryIT` for the source side on 26.6.4, 26.7.5 and 26.8.3 (plan, [source boundary evidence](plan.md#source-boundary-evidence-t-405)); for the target side on the same versions for the apply's own transaction, while session writes that Keycloak defers past the commit keep Keycloak's semantics ([target application evidence](plan.md#target-application-evidence-t-406)).
 - **A-100** Source nodes have clocks synchronized closely enough to measure the initial dispatch grace period.
   Verified by: `R-PRE-17` checks reported clock offsets at wake and cutover, not continuously during delivery.
 - **A-101** Operators upgrade Switchyard itself only while it sleeps, with no recording cycle or outstanding obligations to carry across versions.

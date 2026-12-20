@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.jboss.logging.Logger;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.utils.KeycloakSessionUtil;
 
@@ -26,6 +27,11 @@ public final class Probe {
 
     /** The session attribute that marks an inbound mirror write in the writer's own session. */
     public static final String MIRROR = "switchyard.probe.mirror";
+
+    /** The attribute with which the Switchyard extension marks the session of an apply, {@code Switchyard.MIRROR_INBOUND_APPLY}. */
+    static final String APPLY = "MIRROR_INBOUND_APPLY";
+
+    private static final String RECEIPT = "switchyard.probe.receipt";
 
     private static final Logger LOG = Logger.getLogger(Probe.class);
     private static final String NODE = System.getenv("PROBE_NODE");
@@ -68,9 +74,27 @@ public final class Probe {
 
     static Marker marker(String entity, String entityId, String owner, String op) {
         KeycloakSession session = KeycloakSessionUtil.getKeycloakSession();
-        boolean suppressed = session != null && session.getAttribute(MIRROR) != null;
+        boolean suppressed = mirrored(session);
         return new Marker(entity, entityId, owner, op, path(), Thread.currentThread().getName(),
                 session == null ? null : Integer.toHexString(System.identityHashCode(session)), suppressed);
+    }
+
+    static boolean mirrored(KeycloakSession session) {
+        return session != null && (session.getAttribute(MIRROR) != null || session.getAttribute(APPLY) != null);
+    }
+
+    /**
+     * Records the test receipt of an apply once, in the transaction of the session that applies, as the extension would store its receipt (T-406).
+     * The first provider call of the apply writes it, so a batch whose changes all commit elsewhere still has it in the apply's transaction.
+     */
+    static void receipt(KeycloakSession session) {
+        if (!mirrored(session) || session.getAttribute(RECEIPT) != null) {
+            return;
+        }
+        session.setAttribute(RECEIPT, Boolean.TRUE);
+        SharedSessionContractImplementor source = session.getProvider(JpaConnectionProvider.class).getEntityManager()
+                .unwrap(SharedSessionContractImplementor.class);
+        record(source, marker("RECEIPT", null, null, "INSERT"));
     }
 
     /**
