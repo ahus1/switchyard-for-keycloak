@@ -1937,6 +1937,9 @@ Enable it in the controller and in each public proxy with Quarkus' properties, a
 The other [Quarkus OpenTelemetry options](https://quarkus.io/guides/opentelemetry), such as sampling and TLS to the collector, apply as well.
 Sample all traces while you measure: with a ratio below one, each component samples on its own, and a trace can miss a hop.
 
+The controller and public proxy include `traceId` in their default console logs when a span is current; it is empty outside a span or when tracing is off.
+To change the format, set `QUARKUS_LOG_CONSOLE_FORMAT` on each role.
+
 A trace of a batch has these spans:
 
 | Span | Recorded by | Covers |

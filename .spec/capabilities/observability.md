@@ -161,6 +161,8 @@ Out of scope:
   The controller call propagates tracing without logging token contents or keys (`R-MET-35`).
 - **R-TRC-9** WHEN the extension writes an outbox entry, THE entry SHALL record the trace context of the request, and THE outbox relay's send span SHALL link to the traces of the entries it sends, up to a cap.
   Why: a change that reaches the other cluster late stays connected to the request that caused it.
+- **R-TRC-10** THE default console log format of the proxy and controller SHALL include the current span's trace ID, or an empty value when there is no current span, while leaving tracing disabled by default.
+  An operator SHALL be able to override the console format.
 
 ### Around the metrics: sandbox, tests and documentation
 
@@ -227,6 +229,7 @@ Those that do are under their requirement.
 | `R-MET-27`, `R-MET-29` | `SwitchyardMetricsTest`, `JpaOutboxTest`, `MetricsIT` |
 | `R-MET-28`, `R-MET-30` … `R-MET-32` | `MetricsIT`, the Prometheus rule and query fixtures |
 | `R-TRC-9` | `OutboxIT` |
+| `R-TRC-10` | `LogTraceIdTest` (current span and no span), configuration review (default and override) |
 
 ## History
 
