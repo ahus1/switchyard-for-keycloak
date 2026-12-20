@@ -71,6 +71,12 @@
             <artifactId>testcontainers-postgresql</artifactId>
         </dependency>
         <dependency>
+            <!-- the transaction probes read and lock rows through a connection of their own (031) -->
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
@@ -173,6 +179,7 @@
                     <!-- D-50: only the profile extended runs these -->
                     <excludes>
                         <exclude>**/MultiNodeIT.java</exclude>
+                        <exclude>**/WriterBoundaryIT.java</exclude>
                         <exclude>**/ProxyHaIT.java</exclude>
                         <exclude>**/SpillIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
@@ -215,6 +222,7 @@
                         <configuration>
                             <includes>
                                 <include>**/MultiNodeIT.java</include>
+                                <include>**/WriterBoundaryIT.java</include>
                                 <include>**/ProxyHaIT.java</include>
                                 <include>**/SpillIT.java</include>
                                 <include>**/StatelessIT.java</include>

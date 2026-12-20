@@ -55,6 +55,41 @@ Do not substitute two successful commits for atomicity.
 If no supported hook can preserve the whole delivered batch, its receipts and cache semantics, or an irreversible provider effect survives a failed apply, stop and report the affected operations and versions.
 `R-SPI-44` covers source rollback handling only; it is not a target atomicity waiver.
 
+#### Source boundary evidence (T-405)
+
+`WriterBoundaryIT` passes on 26.6.4 (13 cases), 26.7.5 and 26.8.3 (12 cases each; the 26.6 worker case does not apply).
+Run it per minor with `./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=WriterBoundaryIT -Dfailsafe.failIfNoSpecifiedTests=false -Dkeycloak.blue.version=V -Dkeycloak.green.version=V`.
+Two nodes share PostgreSQL; on 26.6.4 the second node runs with `user-sessions-infinispan-use-batches` to exercise `PersistentSessionsWorker`.
+The test-only probe records a marker row through the writer's own Hibernate session, registered as a before-completion callback, and an independent JDBC connection compares each marker's transaction with the row's `xmin`.
+It hooks Hibernate row events, the user and federated storage providers, the user model and the session persister, so bulk JPQL writes that raise no row event are still recorded.
+The probe's providers are supported only in images built with `PROBE_NODE`, so the other tests that share `switchyard-e2e-providers` run unwrapped.
+
+| Path | 26.6.4 | 26.7.5 and 26.8.3 |
+|---|---|---|
+| User, credential, role mapping, federated storage, revocation | request transaction | request transaction |
+| Session and offline session insert | after completion, `runJobInTransaction` | the same |
+| Session refresh and logout update or delete | after completion | request transaction, persister calls in prepare |
+| Batched worker (use-batches) | worker job, retried individually | not applicable |
+| `R-SPI-33` detach after the immediate reuse error | after completion | request prepare on 26.7.5, after rollback in a job on 26.8.3 |
+| Immediate event | own job, survives outer rollback | the same |
+| Inline event | rolls back with the request | the same |
+| Single-use `putIfAbsent` | cache only, survives rollback, no row | the same |
+
+Observations, each on every minor where the path exists:
+
+- Every marker commits in the same transaction as its row; after a rollback, a failing deferred write, a killed paused writer or a lasting failure there is neither row nor marker.
+- A deferred write that fails once is retried by Keycloak on 26.6.4 and commits once with its marker.
+  On 26.7.5 and 26.8.3 the refresh update runs in the request, so the same failure returns 500 and rolls back; the retried refresh token is then treated as reused and the client session removal commits with its markers.
+- While a row lock forces the 26.7+ prepare step to fall back to deferred writes, and while a deferred writer or the `R-SPI-33` detach is paused, the observer node and the independent connection see no marker beyond the six-second grace; release commits row and marker together.
+- The epoch is read inside the writer transaction on every path.
+- The request's mirror flag is visible to writers in the request session only, not to deferred, worker or after-rollback sessions.
+  A target apply therefore cannot rely on the flag to suppress capture of its own deferred session writes; T-406 evaluates synchronous persistence in the apply transaction.
+- Revocation through `revoked_token` is captured on the default path; the native-SQL bulk path of stateless revocation raises no row event and needs a provider hook if it must be protected.
+- Single-use operations stay outside the database transaction, as `R-SPI-44` assumes.
+
+Conclusion: a writer hook made of Hibernate row events plus the user, federated storage and session persister wrappers, enlisted before completion in the writer's own session, protects inserts, updates, removals and bulk writes on every supported minor without a thread-local close callback.
+The source side of `A-99` holds.
+
 `A-102` is a separate gate.
 Trace the effective JTA timeout, overrides, delayed cancellation and writes queued before wake through the last possible database commit on each minor.
 Hold an uncaptured write across wake and delay worker execution beyond the reported bound.

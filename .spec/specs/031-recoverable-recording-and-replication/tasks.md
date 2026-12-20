@@ -1,6 +1,6 @@
 # 031 Recoverable recording and replication: tasks
 
-Status: accepted.
+Status: approved; implementation in progress.
 
 Implement the accepted [plan](plan.md) for the [specification](spec.md) one task at a time in the order below.
 Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping), including the full scenarios in the named test requirements.
@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-405.
+Next: T-406.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -42,7 +42,7 @@ Default `verify` includes the module tests and the shared-environment continuati
 
 ## Phase A: prove the design against real writers
 
-- [ ] **T-405 Identify and prove the source commit boundary.**
+- [x] **T-405 Identify and prove the source commit boundary.**
   Add `WriterBoundaryIT` using `switchyard-e2e-providers` and real Keycloak 26.6.4, 26.7.5 and 26.8.3 with a shared database and a second observer node (`A-99`, `D-357`, `R-SPI-101`, `R-TST-31`).
   Use test-only enlisted marker writes to trace ordinary, nested and deferred transactions, including the immediate error before client detach, immediate success, lock fallback, worker retries, row-only changes and bulk removals.
   Cover the plan's user, session, offline, event, federation, revocation and single-use matrix, including `R-SPI-33` and `R-SPI-44`.

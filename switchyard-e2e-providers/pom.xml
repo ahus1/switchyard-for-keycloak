@@ -13,7 +13,7 @@
 
     <artifactId>switchyard-e2e-providers</artifactId>
     <name>switchyard-e2e-providers</name>
-    <description>Keycloak providers for the end-to-end tests only: a user federation without import and writes without events (D-118).</description>
+    <description>Keycloak providers for the end-to-end tests only: a user federation without import, writes without events (D-118) and the transaction probes of 031 (T-405).</description>
 
     <dependencies>
         <dependency>
@@ -38,6 +38,20 @@
             <!-- AbstractUserAdapterFederatedStorage -->
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-model-storage</artifactId>
+            <version>${keycloak.baseline.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- UserSessionPersisterProvider, which the transaction probe wraps -->
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-model-storage-private</artifactId>
+            <version>${keycloak.baseline.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- the entities and Hibernate's event listeners of the transaction probe -->
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-model-jpa</artifactId>
             <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
