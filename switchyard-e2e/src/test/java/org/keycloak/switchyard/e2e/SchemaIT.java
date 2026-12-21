@@ -4,7 +4,13 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.http.HttpResponse;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -12,12 +18,15 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -38,6 +47,8 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * Keycloak creates the extension's schema on a fresh database and on an existing one, refuses to start under the {@code validate} and
  * {@code manual} migration strategies, and leaves its own tables untouched (R-TST-41, R-SPI-112).
+ * Seeded rows survive a restart and a Keycloak upgrade, and the sleeping state survives an extension upgrade that recreates the outbox (A-101, R-SPI-87).
+ * {@code -Dkeycloak.green.version} selects the Keycloak version of the upgrade.
  * Keycloak 26.6 and 26.7 change the database before the refusal; the test asserts what each minor does (KF-19, L-53).
  * {@code -Dkeycloak.blue.version} selects the version under test; the CI upgrade paths run it on each supported minor.
  */
@@ -46,6 +57,11 @@ class SchemaIT {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String FRESH = "fresh";
     private static final String EXISTING = "existing";
+    private static final String UPGRADE = "upgrade";
+    private static final String EPOCH = "6f1c1a8e-0000-4000-8000-000000000001";
+    private static final String OBLIGATION = "6f1c1a8e-0000-4000-8000-000000000002";
+    private static final String GROUP = "6f1c1a8e-0000-4000-8000-000000000003";
+    private static final String CUT = "6f1c1a8e-0000-4000-8000-000000000004";
     private static final String EXPORT = "/tmp/switchyard-update.sql";
     private static final List<String> ENTITIES = List.of("SwitchyardCutEntity", "SwitchyardCutMemberEntity", "SwitchyardDispatchEntity",
             "SwitchyardEpochGuardEntity", "SwitchyardObligationEntity", "SwitchyardOutcomeEntity", "SwitchyardOwnerEntity", "SwitchyardReceiptEntity",
@@ -64,6 +80,7 @@ class SchemaIT {
     private static String manualExport;
     private static Map<String, TreeSet<String>> keycloakOnlyAfterRefusals;
     private static KeycloakNode fresh;
+    private static CompletableFuture<Map<String, Step>> upgrades;
 
     @RegisterExtension
     static final Diagnostics DIAGNOSTICS = new Diagnostics(() -> List.copyOf(CONTAINERS).stream()
@@ -87,20 +104,15 @@ class SchemaIT {
         try (Connection connection = connect("keycloak"); Statement statement = connection.createStatement()) {
             statement.execute("CREATE DATABASE " + FRESH);
             statement.execute("CREATE DATABASE " + EXISTING);
+            statement.execute("CREATE DATABASE " + UPGRADE);
         }
         String base = settings.keycloakImage(version);
         String tag = E2eSettings.imageTag(version);
         ImageFromDockerfile plain = SwitchyardEnvironment.imageBuild("switchyard-schema-plain-e2e-" + tag)
                 .withDockerfileFromBuilder(builder -> builder.from(base)
                         .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
-        ImageFromDockerfile extension = SwitchyardEnvironment.imageBuild("switchyard-schema-e2e-" + tag)
-                .withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar())
-                .withFileFromPath("switchyard-spi.jar", settings.spiJar())
-                .withDockerfileFromBuilder(builder -> builder.from(base)
-                        .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
-                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
-                        .env("PROBE_NODE", "build")
-                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
+        ImageFromDockerfile extension = extension(settings, version, settings.spiJar(), "switchyard-schema-e2e-");
+        upgrades = CompletableFuture.supplyAsync(() -> upgrades(settings, extension));
 
         CompletableFuture<KeycloakNode> freshStart = CompletableFuture.supplyAsync(() -> node(started(keycloak(extension, "fresh", FRESH, Map.of()))));
         // an existing database that a Keycloak without the extension initialized; the refusals leave it as it was
@@ -121,6 +133,126 @@ class SchemaIT {
         // the default strategy, update, creates the schema on the existing database
         started(keycloak(extension, "update", EXISTING, Map.of())).stop();
         fresh = freshStart.get();
+    }
+
+    /** What a step leaves in the database: every row of the extension's tables, its applied changesets, and the rows each entity loads. */
+    private record Step(Map<String, List<String>> rows, List<String> changesets, JsonNode entities) {}
+
+    /** Seeds a row in every table, then restarts, upgrades only Keycloak and upgrades only the sleeping extension. */
+    private static Map<String, Step> upgrades(E2eSettings settings, ImageFromDockerfile extension) {
+        try {
+            String green = settings.greenVersion();
+            ImageFromDockerfile greenExtension = extension(settings, green, settings.spiJar(), "switchyard-schema-e2e-");
+            ImageFromDockerfile upgradedExtension = extension(settings, green, upgradedSpiJar(settings.spiJar()), "switchyard-schema-upgraded-e2e-");
+            started(keycloak(extension, "seed", UPGRADE, Map.of())).stop();
+            seed();
+            Map<String, Step> steps = new LinkedHashMap<>();
+            steps.put("seeded", new Step(rows(), changesets(), null));
+            steps.put("restart", step(extension, "restart"));
+            steps.put("keycloak-upgrade", step(greenExtension, "keycloak-upgrade"));
+            steps.put("extension-upgrade", step(upgradedExtension, "extension-upgrade"));
+            steps.put("restart-after-upgrade", step(upgradedExtension, "restart-after-upgrade"));
+            return steps;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Step step(ImageFromDockerfile image, String name) throws Exception {
+        GenericContainer<?> container = started(keycloak(image, name, UPGRADE, Map.of()));
+        JsonNode entities = node(container).admin().get("/master/switchyard-test/schema");
+        container.stop();
+        return new Step(rows(), changesets(), entities);
+    }
+
+    /** One row in every table, with the sleeping generation and destination in the state, as a previous version left them. */
+    private static void seed() throws SQLException {
+        try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO switchyard_state (id, generation, destination, capture_mode, active_source, epoch, clone_marker, clone_marked_at,"
+                    + " clone_verified, version) VALUES ('switchyard', 7, 'GREEN', 'SLEEPING', 'BLUE', '" + EPOCH + "', '" + CUT + "', 1700000000000, true, 3)");
+            statement.execute("INSERT INTO switchyard_outbox (obligation_id, source_cluster, epoch, realm_id, group_id, group_position, bucket, kind, owner_key,"
+                    + " sealed_item, sealed_header, created_at) VALUES ('" + OBLIGATION + "', 'BLUE', '" + EPOCH + "', 'realm', '" + GROUP
+                    + "', 0, 5, 'USER_UPSERT', 'u:user', 'item', 'header', 1700000000000)");
+            statement.execute("INSERT INTO switchyard_dispatch (group_id, original_group_id, source_cluster, epoch, bucket, state, route, due_at, version)"
+                    + " VALUES ('" + GROUP + "', '" + GROUP + "', 'BLUE', '" + EPOCH + "', 5, 'PENDING', 'PROXY', 1700000000000, 0)");
+            statement.execute("INSERT INTO switchyard_receipt (epoch, source_cluster, realm_id, obligation_id) VALUES ('" + EPOCH + "', 'GREEN', 'realm', '" + GROUP + "')");
+            statement.execute("INSERT INTO switchyard_cut (cut_id, source_cluster, epoch, state, created_at) VALUES ('" + CUT + "', 'BLUE', '" + EPOCH + "', 'OPEN', 1700000000000)");
+            statement.execute("INSERT INTO switchyard_cut_member (cut_id, obligation_id) VALUES ('" + CUT + "', '" + OBLIGATION + "')");
+            statement.execute("INSERT INTO switchyard_owner (owner_key, obligation_id) VALUES ('u:user', '" + OBLIGATION + "')");
+            statement.execute("INSERT INTO switchyard_split (group_id, obligation_id) VALUES ('" + GROUP + "', '" + OBLIGATION + "')");
+            statement.execute("INSERT INTO switchyard_outcome (original_group_id, obligation_id, outcome, recorded_at) VALUES ('" + GROUP + "', '" + OBLIGATION
+                    + "', 'RESOLVED', 1700000000000)");
+        }
+    }
+
+    /** Every row of each of the extension's tables, as sorted strings. */
+    private static Map<String, List<String>> rows() throws SQLException {
+        Map<String, List<String>> rows = new TreeMap<>();
+        try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement()) {
+            List<String> tables = new ArrayList<>();
+            try (ResultSet result = statement.executeQuery("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'")) {
+                while (result.next()) {
+                    tables.add(result.getString(1));
+                }
+            }
+            for (String table : tables) {
+                List<String> values = new ArrayList<>();
+                try (ResultSet result = statement.executeQuery("SELECT * FROM " + table)) {
+                    int columns = result.getMetaData().getColumnCount();
+                    while (result.next()) {
+                        StringBuilder row = new StringBuilder();
+                        for (int column = 1; column <= columns; column++) {
+                            row.append(result.getMetaData().getColumnName(column)).append('=').append(result.getString(column)).append(' ');
+                        }
+                        values.add(row.toString().trim());
+                    }
+                }
+                values.sort(null);
+                rows.put(table, values);
+            }
+        }
+        return rows;
+    }
+
+    private static List<String> changesets() throws SQLException {
+        List<String> changesets = new ArrayList<>();
+        try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT id, author, filename FROM databasechangelog_switchyard ORDER BY orderexecuted, id")) {
+            while (result.next()) {
+                changesets.add(result.getString(1) + " " + result.getString(2) + " " + result.getString(3));
+            }
+        }
+        return changesets;
+    }
+
+    /** A copy of the extension whose next schema version drops and recreates the outbox, as an upgrade while sleeping may (A-101). */
+    private static Path upgradedSpiJar(Path spiJar) throws IOException {
+        Path jar = Path.of("target", "schema-it", "switchyard-spi-upgraded.jar");
+        Files.createDirectories(jar.getParent());
+        Files.copy(spiJar, jar, StandardCopyOption.REPLACE_EXISTING);
+        try (FileSystem zip = FileSystems.newFileSystem(jar)) {
+            String first = Files.readString(zip.getPath("META-INF/switchyard-changelog-1.xml"));
+            Matcher outbox = Pattern.compile("(?s)<changeSet author=\"switchyard\" id=\"switchyard-1-outbox\">(.*?)</changeSet>").matcher(first);
+            assertTrue(outbox.find(), "the outbox changeset");
+            Files.writeString(zip.getPath("META-INF/switchyard-changelog-upgrade.xml"), first.substring(0, first.indexOf("<changeSet"))
+                    + "<changeSet author=\"switchyard\" id=\"switchyard-test-recreate-outbox\">\n<dropTable tableName=\"SWITCHYARD_OUTBOX\"/>"
+                    + outbox.group(1) + "</changeSet>\n</databaseChangeLog>\n");
+            Path master = zip.getPath("META-INF/switchyard-changelog-master.xml");
+            String include = "<include file=\"META-INF/switchyard-changelog-1.xml\"/>";
+            Files.writeString(master, Files.readString(master).replace(include, include + "\n    <include file=\"META-INF/switchyard-changelog-upgrade.xml\"/>"));
+        }
+        return jar;
+    }
+
+    private static ImageFromDockerfile extension(E2eSettings settings, String keycloakVersion, Path spiJar, String prefix) {
+        return SwitchyardEnvironment.imageBuild(prefix + E2eSettings.imageTag(keycloakVersion))
+                .withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar())
+                .withFileFromPath("switchyard-spi.jar", spiJar)
+                .withDockerfileFromBuilder(builder -> builder.from(settings.keycloakImage(keycloakVersion))
+                        .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
+                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
+                        .env("PROBE_NODE", "build")
+                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
     }
 
     @AfterAll
@@ -166,6 +298,32 @@ class SchemaIT {
             assertTrue(export.contains("databasechangelog_switchyard"), manualExport);
         }
         assertSameSchema(keycloakOnly, keycloakOnlyAfterRefusals);
+    }
+
+    @Test
+    void durableStateSurvivesRestartsAndUpgrades() throws Exception {
+        Map<String, Step> steps = upgrades.get();
+        Step seeded = steps.get("seeded");
+        assertEquals(10, seeded.changesets().size(), seeded.changesets().toString());
+        assertTrue(seeded.rows().values().stream().allMatch(rows -> !rows.isEmpty()), seeded.rows().toString());
+        for (String name : List.of("restart", "keycloak-upgrade")) {
+            Step step = steps.get(name);
+            assertEquals(seeded.changesets(), step.changesets(), name + ": no changeset repeats");
+            assertEquals(seeded.rows(), step.rows(), name + ": every seeded row survives");
+            step.entities().properties().forEach(entity -> assertEquals(entity.getKey().equals("SwitchyardEpochGuardEntity") ? 64 : 1,
+                    entity.getValue().asLong(), name + ": " + entity.getKey()));
+        }
+        List<String> upgraded = new ArrayList<>(seeded.changesets());
+        upgraded.add("switchyard-test-recreate-outbox switchyard META-INF/switchyard-changelog-upgrade.xml");
+        Map<String, List<String>> recreated = new TreeMap<>(seeded.rows());
+        recreated.put("switchyard_outbox", List.of());
+        for (String name : List.of("extension-upgrade", "restart-after-upgrade")) {
+            Step step = steps.get(name);
+            assertEquals(upgraded, step.changesets(), name + ": only the new changeset runs, once");
+            assertEquals(recreated, step.rows(), name + ": the state, generation and destination survive a recreated outbox");
+            assertEquals(0, step.entities().get("SwitchyardObligationEntity").asLong(), name);
+            assertEquals(1, step.entities().get("SwitchyardStateEntity").asLong(), name);
+        }
     }
 
     @Test

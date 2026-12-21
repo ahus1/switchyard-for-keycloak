@@ -384,8 +384,9 @@ Don't select a provider for these with an option such as `--spi-user--provider`;
 
 Restart the nodes one at a time, as for any rolling update; Keycloak loads providers only at startup.
 At its first start, the extension adds its own tables to Keycloak's database, named `SWITCHYARD_*`, and its changelog table `DATABASECHANGELOG_SWITCHYARD`; it leaves Keycloak's tables unchanged.
-With Keycloak's default migration strategy, `update`, this needs no action.
-With `manual`, Keycloak refuses the start and writes the SQL for the new tables to its export file, as for its own changes; with `validate`, it refuses the start until you allow the migration.
+With Keycloak's default migration strategy, `update`, this needs no action: Keycloak's database user creates the tables and their indexes, which needs the same rights as Keycloak's own schema updates.
+With `manual`, Keycloak refuses the start and writes the SQL for the new tables to its export file, as for its own changes, and a user with these rights runs it; with `validate`, it refuses the start until you allow the migration.
+After that, Keycloak's database user only needs to read and write the rows of these tables.
 On Keycloak 26.6, 26.7 and 26.8 before 26.8.3, start one node with the extension first and the others when it is up: these versions create the changelog table without the database lock, even with `manual` or `validate`, and nodes that start at the same moment can collide, so one of them fails to start. <!-- L-53 -->
 With `manual` on Keycloak 26.6, the refused start already creates the extension's tables instead of writing them to the export file; start the node again, and it starts. <!-- L-53 -->
 The nodes sleep, as on every new installation.
@@ -1106,7 +1107,10 @@ To remove Switchyard for good:
 4. Remove the rule that [blocks the extension's endpoints](#block-the-extensions-endpoints) once no node runs the extension.
 
 A sleeping cluster sends nothing, so there is nothing left to deliver.
-A sleeping cluster keeps no record of the capture state in Keycloak's database, so removing the extension leaves nothing of it behind.
+
+Removing the extension leaves its tables in Keycloak's database, which Keycloak ignores; neither sleep nor removal drops them.
+To remove them, once no node runs the extension, drop the tables `SWITCHYARD_CUT_MEMBER`, `SWITCHYARD_CUT`, `SWITCHYARD_SPLIT`, `SWITCHYARD_OUTCOME`, `SWITCHYARD_OWNER`, `SWITCHYARD_RECEIPT`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_OUTBOX`, `SWITCHYARD_EPOCH_GUARD`, `SWITCHYARD_STATE` and `DATABASECHANGELOG_SWITCHYARD`, for example with `DROP TABLE` in your database's tool.
+Installing the extension again later creates them again, empty.
 
 ## Between upgrades
 
@@ -1120,6 +1124,8 @@ Read the section Upgrading in the release notes of each release you skip first.
 1. Check that the status shows both the desired capture state and every running cluster as `SLEEPING`, with no pending or in-flight batches.
 2. Replace the extension JAR in the `providers` directory of every node of the running cluster, and restart its nodes one at a time, as when you [installed it](#install-asleep); Keycloak loads providers only at startup.
    A sleeping node captures and sends nothing, so nodes with the old and the new version can run side by side during the restart.
+   The first node to start with the new version updates the extension's tables, as at [installation](#start-keycloak-with-the-extension), and with `manual` or `validate` you apply the update as there.
+   An update can replace the tables that hold changes still to be delivered without keeping their rows; that is why Switchyard must sleep, as a recording cycle's changes would be lost, while the sleeping state and the cluster that serves users are kept.
 3. Stop the old controller before starting the new version on the same state volume, and update the public proxies, as [Replace the proxy](#replace-the-proxy) describes.
    The new version writes a state file that the old version cannot read.
 
