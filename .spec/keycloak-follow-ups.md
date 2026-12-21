@@ -87,11 +87,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: the extension writes its own JPQL on `OutboxEntryEntity`, compiled against a stub, with an entry kind of its own that Keycloak's drainer and purges leave alone (`D-301`, `A-86`); without the class, as on 26.6, it only logs a failed send.
   - Proposal: an outbox SPI for extensions: insert, claim with a lock that skips rows other nodes hold, count by status and owner, and mark dead letters, for an entry kind that the extension owns, with the table's schema kept stable across minors.
   - Status: open, not filed upstream.
-- **KF-19** Keycloak 26.6 and 26.7 change the database for a provider's Liquibase changelog before they refuse to start under the migration strategies `manual` and `validate` (26.6.4 and 26.7.5).
+- **KF-19** Keycloak 26.6, 26.7 and 26.8 before 26.8.3 change the database for a provider's Liquibase changelog before they refuse to start under the migration strategies `manual` and `validate` (26.6.4, 26.7.5 and 26.8.0).
   Reading the changelog creates its changelog table without the database lock, whatever the strategy, so nodes that first start together can collide; and 26.6 applies an outdated changelog under `manual` instead of exporting it, when Keycloak's own changelog is current.
   - Workaround: none in the extension; the operations guide says to start one node first and to start again after the refusal (`L-53`), and `SchemaIT` asserts each minor's behaviour.
-  - Proposal: backport keycloak/keycloak#49061, which exports the changesets under `manual`, to 26.6, and keycloak/keycloak#54322, which reads the changelog table without creating it, to 26.6 and 26.7.
-  - Status: resolved in Keycloak 26.7 for `manual` and 26.8 for the changelog table; not backported.
+  - Proposal: backport keycloak/keycloak#49061, which exports the changesets under `manual`, to 26.6, and keycloak/keycloak#54322, which reads the changelog table without creating it and reached 26.8.3 as keycloak/keycloak#54936, to 26.6 and 26.7.
+  - Status: resolved in Keycloak 26.7 for `manual` and 26.8.3 for the changelog table; not backported.
 
 ## No longer needed
 

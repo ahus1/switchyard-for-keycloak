@@ -82,7 +82,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Register the JPA provider and immutable Liquibase changesets for state, epoch guards, outbox, dispatch, receipts, cuts and the selected owner relations (`R-SPI-112`, `R-CAP-30`, `D-363`, `D-364`, `D-365`).
   Include split membership, terminal outcomes, the six delivery indexes, stable 64-bucket assignment and unindexed versions on mutable coordination rows.
   Done when: `SchemaIT` proves automatic creation on new and existing databases on every supported minor, including 26.6, honors `manual` and `validate`, and leaves Keycloak's own tables untouched (`R-TST-41`).
-  Outcome: on 26.6 and 26.7 Keycloak changes the database before refusing `manual` or `validate`; the maintainer accepted this as `L-53` (`KF-19`).
+  Outcome: on 26.6, 26.7 and 26.8 before 26.8.3 Keycloak changes the database before refusing `manual` or `validate`; the maintainer accepted this as `L-53` (`KF-19`).
   Prerequisites: T-408.
 
 - [ ] **T-410 Preserve durable state through upgrades.**
