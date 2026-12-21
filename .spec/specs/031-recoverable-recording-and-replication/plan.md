@@ -232,7 +232,7 @@ Store enum names and UTC instants consistently across supported databases.
 Replace `JpaOutbox`'s dependency on Keycloak's outbox, `Outboxes` version selection and `NoOutbox` fallback.
 Keep `Outbox`, `OutboxEntries`, `OwnerKeys` and `OutboxResource` as the boundaries for claims, grouping and authenticated administration.
 Filter every lookup, claim, blocker and sample by source and current epoch before processing.
-At startup delete foreign copied entries including dead letters and their dependent metadata before enabling relay.
+At first start turn foreign copied entries, including dead letters, into receipts and drop their dependent metadata in one transaction before accepting batches (`R-SPI-105`).
 Retain the cloned routing state and marker; do not act for the other source.
 Run bounded cleanup on sleep, startup and periodically even when asleep for positively ended cycles, including late commits and receipts.
 Do not infer termination from absence of a report.
