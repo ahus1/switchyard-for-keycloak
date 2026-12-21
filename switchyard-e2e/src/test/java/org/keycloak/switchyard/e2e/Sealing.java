@@ -49,6 +49,24 @@ final class Sealing {
                 System.currentTimeMillis(), userIds, sessionIds, singleUseKeys, items, resync, unguarded, null, null);
     }
 
+    /**
+     * A batch of a recording epoch as the outbox seals it (R-APL-36): every item carries its obligation and the batch's one group, bound to the epoch
+     * by the associated data; {@code obligationIds} names them in item order, or is null for new ones.
+     */
+    static SwitchyardBatch protectedBatch(String base64Key, ClusterName source, String sourceVersion, List<String> userIds, List<String> sessionIds,
+            String epoch, List<String> obligationIds, List<? extends SwitchyardPayload> payloads) {
+        byte[] key = Base64.getDecoder().decode(base64Key);
+        String keyId = keyId(key);
+        UUID groupId = UUID.randomUUID();
+        List<SwitchyardItem> items = new java.util.ArrayList<>();
+        for (int i = 0; i < payloads.size(); i++) {
+            String obligationId = obligationIds == null ? UUID.randomUUID().toString() : obligationIds.get(i);
+            items.add(seal(key, keyId, sourceVersion, payloads.get(i), epoch, obligationId, groupId));
+        }
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, sourceVersion, keyId, SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), userIds, sessionIds, null, items, null, null, epoch, UUID.randomUUID());
+    }
+
     /** D-108: the first 8 bytes of HMAC-SHA256 over the label, keyed with the key. */
     static String keyId(byte[] key) {
         try {
@@ -61,15 +79,20 @@ final class Sealing {
     }
 
     private static SwitchyardItem seal(byte[] key, String keyId, String sourceVersion, SwitchyardPayload payload) {
+        return seal(key, keyId, sourceVersion, payload, null, null, null);
+    }
+
+    private static SwitchyardItem seal(byte[] key, String keyId, String sourceVersion, SwitchyardPayload payload, String epoch, String obligationId,
+            UUID groupId) {
         SwitchyardItem clear = SwitchyardItem.of(payload, null, null, null, null);
         byte[] nonce = new byte[12];
         RANDOM.nextBytes(nonce);
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
-            cipher.updateAAD(AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, keyId, SwitchyardEnvironment.REALM, sourceVersion, null, clear.type(), null, null, clear.clear()));
+            cipher.updateAAD(AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, keyId, SwitchyardEnvironment.REALM, sourceVersion, epoch, clear.type(), obligationId, groupId, clear.clear()));
             byte[] body = cipher.doFinal(JSON.writerFor(SwitchyardPayload.class).writeValueAsBytes(payload));
-            return new SwitchyardItem(clear.type(), clear.clear(), nonce, body, null, null);
+            return new SwitchyardItem(clear.type(), clear.clear(), nonce, body, obligationId, groupId);
         } catch (GeneralSecurityException | JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

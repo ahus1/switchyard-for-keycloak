@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-417, applying a delivered batch with transactional receipts; T-416 records obligations in the writing transaction through the staged `WriterCapture`, taking sessions from their row writes (`D-369`).
+Next: T-418, dispatching committed work under the common guard; T-417 admits a delivered batch through the staged `ReceiptGate`, whose receipt lookup lets T-418 acknowledge an applied batch without a second apply (`D-370`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -135,12 +135,13 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-415.
   Outcome: `WriterCapture` and `WriterRowListener` are staged until T-432; every write of a session row records the session's snapshot and events no longer do (`D-369`); a realm-wide session removal is refused while recording (`R-SPI-119`); the preflight check reports 26.6's batched session writes and online sessions only in memory from T-432 (`R-PRE-19`, `R-PRE-20`); `WriterBoundaryIT` drives them through the probe's wrappers instead of the production providers.
 
-- [ ] **T-417 Apply a delivered batch with transactional receipts.**
+- [x] **T-417 Apply a delivered batch with transactional receipts.**
   Validate the whole request, local epoch and inherited marker before effects, fence sleep, and insert missing receipt keys in stable order in `ApplyResource` (`R-APL-1`, `R-APL-36`, `R-APL-38`).
   Implement T-406's proven `SessionWriter` path, including synchronous persistence and post-commit cache invalidation wherever required.
   Seed committed marker and premature-clone fixtures directly until T-428; repeat `WriterBoundaryIT` with real receipts.
   Done when: concurrent retries on two nodes, a later failing item, stale or relabelled work, sleep racing apply and a new batch ID after restart prove atomicity and duplicate suppression without skipping a distinct change (`R-TST-33`, `R-TST-36`, `R-TST-40`).
   Prerequisites: T-416.
+  Outcome: `ReceiptGate` is staged until T-432 and served by the test-only `switchyard-staged` resource; a refusal outside the local epoch or before the marker answers 409, a malformed batch or a missing `Switchyard-Apply-By` 400, and a busy stripe or a concurrent receipt retries through the guard (`D-370`); the target applies through Keycloak's own providers with their deferred session writes, as T-406 proved, so there is no synchronous persister; `WriterBoundaryIT` measures the real receipts instead of the probe's.
 
 - [ ] **T-418 Dispatch committed work under the common guard.**
   Implement guarded snapshot reads, terminal replay, dependency checks, attempt reservations, retry fences and due transitions for live proxy and relay sends (`R-SPI-10`, `R-SPI-12`, `R-SPI-30`, `R-SPI-76`, `R-SPI-77`, `R-SPI-89`, `R-SPI-90`, `R-SPI-102`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`).

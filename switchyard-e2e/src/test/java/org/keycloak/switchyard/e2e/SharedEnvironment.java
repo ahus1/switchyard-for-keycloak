@@ -238,8 +238,13 @@ final class SharedEnvironment {
 
     /** POSTs a batch to the SPI apply endpoint of a node with the time after which it must not apply, as the proxy does (R-DLV-18). */
     static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch, Long applyBy) {
+        return apply(node, "switchyard", secret, batch, applyBy);
+    }
+
+    /** POSTs a batch to the apply endpoint of the named realm resource of a node, such as the staged one of a test provider. */
+    static HttpResponse<String> apply(KeycloakNode node, String resource, String secret, SwitchyardBatch batch, Long applyBy) {
         try {
-            return post(node, secret, JSON.writeValueAsString(batch), applyBy);
+            return post(node, resource, secret, JSON.writeValueAsString(batch), applyBy);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -247,11 +252,11 @@ final class SharedEnvironment {
 
     /** POSTs a raw body to the SPI apply endpoint of a node. */
     static HttpResponse<String> post(KeycloakNode node, String secret, String body) {
-        return post(node, secret, body, null);
+        return post(node, "switchyard", secret, body, null);
     }
 
-    private static HttpResponse<String> post(KeycloakNode node, String secret, String body, Long applyBy) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/apply"))
+    private static HttpResponse<String> post(KeycloakNode node, String resource, String secret, String body, Long applyBy) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/" + resource + "/apply"))
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofString(body));

@@ -20,9 +20,10 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Types;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +55,7 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.slf4j.Logger;
@@ -98,6 +100,12 @@ class WriterBoundaryIT {
     private static GenericContainer<?> observer;
     private static KeycloakNode node1;
     private static KeycloakNode node2;
+    private static ImageFromDockerfile image;
+    // the state the staged receipts admit in, seeded until the marker barrier of T-428 commits it
+    private static final String STATE_EPOCH = UUID.randomUUID().toString();
+    private static SwitchyardBatch lastApplied;
+    private static SwitchyardBatch replayable;
+    private static List<SwitchyardPayload> replayablePayloads;
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
@@ -108,7 +116,7 @@ class WriterBoundaryIT {
             .collect(Collectors.joining("\n")));
 
     @BeforeAll
-    static void start() {
+    static void start() throws SQLException {
         E2eSettings settings = E2eSettings.load();
         version = settings.blueVersion();
         secrets = Secrets.generate();
@@ -121,7 +129,7 @@ class WriterBoundaryIT {
         CONTAINERS.add(database);
         database.start();
         String base = settings.keycloakImage(version);
-        ImageFromDockerfile image = SwitchyardEnvironment.imageBuild("switchyard-probe-e2e-" + E2eSettings.imageTag(version))
+        image = SwitchyardEnvironment.imageBuild("switchyard-probe-e2e-" + E2eSettings.imageTag(version))
                 .withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar())
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar())
                 .withDockerfileFromBuilder(builder -> builder.from(base)
@@ -134,7 +142,7 @@ class WriterBoundaryIT {
         writer = keycloak(image, "node1", Map.of());
         node1 = new KeycloakNode("node1", writer, secrets.adminClientSecret());
         // 26.6 hands batched session writes to PersistentSessionsWorker only with this option; later minors removed the worker
-        observer = keycloak(image, "node2", version.startsWith("26.6.") ? Map.of("KC_SPI_USER_SESSIONS__INFINISPAN__USE_BATCHES", "true") : Map.of());
+        observer = keycloak(image, "node2", observerEnv());
         node2 = new KeycloakNode("node2", observer, secrets.adminClientSecret());
         node1.admin().post("", Map.of(
                 "realm", REALM,
@@ -148,7 +156,12 @@ class WriterBoundaryIT {
                 "publicClient", true,
                 "directAccessGrantsEnabled", true,
                 "standardFlowEnabled", false));
+        seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
         LOG.info("EVIDENCE version={}", version);
+    }
+
+    private static Map<String, String> observerEnv() {
+        return version.startsWith("26.6.") ? Map.of("KC_SPI_USER_SESSIONS__INFINISPAN__USE_BATCHES", "true") : Map.of();
     }
 
     private static GenericContainer<?> keycloak(ImageFromDockerfile image, String name, Map<String, String> env) {
@@ -563,16 +576,15 @@ class WriterBoundaryIT {
         String userId = UUID.randomUUID().toString();
         String sid = UUID.randomUUID().toString();
         int now = now();
-        long since = lastMarker();
         HttpResponse<String> response = apply(upsert(userId, "rejected", "Rejected", List.of()), sync(sid, userId, "rejected", now, now, Map.of()),
                 upsert(userId, "rejected", "Rejected", List.of("no-such-role")));
         assertEquals(422, response.statusCode(), response.body());
         // a deferred session write runs only when its transaction commits, so give it the time it would take
         Thread.sleep(BEYOND_GRACE.toMillis());
-        LOG.info("EVIDENCE apply-rejected status={} receipts={} user={} sessions={}", response.statusCode(), receipts(since),
+        LOG.info("EVIDENCE apply-rejected status={} receipts={} user={} sessions={}", response.statusCode(), receipts(),
                 count("SELECT count(*) FROM user_entity WHERE id = ?", userId),
                 count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
-        assertEquals(List.of(), receipts(since), "a rejected batch commits no receipt");
+        assertEquals(List.of(), receipts(), "a rejected batch commits no receipt");
         assertEquals(0, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
         assertEquals(0, count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
         assertEquals(0, count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid));
@@ -587,7 +599,6 @@ class WriterBoundaryIT {
             String userId = UUID.randomUUID().toString();
             String sid = UUID.randomUUID().toString();
             int now = now();
-            long since = lastMarker();
             arm(node1, "FAIL", effect[0], effect[2].equals("user") ? userId : sid, effect[1], 1000);
             HttpResponse<String> response;
             try {
@@ -600,7 +611,7 @@ class WriterBoundaryIT {
             long users = count("SELECT count(*) FROM user_entity WHERE id = ?", userId);
             long sessions = count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid);
             long clients = count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid);
-            List<Long> receipts = receipts(since);
+            List<Long> receipts = receipts();
             LOG.info("EVIDENCE apply-failed {} {} status={} receipts={} user={} userSession={} clientSession={}", effect[0], effect[1],
                     response.statusCode(), receipts.size(), users, sessions, clients);
             if (response.statusCode() == 204 || !receipts.isEmpty() || users + sessions + clients > 0) {
@@ -731,6 +742,119 @@ class WriterBoundaryIT {
     }
 
     @Test
+    @Order(24)
+    void aBatchRetriedOnBothNodesAppliesOnceWithOneReceiptPerObligation() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        List<SwitchyardPayload> payloads = List.of(upsert(userId, "concurrent", "Concurrent", List.of()),
+                upsert(userId, "concurrent", "Concurrent2", List.of()));
+        SwitchyardBatch batch = protectedBatch(STATE_EPOCH, null, payloads);
+        lastApplied = batch;
+        CompletableFuture<HttpResponse<String>> first = CompletableFuture.supplyAsync(() -> apply(node1, batch));
+        CompletableFuture<HttpResponse<String>> second = CompletableFuture.supplyAsync(() -> apply(node2, batch));
+        HttpResponse<String> one = first.get(2, TimeUnit.MINUTES);
+        HttpResponse<String> other = second.get(2, TimeUnit.MINUTES);
+        List<Long> receipts = receipts();
+        long user = xmin("SELECT xmin FROM user_entity WHERE id = ?", userId);
+        LOG.info("EVIDENCE apply-concurrent node1={} node2={} receiptRows={} receiptTx={} userTx={}", one.statusCode(), other.statusCode(),
+                receiptRows(batch), receipts, user);
+        assertEquals(204, one.statusCode(), one.body());
+        assertEquals(204, other.statusCode(), other.body());
+        assertEquals(2, receiptRows(batch), "one receipt per obligation");
+        assertEquals(List.of(user), receipts, "the receipts commit with the batch's effects in one transaction");
+        assertEquals("Concurrent2", value("SELECT first_name FROM user_entity WHERE id = ?", userId), "both items applied, in order");
+        replayable = batch;
+        replayablePayloads = payloads;
+    }
+
+    @Test
+    @Order(25)
+    void staleRelabelledUnprotectedOrPrematureWorkChangesNothing() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        List<SwitchyardPayload> payloads = List.of(upsert(userId, "refused", "Refused", List.of()));
+        SwitchyardBatch stale = protectedBatch(UUID.randomUUID().toString(), null, payloads);
+        SwitchyardBatch current = protectedBatch(STATE_EPOCH, null, payloads);
+        Map<String, Integer> statuses = new LinkedHashMap<>();
+        statuses.put("stale", apply(node1, stale).statusCode());
+        statuses.put("relabelled", apply(node1, withEpoch(stale, STATE_EPOCH)).statusCode());
+        statuses.put("unprotected", apply(node1, withEpoch(current, null)).statusCode());
+        statuses.put("ownSource", apply(node1, from(current, ClusterName.GREEN)).statusCode());
+        statuses.put("noDeadline", SharedEnvironment.apply(node1, "switchyard-staged", secrets.switchyardSecret(), current, null).statusCode());
+        try {
+            // a premature clone: the epoch without its marker
+            seedState("RECORDING", STATE_EPOCH, null);
+            statuses.put("premature", apply(node1, current).statusCode());
+            seedState("SLEEPING", null, null);
+            statuses.put("sleeping", apply(node1, current).statusCode());
+        } finally {
+            seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
+        }
+        LOG.info("EVIDENCE apply-refused {} user={} receipts={}", statuses, count("SELECT count(*) FROM user_entity WHERE id = ?", userId),
+                receiptRows(stale) + receiptRows(current));
+        assertEquals(Map.of("stale", 409, "relabelled", 422, "unprotected", 400, "ownSource", 400, "noDeadline", 400, "premature", 409, "sleeping", 409),
+                statuses);
+        assertEquals(0, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
+        assertEquals(0, receiptRows(stale) + receiptRows(current), "a refused batch commits no receipt");
+        // a refusal leaves the obligation to its retry
+        lastApplied = current;
+        assertEquals(204, apply(node1, current).statusCode());
+        assertEquals(1, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
+    }
+
+    @Test
+    @Order(26)
+    void aSleepWaitsForAnAdmittedApplyAndRefusesTheNext() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        SwitchyardBatch batch = protectedBatch(STATE_EPOCH, null, List.of(upsert(userId, "fenced", "Fenced", List.of())));
+        lastApplied = batch;
+        String arm = arm(node1, "PAUSE", "UserEntity", userId, "INSERT", 1);
+        try {
+            CompletableFuture<HttpResponse<String>> applying = CompletableFuture.supplyAsync(() -> apply(node1, batch));
+            assertTrue(reached(node1, arm, 30_000));
+            CompletableFuture<Void> sleep = CompletableFuture.runAsync(WriterBoundaryIT::sleepTarget);
+            Thread.sleep(2_000);
+            boolean waited = !sleep.isDone();
+            probe(node1, "POST", "arms/" + arm + "/release", null);
+            HttpResponse<String> response = applying.get(1, TimeUnit.MINUTES);
+            sleep.get(1, TimeUnit.MINUTES);
+            HttpResponse<String> next = apply(node1, protectedBatch(STATE_EPOCH, null, List.of(upsert(userId, "fenced", "Next", List.of()))));
+            LOG.info("EVIDENCE apply-before-sleep sleepWaited={} apply={} next={} receiptTx={} userTx={}", waited, response.statusCode(),
+                    next.statusCode(), receipts(), xmin("SELECT xmin FROM user_entity WHERE id = ?", userId));
+            assertTrue(waited, "the sleep waits for the stripes of the admitted apply");
+            assertEquals(204, response.statusCode(), response.body());
+            assertEquals(List.of(xmin("SELECT xmin FROM user_entity WHERE id = ?", userId)), receipts());
+            assertEquals(409, next.statusCode(), next.body());
+            assertEquals("Fenced", value("SELECT first_name FROM user_entity WHERE id = ?", userId));
+        } finally {
+            seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
+        }
+    }
+
+    @Test
+    @Order(27)
+    void anApplyThatMeetsAHeldSleepRetriesAndIsRefused() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        SwitchyardBatch batch = protectedBatch(STATE_EPOCH, null, List.of(upsert(userId, "after-sleep", "AfterSleep", List.of())));
+        try (Connection connection = jdbc()) {
+            connection.setAutoCommit(false);
+            lockForSleep(connection);
+            CompletableFuture<HttpResponse<String>> applying = CompletableFuture.supplyAsync(() -> apply(node1, batch));
+            Thread.sleep(2_000);
+            boolean waited = !applying.isDone();
+            sleep(connection);
+            connection.commit();
+            HttpResponse<String> response = applying.get(1, TimeUnit.MINUTES);
+            LOG.info("EVIDENCE apply-after-sleep applyWaited={} apply={} user={} receipts={}", waited, response.statusCode(),
+                    count("SELECT count(*) FROM user_entity WHERE id = ?", userId), receiptRows(batch));
+            assertTrue(waited, "the apply retries while the sleep holds the stripes");
+            assertEquals(409, response.statusCode(), response.body());
+            assertEquals(0, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
+            assertEquals(0, receiptRows(batch));
+        } finally {
+            seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
+        }
+    }
+
+    @Test
     @Order(30)
     void aKilledWriterCommitsNeitherRowNorMarker() throws Exception {
         String user = createUser("killed");
@@ -745,6 +869,34 @@ class WriterBoundaryIT {
         assertEquals(before, markers(user).size(), "the killed writer committed no marker");
         assertTrue(write.handle((response, failure) -> failure != null || response.statusCode() >= 500).get(2, TimeUnit.MINUTES));
         LOG.info("EVIDENCE killed writer: no row, no marker");
+    }
+
+    @Test
+    @Order(31)
+    void aReplayWithANewBatchIdAfterRestartKeepsTheTargetsNewerChange() throws Exception {
+        assumeTrue(replayable != null, "needs the batch of case 24");
+        observer = keycloak(image, "node2", observerEnv());
+        node2 = new KeycloakNode("node2", observer, secrets.adminClientSecret());
+        String userId = replayablePayloads.getFirst().userId();
+        // the target changes the key after the switch, and the source never learnt that its batch applied
+        Map<String, Object> user = MAPPER.convertValue(node2.admin().get("/" + REALM + "/users/" + userId), MAPPER.getTypeFactory()
+                .constructMapType(LinkedHashMap.class, String.class, Object.class));
+        user.put("firstName", "Target");
+        node2.admin().put("/" + REALM + "/users/" + userId, user);
+        SwitchyardBatch replay = protectedBatch(STATE_EPOCH, obligationIds(replayable), replayablePayloads);
+        HttpResponse<String> response = apply(node2, replay);
+        String afterReplay = value("SELECT first_name FROM user_entity WHERE id = ?", userId);
+        lastApplied = protectedBatch(STATE_EPOCH, null, List.of(upsert(userId, "concurrent", "Distinct", List.of())));
+        HttpResponse<String> distinct = apply(node2, lastApplied);
+        String afterDistinct = value("SELECT first_name FROM user_entity WHERE id = ?", userId);
+        LOG.info("EVIDENCE apply-replay replay={} firstName={} receiptRows={} distinct={} firstName={}", response.statusCode(), afterReplay,
+                receiptRows(replay), distinct.statusCode(), afterDistinct);
+        assertNotEquals(replayable.batchId(), replay.batchId());
+        assertEquals(204, response.statusCode(), response.body());
+        assertEquals("Target", afterReplay, "the replayed obligation does not overwrite the target's newer change");
+        assertEquals(2, receiptRows(replay));
+        assertEquals(204, distinct.statusCode(), distinct.body());
+        assertEquals("Distinct", afterDistinct, "a distinct obligation for the same key still applies");
     }
 
     // every committed version of the session's rows carries a marker of the same database transaction
@@ -838,7 +990,7 @@ class WriterBoundaryIT {
     // the rows in deferred are Keycloak's own deferred session writes, which commit in a later transaction of their own
     private void assertAppliedTogether(String scenario, long since, String userId, String sid, Map<String, Long> rows, Set<String> deferred)
             throws Exception {
-        List<Long> receipts = receipts(since);
+        List<Long> receipts = receipts();
         List<Marker> markers = new ArrayList<>(markersSince(since, userId));
         markersSince(since, sid).stream().filter(m -> !markers.contains(m)).forEach(markers::add);
         LOG.info("EVIDENCE {} receipts={} rows={}", scenario, receipts, rows);
@@ -860,18 +1012,91 @@ class WriterBoundaryIT {
                 "every change in the receipt's transaction carries the mirror flag: " + markers);
     }
 
-    private static List<Long> receipts(long since) throws SQLException {
+    // the transactions that committed the receipts of the last applied batch's obligations
+    private static List<Long> receipts() throws SQLException {
+        return receipts(lastApplied);
+    }
+
+    private static List<Long> receipts(SwitchyardBatch batch) throws SQLException {
         List<Long> receipts = new ArrayList<>();
         try (Connection connection = jdbc(); PreparedStatement select = connection.prepareStatement(
-                "SELECT tx FROM probe_marker WHERE entity = 'RECEIPT' AND id > ? ORDER BY id")) {
-            select.setLong(1, since);
+                "SELECT DISTINCT xmin::text FROM switchyard_receipt WHERE epoch = ? AND obligation_id = ANY (?)")) {
+            select.setString(1, batch.recordingEpoch());
+            select.setArray(2, connection.createArrayOf("varchar", obligationIds(batch).toArray()));
             try (ResultSet result = select.executeQuery()) {
                 while (result.next()) {
-                    receipts.add(result.getLong(1) & LOW_32_BITS);
+                    receipts.add(Long.parseLong(result.getString(1)) & LOW_32_BITS);
                 }
             }
         }
         return receipts;
+    }
+
+    private static long receiptRows(SwitchyardBatch batch) throws SQLException {
+        try (Connection connection = jdbc(); PreparedStatement select = connection.prepareStatement(
+                "SELECT count(*) FROM switchyard_receipt WHERE obligation_id = ANY (?)")) {
+            select.setArray(1, connection.createArrayOf("varchar", obligationIds(batch).toArray()));
+            try (ResultSet result = select.executeQuery()) {
+                result.next();
+                return result.getLong(1);
+            }
+        }
+    }
+
+    private static List<String> obligationIds(SwitchyardBatch batch) {
+        return batch.items().stream().map(SwitchyardItem::obligationId).toList();
+    }
+
+    // a sleep as StateStore.commit runs it: the state row, then every epoch guard stripe in order, then the sleeping state
+    private static void sleepTarget() {
+        try (Connection connection = jdbc()) {
+            connection.setAutoCommit(false);
+            lockForSleep(connection);
+            sleep(connection);
+            connection.commit();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void lockForSleep(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SELECT id FROM switchyard_state WHERE id = 'switchyard' FOR UPDATE");
+            statement.execute("SELECT stripe FROM switchyard_epoch_guard ORDER BY stripe FOR UPDATE");
+        }
+    }
+
+    private static void sleep(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE switchyard_state SET capture_mode = 'SLEEPING', active_source = NULL, epoch = NULL, clone_marker = NULL,"
+                    + " clone_marked_at = NULL, clone_verified = NULL, version = version + 1");
+        }
+    }
+
+    /** Stores the target's state directly, as a wake and the marker barrier would; {@code SLEEPING} clears the epoch and marker. */
+    private static void seedState(String mode, String epoch, String marker) throws SQLException {
+        boolean recording = mode.equals("RECORDING");
+        try (Connection connection = jdbc(); PreparedStatement upsert = connection.prepareStatement("""
+                INSERT INTO switchyard_state (id, generation, destination, capture_mode, route, decided_at, active_source, epoch, clone_marker,
+                    clone_marked_at, clone_verified, version)
+                VALUES ('switchyard', 1, 'GREEN', ?, 'PROXY', ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT (id) DO UPDATE SET capture_mode = excluded.capture_mode, active_source = excluded.active_source, epoch = excluded.epoch,
+                    clone_marker = excluded.clone_marker, clone_marked_at = excluded.clone_marked_at, clone_verified = excluded.clone_verified,
+                    version = switchyard_state.version + 1""")) {
+            upsert.setString(1, mode);
+            upsert.setLong(2, System.currentTimeMillis());
+            upsert.setString(3, recording ? "BLUE" : null);
+            upsert.setString(4, recording ? epoch : null);
+            upsert.setString(5, recording ? marker : null);
+            if (recording && marker != null) {
+                upsert.setLong(6, System.currentTimeMillis());
+                upsert.setBoolean(7, true);
+            } else {
+                upsert.setNull(6, Types.BIGINT);
+                upsert.setNull(7, Types.BOOLEAN);
+            }
+            upsert.executeUpdate();
+        }
     }
 
     private static long lastMarker() throws SQLException {
@@ -885,14 +1110,36 @@ class WriterBoundaryIT {
     }
 
     private static HttpResponse<String> apply(SwitchyardPayload... items) {
-        List<String> users = Arrays.stream(items).map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
-        List<String> sessions = Arrays.stream(items).map(item -> switch (item) {
+        lastApplied = protectedBatch(STATE_EPOCH, null, List.of(items));
+        return apply(node1, lastApplied);
+    }
+
+    // a batch of the source's outbox: every item carries its obligation and the batch's group, sealed for the epoch
+    private static SwitchyardBatch protectedBatch(String epoch, List<String> obligationIds, List<SwitchyardPayload> items) {
+        List<String> users = items.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
+        List<String> sessions = items.stream().map(item -> switch (item) {
             case SessionSync sync -> sync.sessionId();
             case SessionLogout logout -> logout.sessionId();
             default -> null;
         }).filter(Objects::nonNull).distinct().toList();
-        SwitchyardBatch batch = Sealing.batch(secrets.encryptionKey(), ClusterName.BLUE, version, users, sessions, null, List.of(items), null, null);
-        return SharedEnvironment.apply(node1, secrets.switchyardSecret(), batch, System.currentTimeMillis() + 30_000);
+        return Sealing.protectedBatch(secrets.encryptionKey(), ClusterName.BLUE, version, users, sessions, epoch, obligationIds, items);
+    }
+
+    // the staged receipts of T-417, which T-432 selects in production
+    private static HttpResponse<String> apply(KeycloakNode node, SwitchyardBatch batch) {
+        return SharedEnvironment.apply(node, "switchyard-staged", secrets.switchyardSecret(), batch, System.currentTimeMillis() + 30_000);
+    }
+
+    private static SwitchyardBatch withEpoch(SwitchyardBatch batch, String epoch) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(),
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(), epoch,
+                batch.attemptId());
+    }
+
+    private static SwitchyardBatch from(SwitchyardBatch batch, ClusterName source) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), source, batch.sourceVersion(), batch.keyId(), batch.realm(),
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(),
+                batch.recordingEpoch(), batch.attemptId());
     }
 
     private static UserUpsert upsert(String userId, String username, String firstName, List<String> realmRoles) {
