@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-410, durable state through upgrades; T-409 installed the schema with entities in `org.switchyardforkeycloak.spi.store` (`D-367`, `D-368`), and `SchemaIT`, now in `-Pextended`, asserts how Keycloak 26.6 and 26.7 change the database before refusing `manual` and `validate` (`KF-19`, `L-53`).
+Next: T-411, the version 4 wire contracts in `switchyard-common`; T-410 proved in `SchemaIT` that restarts and Keycloak upgrades keep every seeded row, and that a sleeping extension upgrade may recreate the outbox while the generation and destination survive (`A-101`, `R-SPI-87`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -85,11 +85,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Outcome: on 26.6, 26.7 and 26.8 before 26.8.3 Keycloak changes the database before refusing `manual` or `validate`; the maintainer accepted this as `L-53` (`KF-19`).
   Prerequisites: T-408.
 
-- [ ] **T-410 Preserve durable state through upgrades.**
+- [x] **T-410 Preserve durable state through upgrades.**
   In `SchemaIT` seed representative rows directly in the prior schema fixture, then restart, upgrade only Keycloak and upgrade only the sleeping extension (`A-101`, `R-SPI-87`, `R-TST-41`, `R-DOC-68`).
   Document schema permissions, the sleep prerequisite and manual cleanup after retirement.
   Done when: changesets do not repeat, seeded local entries survive Keycloak upgrades, and the seeded sleeping generation and destination survive extension upgrades even if the outbox is recreated.
   T-426 and T-437 verify the corresponding application behavior.
+  Outcome: every supported path passes; the test provider's schema probe now loads entities instead of counting rows.
   Prerequisites: T-409.
 
 - [ ] **T-411 Define the version 4 wire contracts.**

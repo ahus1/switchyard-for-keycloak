@@ -118,7 +118,7 @@ public final class TestResource {
         return removed ? Response.noContent().build() : Response.status(Response.Status.NOT_FOUND).build();
     }
 
-    /** Counts the rows of each Switchyard entity that Keycloak's persistence unit maps, which proves the entities are discovered and match their tables. */
+    /** Loads and counts the rows of each Switchyard entity that Keycloak's persistence unit maps, which proves the entities are discovered and read their tables. */
     @GET
     @Path("schema")
     @Produces(MediaType.APPLICATION_JSON)
@@ -128,7 +128,7 @@ public final class TestResource {
         Map<String, Long> rows = new TreeMap<>();
         for (EntityType<?> type : em.getMetamodel().getEntities()) {
             if (type.getJavaType().getName().startsWith(STORE)) {
-                rows.put(type.getName(), em.createQuery("SELECT COUNT(e) FROM " + type.getName() + " e", Long.class).getSingleResult());
+                rows.put(type.getName(), (long) em.createQuery("SELECT e FROM " + type.getName() + " e").getResultList().size());
             }
         }
         return rows;

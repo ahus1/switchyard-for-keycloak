@@ -213,6 +213,23 @@ Decision: bounded guarded claims without owner tails or links (`D-366`), with `R
 
 Conclusion: the schema installs additively on every supported minor; the two older minors and 26.8 before 26.8.3 change the database before refusing `manual` or `validate`, which the operations guide states (`L-53`) and `SchemaIT` asserts per version.
 
+### Durable state through upgrades (T-410)
+
+`SchemaIT` seeds one representative row into each of the 10 tables over JDBC after the first start creates the schema, including a state row with generation 7, destination `GREEN` and capture mode `SLEEPING`, then starts Keycloak again for each step on the same database.
+
+| Step | Changesets | Seeded rows | Entities Keycloak loads |
+|---|---|---|---|
+| Restart on the blue version | unchanged | unchanged | 1 per entity, 64 epoch guards |
+| Upgrade only Keycloak to the green version | unchanged | unchanged | 1 per entity, 64 epoch guards |
+| Upgrade only the extension, with a test changeset that drops and recreates `SWITCHYARD_OUTBOX` | previous ones plus the new one, once | unchanged except the empty outbox | no obligations, 1 state row |
+| Restart after the extension upgrade | unchanged | unchanged | as after the upgrade |
+
+- The schema probe of the test provider now loads each entity with `SELECT e` instead of counting rows, so a column Keycloak can no longer map fails the step.
+- Paths: 26.6.4 → 26.8.3 (the default, 3m15s for the class), 26.6.4 → 26.7.5 (2m41s), 26.7.5 → 26.8.3 (3m44s) and 26.8.0 → 26.8.3 (4m27s); all pass.
+- Keycloak keeps only the per-provider changelog table `DATABASECHANGELOG_SWITCHYARD` and shares its own lock table, so retiring Switchyard leaves those 11 tables, which the operations guide lists for manual removal (`R-DOC-68`).
+
+Conclusion: restarts and Keycloak upgrades preserve local obligations (`R-SPI-87`), and an extension upgrade while Switchyard sleeps may recreate the outbox without losing the generation and destination (`A-101`).
+
 ## Design
 
 ### Durable records in `switchyard-spi`
