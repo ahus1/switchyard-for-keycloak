@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-414, persisting capture and routing decisions at the SPI; T-413 settles, requeues and removes whole groups on top of `DispatchStore`, staged behind `OutboxAdministration` until T-432.
+Next: T-415, isolating clones and ended cycles, including the guard against a delayed sleep by an ended epoch; T-414 commits decisions in `SWITCHYARD_STATE` through `StateStore`, staged with `RecordingDrain` until T-432.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -114,10 +114,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-412.
   Outcome: by the user's decision a group is all or nothing (`D-364`, `R-APL-33` restated), so a partial failure makes the whole group a dead letter and the split and outcome tables and the original group column are gone; `StoreOutboxAdministration` stays staged until T-432; the list reports no attempt count, which the schema does not keep, and the recording time, not the time of the last requeue.
 
-- [ ] **T-414 Persist capture and routing decisions at the SPI.**
+- [x] **T-414 Persist capture and routing decisions at the SPI.**
   Implement conditional generation writes and fresh reads in `SWITCHYARD_STATE`, startup loading, node reports confirming after bootstrap and the local drain, capability evidence and epoch guards (`R-CAP-1`, `R-CAP-5`, `R-CAP-27`, `R-CAP-30`, `R-CAP-31`).
   Done when: the SPI rejects older or conflicting decisions, accepts identical retries, retains the sleeping destination and never manufactures missing clone evidence.
   Prerequisites: T-413.
+  Outcome: `StateStore`, `RecordingDrain` and `CaptureSwitch.readState` are staged until T-432, which also adds the recording confirmation and protection evidence to the node report; the bootstrap ends at Keycloak's `PostMigrationEvent`; the guard against a delayed sleep by an ended epoch moves to T-415.
 
 - [ ] **T-415 Isolate clones and ended cycles.**
   Scope reads and claims to the local active epoch; turn foreign copied entries into receipts before accepting batches, and clean ended obligations, dispatch metadata, dead letters and receipts in bounded passes even while sleeping (`R-CAP-3`, `R-CAP-28`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`).

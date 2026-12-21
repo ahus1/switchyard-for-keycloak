@@ -8,11 +8,12 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
- * The committed routing generation, public destination and capture state of the cluster, one row that sleep and upgrades retain (R-CAP-30, D-365).
+ * The committed routing generation, public destination, capture state and route of the cluster, when they were decided, one row that sleep and upgrades retain (R-CAP-30, D-365).
  * Instants are UTC epoch milliseconds.
  */
 @Entity
@@ -36,6 +37,13 @@ public class SwitchyardStateEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "CAPTURE_MODE", nullable = false, length = 16)
     private CaptureState captureMode;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ROUTE", nullable = false, length = 16)
+    private CaptureRoute route;
+
+    @Column(name = "DECIDED_AT", nullable = false)
+    private long decidedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "ACTIVE_SOURCE", length = 16)
@@ -96,6 +104,22 @@ public class SwitchyardStateEntity {
 
     public void setCaptureMode(CaptureState captureMode) {
         this.captureMode = captureMode;
+    }
+
+    public CaptureRoute getRoute() {
+        return route;
+    }
+
+    public void setRoute(CaptureRoute route) {
+        this.route = route;
+    }
+
+    public long getDecidedAt() {
+        return decidedAt;
+    }
+
+    public void setDecidedAt(long decidedAt) {
+        this.decidedAt = decidedAt;
     }
 
     public ClusterName getActiveSource() {

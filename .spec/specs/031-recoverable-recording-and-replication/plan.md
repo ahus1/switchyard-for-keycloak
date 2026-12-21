@@ -267,6 +267,29 @@ Conclusion: claims on the actual schema keep T-408's guarantees across nodes, an
 
 Conclusion: the target applies a batch in one transaction with one outcome, so an all-or-nothing group needs neither split membership nor outcome rows; the schema drops both tables and the original group column (`D-364`).
 
+### Capture and routing decisions (T-414)
+
+`StateStore` reads `SWITCHYARD_STATE` from the database and commits a routing and capture decision under a row lock; `RecordingDrain` tracks the open transactions and confirms an epoch; `CaptureSwitch.readState` reads the state in the session's transaction.
+All three are staged until T-432 replaces the decision kept in `SERVER_CONFIG`, registers the drain's bootstrap listener and adds the recording confirmation and the protection evidence to the node report.
+The table gains the route and the decision time, which `SchemaIT` seeds:
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='StateStoreTest,RecordingDrainTest,CaptureStateViewTest,CaptureSwitchTest,NodeReporterTest,DispatcherTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=SchemaIT -Dfailsafe.failIfNoSpecifiedTests=false
+./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+```
+
+- A lower generation is stale and changes nothing; the same generation is identical when it leads to the stored state, and a conflict otherwise.
+- A sleeping decision clears the epoch, the active source, the clone marker and the drain, and keeps the generation and the destination.
+- A recording decision with the stored epoch keeps the marker; one with another epoch is a conflict, as only a sleep ends a cycle; a node without an epoch adopts it only when it is the destination, as the active source and without a marker.
+- At a copy, a decision with a foreign epoch updates the generation, destination, route and drain but keeps the local mode, epoch and marker; no decision ever sets the marker, so missing clone evidence stays missing.
+- A transaction enters the drain before it reads the state and leaves once it decides; the node confirms an epoch only after bootstrap, with no transaction open and the state recording.
+- Keycloak 26.6.10, 26.7.5 and 26.8.3 publish `PostMigrationEvent` at the end of `KeycloakApplication.runBootstrap`, which marks the end of bootstrap.
+
+Results: the unit tests, `SchemaIT` (4 tests) and the module verify (3:06 min) pass.
+
+Conclusion: a delayed sleep by an ended epoch is guarded by the generation here; T-415 adds the guard by epoch.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -280,7 +303,7 @@ For a future destructive changeset use a simple state precondition only where po
 
 | Record | Contents and access |
 |---|---|
-| `SWITCHYARD_STATE` | Singleton committed generation, destination, capture mode, active source, epoch, clone marker, drain phase, direction and absolute deadline; compare and update under row lock. Retain across sleep and upgrades. |
+| `SWITCHYARD_STATE` | Singleton committed generation, destination, capture mode, route, decision time, active source, epoch, clone marker, drain phase, direction and absolute deadline; compare and update under row lock. Retain across sleep and upgrades. |
 | `SWITCHYARD_OUTBOX` | One immutable row per obligation: UUID primary key also used by administration, local source, epoch, realm, original group UUID and position, bucket, kind, owner references, optional sealed wire item and authenticated header, creation time. |
 | `SWITCHYARD_DISPATCH` | One mutable row per group: group UUID primary key, source, epoch, bucket, state, attempt UUID, route, incarnation, retry fence, due time, failure start, reason code and version. |
 | `SWITCHYARD_RECEIPT` | Unique composite key of epoch, source, realm and obligation ID only. No payload, attempt, sequence or timestamps. |

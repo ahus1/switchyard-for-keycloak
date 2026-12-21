@@ -13,13 +13,34 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param refreshIntervalMillis how often the node reads the record again at the latest (R-CAP-2)
  * @param outbox                the counts of the cluster's outbox read for this report; {@code null} on Keycloak 26.6, which has no outbox
  *                              table (R-STA-28, R-SPI-93)
+ * @param protection            what this node protects locally; {@code null} from a node that does not report it (R-CAP-5)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record CaptureReport(ClusterName cluster, CaptureRecord record, boolean stored, Long ageMillis, long refreshIntervalMillis,
-        @JsonInclude(JsonInclude.Include.NON_NULL) OutboxSummary outbox) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) OutboxSummary outbox, @JsonInclude(JsonInclude.Include.NON_NULL) Protection protection) {
 
     /** A local report without the outbox's counts. */
     public CaptureReport(ClusterName cluster, CaptureRecord record, boolean stored, Long ageMillis, long refreshIntervalMillis) {
-        this(cluster, record, stored, ageMillis, refreshIntervalMillis, null);
+        this(cluster, record, stored, ageMillis, refreshIntervalMillis, null, null);
+    }
+
+    /** A report without the node's protection capability. */
+    public CaptureReport(ClusterName cluster, CaptureRecord record, boolean stored, Long ageMillis, long refreshIntervalMillis, OutboxSummary outbox) {
+        this(cluster, record, stored, ageMillis, refreshIntervalMillis, outbox, null);
+    }
+
+    /** The same report with the node's protection capability. */
+    public CaptureReport withProtection(Protection protection) {
+        return new CaptureReport(cluster, record, stored, ageMillis, refreshIntervalMillis, outbox, protection);
+    }
+
+    /**
+     * What the node protects locally, reported separately for each side of replication (R-CAP-5, R-STA-41).
+     *
+     * @param outbox   whether the node records its changes as obligations in the transaction that makes them, so they survive a lost send
+     * @param receipts whether the node records a receipt for each applied obligation, so a repeated delivery is acknowledged without a second apply
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Protection(boolean outbox, boolean receipts) {
     }
 }

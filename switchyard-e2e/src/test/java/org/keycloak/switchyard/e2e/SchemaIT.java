@@ -168,8 +168,8 @@ class SchemaIT {
     /** One row in every table, with the sleeping generation and destination in the state, as a previous version left them. */
     private static void seed() throws SQLException {
         try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement()) {
-            statement.execute("INSERT INTO switchyard_state (id, generation, destination, capture_mode, active_source, epoch, clone_marker, clone_marked_at,"
-                    + " clone_verified, version) VALUES ('switchyard', 7, 'GREEN', 'SLEEPING', 'BLUE', '" + EPOCH + "', '" + CUT + "', 1700000000000, true, 3)");
+            statement.execute("INSERT INTO switchyard_state (id, generation, destination, capture_mode, route, decided_at, active_source, epoch,"
+                    + " clone_marker, clone_marked_at, clone_verified, version) VALUES ('switchyard', 7, 'GREEN', 'SLEEPING', 'PROXY', 1700000000000, 'BLUE', '" + EPOCH + "', '" + CUT + "', 1700000000000, true, 3)");
             statement.execute("INSERT INTO switchyard_outbox (obligation_id, source_cluster, epoch, realm_id, group_id, group_position, bucket, kind, owner_key,"
                     + " sealed_item, sealed_header, created_at) VALUES ('" + OBLIGATION + "', 'BLUE', '" + EPOCH + "', 'realm', '" + GROUP
                     + "', 0, 5, 'USER_UPSERT', 'u:user', 'item', 'header', 1700000000000)");

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.capture;
 
+import java.util.Objects;
 import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jboss.logging.Logger;
 import org.keycloak.cluster.ClusterProvider;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.cache.infinispan.ClearCacheEvent;
@@ -19,6 +21,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.outbox.Outbox;
+import org.keycloak.switchyard.spi.store.StateStore;
 
 /**
  * The node's capture state, which its cluster shares as a capture record in {@code SERVER_CONFIG} (R-CAP-1 … R-CAP-5, D-74, D-75).
@@ -37,7 +40,9 @@ public final class CaptureSwitch {
     private final long refreshIntervalMillis;
     private final LongSupplier clock;
     private final Outbox outbox;
-    // null while the node sleeps: the database has no record, or a SLEEPING record of an earlier release (R-CAP-1, R-CAP-4)
+    private final RecordingDrain drain;
+    // null while the node sleeps without a committed generation: the database has no record, or a SLEEPING record of an earlier release
+    // (R-CAP-1, R-CAP-4); a sleeping state from SWITCHYARD_STATE keeps its generation and destination (R-CAP-30)
     private volatile CaptureRecord record;
     private volatile boolean recording;
     private volatile Runnable onChange = () -> {
@@ -48,6 +53,25 @@ public final class CaptureSwitch {
         this.refreshIntervalMillis = config.captureRefreshInterval().toMillis();
         this.clock = clock;
         this.outbox = outbox;
+        this.drain = new RecordingDrain(clock);
+    }
+
+    /** The node's transactions that might not record, which hold back its confirmation of recording (R-CAP-31). */
+    public RecordingDrain drain() {
+        return drain;
+    }
+
+    /**
+     * Reads the state in {@code SWITCHYARD_STATE} in the session's transaction, as inherited by a clone, without adding a marker or epoch
+     * the database does not hold (R-CAP-27); a failed read logs a {@code WARN} and keeps the previous state.
+     * Staged until T-432 replaces {@link #read(KeycloakSession)} with it.
+     */
+    public void readState(KeycloakSession session) {
+        try {
+            update(StateStore.read(session.getProvider(JpaConnectionProvider.class).getEntityManager()).orElse(null));
+        } catch (RuntimeException e) {
+            LOG.warnf("Cannot read the Switchyard state, the node stays %s: %s", recording ? CaptureState.RECORDING : CaptureState.SLEEPING, e.toString());
+        }
     }
 
     /** Whether the node captures and sends its changes (R-CAP-3). */
@@ -66,11 +90,12 @@ public final class CaptureSwitch {
 
     public CaptureRoute route() {
         CaptureRecord current = record;
-        return current == null ? CaptureRoute.PROXY : current.route();
+        return current == null || current.state() != CaptureState.RECORDING ? CaptureRoute.PROXY : current.route();
     }
 
     /**
-     * The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age (R-CAP-5).
+     * The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age unless a committed generation
+     * remains (R-CAP-5, R-CAP-30).
      */
     public CaptureReport report() {
         CaptureRecord current = record;
@@ -87,7 +112,7 @@ public final class CaptureSwitch {
     /** Adds the outbox counts read in the current request's transaction (R-SPI-93). */
     public CaptureReport report(KeycloakSession session, CaptureReport report) {
         OutboxSummary summary = outbox.durable() ? outbox.summary(session) : null;
-        return new CaptureReport(report.cluster(), report.record(), report.stored(), report.ageMillis(), report.refreshIntervalMillis(), summary);
+        return new CaptureReport(report.cluster(), report.record(), report.stored(), report.ageMillis(), report.refreshIntervalMillis(), summary, report.protection());
     }
 
     /** Reads the record in the session's transaction; a failed read logs a {@code WARN} and keeps the previous state (R-CAP-2). */
@@ -161,12 +186,13 @@ public final class CaptureSwitch {
         CaptureRoute nextRoute = next == null ? CaptureRoute.PROXY : next.route();
         boolean routeChanged = previousRoute != nextRoute;
         boolean stateChanged = recording != nowRecording;
-        record = nowRecording ? next : null;
+        CaptureRecord previous = record;
+        record = nowRecording || next != null && next.generation() != null ? next : null;
         if (stateChanged) {
             recording = nowRecording;
             LOG.infof("Switchyard on this node of %s is now %s", cluster, nowRecording ? CaptureState.RECORDING : CaptureState.SLEEPING);
         }
-        if (stateChanged || routeChanged) {
+        if (stateChanged || routeChanged || !Objects.equals(previous, record)) {
             onChange.run();
         }
     }
