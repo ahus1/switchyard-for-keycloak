@@ -181,6 +181,7 @@
                         <exclude>**/MultiNodeIT.java</exclude>
                         <exclude>**/WriterBoundaryIT.java</exclude>
                         <exclude>**/CloneBoundaryIT.java</exclude>
+                        <exclude>**/OrderingPrototypeIT.java</exclude>
                         <exclude>**/ProxyHaIT.java</exclude>
                         <exclude>**/SpillIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
@@ -225,6 +226,7 @@
                                 <include>**/MultiNodeIT.java</include>
                                 <include>**/WriterBoundaryIT.java</include>
                                 <include>**/CloneBoundaryIT.java</include>
+                                <include>**/OrderingPrototypeIT.java</include>
                                 <include>**/ProxyHaIT.java</include>
                                 <include>**/SpillIT.java</include>
                                 <include>**/StatelessIT.java</include>
