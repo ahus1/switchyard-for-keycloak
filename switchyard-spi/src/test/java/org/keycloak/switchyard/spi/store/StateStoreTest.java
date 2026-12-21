@@ -13,6 +13,8 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceException;
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
@@ -30,6 +32,7 @@ import org.keycloak.switchyard.common.RoutingDecision;
 import org.keycloak.switchyard.spi.store.StateStore.Outcome;
 import org.keycloak.switchyard.spi.store.StateStore.Result;
 import org.keycloak.switchyard.spi.store.StateStore.Site;
+import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
 /** Commits and reads routing and capture decisions on the changelog's schema in H2 (R-CAP-1, R-CAP-27, R-CAP-30, R-PRX-157). */
@@ -46,7 +49,7 @@ class StateStoreTest {
 
     @BeforeEach
     void open() throws Exception {
-        String url = "jdbc:h2:mem:state-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        String url = "jdbc:h2:mem:state-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=200";
         keepAlive = DriverManager.getConnection(url);
         var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(keepAlive));
         database.setDatabaseChangeLogTableName("DATABASECHANGELOG_SWITCHYARD");
@@ -158,14 +161,59 @@ class StateStoreTest {
         mark("marker-1");
         commit(new RoutingDecision(3, GREEN, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, null, null, null), Site.COMMIT, GREEN, NOW + 1);
 
-        Result sleep = commit(sleeping(4, GREEN), Site.COMMIT, GREEN, NOW + 2);
+        Result sleep = commit(sleeping(4, GREEN, EPOCH), Site.COMMIT, GREEN, NOW + 2);
+        Result retry = commit(sleeping(4, GREEN, EPOCH), Site.COMMIT, GREEN, NOW + 3);
         Result wake = commit(recording(5, GREEN, OTHER_EPOCH), Site.COMMIT, GREEN, NOW + 3);
 
         assertEquals(Outcome.COMMITTED, sleep.outcome());
         assertEquals(new CaptureRecord(CaptureState.SLEEPING, NOW + 2, CaptureRoute.PROXY, 4L, GREEN, null, null), sleep.state());
+        assertEquals(Outcome.IDENTICAL, retry.outcome());
         assertEquals(Outcome.COMMITTED, wake.outcome(), "a new cycle starts after sleep");
         assertEquals(GREEN, wake.state().activeSource());
         assertNull(wake.state().cloneMarker(), "the next cycle needs its own marker");
+    }
+
+    @Test
+    void aSleepEndsOnlyTheEpochItNames() {
+        commit(recording(2, BLUE, EPOCH), Site.COMMIT, BLUE, NOW);
+
+        assertEquals(Outcome.CONFLICT, commit(sleeping(3, BLUE), Site.COMMIT, BLUE, NOW + 1).outcome(), "a sleep must name the cycle it ends");
+        assertEquals(Outcome.STALE, commit(sleeping(3, BLUE, OTHER_EPOCH), Site.COMMIT, BLUE, NOW + 1).outcome());
+        assertEquals(EPOCH, inTransaction(StateStore::read).orElseThrow().recordingEpoch());
+
+        commit(sleeping(3, BLUE, EPOCH), Site.COMMIT, BLUE, NOW + 2);
+        commit(recording(4, BLUE, OTHER_EPOCH), Site.COMMIT, BLUE, NOW + 3);
+        Result delayed = commit(sleeping(9, BLUE, EPOCH), Site.COPY, BLUE, NOW + 4);
+
+        assertEquals(Outcome.STALE, delayed.outcome(), "a delayed sleep for the ended cycle cannot end the next one, whatever its generation");
+        assertEquals(OTHER_EPOCH, delayed.state().recordingEpoch());
+        assertEquals(4L, delayed.state().generation());
+    }
+
+    @Test
+    void aSleepForAnObsoleteEpochEndsItOnAReturningCluster() {
+        commit(recording(2, BLUE, EPOCH), Site.COMMIT, BLUE, NOW);
+
+        Result sleep = commit(sleeping(7, GREEN, EPOCH), Site.COPY, BLUE, NOW + 1);
+
+        assertEquals(Outcome.COMMITTED, sleep.outcome());
+        assertNull(sleep.state().recordingEpoch());
+        assertEquals(GREEN, sleep.state().destination());
+    }
+
+    @Test
+    void startingAndEndingAnEpochWaitsForEveryApplyHoldingAGuardStripe() {
+        commit(sleeping(1, BLUE), Site.COMMIT, BLUE, NOW);
+        try (EntityManager apply = factory.createEntityManager()) {
+            apply.getTransaction().begin();
+            apply.find(SwitchyardEpochGuardEntity.class, (short) 37, LockModeType.PESSIMISTIC_WRITE);
+
+            assertThrows(PersistenceException.class, () -> commit(recording(2, BLUE, EPOCH), Site.COMMIT, BLUE, NOW + 1), "the wake waits");
+            assertEquals(Outcome.COMMITTED, commit(sleeping(2, GREEN), Site.COMMIT, BLUE, NOW + 2).outcome(),
+                    "a commit that keeps the epoch takes no stripe");
+            apply.getTransaction().rollback();
+        }
+        assertEquals(Outcome.COMMITTED, commit(recording(3, GREEN, EPOCH), Site.COMMIT, GREEN, NOW + 3).outcome());
     }
 
     @Test
@@ -178,6 +226,9 @@ class StateStoreTest {
         assertThrows(IllegalArgumentException.class,
                 () -> commit(new RoutingDecision(1, BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, "DRAINING", null, NOW), Site.COMMIT, BLUE,
                         NOW));
+        assertThrows(IllegalArgumentException.class,
+                () -> commit(new RoutingDecision(1, BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, null, null, null, OTHER_EPOCH), Site.COMMIT,
+                        BLUE, NOW));
         assertTrue(inTransaction(StateStore::read).isEmpty());
     }
 
@@ -196,6 +247,10 @@ class StateStoreTest {
 
     private static RoutingDecision sleeping(long generation, ClusterName destination) {
         return new RoutingDecision(generation, destination, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null, null);
+    }
+
+    private static RoutingDecision sleeping(long generation, ClusterName destination, String endedEpoch) {
+        return new RoutingDecision(generation, destination, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null, null, endedEpoch);
     }
 
     private static RoutingDecision recording(long generation, ClusterName destination, String epoch) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.store;
 
+import java.util.Objects;
 import java.util.Optional;
 
 import jakarta.persistence.EntityManager;
@@ -10,6 +11,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.RoutingDecision;
+import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
 /**
@@ -35,9 +37,9 @@ public final class StateStore {
         COMMITTED,
         /** The same decision was stored before, so a retry succeeds without a write. */
         IDENTICAL,
-        /** A higher generation is stored; the decision is not. */
+        /** A higher generation is stored, or the decision is a sleep for a cycle that has already ended; the decision is not stored. */
         STALE,
-        /** The stored state has the same generation with other content, or another running epoch that only sleep can end. */
+        /** The stored state has the same generation with other content, or a running epoch that only a sleep naming it can end. */
         CONFLICT
     }
 
@@ -60,7 +62,9 @@ public final class StateStore {
      * At its commit site a recording decision adopts its epoch only from sleeping and only on its destination, the cluster that commits the
      * wake; within the running epoch it keeps the active source and marker. A copy stores the generation, destination, route and drain, but
      * keeps the local capture mode, epoch, active source and marker unless it carries the local epoch. Sleep clears the epoch, the active source
-     * and clone readiness, and keeps the destination with the new generation.
+     * and clone readiness, and keeps the destination with the new generation; it ends a running epoch only when it names it as the ended epoch,
+     * so a delayed sleep for an earlier cycle is stale (R-CAP-28, R-CAP-32). A commit that starts or ends an epoch locks every epoch guard stripe
+     * in order, so no apply that checked the old epoch under its stripe is still running.
      *
      * @throws IllegalArgumentException for a decision that is not well formed
      */
@@ -74,12 +78,19 @@ public final class StateStore {
             }
         }
         Fields stored = entity == null ? null : Fields.of(entity);
+        if (decision.captureState() == CaptureState.SLEEPING && stored != null && stored.epoch() != null && decision.endedEpoch() != null
+                && !decision.endedEpoch().equals(stored.epoch())) {
+            return new Result(Outcome.STALE, toRecord(entity));
+        }
         Fields next = next(stored, decision, site, self);
         if (next == null) {
             return new Result(Outcome.CONFLICT, toRecord(entity));
         }
         if (stored != null && decision.generation() == entity.getGeneration()) {
             return new Result(stored.equals(next) ? Outcome.IDENTICAL : Outcome.CONFLICT, toRecord(entity));
+        }
+        if (!Objects.equals(stored == null ? null : stored.epoch(), next.epoch())) {
+            lockEpochGuards(em);
         }
         if (entity == null) {
             entity = new SwitchyardStateEntity();
@@ -97,6 +108,9 @@ public final class StateStore {
     private static Fields next(Fields stored, RoutingDecision decision, Site site, ClusterName self) {
         String drainFrom = decision.drainFrom() == null ? null : decision.drainFrom().name();
         if (decision.captureState() == CaptureState.SLEEPING) {
+            if (stored != null && stored.epoch() != null && decision.endedEpoch() == null) {
+                return null;
+            }
             return new Fields(decision.generation(), decision.destination(), CaptureState.SLEEPING, decision.route(), null, null, null, null, null, null,
                     null, null);
         }
@@ -133,6 +147,16 @@ public final class StateStore {
         if (drain && !recording) {
             throw new IllegalArgumentException("A drain needs recording");
         }
+        if (recording && decision.endedEpoch() != null) {
+            throw new IllegalArgumentException("Only a sleeping decision ends an epoch");
+        }
+    }
+
+    // in stripe order, the same order as every other taker of more than one stripe
+    private static void lockEpochGuards(EntityManager em) {
+        em.createQuery("SELECT g FROM SwitchyardEpochGuardEntity g ORDER BY g.stripe", SwitchyardEpochGuardEntity.class)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
     }
 
     private static CaptureRecord toRecord(SwitchyardStateEntity entity) {

@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-415, isolating clones and ended cycles, including the guard against a delayed sleep by an ended epoch; T-414 commits decisions in `SWITCHYARD_STATE` through `StateStore`, staged with `RecordingDrain` until T-432.
+Next: T-416, capturing obligations inside the proven writer, which starts phase C; T-415 isolates clones and cleans ended cycles through the staged `CycleStore`, and a sleep names the epoch it ends.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -120,10 +120,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-413.
   Outcome: `StateStore`, `RecordingDrain` and `CaptureSwitch.readState` are staged until T-432, which also adds the recording confirmation and protection evidence to the node report; the bootstrap ends at Keycloak's `PostMigrationEvent`; the guard against a delayed sleep by an ended epoch moves to T-415.
 
-- [ ] **T-415 Isolate clones and ended cycles.**
+- [x] **T-415 Isolate clones and ended cycles.**
   Scope reads and claims to the local active epoch; turn foreign copied entries into receipts before accepting batches, and clean ended obligations, dispatch metadata, dead letters and receipts in bounded passes even while sleeping (`R-CAP-3`, `R-CAP-28`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`).
   Done when: `CaptureIT` and `OutboxIT` prove no copied work is sent, the original source's delivery of it is acknowledged without a second apply, originals remain intact, late commits are cleaned and a delayed sleep cannot erase newer state (`R-TST-30`, `R-TST-35`).
   Prerequisites: T-414.
+  Outcome: `CycleStore` holds the staged isolation and cleanup, proven by `CycleStoreTest` and on PostgreSQL by `DispatchClaimIT` instead of `CaptureIT` and `OutboxIT`, which keep covering the production paths until T-432; a sleep names the epoch it ends in the new `endedEpoch` of `RoutingDecision`; the epoch guard stripes that T-414 left out are locked when an epoch starts or ends; acknowledging the original source's delivery without a second apply needs the receipt lookup of T-417.
 
 ## Phase C: protected replication components
 

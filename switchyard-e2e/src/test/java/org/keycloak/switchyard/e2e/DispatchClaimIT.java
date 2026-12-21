@@ -40,12 +40,18 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.RoutingDecision;
+import org.keycloak.switchyard.spi.store.CycleStore;
+import org.keycloak.switchyard.spi.store.CycleStore.Pass;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.DispatchStore.Claim;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
 import org.keycloak.switchyard.spi.store.DispatchStore.NewObligation;
 import org.keycloak.switchyard.spi.store.DispatchStore.Refusal;
+import org.keycloak.switchyard.spi.store.StateStore;
+import org.keycloak.switchyard.spi.store.StateStore.Site;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,7 +64,8 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * Claims of the staged {@link DispatchStore} on the changelog's schema in PostgreSQL (T-412), with one Hibernate session factory per simulated
  * node: competing nodes never claim the same group, a claim neither waits for a locked row nor sends part of a blocked group, and a stale update
- * cannot overwrite a committed callback, which a second transaction simulates until T-422 supplies the endpoint.
+ * cannot overwrite a committed callback, which a second transaction simulates until T-422 supplies the endpoint. The staged {@link CycleStore}
+ * turns a clone's copied work into receipts and removes ended cycles with the same statements on PostgreSQL (T-415).
  */
 class DispatchClaimIT {
 
@@ -111,6 +118,8 @@ class DispatchClaimIT {
             statement.execute("DELETE FROM SWITCHYARD_OWNER");
             statement.execute("DELETE FROM SWITCHYARD_OUTBOX");
             statement.execute("DELETE FROM SWITCHYARD_DISPATCH");
+            statement.execute("DELETE FROM SWITCHYARD_RECEIPT");
+            statement.execute("DELETE FROM SWITCHYARD_STATE");
         }
     }
 
@@ -287,6 +296,32 @@ class DispatchClaimIT {
             assertTrue(due.contains("idx_switchyard_dispatch_due"), due);
             assertTrue(oldest.contains("idx_switchyard_outbox_oldest"), oldest);
         }
+    }
+
+    @Test
+    void aCloneTurnsCopiedWorkIntoReceiptsAndCleanupRemovesTheEndedCycle() throws SQLException {
+        inTransaction(nodeA, em -> StateStore.commit(em, new RoutingDecision(2, SOURCE, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, null, null,
+                null), Site.COMMIT, SOURCE, 1));
+        group(obligation("user:u1", null), obligation("session:s1", "user:u1"));
+        String own = UUID.randomUUID().toString();
+        inTransaction(nodeA, em -> {
+            DispatchStore.record(em, ClusterName.GREEN, EPOCH, own, List.of(obligation("user:u2", null)), System.currentTimeMillis(), 0);
+            return null;
+        });
+
+        assertEquals(2, (int) inTransaction(nodeB, em -> CycleStore.isolateClone(em, ClusterName.GREEN)));
+        assertEquals(2, rows("SWITCHYARD_RECEIPT WHERE SOURCE_CLUSTER = 'BLUE' AND EPOCH = '" + EPOCH + "'"));
+        assertEquals(1, rows("SWITCHYARD_OUTBOX"));
+        assertEquals(1, rows("SWITCHYARD_OWNER"));
+        assertEquals(1, rows("SWITCHYARD_DISPATCH WHERE GROUP_ID = '" + own + "'"));
+
+        inTransaction(nodeA, em -> StateStore.commit(em, new RoutingDecision(3, SOURCE, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null,
+                null, EPOCH), Site.COMMIT, SOURCE, 2));
+        Pass last = CycleStore.clean(work -> inTransaction(nodeB, work), 1, 10);
+
+        assertFalse(last.more());
+        assertEquals(0, rows("SWITCHYARD_OUTBOX") + rows("SWITCHYARD_DISPATCH") + rows("SWITCHYARD_OWNER") + rows("SWITCHYARD_RECEIPT"));
+        assertEquals(1, rows("SWITCHYARD_STATE WHERE GENERATION = 3"), "the routing decision stays");
     }
 
     private static String explain(Statement statement, String sql) throws SQLException {
