@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-407.
+Next: T-407, which waits for a decision: a commit that has started completes after the reported timeout, and bootstrap runs with the setup timeout on a node that already reports (plan, Clone boundary evidence).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
