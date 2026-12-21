@@ -73,7 +73,7 @@ class DispatcherTest {
     private static final String BODY = "{\"secretData\":\"the-password-hash\"}";
     private static final List<SwitchyardPayload> PAYLOADS = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true),
             new SessionLogout("s1", "u1"), new SessionLogout("s2", null), new TokenRevoke("t1", 7L));
-    private static final List<SwitchyardItem> ITEMS = PAYLOADS.stream().map(payload -> SwitchyardItem.of(payload, null, null)).toList();
+    private static final List<SwitchyardItem> ITEMS = PAYLOADS.stream().map(payload -> SwitchyardItem.of(payload, null, null, null, null)).toList();
 
     private final List<String> messages = new ArrayList<>();
     private final Logger logger = Logger.getLogger(Dispatcher.class.getName());
@@ -171,7 +171,7 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
                 SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
                 URI.create("http://127.0.0.1:" + peerPort), applyWindow));
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, route));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, route, null, null, null, null));
         return dispatcher;
     }
 
@@ -318,7 +318,7 @@ class DispatcherTest {
             assertEquals(0, attempts(second, origin, Outcome.TIMEOUT));
             assertEquals(0, attempts(second, origin, Outcome.FAILURE));
         }
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.PROXY));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.PROXY, null, null, null, null));
         dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         dispatcher.relay("realm", body, Duration.ofSeconds(2));
         dispatcher.resync("realm", body);
@@ -373,7 +373,7 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
                 SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
                 null, SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW));
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, null, null, null, null));
         byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         dispatcher.relay("realm", body, Duration.ofSeconds(2));

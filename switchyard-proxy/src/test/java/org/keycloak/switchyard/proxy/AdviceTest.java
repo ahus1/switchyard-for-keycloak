@@ -37,7 +37,7 @@ class AdviceTest {
     private static final long REFRESH = 60_000;
 
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
-        var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L), true, 5L, REFRESH);
+        var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L, null, null, null, null, null), true, 5L, REFRESH);
         var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
         return new Advice.ClusterInput(ready, new ObservedCapture(report, ready, null), stats, pending);
     }
@@ -323,13 +323,13 @@ class AdviceTest {
     }
 
     private static ObservedCapture withOutbox(OutboxSummary outbox) {
-        var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L), true, 5L, REFRESH, outbox);
+        var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, null, null, null, null, null), true, 5L, REFRESH, outbox);
         return new ObservedCapture(report, true, null);
     }
 
     @Test
     void aDirectRouteOffersTheCutoverThatPerformsItsOwnHandover() {
-        var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.DIRECT), true, 5L, REFRESH);
+        var report = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.DIRECT, null, null, null, null), true, 5L, REFRESH);
         var direct = new Advice.ClusterInput(true, new ObservedCapture(report, true, null), healthy().stats(), 0);
         for (Mode mode : List.of(Mode.BLUE, Mode.GREEN)) {
             var state = new StateStore.State(mode, CaptureState.RECORDING, null, null, NOW, null, Timeline.empty(), true, CaptureRoute.DIRECT);

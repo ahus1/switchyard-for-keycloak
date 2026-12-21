@@ -11,6 +11,6 @@ public final class CaptureStates {
     }
 
     public static void recording(Dispatcher dispatcher) {
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, null, null, null, null, null));
     }
 }

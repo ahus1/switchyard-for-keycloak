@@ -405,7 +405,7 @@ public final class OutboxRelay implements AutoCloseable {
 
     private static SwitchyardPayload open(ItemCipher cipher, OutboxEntries.Sealed sealed)
             throws ItemCipher.AuthenticationException, ItemCipher.UnknownTypeException {
-        return cipher.open(sealed.schemaVersion(), sealed.keyId(), sealed.realm(), sealed.sourceVersion(), sealed.item());
+        return cipher.open(sealed.schemaVersion(), sealed.keyId(), sealed.realm(), sealed.sourceVersion(), null, sealed.item());
     }
 
     /**

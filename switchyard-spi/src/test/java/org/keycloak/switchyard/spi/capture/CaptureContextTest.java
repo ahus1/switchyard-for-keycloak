@@ -265,7 +265,7 @@ class CaptureContextTest {
                 SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW),
                 new FakeGuard(), outbox);
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, null, null, null, null, null));
         dispatcher.metrics(SwitchyardMetrics.of(registry));
     }
 
@@ -362,7 +362,7 @@ class CaptureContextTest {
         OutboxEntries.Sealed sealed = new ObjectMapper().readValue(entry.payload(), OutboxEntries.Sealed.class);
         assertEquals("test", sealed.realm());
         SwitchyardBatch batch = new SwitchyardBatch(sealed.schemaVersion(), UUID.randomUUID(), ClusterName.BLUE, sealed.sourceVersion(), sealed.keyId(),
-                sealed.realm(), 0L, List.of("user-1"), List.of("session-1"), null, List.of(sealed.item()), null, null);
+                sealed.realm(), 0L, List.of("user-1"), List.of("session-1"), null, List.of(sealed.item()), null, null, null, null);
         assertEquals(List.of(new SessionLogout("session-1", "user-1")), items(batch), "R-SPI-75: opens with the header it keeps");
         assertNotNull(entry.lastError());
         assertTrue(entry.metadata().contains(entry.lastError().substring(0, 10)), entry.metadata());
@@ -375,7 +375,7 @@ class CaptureContextTest {
     void directTimeoutWritesTheEntryAfterApplyByAndItsFenceMargin() {
         outbox.durable = true;
         delayMillis.set(700);
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, null, null, null, null));
 
         logout().afterCompletion.forEach(KeycloakTransaction::commit);
 

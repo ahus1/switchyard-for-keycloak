@@ -402,9 +402,9 @@ class FederatedUsersIT {
         SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
         SwitchyardItem moved = sealed.items().get(1);
         List<SwitchyardItem> tampered = List.of(sealed.items().get(0),
-                new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body()));
+                new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body(), null, null));
         SwitchyardBatch movedBatch = new SwitchyardBatch(sealed.schemaVersion(), sealed.batchId(), sealed.sourceCluster(), sealed.sourceVersion(),
-                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null);
+                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null, null, null);
         response = apply(green, environment.secrets().switchyardSecret(), movedBatch);
         assertEquals(422, response.statusCode(), response.body());
         assertTrue(response.body().contains("\"item\":1"), response.body());

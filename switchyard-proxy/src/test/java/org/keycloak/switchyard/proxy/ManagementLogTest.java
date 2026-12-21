@@ -275,7 +275,7 @@ class ManagementLogTest {
     @Test
     void quotesTheVersionOfARefusedBatch() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "log-realm", 1L,
-                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY)), null, null);
+                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY, null, null)), null, null, null, null);
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
                 .header("Authorization", SECRET).header("Content-Type", "application/json").header("Switchyard-Version", "0.0.1\" FORGED\tTAB")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch)));

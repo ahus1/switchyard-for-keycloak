@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-411, the version 4 wire contracts in `switchyard-common`; T-410 proved in `SchemaIT` that restarts and Keycloak upgrades keep every seeded row, and that a sleeping extension upgrade may recreate the outbox while the generation and destination survive (`A-101`, `R-SPI-87`).
+Next: T-412, the scheduling groups alongside `JpaOutbox`; T-411 added the version 4 records and headers, with recording epoch and attempt on the batch and obligation and group on the item, all bound in the authenticated data, while production still sends them empty until T-432.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -93,11 +93,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Outcome: every supported path passes; the test provider's schema probe now loads entities instead of counting rows.
   Prerequisites: T-409.
 
-- [ ] **T-411 Define the version 4 wire contracts.**
+- [x] **T-411 Define the version 4 wire contracts.**
   Add the plan's pure Java records and headers in `switchyard-common`, separating epoch, generation, original group, obligation, attempt and queue identity (`R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`).
   Update constructor callers and fixtures together; use the strict version 4 validator only in staged paths until T-432 makes the new fields mandatory in production.
   Done when: `WireContractTest` and `ItemCipherTest` verify round trips, epoch and obligation binding, unchanged identity on rebatching, tampering rejection and no invented protection for administrative resync (`R-TST-33`).
   Prerequisites: T-410.
+  Outcome: the batch carries `recordingEpoch` and `attemptId`, the item `obligationId` and `groupId`, all in the authenticated data under the unchanged label; `SCHEMA_VERSION` is 4 and no constructor keeps the old shape, as versions are not mixed.
 
 - [ ] **T-412 Store and claim scheduling groups.**
   Implement atomic immutable obligations and one dispatch row per group, ordered owner relations, due scans, short non-waiting claims, version checks and durable reservations in a new implementation alongside `JpaOutbox` (`D-358`, `D-364`, `D-365`, `R-SPI-76`, `R-SPI-77`).

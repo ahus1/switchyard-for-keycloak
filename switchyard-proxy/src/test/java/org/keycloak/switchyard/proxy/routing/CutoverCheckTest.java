@@ -22,7 +22,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 class CutoverCheckTest {
 
     private static ObservedCapture observed(ClusterName cluster, CaptureRoute route, OutboxSummary outbox) {
-        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, route), true, 5L, 60_000, outbox), true, null);
+        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, route, null, null, null, null), true, 5L, 60_000, outbox), true, null);
     }
 
     private static List<Blocker> refusals(Mode current, Map<ClusterName, ObservedCapture> captures) {

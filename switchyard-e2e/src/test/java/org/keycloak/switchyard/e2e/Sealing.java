@@ -46,7 +46,7 @@ final class Sealing {
                 .map(payload -> seal(key, keyId, sourceVersion, payload))
                 .toList();
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, sourceVersion, keyId, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), userIds, sessionIds, singleUseKeys, items, resync, unguarded);
+                System.currentTimeMillis(), userIds, sessionIds, singleUseKeys, items, resync, unguarded, null, null);
     }
 
     /** D-108: the first 8 bytes of HMAC-SHA256 over the label, keyed with the key. */
@@ -61,15 +61,15 @@ final class Sealing {
     }
 
     private static SwitchyardItem seal(byte[] key, String keyId, String sourceVersion, SwitchyardPayload payload) {
-        SwitchyardItem clear = SwitchyardItem.of(payload, null, null);
+        SwitchyardItem clear = SwitchyardItem.of(payload, null, null, null, null);
         byte[] nonce = new byte[12];
         RANDOM.nextBytes(nonce);
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
-            cipher.updateAAD(AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, keyId, SwitchyardEnvironment.REALM, sourceVersion, clear.type(), clear.clear()));
+            cipher.updateAAD(AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, keyId, SwitchyardEnvironment.REALM, sourceVersion, null, clear.type(), null, null, clear.clear()));
             byte[] body = cipher.doFinal(JSON.writerFor(SwitchyardPayload.class).writeValueAsBytes(payload));
-            return new SwitchyardItem(clear.type(), clear.clear(), nonce, body);
+            return new SwitchyardItem(clear.type(), clear.clear(), nonce, body, null, null);
         } catch (GeneralSecurityException | JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

@@ -109,6 +109,6 @@ class PeerProbeTest {
     }
 
     private static String report(ClusterName cluster) throws IOException {
-        return MAPPER.writeValueAsString(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L), true, 0L, 1000L));
+        return MAPPER.writeValueAsString(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, null, null, null, null, null), true, 0L, 1000L));
     }
 }

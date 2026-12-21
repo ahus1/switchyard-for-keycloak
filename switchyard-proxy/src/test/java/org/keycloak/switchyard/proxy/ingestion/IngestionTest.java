@@ -107,7 +107,7 @@ class IngestionTest {
 
     private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY)), resync, null));
+                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), resync, null, null, null));
     }
 
     private long pending(ClusterName target) {
@@ -175,7 +175,7 @@ class IngestionTest {
                 "{}",
                 valid.replace("\"BLUE\"", "\"OTHER\""),
                 valid.replace("\"BLUE\"", "null"),
-                valid.replace("\"schemaVersion\":3", "\"schemaVersion\":1"),
+                valid.replace("\"schemaVersion\":4", "\"schemaVersion\":1"),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\",", ""),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\"", "\"sourceVersion\":\"\""),
                 valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
@@ -193,7 +193,7 @@ class IngestionTest {
         }
         String withKeys = mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
                 ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
-                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY)), null, null));
+                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, null, null));
         assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));
@@ -477,7 +477,7 @@ class IngestionTest {
             assertTrue(harness.states.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
             // another realm and user, as a batch behind one of its own user's in flight is queued
             var after = harness.ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                    "0123456789abcdef", "other", 1L, List.of("u2"), List.of("s2"), null, List.of(SwitchyardItem.of(new SessionLogout("s2", "u2"), NONCE, BODY)), null, null), 40);
+                    "0123456789abcdef", "other", 1L, List.of("u2"), List.of("s2"), null, List.of(SwitchyardItem.of(new SessionLogout("s2", "u2"), NONCE, BODY, null, null)), null, null, null, null), 40);
             assertEquals(2, harness.own.stats(ClusterName.GREEN).inFlight(), "the batch after the transition is under delivery too");
 
             assertTrue(!before.isComplete() && !after.isComplete(), "neither is answered before its delivery ends");
@@ -524,7 +524,7 @@ class IngestionTest {
             }
             assertTrue(harness.own.behindSpill(ClusterName.GREEN));
             SwitchyardBatch snapshots = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef",
-                    "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null);
+                    "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null, null, null);
 
             assertEquals(null, harness.ingest(snapshots), "the answer without a seqId, which the route sends as 204");
 

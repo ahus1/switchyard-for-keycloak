@@ -313,7 +313,7 @@ The body holds all of the item's fields, encrypted with AES-256-GCM under a key 
 The clear fields are what the proxy needs: the user ID, a session's ID, its offline flag and its clients, a revoked grant's client, the hash and expiry of a single-use key, the ID and expiry of a revoked token, and the ID, type and time of a stored event.
 With them, the proxy orders, holds and drops items, and logs each batch it discards with the resync request that heals it, without reading a body.
 
-The authenticated data of each body is the batch's schema version, key ID, realm and source version, with the item's type and clear fields.
+The authenticated data of each body is the batch's schema version, key ID, realm, source version and recording epoch, with the item's type, obligation ID, group ID and clear fields.
 So the other cluster rejects an item whose body or clear fields were changed, or that was moved to a batch of another realm or key, and it compares the decrypted fields with the clear ones.
 It leaves out the batch ID, the source cluster, the time and the item's position, because the proxy rebuilds batches by design, when it drops superseded items or sends a sign-out back to the cluster it came from, and it is trusted with the order.
 

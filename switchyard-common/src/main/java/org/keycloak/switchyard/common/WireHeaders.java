@@ -16,6 +16,14 @@ public final class WireHeaders {
      */
     public static final String APPLY_BY = "Switchyard-Apply-By";
 
+    /**
+     * The time in epoch milliseconds after which the controller must not admit the batch it sends to a node; the controller sends it, no one else (R-SPI-111, R-ING-9).
+     */
+    public static final String ACCEPT_BY = "Switchyard-Accept-By";
+
+    /** The target queue incarnation that the controller expects when it sends a batch; the controller sends it, no one else (R-SPI-115, R-ING-10). */
+    public static final String QUEUE_ID = "Switchyard-Queue-Id";
+
     private WireHeaders() {
     }
 }

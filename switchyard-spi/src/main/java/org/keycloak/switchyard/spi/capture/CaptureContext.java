@@ -688,10 +688,10 @@ public final class CaptureContext {
             boolean unguarded) {
         ItemCipher cipher = dispatcher.cipher();
         List<SwitchyardItem> sealed = items.stream()
-                .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm.getName(), Version.VERSION, item))
+                .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm.getName(), Version.VERSION, null, null, null, item))
                 .toList();
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), Version.VERSION, cipher.keyId(), realm.getName(),
-                Time.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), sealed, resync, unguarded ? Boolean.TRUE : null);
+                Time.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), sealed, resync, unguarded ? Boolean.TRUE : null, null, null);
     }
 
     // CA-9: the proxy orders by the key's hash, which does not reveal the key

@@ -36,7 +36,7 @@ class IngestionMetricsTest {
     }
 
     private static ObservedCapture reported(ClusterName cluster, CaptureState state) {
-        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(state, null), true, 0L, 1000L), true, null);
+        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(state, null, null, null, null, null, null), true, 0L, 1000L), true, null);
     }
 
     @Test

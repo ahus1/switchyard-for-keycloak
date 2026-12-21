@@ -22,12 +22,12 @@ import org.keycloak.switchyard.proxy.common.ObservedCapture;
 class RouteHandoverTest {
 
     private static ObservedCapture proxy(ClusterName cluster) {
-        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.PROXY), true, 5L, 60_000,
+        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.PROXY, null, null, null, null), true, 5L, 60_000,
                 OutboxSummary.EMPTY), true, null);
     }
 
     private static ObservedCapture unreachable(ClusterName cluster) {
-        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.PROXY), true, 5L, 60_000,
+        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.PROXY, null, null, null, null), true, 5L, 60_000,
                 OutboxSummary.EMPTY), false, "unreachable");
     }
 

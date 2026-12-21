@@ -117,12 +117,12 @@ class ShutdownReportTest {
         UUID id = UUID.randomUUID();
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "secret-realm", 0L,
                 List.of("secret-user"), List.of("secret-session"), List.of(SingleUseKeys.hash("secret-key")),
-                List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY),
-                        SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), NONCE, BODY)),
-                null, null));
+                List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY, null, null),
+                        SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), NONCE, BODY, null, null)),
+                null, null, null, null));
         store.claim(ClusterName.GREEN, 1);
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "secret-realm", 0L,
-                List.of("secret-user"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY)), null, null));
+                List.of("secret-user"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY, null, null)), null, null, null, null));
 
         List<String> lines = new ShutdownReport(store, states()).discardLines();
 
