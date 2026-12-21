@@ -230,6 +230,26 @@ Conclusion: the schema installs additively on every supported minor; the two old
 
 Conclusion: restarts and Keycloak upgrades preserve local obligations (`R-SPI-87`), and an extension upgrade while Switchyard sleeps may recreate the outbox without losing the generation and destination (`A-101`).
 
+### Scheduling group claims (T-412)
+
+`DispatchStore` in `switchyard-spi` records, scans, claims, reserves, marks in flight, fails and retires scheduling groups on the T-409 schema, alongside `JpaOutbox`; `DispatchStoreTest` covers it on H2.
+`DispatchClaimIT` in `-Pextended` runs it on PostgreSQL 17 through two Hibernate session factories as two nodes, without Keycloak, and a second transaction stands in for the callback until T-422:
+
+```shell
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=DispatchClaimIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- 8 workers on two nodes claim 2,000 groups over 50 users with a limit of 16: 152 claims, 137 busy refusals, no group claimed twice, and every table empty after the last retirement; the slowest claim took 228 ms.
+- A group sharing an owner with an attempt in flight is refused as blocked instead of leaving alone, while an unrelated group is claimed; a group locked by an open transaction is refused as busy at once, and the claim of another group returns in under 1 s.
+- A relay that read the group before the callback retired it on the other node fails its update on the version, and a later failure with that version changes nothing.
+- Recording a user and a session writes 6 rows: 2 obligations, 3 owner rows and 1 dispatch row.
+  With 8 writers of 400 transactions each, the median transaction took 1.2–1.6 ms and the p99 4.2–5.3 ms over four runs; Hibernate JDBC batching saved about 15%.
+  The T-408 prototype wrote 3.51 rows per transaction in 440–550 µs through batched plain JDBC, so the extra rows and Hibernate's per-entity work account for the difference.
+- The due scan of one bucket is an index-only scan of `idx_switchyard_dispatch_due` in 0.05 ms, and the oldest obligation of one bucket an index-only scan of `idx_switchyard_outbox_oldest` in 0.02 ms; an empty backlog costs one such query per bucket, up to 64.
+- A queued group blocks other groups on its owners until T-418 decides whether the same queue may proceed.
+
+Conclusion: claims on the actual schema keep T-408's guarantees across nodes, and both timestamp indexes serve their scans; the write cost of about 1.5 ms per recorded transaction is acceptable beside a login, so the design stands.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
