@@ -478,7 +478,7 @@ public final class DispatchStore {
                 .getResultList());
     }
 
-    private static Set<String> owners(String ownerKey, String containerKey) {
+    static Set<String> owners(String ownerKey, String containerKey) {
         Set<String> owners = new TreeSet<>();
         if (ownerKey != null) {
             owners.add(ownerKey);

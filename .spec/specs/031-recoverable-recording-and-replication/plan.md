@@ -290,6 +290,30 @@ Results: the unit tests, `SchemaIT` (4 tests) and the module verify (3:06 min) p
 
 Conclusion: a delayed sleep by an ended epoch is guarded by the generation here; T-415 adds the guard by epoch.
 
+### Clones and ended cycles (T-415)
+
+`CycleStore` turns a clone's copied work into receipts and removes ended cycles; `StateStore` guards a sleep by the epoch it ends and locks the epoch guard stripes when an epoch starts or ends.
+Both stay staged until T-432 runs the isolation at startup before apply accepts batches, and the cleanup on sleep, at startup and periodically.
+`CaptureIT` and `OutboxIT` keep covering the production paths until then; `CycleStoreTest` and `StateStoreTest` prove the behaviour on H2 and `DispatchClaimIT` the same statements on PostgreSQL:
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='CycleStoreTest,StateStoreTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=DispatchClaimIT -Dfailsafe.failIfNoSpecifiedTests=false
+./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+```
+
+- Isolation turns every entry of another source, dead letters included, into a receipt for its epoch, source, realm and obligation ID, keeps an existing receipt once, and removes the entries with their scheduling rows, owner relations and cuts in one transaction; the inherited state and marker stay, and a restart finds nothing more.
+- Cleanup removes groups, cuts and receipts of every epoch but the running one while recording, and of every epoch while sleeping, at most a limit of each per pass and each pass in its own transaction; a commit after the sleep is removed by the next pass.
+- Without a stored state nothing is known to have ended, so nothing is removed; the stored decision is never touched.
+- A pass holds the first epoch guard stripe while it reads the state and deletes, and a wake or sleep locks every stripe in order, so a new cycle's work committed after the wake is never taken for an ended cycle's.
+- A sleep over a running epoch must name it in the new optional `endedEpoch` of `RoutingDecision`: without it the sleep conflicts, with another epoch it is stale whatever its generation, so a delayed sleep cannot end a later cycle; a returning cluster with an obsolete epoch sleeps when told to end exactly that epoch (`R-CAP-32`).
+- An apply holding a stripe makes a wake wait, while a routing commit that keeps the epoch takes no stripe.
+- `DispatchStore` already filters every due scan, claim, requeue, removal and list by source and epoch (`R-SPI-116`); after isolation a clone's due scan returns only its own work.
+
+Results: `CycleStoreTest` (5 tests), `StateStoreTest` (11 tests), `DispatchClaimIT` (5 tests on PostgreSQL), the module verify (3:17 min) and the full `./mvnw -B verify` closing phase B (9:04 min, above the 7:30 budget; `ApplyIT` at 92 s and `SandboxIT` at 85 s are the longest classes, and T-415 adds nothing to it) pass.
+
+Conclusion: the rejection of batches while sleeping (`R-CAP-3`) follows from the local epoch check of T-417, which also races sleep against a blocked apply on each database.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
