@@ -82,9 +82,9 @@ public class Guard {
         }
     }
 
-    /** A lock that another transaction holds. */
-    static final class LockFailed extends RuntimeException {
-        LockFailed(Throwable cause) {
+    /** A lock or key that another transaction holds; the guard rolls the attempt back and retries it until its deadline. */
+    public static final class LockFailed extends RuntimeException {
+        public LockFailed(Throwable cause) {
             super(cause);
         }
     }

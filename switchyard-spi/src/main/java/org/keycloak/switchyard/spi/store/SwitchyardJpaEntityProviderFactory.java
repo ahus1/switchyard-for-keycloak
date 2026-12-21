@@ -26,9 +26,9 @@ public final class SwitchyardJpaEntityProviderFactory implements JpaEntityProvid
 
     public static final String ID = "switchyard";
     /** Never move or rename: Liquibase identifies a changeset by its ID, author and this file's path. */
-    static final String CHANGELOG = "META-INF/switchyard-changelog-master.xml";
+    public static final String CHANGELOG = "META-INF/switchyard-changelog-master.xml";
 
-    static final List<Class<?>> ENTITIES = List.of(SwitchyardStateEntity.class, SwitchyardEpochGuardEntity.class, SwitchyardObligationEntity.class,
+    public static final List<Class<?>> ENTITIES = List.of(SwitchyardStateEntity.class, SwitchyardEpochGuardEntity.class, SwitchyardObligationEntity.class,
             SwitchyardDispatchEntity.class, SwitchyardReceiptEntity.class, SwitchyardCutEntity.class, SwitchyardCutMemberEntity.class,
             SwitchyardOwnerEntity.class);
 

@@ -35,6 +35,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.ModelException;
@@ -79,11 +80,17 @@ final class ApplyResource implements RealmResourceProvider {
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
     private final Optional<Dispatcher> dispatcher;
+    private final Admission admission;
 
     ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher) {
+        this(session, config, dispatcher, Admission.UNPROTECTED);
+    }
+
+    ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher, Admission admission) {
         this.session = session;
         this.config = config;
         this.dispatcher = dispatcher;
+        this.admission = admission;
     }
 
     @Override
@@ -223,6 +230,10 @@ final class ApplyResource implements RealmResourceProvider {
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
         }
+        List<String> violations = admission.violations(batch, config.map(SwitchyardConfig::cluster).orElse(null), applyBy);
+        if (!violations.isEmpty()) {
+            return error(400, "invalid_batch", null, String.join("; ", violations));
+        }
         List<SwitchyardItem> sealed = batch.items() == null ? List.of() : batch.items();
         Tracing.describe(Span.current(), batch.batchId(), realm.getName(), batch.sourceCluster(), config.map(SwitchyardConfig::cluster).orElse(null),
                 batch.sourceVersion(), sealed, !Boolean.TRUE.equals(batch.unguarded()));
@@ -248,8 +259,12 @@ final class ApplyResource implements RealmResourceProvider {
             ran[0] = true;
             applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
             CaptureContext.applying(applying);
+            Set<Integer> skip = admission.admit(applying.getProvider(JpaConnectionProvider.class).getEntityManager(), applyingRealm.getId(), batch);
             BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
             for (int i = 0; i < items.size(); i++) {
+                if (skip.contains(i)) {
+                    continue;
+                }
                 try {
                     applier.apply(items.get(i));
                 } catch (NotApplicableException | ModelException e) {
@@ -269,6 +284,10 @@ final class ApplyResource implements RealmResourceProvider {
             }
         } catch (TooLate e) {
             return tooLate(batch, realm, applyBy);
+        } catch (ReceiptGate.NotActive e) {
+            LOG.warnf("Refused, for a retry, batch %s from %s for realm %s in epoch %s: %s",
+                    batch.batchId(), batch.sourceCluster(), realm.getName(), batch.recordingEpoch(), e.getMessage());
+            return error(409, "epoch_not_active", null, e.getMessage());
         } catch (Rejected e) {
             Refusal refusal = Refusal.of(e.cause);
             if (refusal.status() == 409) {

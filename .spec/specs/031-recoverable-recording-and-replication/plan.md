@@ -335,6 +335,26 @@ Conclusion: the rejection of batches while sleeping (`R-CAP-3`) follows from the
 
 Results: `WriterCaptureTest` (5 tests) and `WriterBoundaryIT` on 26.6.4 (24 tests), 26.7.5 (24 tests, one skipped as before) and 26.8.3 (24 tests, one skipped as before) and the module verify (3:20 min) pass.
 
+### Receipts in the apply (T-417)
+
+`ReceiptGate` admits a protected batch in `ApplyResource`'s apply transaction, staged until T-432 selects it in production; until then the test-only `switchyard-staged` realm resource of `switchyard-e2e-providers` serves it in the probe's containers (`D-370`).
+It locks the epoch guard stripes of the batch's groups without waiting, checks the local epoch and clone-ready marker under them, and inserts the missing receipts in sorted order before any effect, so a receipted item is skipped and every other item applies in wire order.
+The tests seed `SWITCHYARD_STATE` directly until the marker barrier of T-428 commits it.
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='ReceiptGateTest,ApplyResourceTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=WriterBoundaryIT -Dfailsafe.failIfNoSpecifiedTests=false -Dkeycloak.blue.version=V -Dkeycloak.green.version=V
+```
+
+- The receipts of an applied batch commit with the same transaction ID (`xmin`) as its user and session rows; Keycloak's deferred client-session insert still commits later, as T-406 measured.
+- A later item that is rejected, or a change that fails before commit, leaves no receipt and no effect; a failed deferred client-session insert leaves the receipt, the user and the user session, as before.
+- The same batch sent concurrently to two nodes answers 204 on both, with one receipt per obligation and every effect in one transaction.
+- A batch of another epoch, without a clone-ready marker, or for a sleeping target answers 409 and changes nothing; a batch relabelled to the local epoch without resealing fails decryption with 422; a missing epoch, an own source or a missing `Switchyard-Apply-By` answers 400; a refused batch still applies on its retry.
+- A sleep waits for the stripes of an apply that admitted the batch, which then commits 204, and the next apply answers 409; an apply that meets a sleep holding the stripes retries and answers 409 once the sleep commits.
+- After a restart of the target node and a change of the same user on the target, a replay of the original obligations with a new batch and attempt ID answers 204 and keeps the target's value, while a distinct obligation for the same user still applies.
+
+Results: `ReceiptGateTest` (5 tests) and `WriterBoundaryIT` on 26.6.4 (29 tests), 26.7.5 (29 tests, one skipped as before) and 26.8.3 (29 tests, one skipped as before) and the module verify (3:09 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -748,6 +768,11 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   The row write is the only point that sees every change of a session in the transaction that commits it, including the deferred and detached writes that run after the request's own transaction; an event names neither those writes nor their transaction.
   Rejected: a realm-wide logout item for the bulk removal, as a reordering could resurrect or remove the wrong sessions and the freeze already rejects the administrator's sign-out of all sessions; replaying Infinispan's session changelog at the target, whose tasks are code without a wire format, differ between minors, need exactly-once, in-order delivery and miss the bulk and detached paths.
   Revisit if Keycloak writes a session change without a row event, or offers a supported session change log.
+- **D-370** Admit a protected batch only with the strict wire contract, another source and `Switchyard-Apply-By`, answering 400 `invalid_batch` otherwise, and answer 409 `epoch_not_active` for a batch outside the local epoch or before its clone-ready marker.
+  An apply locks its stripes without waiting and retries the whole transaction through the guard until its apply deadline, as the capture's lock waits do (`D-265`), and a concurrent receipt insert retries the same way; a wake or sleep locks the state row, then every stripe in order, and an apply never locks the state row, so the two cannot deadlock.
+  A refusal while sleeping or in another epoch is retryable, as the controller's retry budget and purge bound it, while a malformed batch is not; a relabelled item fails authenticated decryption with 422.
+  Rejected: waiting on the stripe lock, which holds a database connection for as long as a sleep takes, and an optional deadline, which would leave an apply without a bound on its retries.
+  Revisit if contention on the stripes shows in the apply latency, or a supported database reads a stale state row under its stripe lock, as MySQL's repeatable read might.
 
 ## Requirement → verification mapping
 
@@ -763,8 +788,8 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
 | `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-SPI-119`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
 | `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |
-| `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
-| `R-APL-38`, `R-TST-40` | `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
+| `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
+| `R-APL-38`, `R-TST-40` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
 | `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
 | `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |

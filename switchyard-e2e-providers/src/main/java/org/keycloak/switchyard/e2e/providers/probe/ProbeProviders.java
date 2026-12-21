@@ -61,7 +61,6 @@ final class ProbeProviders {
             if (name.equals("close") && (args == null || args.length == 0)) {
                 return null;
             }
-            Probe.receipt(session);
             if (write(name) && !name.equals("close")) {
                 record(session, spi.getSimpleName(), argument(args), owner(args), name);
                 ProbeCapture.before(session, spi, name, args);
