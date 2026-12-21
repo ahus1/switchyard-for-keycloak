@@ -267,7 +267,7 @@ These are proposed changes to the living capabilities, not a description of the 
 ### [Status](../../capabilities/state-and-status.md) and [operator guidance](../../capabilities/docs.md)
 
 - **R-PRE-19** WHEN the preflight check runs and a node reports that the feature `persistent-user-sessions` is disabled, THE preflight check SHALL warn about its cluster that online sessions do not replicate and their users sign in again after a switch, naming the feature to enable.
-  Why: session obligations come from the session rows a transaction writes (`D-369`), and online sessions held only in memory write none; offline sessions and users still replicate, so an installation may accept signing its users in again.
+  Why: session obligations come from the session rows a transaction writes (`D-369`), and online sessions held only in memory write none; offline sessions and users still replicate, so an installation may accept signing its users in again (`L-54`).
   The node reports the feature among its facts (`R-PRE-7`); a node that does not report it raises no warning.
   Rejected: refusing to start, which would block such an installation; capturing in-memory sessions from events, a second capture path without the outbox's guarantees.
 - **R-PRE-20** WHEN the preflight check runs and a node reports that Keycloak writes user sessions in batches (`spi-user-sessions--infinispan--use-batches`, on 26.6), THE preflight check SHALL report `ERROR` for its cluster, naming the option to remove, and THE controller SHALL refuse a wake and a cutover while any node reports it.
@@ -524,6 +524,7 @@ The proposal narrows `L-4` and `L-31` for captured changes and removes `L-47` on
 `L-32` and `L-50` remain possible: a late first delivery after a forced cutover or route handover can overwrite a newer change.
 Their remedies change to targeted outbox inspection, removal of obsolete work and reconciliation under `R-DOC-66` and `R-LOG-14`.
 The proposal does not claim to solve `L-37`, `L-41` or `L-43`.
+It adds `L-54`: online sessions kept only in memory no longer replicate, since session changes are captured from their rows (`D-369`, `R-PRE-19`).
 
 ## Assumptions
 

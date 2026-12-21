@@ -67,6 +67,10 @@ Users see an error, log in again, or see outdated data.
   Its sign-outs, revokes and deleted users reach the serving cluster at once, so a workflow that deletes users it finds inactive on a cluster hours behind deletes users who logged in meanwhile on the serving cluster (`L-28`).
   Operators pause Keycloak's workflows on that cluster and keep clients from calling it directly (`R-DOC-53`); the controller counts these writes and the example alerts warn about them (`R-MET-24`, `R-MET-26`).
   - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted, as in a planned upgrade nothing writes to the unserved cluster (`D-221`).
+- **L-54** When Keycloak keeps online sessions only in memory, with the feature `persistent-user-sessions` disabled, Switchyard does not replicate them, so their users sign in again after a switch, in either direction.
+  Offline sessions and users still replicate; the preflight check warns about it (`R-PRE-19`).
+  The operator enables the feature before waking Switchyard to keep users signed in.
+  - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md); status: accepted, as session changes are captured from their rows (`D-369`) and a second, event-based path for in-memory sessions would protect less for much more work; not planned until users ask for it.
 
 ## Operators and administrators
 
