@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-407, which checks the decided barrier: a node's drain and PostgreSQL's snapshot barrier replace the timeout wait (`R-CAP-26`, `R-CAP-31`).
+Next: T-408, the PostgreSQL prototype of the dependency alternatives; T-407 replaced the timeout wait with each node's drain and PostgreSQL's snapshot barrier (`R-CAP-26`, `R-CAP-31`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -57,7 +57,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Stop for review if any effect escapes rollback; the source single-use exception does not waive target atomicity.
   Prerequisites: T-405.
 
-- [ ] **T-407 Establish whether clone readiness has a finite safe bound.**
+- [x] **T-407 Establish whether clone readiness has a finite safe bound.**
   In `CloneBoundaryIT` trace effective timeouts, overrides, delayed cancellation and pre-wake writes queued for another writer on each minor (`A-102`, `R-CAP-26`, `R-CAP-31`).
   Verify the unmodified server reports the `5m` default from Keycloak's `TransactionOptions`, distinct from the `30m` migration, import and export timeout.
   Determine which longer overrides can affect captured writes during wake.

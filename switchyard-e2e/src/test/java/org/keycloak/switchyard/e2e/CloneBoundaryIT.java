@@ -244,13 +244,46 @@ class CloneBoundaryIT {
         try {
             long start = System.nanoTime();
             CompletableFuture<HttpResponse<String>> pending = CompletableFuture.supplyAsync(() -> write(node2, user, Map.of("slowAttribute", "late")));
-            long visible = visibleWithin(user, "probe-slow", BEYOND_MILLIS + 15_000);
-            long visibleAfter = visible < 0 ? -1 : TimeUnit.NANOSECONDS.toMillis(visible - start);
+            // sample the barrier once the node has given up on the transaction, as R-CAP-26 does after the last confirmation;
+            // a snapshot's xmax is one past the latest completed ID and can lie below a running one, so take a new ID instead
+            Thread.sleep(Math.max(0, TIMEOUT_SECONDS * 1000L + 1_500 - elapsed(start)));
+            long sampledAfter = elapsed(start);
+            long horizon;
+            long oldestAgeMillis;
+            try (Connection connection = jdbc(); Statement statement = connection.createStatement()) {
+                try (ResultSet result = statement.executeQuery("SELECT pg_current_xact_id()::text::bigint")) {
+                    result.next();
+                    horizon = result.getLong(1);
+                }
+                try (ResultSet result = statement.executeQuery("SELECT coalesce((extract(epoch FROM now() - min(xact_start)) * 1000)::bigint, -1)"
+                        + " FROM pg_stat_activity WHERE backend_xid IS NOT NULL AND pid <> pg_backend_pid()")) {
+                    result.next();
+                    oldestAgeMillis = result.getLong(1);
+                }
+            }
+            long visible = -1;
+            long open = -1;
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BEYOND_MILLIS + 15_000);
+            while (System.nanoTime() < deadline && (visible < 0 || open < 0)) {
+                if (visible < 0 && attribute(user, "probe-slow") != null) {
+                    visible = elapsed(start);
+                }
+                if (open < 0 && barrierOpen(horizon)) {
+                    open = elapsed(start);
+                }
+                Thread.sleep(100);
+            }
             HttpResponse<String> response = pending.get(2, TimeUnit.MINUTES);
             LOG.info("EVIDENCE slow-commit: status {} after {} ms, visible after {} ms (timeout {} s)", response.statusCode(), elapsed(start),
-                    visibleAfter, TIMEOUT_SECONDS);
+                    visible, TIMEOUT_SECONDS);
+            LOG.info("EVIDENCE snapshot-barrier: sampled after {} ms with the oldest writing transaction {} ms old, open after {} ms", sampledAfter,
+                    oldestAgeMillis, open);
             // characterizes: once the commit has started, the database finishes it whatever the client's timeout
-            assertTrue(visibleAfter > TIMEOUT_SECONDS * 1000L, "the delayed commit became visible after the timeout: " + visibleAfter);
+            assertTrue(visible > TIMEOUT_SECONDS * 1000L, "the delayed commit became visible after the timeout: " + visible);
+            // R-CAP-26, A-102: the barrier sampled after the node gave up stays closed until the commit is visible, then opens
+            assertTrue(oldestAgeMillis >= sampledAfter - 1_000, "the delayed commit holds a transaction ID: " + oldestAgeMillis);
+            assertTrue(open >= visible, "the barrier opened at " + open + " ms, before the commit became visible at " + visible + " ms");
+            assertTrue(open - visible < 5_000, "the barrier opened soon after the commit: " + open);
         } finally {
             try (Connection connection = jdbc(); Statement statement = connection.createStatement()) {
                 statement.execute("DROP TRIGGER IF EXISTS probe_slow_commit ON user_attribute");
@@ -274,6 +307,15 @@ class CloneBoundaryIT {
             Thread.sleep(100);
         }
         return -1;
+    }
+
+    private static boolean barrierOpen(long horizon) throws SQLException {
+        try (Connection connection = jdbc();
+                Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint")) {
+            result.next();
+            return result.getLong(1) > horizon;
+        }
     }
 
     private static long elapsed(long start) {
