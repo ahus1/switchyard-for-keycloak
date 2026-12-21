@@ -154,8 +154,8 @@ class SchemaIT {
         assertTrue(validateLog.contains("Database not up-to-date, please enable database migration"), validateLog);
         assertTrue(manualLog.contains("Database not up-to-date, please migrate database with " + EXPORT), manualLog);
         int minor = minor();
-        // 26.6 and 26.7 create the changelog table when they read the changelog, without the database lock (KF-19, L-53)
-        assertEquals(minor < 8 ? "tables=0 changelog=true" : "tables=0 changelog=false", afterValidate);
+        // before 26.8.3, Keycloak creates the changelog table when it reads the changelog, without the database lock (KF-19, L-53)
+        assertEquals(createsChangelogTable() ? "tables=0 changelog=true" : "tables=0 changelog=false", afterValidate);
         if (minor == 6) {
             // 26.6 applies the extension's changesets instead of exporting them, then still refuses (KF-19, L-53)
             assertEquals("tables=10 changelog=true", afterManual);
@@ -176,6 +176,12 @@ class SchemaIT {
 
     private static int minor() {
         return Integer.parseInt(version.split("\\.")[1]);
+    }
+
+    private static boolean createsChangelogTable() {
+        String[] parts = version.split("\\.");
+        int minor = Integer.parseInt(parts[1]);
+        return minor < 8 || minor == 8 && Integer.parseInt(parts[2]) < 3;
     }
 
     private static void assertSameSchema(Map<String, TreeSet<String>> expected, Map<String, TreeSet<String>> actual) {
