@@ -55,5 +55,12 @@
             <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <!-- the staged writer capture that the probe drives until T-432 wires it into the extension -->
+            <groupId>org.keycloak.switchyard</groupId>
+            <artifactId>switchyard-spi</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 </project>

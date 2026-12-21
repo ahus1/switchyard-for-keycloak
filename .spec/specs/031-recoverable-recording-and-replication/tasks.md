@@ -19,12 +19,13 @@ Do not expose a partially protected route, introduce an operator rollout flag or
 Update affected guides, release notes, slides and threat model in the same change as visible behavior or trust boundaries.
 Markdown-only tasks require `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java`.
 Before completing the last task of each phase run `./mvnw -B verify` from the root, report its runtime and raise any [budget overrun](../../../docs/development/testing.md#runtime-budget).
+The maintainer accepted a full verify above the budget for the rest of 031, as phase B measured 9:04 min against 7:30; keep reporting the runtime.
 After the checks pass, the coordinator ticks the box, updates the handover and commits with `031 T-n: what now holds`.
 
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-416, capturing obligations inside the proven writer, which starts phase C; T-415 isolates clones and cleans ended cycles through the staged `CycleStore`, and a sleep names the epoch it ends.
+Next: T-417, applying a delivered batch with transactional receipts; T-416 records obligations in the writing transaction through the staged `WriterCapture`, taking sessions from their row writes (`D-369`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -128,10 +129,11 @@ Default `verify` includes the module tests and the shared-environment continuati
 
 ## Phase C: protected replication components
 
-- [ ] **T-416 Capture obligations inside the proven writer.**
+- [x] **T-416 Capture obligations inside the proven writer.**
   Connect `CaptureContext`, row listeners and provider wrappers to the enlisted writer from phase A, using identifiers for snapshots and sealed values for non-reconstructible items (`R-SPI-8`, `R-SPI-72`, `R-SPI-84`, `R-SPI-101`, `R-SPI-108`, `R-SPI-114`).
   Done when: `WriterBoundaryIT` repeats the probes with real obligations; local write or sealing failure rolls back protected writes, nested events stay separate, inbound apply does not echo and no plaintext leaks through rows, clones or outputs (`R-TST-31`, `R-TST-44`).
   Prerequisites: T-415.
+  Outcome: `WriterCapture` and `WriterRowListener` are staged until T-432; every write of a session row records the session's snapshot and events no longer do (`D-369`); a realm-wide session removal is refused while recording (`R-SPI-119`); the preflight check reports 26.6's batched session writes and online sessions only in memory from T-432 (`R-PRE-19`, `R-PRE-20`); `WriterBoundaryIT` drives them through the probe's wrappers instead of the production providers.
 
 - [ ] **T-417 Apply a delivered batch with transactional receipts.**
   Validate the whole request, local epoch and inherited marker before effects, fence sleep, and insert missing receipt keys in stable order in `ApplyResource` (`R-APL-1`, `R-APL-36`, `R-APL-38`).
@@ -222,6 +224,8 @@ Default `verify` includes the module tests and the shared-environment continuati
   Publish the sleeping upgrade and controller-file instructions and exercise the strict validator against missing fields through production endpoints.
   Retire legacy failure replay and log-body paths as part of activation; never emit sensitive diagnostics while awaiting T-433.
   Keep the default `RecoveryIT` scenario in `verify`: log in, interrupt dispatch, boot the clone, lose accepted work, recover, switch, refresh the same session and roll back (`R-TST-31`).
+  Replace the event-based session capture by T-416's `WriterRowListener` and remove the use-batches option from node2 of `WriterBoundaryIT` on 26.6.
+  Report the feature `persistent-user-sessions` and the use-batches option among the node's facts; warn about the first and block on the second in the preflight check, wake and cutover (`R-PRE-2`, `R-PRE-19`, `R-PRE-20`, `DV-2`); update the operations guide's section on keeping online sessions in the database and the release notes.
   Done when: the packaged extension and controller run the scenario without test-only bypasses, all supported minors require the new contract and no legacy fallback remains.
   Prerequisites: T-431.
 

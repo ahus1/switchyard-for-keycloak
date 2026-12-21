@@ -48,6 +48,7 @@ public final class ProbeResourceProviderFactory implements AdminRealmResourcePro
             EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
             em.unwrap(Session.class).doWork(Probe::createSchema);
             ProbeRowListener.register(em.getEntityManagerFactory());
+            ProbeCapture.register(em.getEntityManagerFactory());
         });
     }
 

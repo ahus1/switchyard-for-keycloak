@@ -48,8 +48,11 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserUpsert;
@@ -192,6 +195,7 @@ class WriterBoundaryIT {
         for (KeycloakNode node : List.of(node1, node2)) {
             if (running(node)) {
                 probe(node, "DELETE", "arms", "{}");
+                probe(node, "DELETE", "capture", "{}");
             }
         }
     }
@@ -610,6 +614,123 @@ class WriterBoundaryIT {
     }
 
     @Test
+    @Order(18)
+    void aWriterRecordsItsUserObligationsInItsOwnTransaction() throws Exception {
+        String user = createUser("outbox-user");
+        String epoch = recording();
+        assertEquals(200, write(node1, user, Map.of("attribute", "a")).statusCode());
+        long tx = xmin("SELECT xmin FROM user_attribute WHERE user_id = ? AND name = 'probe'", user);
+        Obligation upsert = obligations(epoch).stream().filter(o -> o.kind().equals(UserUpsert.TYPE) && o.owner().equals("user:" + user))
+                .findFirst().orElseThrow();
+        assertEquals(tx, upsert.tx(), "the obligation commits in the transaction of its write");
+        assertNull(upsert.header(), "a snapshot is read again when it is sent, so it is stored without a sealed header");
+
+        int before = obligations(epoch).size();
+        assertEquals(400, write(node1, user, Map.of("attribute", "b", "fail", true)).statusCode());
+        assertEquals(before, obligations(epoch).size(), "a rolled back write leaves no obligation");
+
+        assertEquals(200, write(node1, user, Map.of("federatedSet", "x")).statusCode());
+        long federated = xmin("SELECT xmin FROM fed_user_attribute WHERE user_id = ? AND name = 'probe'", user);
+        assertTrue(obligations(epoch).stream().anyMatch(o -> o.kind().equals(FederatedUserUpsert.TYPE) && o.tx() == federated));
+        LOG.info("EVIDENCE capture-user obligations={}", obligations(epoch));
+    }
+
+    @Test
+    @Order(19)
+    void aSealingFailureRollsBackItsWriter() throws Exception {
+        String user = createUser("outbox-sealing");
+        String epoch = recording();
+        assertEquals(204, probe(node1, "POST", "capture/sealing", "{\"fail\":true}").statusCode());
+        HttpResponse<String> response = write(node1, user, Map.of("attribute", "sealed", "event", "success"));
+        assertNotEquals(200, response.statusCode(), response.body());
+        assertNull(value("SELECT value FROM user_attribute WHERE user_id = ? AND name = 'probe'", user), "the write rolled back with its obligations");
+        assertEquals(0, count("SELECT count(*) FROM event_entity WHERE user_id = ? AND type = 'UPDATE_PROFILE'", user));
+        assertTrue(obligations(epoch).stream().noneMatch(o -> o.owner().equals("user:" + user)));
+        LOG.info("EVIDENCE capture-sealing-failure status={}", response.statusCode());
+    }
+
+    @Test
+    @Order(20)
+    void anImmediateEventAndASingleUseWriteSurviveTheRollbackInGroupsOfTheirOwn() throws Exception {
+        String user = createUser("outbox-survivors");
+        String key = "probe-secret-" + UUID.randomUUID();
+        String detail = "probe-detail-" + UUID.randomUUID();
+        String epoch = recording();
+        HttpResponse<String> response = write(node1, user, Map.of("attribute", "lost", "event", "success", "immediate", true, "eventDetail", detail,
+                "singleUse", key, "fail", true));
+        assertEquals(400, response.statusCode(), response.body());
+
+        List<Obligation> obligations = obligations(epoch);
+        assertTrue(obligations.stream().noneMatch(o -> o.kind().equals(UserUpsert.TYPE) && o.owner().equals("user:" + user)),
+                "the outer write rolled back");
+        long eventTx = xmin("SELECT xmin FROM event_entity WHERE user_id = ? AND type = 'UPDATE_PROFILE'", user);
+        Obligation event = obligations.stream().filter(o -> o.kind().equals(StoredEvent.TYPE) && o.tx() == eventTx).findFirst().orElseThrow();
+        Obligation singleUse = obligations.stream().filter(o -> o.kind().equals(SingleUsePut.TYPE)).findFirst().orElseThrow();
+        assertNotEquals(event.group(), singleUse.group());
+        assertNotNull(event.header());
+        assertNotNull(singleUse.header());
+        assertTrue(singleUse.owner().startsWith("single-use:") && !singleUse.owner().contains(key));
+
+        for (Obligation obligation : obligations) {
+            assertFalse(obligation.toString().contains(key), "the single-use key is sealed");
+            assertFalse(obligation.toString().contains(detail), "the event's detail is sealed");
+        }
+        String logs = writer.getLogs() + observer.getLogs();
+        assertFalse(logs.contains(key), "no log names the single-use key");
+        assertFalse(logs.contains(detail), "no log names the event's detail");
+        LOG.info("EVIDENCE capture-survivors event-group={} single-use-group={}", event.group(), singleUse.group());
+    }
+
+    @Test
+    @Order(21)
+    void sessionRowWritesRecordSessionSnapshots() throws Exception {
+        createUser("outbox-sessions");
+        String epoch = recording();
+        JsonNode tokens = login(node1, "outbox-sessions", "openid");
+        String sid = claims(tokens.get("access_token").asText()).get("sid").asText();
+        long created = sessionObligations(epoch, sid);
+        assertTrue(created > 0, "the login recorded its session");
+        long tx = xmin("SELECT xmin FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'", sid);
+        assertTrue(obligations(epoch).stream().anyMatch(o -> o.owner().equals("session:" + sid) && o.tx() == tx));
+
+        JsonNode refreshed = refresh(node1, tokens.get("refresh_token").asText());
+        await(() -> sessionObligations(epoch, sid) > created);
+        long afterRefresh = sessionObligations(epoch, sid);
+
+        HttpResponse<String> logout = post(node1, "logout", Map.of("client_id", CLIENT, "refresh_token", refreshed.get("refresh_token").asText()));
+        assertEquals(204, logout.statusCode(), logout.body());
+        await(() -> sessionObligations(epoch, sid) > afterRefresh);
+        LOG.info("EVIDENCE capture-sessions created={} refreshed={} final={}", created, afterRefresh, sessionObligations(epoch, sid));
+    }
+
+    @Test
+    @Order(22)
+    void anAppliedBatchRecordsNoObligations() throws Exception {
+        String epoch = recording();
+        String userId = UUID.randomUUID().toString();
+        String sid = UUID.randomUUID().toString();
+        int now = now();
+        assertEquals(204, apply(upsert(userId, "outbox-applied", "Applied", List.of()), sync(sid, userId, "outbox-applied", now, now, Map.of()))
+                .statusCode());
+        await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
+        assertTrue(obligations(epoch).stream().noneMatch(o -> o.owner().equals("user:" + userId) || o.owner().equals("session:" + sid)),
+                "an inbound apply is not recorded again (C-7)");
+    }
+
+    @Test
+    @Order(23)
+    void aRealmWideSessionRemovalIsRefusedWhileRecording() throws Exception {
+        String user = createUser("outbox-realm-logout");
+        JsonNode tokens = login(node1, "outbox-realm-logout", "openid");
+        String sid = claims(tokens.get("access_token").asText()).get("sid").asText();
+        recording();
+        HttpResponse<String> response = write(node1, user, Map.of("removeRealmSessions", true));
+        assertNotEquals(200, response.statusCode(), response.body());
+        assertEquals(1, count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'", sid));
+        LOG.info("EVIDENCE capture-realm-logout status={}", response.statusCode());
+    }
+
+    @Test
     @Order(30)
     void aKilledWriterCommitsNeitherRowNorMarker() throws Exception {
         String user = createUser("killed");
@@ -677,6 +798,36 @@ class WriterBoundaryIT {
             LOG.info("EVIDENCE {} entity={} op={} path={} node={} suppressed={} epoch={}", scenario, marker.entity(), marker.op(), marker.path(),
                     marker.node(), marker.suppressed(), marker.epoch());
         }
+    }
+
+    private record Obligation(String kind, String group, String owner, String item, String header, long tx) {
+    }
+
+    // a fresh epoch per case keeps its obligations apart from those of earlier cases
+    private static String recording() throws Exception {
+        String epoch = UUID.randomUUID().toString();
+        HttpResponse<String> response = probe(node1, "POST", "capture", MAPPER.writeValueAsString(Map.of("epoch", epoch, "route", "PROXY")));
+        assertEquals(204, response.statusCode(), response.body());
+        return epoch;
+    }
+
+    private static List<Obligation> obligations(String epoch) throws SQLException {
+        try (Connection connection = jdbc(); PreparedStatement select = connection.prepareStatement("SELECT kind, group_id, owner_key, sealed_item,"
+                + " sealed_header, xmin::text FROM switchyard_outbox WHERE epoch = ? ORDER BY group_id, group_position")) {
+            select.setString(1, epoch);
+            List<Obligation> obligations = new ArrayList<>();
+            try (ResultSet result = select.executeQuery()) {
+                while (result.next()) {
+                    obligations.add(new Obligation(result.getString(1), result.getString(2), result.getString(3), result.getString(4), result.getString(5),
+                            Long.parseLong(result.getString(6))));
+                }
+            }
+            return obligations;
+        }
+    }
+
+    private static long sessionObligations(String epoch, String sid) throws SQLException {
+        return obligations(epoch).stream().filter(o -> o.kind().equals(SessionSync.TYPE) && o.owner().equals("session:" + sid)).count();
     }
 
     private record Marker(String entity, String entityId, String owner, String op, String path, String node, boolean suppressed, long epoch,

@@ -40,6 +40,9 @@ final class ProbeProviders {
      */
     static final int ORDER = 50;
 
+    /** Above Keycloak's JPA persister, order 100, which the extension does not wrap, so the session persister Keycloak selects is the probe. */
+    static final int PERSISTER_ORDER = 150;
+
     /** The ID of the Switchyard extension's wrappers, which the probe never wraps, as they wrap the probe. */
     private static final String SWITCHYARD = "switchyard";
 
@@ -61,8 +64,12 @@ final class ProbeProviders {
             Probe.receipt(session);
             if (write(name) && !name.equals("close")) {
                 record(session, spi.getSimpleName(), argument(args), owner(args), name);
+                ProbeCapture.before(session, spi, name, args);
             }
             Object result = invoke(delegate, method, args);
+            if (write(name)) {
+                ProbeCapture.after(session, spi, name, args, result);
+            }
             // writes through a returned user model, such as UserAdapter's bulk attribute removal, reach the model, not the provider
             return result instanceof UserModel user ? userModel(user, session) : result;
         }));
@@ -84,6 +91,7 @@ final class ProbeProviders {
             }
             if (write(name) && !name.startsWith("search") && !name.startsWith("has") && !name.equals("credentialManager")) {
                 record(session, "UserModel", delegate.getId(), delegate.getId(), name);
+                ProbeCapture.user(session, delegate.getId());
             }
             return invoke(delegate, method, args);
         });
@@ -180,7 +188,7 @@ final class ProbeProviders {
 
         @Override
         public int order() {
-            return ORDER;
+            return PERSISTER_ORDER;
         }
     }
 

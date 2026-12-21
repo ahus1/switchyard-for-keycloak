@@ -244,6 +244,11 @@ public final class CaptureContext {
         session.getProvider(EventListenerProvider.class, Switchyard.PROVIDER_ID);
     }
 
+    /** Whether an apply on this thread writes now, also through a Keycloak session of its own (D-184). */
+    static boolean applyingOnThread() {
+        return APPLYING.get() != null;
+    }
+
     // R-SPI-27: ending an application's sessions emits LOGOUT per online or offline session, also when it only detached the client
     private static void logout(KeycloakSession session, Dispatcher dispatcher, Event event) {
         CaptureContext context = of(session, dispatcher, event.getRealmId());

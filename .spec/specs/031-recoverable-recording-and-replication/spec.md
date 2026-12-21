@@ -104,6 +104,9 @@ These are proposed changes to the living capabilities, not a description of the 
 - **R-SPI-108** IF the SPI cannot store any required obligation in the original protected transaction, THEN THE SPI SHALL mark that transaction for rollback and propagate the exception to Keycloak.
   Why: committing the business change and merely logging a gap would break the recovery guarantee.
   An unreachable controller or peer is not a local outbox failure and does not prevent commit.
+- **R-SPI-119** WHILE recording, IF a transaction removes every session of a realm in one statement, THEN THE SPI SHALL mark that transaction for rollback and refuse the removal, pointing to signing the users out after the switch.
+  Why: the bulk statement raises no row events, so nothing would replicate it, and the write freeze already rejects the administrator's sign-out of all sessions (`C-14`).
+  Rejected: a realm-wide logout item, which delivered out of order with a later login could remove a session the other cluster should keep.
 - **R-SPI-102** WHEN a protected transaction commits on the proxy route, including during a drain, THE SPI SHALL attempt the existing bounded synchronous post-commit dispatch before answering the client when ordering and readiness permit, and leave outstanding obligations available to the relay without depending on that callback running.
   The original transaction never waits for a network acknowledgement.
 - **R-SPI-118** WHILE the steady direct route is active, THE SPI SHALL deliver protected changes in the background without making the original request wait for a dispatch lock, a worker slot or a peer response.
@@ -263,6 +266,13 @@ These are proposed changes to the living capabilities, not a description of the 
 
 ### [Status](../../capabilities/state-and-status.md) and [operator guidance](../../capabilities/docs.md)
 
+- **R-PRE-19** WHEN the preflight check runs and a node reports that the feature `persistent-user-sessions` is disabled, THE preflight check SHALL warn about its cluster that online sessions do not replicate and their users sign in again after a switch, naming the feature to enable.
+  Why: session obligations come from the session rows a transaction writes (`D-369`), and online sessions held only in memory write none; offline sessions and users still replicate, so an installation may accept signing its users in again.
+  The node reports the feature among its facts (`R-PRE-7`); a node that does not report it raises no warning.
+  Rejected: refusing to start, which would block such an installation; capturing in-memory sessions from events, a second capture path without the outbox's guarantees.
+- **R-PRE-20** WHEN the preflight check runs and a node reports that Keycloak writes user sessions in batches (`spi-user-sessions--infinispan--use-batches`, on 26.6), THE preflight check SHALL report `ERROR` for its cluster, naming the option to remove, and THE controller SHALL refuse a wake and a cutover while any node reports it.
+  Why: the batch worker writes session rows outside the transaction of the change and of an inbound apply, so the capture can neither bind them to the change nor tell a mirrored write from a local one, and changes would be lost or echoed for certain; 26.7 and later removed the option.
+  Rejected: refusing to start, which would stop Keycloak where the extension is installed asleep for a fit check; a warning, which would let a switch lose changes.
 - **R-STA-46** WHEN presenting recording and recovery, THE controller SHALL reveal detail in stages through the existing overview, linked diagnostics and authenticated status JSON (`R-STA-2`, `R-STA-3`, `R-STA-13`).
   On the overview, a [first-time administrator](../../personas.md#administrator-new-to-switchyard) must see who serves traffic, whether recording is active, the health of both clusters and the next safe action without interpreting counters or comparing identifiers.
   Lead with the decision for the current step: when to clone, whether to wait or intervene during catch-up, or whether to request a switch or rollback.
@@ -422,6 +432,7 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
 
 Only the changed parts are stated here; unrelated behaviour stays in force.
 
+- **R-PRE-2** (restated) THE preflight check SHALL block a fourth thing as `ERROR`: a node whose Keycloak writes user sessions in batches, which refuses a wake and a cutover (`R-PRE-20`).
 - **R-PRX-28** (restated) WHEN restarting with an intact state file, THE controller SHALL restore the recorded mode and desired capture state without requiring both clusters to report.
   Record the proposed decision and generation before requesting the destination commit so a restart can distinguish an uncertain attempt from a settled decision.
   Never reuse an uncertain generation, and resolve its outcome with the destination before publishing a route unless superseded under `R-PRX-161`.

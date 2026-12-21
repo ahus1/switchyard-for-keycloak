@@ -139,11 +139,12 @@ public final class OutboxEntries {
         return List.copyOf(snapshots.values());
     }
 
-    private record Owner(String key, String container) {
+    /** The owner key of an item and, for a session, the key of its user. */
+    public record Owner(String key, String container) {
     }
 
     // R-SPI-74: a session's entry names its user
-    private static Owner owner(SwitchyardPayload item) {
+    public static Owner owner(SwitchyardPayload item) {
         return switch (item) {
             case SessionSync sync -> new Owner(OwnerKeys.session(sync.sessionId()), container(sync.userId()));
             case SessionLogout logout -> new Owner(OwnerKeys.session(logout.sessionId()), container(logout.userId()));
