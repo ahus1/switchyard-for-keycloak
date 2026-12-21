@@ -65,10 +65,16 @@ Milestones:
 
 Enhancements:
 
-- Reduce receipt storage during long recording cycles after [031](specs/031-recoverable-recording-and-replication/spec.md), which keeps receipts until sleep.
-  Use one low watermark per source and recording epoch, not one per bucket: a dead letter may delay cleanup until it is resolved or the cycle ends.
-  Advance only past work that can no longer commit or be retried at the source; random obligation IDs alone do not establish that order.
-  Before deleting older receipts, the target must persist the watermark and prevent delayed or in-flight deliveries below it from repeating effects, even after restart.
+- Bound receipt storage during long recording cycles before release 1.0, as [031](specs/031-recoverable-recording-and-replication/spec.md) keeps every receipt until sleep, and a week at 50 protected items per second fills about 30 million rows, 7–8 GB on PostgreSQL (user input).
+  The leading candidate is a time watermark that the source sends (user input).
+  Each protected item carries its recording time in its authenticated data, and the receipt's primary key gets the recording hour after source and epoch.
+  The source computes the watermark as the oldest creation time of its outbox entries for the epoch, dead letters included, minus the longest time a transaction can stay open and the allowed clock difference between its nodes, as a row can commit after a younger one.
+  An item that waits in the controller's queue or spill keeps its outbox entry until confirmed, so it holds the watermark back for as long as an outage lasts.
+  The source sends the watermark in the authenticated batch envelope or its capture report; the target keeps the highest value per source and epoch, persists it before removing any receipt, and deletes the hours wholly below it in bounded passes on a prefix of the receipt key, without another index.
+  The target acknowledges an item recorded before the persisted watermark without applying it, as the source holds nothing older outstanding; this also stops a queued copy of an entry that an administrator removed.
+  A dead letter holds the watermark back until it is resolved, and both the watermark and the item's time come from the source's clocks, so the target's clock does not matter.
+  Rejected: a time horizon set by the target, which refuses items recorded before it; an entry can wait in the controller's spill for as long as a target is unavailable, which has no bound, so a horizon short enough to save storage refuses changes that are still valid once the target returns, and one long enough to cover every outage saves nothing (user input).
+  Rejected: a watermark derived from obligation IDs, as random IDs give no order.
 
 - A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), before, with or after the move to Antora in [010](specs/010-public/spec.md) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
