@@ -111,7 +111,7 @@ class PurgeTest {
 
     private long store(ClusterName source, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null));
+                "0123456789abcdef", "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null, null, null));
     }
 
     private void setMode(Mode mode) {
@@ -156,7 +156,7 @@ class PurgeTest {
         long last = 0;
         for (int i = 0; i < 4; i++) {
             last = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "purge-realm", 1L,
-                    List.of("purge-s" + i), List.of(), null, List.of(), null, null), 100, limits, false).seqIdOrThrow();
+                    List.of("purge-s" + i), List.of(), null, List.of(), null, null, null, null), 100, limits, false).seqIdOrThrow();
             first = i == 0 ? last : first;
         }
         store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("purge-parked")), 1,

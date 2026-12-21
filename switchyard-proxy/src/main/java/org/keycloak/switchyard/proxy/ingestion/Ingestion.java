@@ -186,12 +186,12 @@ public class Ingestion {
                 cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
             }
             tracing.endIngest(traced, "queued");
-            return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED));
+            return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED, null));
         }
         Promise<IngestResponse> promise = Promise.promise();
         long timer = vertx.setTimer(Math.max(1, config.forwardTimeout().toMillis()),
                 id -> {
-                    if (promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED))) {
+                    if (promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED, null))) {
                         cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
                         tracing.endIngest(traced, "queued");
                     }
@@ -199,7 +199,7 @@ public class Ingestion {
         deliverer.send(target, claimed.get()).onSuccess(outcome -> {
             synchronous.get(target).decrementAndGet();
             vertx.cancelTimer(timer);
-            if (promise.tryComplete(new IngestResponse(seqId, outcome))) {
+            if (promise.tryComplete(new IngestResponse(seqId, outcome, null))) {
                 tracing.endIngest(traced, outcome.name().toLowerCase(Locale.ROOT));
             }
         });

@@ -3,6 +3,7 @@ package org.keycloak.switchyard.common;
 
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
@@ -13,13 +14,16 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  *
  * @param nonce the 96-bit nonce
  * @param body  the AES-256-GCM ciphertext of the {@link SwitchyardPayload} without the fields that its clear fields repeat (D-123)
+ * @param obligationId the item's immutable obligation ID, bound to it by the authenticated data and kept through retries, spill, queue replacement and
+ *                  rebatching (R-WIRE-18); absent for an item that protects nothing, as every item of an administrative resync
+ * @param groupId   the transaction group that captured the item; items carry it, not the batch, as rebatching mixes groups; absent as the obligation ID is
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record SwitchyardItem(String type, ClearFields clear, byte[] nonce, byte[] body) {
+public record SwitchyardItem(String type, ClearFields clear, byte[] nonce, byte[] body, String obligationId, UUID groupId) {
 
-    /** An item with the type and clear fields of the payload and the given encrypted body. */
-    public static SwitchyardItem of(SwitchyardPayload payload, byte[] nonce, byte[] body) {
-        return new SwitchyardItem(typeOf(payload), ClearFields.of(payload), nonce, body);
+    /** An item with the type and clear fields of the payload, the given encrypted body and the given IDs. */
+    public static SwitchyardItem of(SwitchyardPayload payload, byte[] nonce, byte[] body, String obligationId, UUID groupId) {
+        return new SwitchyardItem(typeOf(payload), ClearFields.of(payload), nonce, body, obligationId, groupId);
     }
 
     public String userId() {
@@ -47,16 +51,17 @@ public record SwitchyardItem(String type, ClearFields clear, byte[] nonce, byte[
     @Override
     public boolean equals(Object other) {
         return other instanceof SwitchyardItem item && Objects.equals(type, item.type) && Objects.equals(clear, item.clear)
-                && Arrays.equals(nonce, item.nonce) && Arrays.equals(body, item.body);
+                && Arrays.equals(nonce, item.nonce) && Arrays.equals(body, item.body)
+                && Objects.equals(obligationId, item.obligationId) && Objects.equals(groupId, item.groupId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, clear, Arrays.hashCode(nonce), Arrays.hashCode(body));
+        return Objects.hash(type, clear, Arrays.hashCode(nonce), Arrays.hashCode(body), obligationId, groupId);
     }
 
     @Override
     public String toString() {
-        return "SwitchyardItem[type=" + type + ", clear=" + clear + "]";
+        return "SwitchyardItem[type=" + type + ", clear=" + clear + ", obligationId=" + obligationId + ", groupId=" + groupId + "]";
     }
 }

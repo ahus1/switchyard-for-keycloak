@@ -525,8 +525,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardItem> items) {
-        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(), batch.createdAt(),
-                batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
+        return batch.rebuilt(batch.batchId(), items);
     }
 
     /** The chain key of the user or session that the logout or deletion names; the batch of an item that it removes names the same one (D-25). */
@@ -635,7 +634,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         List<String> singleUseKeys = echoed.stream().filter(l -> SingleUseRemove.TYPE.equals(l.type()))
                 .map(l -> clear(l).keyHash()).filter(Objects::nonNull).distinct().toList();
         SwitchyardBatch echo = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
-                batch.keyId(), batch.realm(), clock.millis(), userIds, sessionIds, singleUseKeys.isEmpty() ? null : singleUseKeys, echoed, null, null);
+                batch.keyId(), batch.realm(), clock.millis(), userIds, sessionIds, singleUseKeys.isEmpty() ? null : singleUseKeys, echoed, null, null, batch.recordingEpoch(), null);
         long seqId = sequencer.next();
         origin.echoedLogouts += echoed.size();
         Spill spill = origin.spill;
@@ -681,7 +680,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Set<String> removed = kept.stream().filter(i -> SingleUseRemove.TYPE.equals(i.type())).map(i -> clear(i).keyHash()).collect(Collectors.toSet());
             rest = new SwitchyardBatch(rest.schemaVersion(), rest.batchId(), rest.sourceCluster(), rest.sourceVersion(), rest.keyId(), rest.realm(),
                     rest.createdAt(), rest.userIds(), rest.sessionIds(), batch.singleUseKeys().stream().filter(removed::contains).toList(), kept,
-                    rest.resync(), rest.unguarded());
+                    rest.resync(), rest.unguarded(), rest.recordingEpoch(), rest.attemptId());
         }
         return new BehindSplit(rest, parkedItems, List.copyOf(parked), dropped);
     }

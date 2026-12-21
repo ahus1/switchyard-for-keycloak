@@ -193,7 +193,7 @@ class BehindSpillTest {
         SwitchyardItem put = items(new SingleUsePut("k1", 10L, null)).getFirst();
         SwitchyardItem remove = items(new SingleUseRemove("k2")).getFirst();
         SwitchyardBatch incoming = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "realm",
-                0L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.hash("k2")), List.of(put, remove), null, null);
+                0L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.hash("k2")), List.of(put, remove), null, null, null, null);
 
         fromBehind(incoming);
 

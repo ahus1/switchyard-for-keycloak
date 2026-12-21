@@ -108,7 +108,7 @@ class StatusTest {
 
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY)), null, null));
+                "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY, null, null)), null, null, null, null));
     }
 
     /** Spills GREEN's queue and parks a key of a write on GREEN, as a cluster behind its spill does. */

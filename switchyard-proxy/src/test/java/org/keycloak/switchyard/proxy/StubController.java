@@ -244,7 +244,7 @@ public final class StubController {
                 String user = request.getParam("user");
                 String session = request.getParam("session");
                 return Long.toString(events.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "hold-realm", 1L,
-                        List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY)), null, null)));
+                        List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null, null)));
             }
             case "deliver" -> {
                 long seqId = Long.parseLong(request.getParam("seq"));

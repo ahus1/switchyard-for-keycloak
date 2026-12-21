@@ -28,11 +28,11 @@ class WireContractTest {
     private static SwitchyardBatch batch(UUID batchId, ClusterName source, String realm, List<String> userIds, List<String> sessionIds,
             List<String> singleUseKeys, List<SwitchyardPayload> payloads, Boolean resync, Boolean unguarded) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, source, "26.6.4", "0123456789abcdef", realm, 1_700_000_000_000L, userIds,
-                sessionIds, singleUseKeys, items(payloads), resync, unguarded);
+                sessionIds, singleUseKeys, items(payloads), resync, unguarded, null, null);
     }
 
     private static List<SwitchyardItem> items(List<SwitchyardPayload> payloads) {
-        return payloads.stream().map(payload -> SwitchyardItem.of(payload, NONCE, BODY)).toList();
+        return payloads.stream().map(payload -> SwitchyardItem.of(payload, NONCE, BODY, null, null)).toList();
     }
 
     /** Each payload survives its body's JSON, and the batch survives its own with the items' types, clear fields, nonces and bodies. */
@@ -172,9 +172,9 @@ class WireContractTest {
 
     @Test
     void roundTripOfTheCaptureReport() throws Exception {
-        CaptureReport report = new CaptureReport(ClusterName.GREEN, new CaptureRecord(CaptureState.RECORDING, 1_700_000_000_000L), true, 5L, 60_000);
+        CaptureReport report = new CaptureReport(ClusterName.GREEN, new CaptureRecord(CaptureState.RECORDING, 1_700_000_000_000L, null, null, null, null, null), true, 5L, 60_000);
         assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), CaptureReport.class));
-        CaptureReport unstored = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.SLEEPING, null), false, null, 60_000);
+        CaptureReport unstored = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.SLEEPING, null, null, null, null, null, null), false, null, 60_000);
         String json = mapper.writeValueAsString(unstored);
         assertEquals(unstored, mapper.readValue(json, CaptureReport.class));
         assertEquals("{\"state\":\"SLEEPING\",\"route\":\"proxy\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
@@ -315,37 +315,124 @@ class WireContractTest {
         List<SwitchyardPayload> payloads = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true));
         SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of("u1"), List.of("s1"), null, payloads, null, null);
         SwitchyardItem item = batch.items().get(1);
-        byte[] expected = AssociatedData.of(batch, item.type(), item.clear());
+        byte[] expected = AssociatedData.of(batch, item);
 
         SwitchyardBatch other = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), ClusterName.GREEN, batch.sourceVersion(), batch.keyId(),
-                batch.realm(), 42L, List.of(), null, null, List.of(item), Boolean.TRUE, Boolean.TRUE);
-        assertArrayEquals(expected, AssociatedData.of(other, other.items().get(0).type(), other.items().get(0).clear()), "another batch ID, source, time, position");
+                batch.realm(), 42L, List.of(), null, null, List.of(item), Boolean.TRUE, Boolean.TRUE, null, null);
+        assertArrayEquals(expected, AssociatedData.of(other, other.items().get(0)), "another batch ID, source, time, position");
 
         String reordered = """
                 {"items":[{"body":"Yg==","nonce":"bg==","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
-                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":3}""";
+                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":4}""";
         SwitchyardBatch parsed = mapper.readValue(reordered, SwitchyardBatch.class);
-        assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0).type(), parsed.items().get(0).clear()), "another JSON field order");
+        assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0)), "another JSON field order");
 
-        for (byte[] changed : List.of(AssociatedData.of(4, batch.keyId(), "r", "26.6.4", item.type(), item.clear()),
-                AssociatedData.of(3, "fedcba9876543210", "r", "26.6.4", item.type(), item.clear()),
-                AssociatedData.of(3, batch.keyId(), "other", "26.6.4", item.type(), item.clear()),
-                AssociatedData.of(3, batch.keyId(), "r", "26.8.2", item.type(), item.clear()),
-                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", "SESSION_SYNC", item.clear()),
-                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", item.type(), ClearFields.of(new SessionLogout("s1", "u2", true))),
-                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", item.type(), ClearFields.of(new SessionLogout("s1", "u1", null))))) {
+        ClearFields clear = item.clear();
+        for (byte[] changed : List.of(AssociatedData.of(3, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, clear),
+                AssociatedData.of(4, "fedcba9876543210", "r", "26.6.4", null, item.type(), null, null, clear),
+                AssociatedData.of(4, batch.keyId(), "other", "26.6.4", null, item.type(), null, null, clear),
+                AssociatedData.of(4, batch.keyId(), "r", "26.8.2", null, item.type(), null, null, clear),
+                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, "SESSION_SYNC", null, null, clear),
+                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u2", true))),
+                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u1", null))))) {
             assertFalse(java.util.Arrays.equals(expected, changed));
         }
         // the length prefixes keep a value from moving into its neighbour
-        assertFalse(java.util.Arrays.equals(AssociatedData.of(3, "ab", "c", "v", "T", ClearFields.NONE), AssociatedData.of(3, "a", "bc", "v", "T", ClearFields.NONE)));
+        assertFalse(java.util.Arrays.equals(AssociatedData.of(4, "ab", "c", "v", null, "T", null, null, ClearFields.NONE),
+                AssociatedData.of(4, "a", "bc", "v", null, "T", null, null, ClearFields.NONE)));
+    }
+
+    private static final String EPOCH = "6f1c1b5e-0c53-4c0e-9a55-2d8a4f7f9a10";
+
+    private static SwitchyardBatch protectedBatch(String epoch, UUID attemptId, Boolean resync, SwitchyardItem... items) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "r", 1L, List.of("u1"),
+                null, null, List.of(items), resync, null, epoch, attemptId);
+    }
+
+    private static SwitchyardItem protectedItem(String obligationId, UUID groupId) {
+        return SwitchyardItem.of(new UserLogout("u1"), NONCE, BODY, obligationId, groupId);
+    }
+
+    /** R-WIRE-17, R-WIRE-18: the epoch, attempt, obligation and group IDs survive JSON, and a rebuilt batch keeps all but the batch ID and items. */
+    @Test
+    void epochAndObligationsSurviveJsonAndRebatching() throws Exception {
+        SwitchyardItem first = protectedItem("o1", UUID.randomUUID());
+        SwitchyardItem second = protectedItem("o2", UUID.randomUUID());
+        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), null, first, second);
+        assertEquals(batch, mapper.readValue(mapper.writeValueAsString(batch), SwitchyardBatch.class));
+
+        UUID newId = UUID.randomUUID();
+        SwitchyardBatch rebuilt = batch.rebuilt(newId, List.of(second));
+        assertEquals(newId, rebuilt.batchId());
+        assertEquals(EPOCH, rebuilt.recordingEpoch());
+        assertEquals(batch.attemptId(), rebuilt.attemptId());
+        assertEquals(List.of(second), rebuilt.items());
+        assertEquals("o2", rebuilt.items().get(0).obligationId());
+        assertEquals(second.groupId(), rebuilt.items().get(0).groupId());
+        assertArrayEquals(AssociatedData.of(batch, second), AssociatedData.of(rebuilt, rebuilt.items().get(0)));
+    }
+
+    @Test
+    void associatedDataBindsEpochObligationAndGroup() {
+        UUID group = UUID.randomUUID();
+        SwitchyardItem item = protectedItem("o1", group);
+        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), null, item);
+        byte[] expected = AssociatedData.of(batch, item);
+
+        assertFalse(java.util.Arrays.equals(expected,
+                AssociatedData.of(protectedBatch("1c3b0f0e-7f0a-4a6e-8a53-0f6a6f5c1b22", batch.attemptId(), null, item), item)), "another epoch");
+        assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem("o2", group))), "another obligation");
+        assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem("o1", UUID.randomUUID()))), "another group");
+        assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem(null, null))), "no IDs");
+        assertArrayEquals(expected, AssociatedData.of(protectedBatch(EPOCH, UUID.randomUUID(), null, item), item), "another attempt");
+    }
+
+    @Test
+    void strictValidationAcceptsProtectedAndResyncBatches() {
+        UUID attempt = UUID.randomUUID();
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", UUID.randomUUID()))));
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem(null, null))));
+    }
+
+    @Test
+    void strictValidationRejectsMissingOrMisplacedIds() {
+        UUID attempt = UUID.randomUUID();
+        SwitchyardItem protectedItem = protectedItem("o1", UUID.randomUUID());
+        assertEquals(List.of("missing recordingEpoch"), WireValidation.strict(protectedBatch(null, attempt, null, protectedItem)));
+        assertEquals(List.of("recordingEpoch is not a UUID"), WireValidation.strict(protectedBatch("epoch-1", attempt, null, protectedItem)));
+        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, null, protectedItem)));
+        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem(null, UUID.randomUUID()))).size());
+        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", null))).size());
+        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem("o1", null))).size());
+        SwitchyardBatch old = protectedBatch(EPOCH, attempt, null, protectedItem);
+        assertEquals(1, WireValidation.strict(new SwitchyardBatch(3, old.batchId(), old.sourceCluster(), old.sourceVersion(), old.keyId(), old.realm(),
+                old.createdAt(), old.userIds(), null, null, old.items(), null, null, EPOCH, attempt)).size());
+    }
+
+    @Test
+    void roundTripOfTheCaptureRecordAndTheControllerBodies() throws Exception {
+        CaptureRecord record = new CaptureRecord(CaptureState.RECORDING, 7L, CaptureRoute.DIRECT, 12L, ClusterName.GREEN, EPOCH, "clone-1");
+        assertEquals(record, mapper.readValue(mapper.writeValueAsString(record), CaptureRecord.class));
+        CaptureRecord sleeping = new CaptureRecord(CaptureState.SLEEPING, null, null, 12L, ClusterName.BLUE, null, null);
+        assertEquals(sleeping, mapper.readValue(mapper.writeValueAsString(sleeping), CaptureRecord.class));
+
+        IngestResponse response = new IngestResponse(5, DeliveryOutcome.QUEUED, "queue-1");
+        assertEquals(response, mapper.readValue(mapper.writeValueAsString(response), IngestResponse.class));
+        RoutingDecision decision = new RoutingDecision(3, ClusterName.GREEN, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, "DRAINING", ClusterName.BLUE, 99L);
+        assertEquals(decision, mapper.readValue(mapper.writeValueAsString(decision), RoutingDecision.class));
+        NodeReply reply = new NodeReply("queue-1", true, false);
+        assertEquals(reply, mapper.readValue(mapper.writeValueAsString(reply), NodeReply.class));
+        ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH,
+                List.of(new ObligationOutcomes.Entry("o1", ObligationOutcomes.Disposition.APPLIED), new ObligationOutcomes.Entry("o2", ObligationOutcomes.Disposition.SUPERSEDED)));
+        assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
     }
 
     @Test
     void ingestResponseUsesLowerCaseOutcome() throws Exception {
-        String json = mapper.writeValueAsString(new IngestResponse(42, DeliveryOutcome.QUEUED));
+        String json = mapper.writeValueAsString(new IngestResponse(42, DeliveryOutcome.QUEUED, null));
 
         assertEquals("{\"seqId\":42,\"outcome\":\"queued\"}", json);
-        assertEquals(new IngestResponse(42, DeliveryOutcome.QUEUED), mapper.readValue(json, IngestResponse.class));
+        assertEquals(new IngestResponse(42, DeliveryOutcome.QUEUED, null), mapper.readValue(json, IngestResponse.class));
     }
 
     @Test

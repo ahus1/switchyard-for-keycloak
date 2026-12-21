@@ -81,7 +81,7 @@ public final class CaptureSwitch {
     }
 
     private CaptureReport sleeping() {
-        return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null), false, null, refreshIntervalMillis);
+        return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null, null, null, null, null, null), false, null, refreshIntervalMillis);
     }
 
     /** Adds the outbox counts read in the current request's transaction (R-SPI-93). */
@@ -135,7 +135,7 @@ public final class CaptureSwitch {
             update(stored);
             return report();
         }
-        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong(), nextRoute) : null;
+        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong(), nextRoute, null, null, null, null) : null;
         if (next == null) {
             storage.remove(KEY);
         } else {

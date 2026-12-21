@@ -8,6 +8,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.UUID;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -69,18 +70,21 @@ public final class ItemCipher {
 
     /**
      * Seals a payload into an item of a batch with this key's ID and the given header fields: the type and clear fields stay readable,
-     * and the whole payload goes into the body, bound to them and to the header by the authenticated data (R-SPI-66, D-107).
+     * and the whole payload goes into the body, bound to them, to the header, to the recording epoch and to the item's obligation and group IDs
+     * by the authenticated data (R-SPI-66, R-WIRE-16, R-WIRE-17, R-WIRE-18, D-107).
+     * The IDs are null for an item that protects nothing, as in an administrative resync.
      */
-    public SwitchyardItem seal(int schemaVersion, String realm, String sourceVersion, SwitchyardPayload payload) {
-        SwitchyardItem clear = SwitchyardItem.of(payload, null, null);
+    public SwitchyardItem seal(int schemaVersion, String realm, String sourceVersion, String recordingEpoch, String obligationId, UUID groupId,
+            SwitchyardPayload payload) {
+        SwitchyardItem clear = SwitchyardItem.of(payload, null, null, obligationId, groupId);
         byte[] plaintext;
         try {
             plaintext = PAYLOAD_WRITER.writeValueAsBytes(payload);
         } catch (IOException e) {
             throw new IllegalStateException("the payload cannot be serialized", e);
         }
-        Sealed sealed = encrypt(plaintext, AssociatedData.of(schemaVersion, keyId, realm, sourceVersion, clear.type(), clear.clear()));
-        return new SwitchyardItem(clear.type(), clear.clear(), sealed.nonce(), sealed.body());
+        Sealed sealed = encrypt(plaintext, AssociatedData.of(schemaVersion, keyId, realm, sourceVersion, recordingEpoch, clear.type(), obligationId, groupId, clear.clear()));
+        return new SwitchyardItem(clear.type(), clear.clear(), sealed.nonce(), sealed.body(), obligationId, groupId);
     }
 
     /**
@@ -90,21 +94,21 @@ public final class ItemCipher {
      * @throws UnknownTypeException    when the body authenticates but holds a type that this node does not know
      */
     public SwitchyardPayload open(SwitchyardBatch batch, SwitchyardItem item) throws AuthenticationException, UnknownTypeException {
-        return open(batch.schemaVersion(), batch.keyId(), batch.realm(), batch.sourceVersion(), item);
+        return open(batch.schemaVersion(), batch.keyId(), batch.realm(), batch.sourceVersion(), batch.recordingEpoch(), item);
     }
 
     /**
      * Opens an item that was sealed with these header fields, as an outbox entry keeps it (R-SPI-75), so the relay seals it again into the
      * batch it sends.
      */
-    public SwitchyardPayload open(int schemaVersion, String itemKeyId, String realm, String sourceVersion, SwitchyardItem item)
-            throws AuthenticationException, UnknownTypeException {
+    public SwitchyardPayload open(int schemaVersion, String itemKeyId, String realm, String sourceVersion, String recordingEpoch,
+            SwitchyardItem item) throws AuthenticationException, UnknownTypeException {
         if (!keyId.equals(itemKeyId)) {
             throw new AuthenticationException("the batch is encrypted with key " + itemKeyId + ", not with key " + keyId, null);
         }
         ClearFields clear = item.clear() == null ? ClearFields.NONE : item.clear();
         byte[] plaintext = decrypt(new Sealed(item.nonce(), item.body()),
-                AssociatedData.of(schemaVersion, itemKeyId, realm, sourceVersion, item.type(), clear));
+                AssociatedData.of(schemaVersion, itemKeyId, realm, sourceVersion, recordingEpoch, item.type(), item.obligationId(), item.groupId(), clear));
         SwitchyardPayload payload;
         try {
             payload = MAPPER.readValue(plaintext, SwitchyardPayload.class);

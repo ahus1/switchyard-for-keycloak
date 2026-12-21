@@ -89,7 +89,7 @@ class StatusPageTest {
     private long queue(String realm, String user, String session) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
                 "0123456789abcdef", realm, 1L, List.of(user), List.of(session), null,
-                List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY)), null, null));
+                List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null, null));
     }
 
     private static String row(String body, String table, String cluster) {

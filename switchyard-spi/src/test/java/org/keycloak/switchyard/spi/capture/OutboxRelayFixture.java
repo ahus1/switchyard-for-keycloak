@@ -185,12 +185,12 @@ final class OutboxRelayFixture implements AutoCloseable {
                 "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, KEY, sendTimeout, maxRetryTime,
                 URI.create("http://127.0.0.1:" + peerPort), SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW), new LockGuard(), outbox);
-        created.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+        created.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, null, null, null, null, null));
         return created;
     }
 
     void direct(Dispatcher target) {
-        target.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT));
+        target.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, null, null, null, null));
         target.peerReached(true);
     }
 

@@ -16,7 +16,7 @@ import org.keycloak.switchyard.proxy.common.ObservedCapture;
 class OutboxStatusTest {
 
     private static ObservedCapture observed(boolean reachable, OutboxSummary outbox) {
-        return new ObservedCapture(new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, null), true, 5L, 1000, outbox), reachable, null);
+        return new ObservedCapture(new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.RECORDING, 1L, null, null, null, null, null), true, 5L, 1000, outbox), reachable, null);
     }
 
     // R-STA-31, R-STA-33

@@ -157,7 +157,7 @@ class ParkedKeyResyncTest {
     private void park(String realm, SwitchyardPayload... items) {
         SwitchyardBatch b = itemBatch(GREEN, items);
         store.store(new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), realm, b.createdAt(), b.userIds(),
-                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded()), 1, FROM_BEHIND, false);
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId()), 1, FROM_BEHIND, false);
     }
 
     private void parkUsers(String realm, int count) {

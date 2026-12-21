@@ -263,7 +263,7 @@ public class ManagementRoutes {
             // R-WIRE-1: an absent list means none
             batch = new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(),
                     batch.realm(), batch.createdAt(), List.of(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(),
-                    batch.unguarded());
+                    batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
         }
         if (Boolean.TRUE.equals(batch.resync())) {
             Mode mode = modes.current().mode();

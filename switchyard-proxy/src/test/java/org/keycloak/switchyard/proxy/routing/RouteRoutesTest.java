@@ -263,7 +263,7 @@ class RouteRoutesTest {
 
     private String ingest() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
-                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), TestBodies.NONCE, TestBodies.BODY)), null, null);
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null, null);
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
                 .header("Content-Type", "application/json").header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString(batchMapper.writeValueAsString(batch))).build();
