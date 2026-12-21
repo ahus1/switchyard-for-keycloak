@@ -447,7 +447,12 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-SPI-30** (restated) THE SPI SHALL retain non-waiting guard locks and bounded backoff, using the dispatch timeout from commit for live proxy dispatch and the relay attempt budget for background work.
 - **R-SPI-12** (restated) IF post-commit dispatch fails, THEN THE SPI SHALL let the client request complete, count the failure and retain the obligation for retry.
 - **R-SPI-72** (restated) WHEN dispatch or locking fails, THE SPI SHALL retain the original transactional obligation rather than first creating one after failure.
-- **R-SPI-76** (restated) WHEN an earlier dispatch for an entity in a batch or the user of one of its sessions remains unresolved, THE SPI SHALL defer the whole batch so neither live dispatch nor relay overtakes that work.
+- **R-SPI-76** (restated) WHEN an earlier attempt for an entity in a batch or the user of one of its sessions is in flight, THE SPI SHALL defer the whole batch so neither live dispatch nor relay overtakes that work.
+  An attempt is in flight from the moment it may have been sent until it resolves or its retry fence expires; a reserved but unsent attempt defers nothing, and overlapping reservations that defer to each other never drain (T-408).
+  For a rereadable snapshot the later sender reads the current state under the guard, so it carries every earlier change.
+  A sealed value cannot be read again, so the later send does not carry it, but it may still overtake one: a terminal item's effect shows in that current state as an absent entity, which the send ends too, and the item stays safe to apply late or twice; an insert-only item changes no state that a snapshot writes.
+  Both hold only while every sealed kind is terminal or insert-only and its key is never reused (`R-SPI-75`, `D-366`).
+  Unresolved obligations that are due are claimed into the batch rather than overtaken, up to the claim bound.
   Do not count the transaction's own entries as earlier work.
   Once the current target queue accepts the earlier work, the controller enforces ordering: dispatch later changes through that queue without waiting for the confirmation callback, including synchronously during a drain.
   Acceptance by a replaced queue does not establish order in its successor, and queue acceptance alone never authorizes a direct send that bypasses pending work.

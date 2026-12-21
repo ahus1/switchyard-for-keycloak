@@ -165,6 +165,35 @@ The delayed transaction appears in `pg_stat_activity` with its transaction ID an
 `A-102` as first stated, a bound by the timeout, does not hold; restated for the snapshot barrier, it holds on all three minors.
 Decision: each node drains its own transactions that decided not to record and confirms only after bootstrap (`R-CAP-31`); PostgreSQL adds a snapshot barrier for commits that outlive their client, and other databases keep an operator check (`R-CAP-26`, `R-DOC-66`).
 
+#### Ordering evidence (T-408)
+
+`OrderingPrototypeIT` compares explicit owner chains with bounded claims re-read under the guard, on PostgreSQL 17 with synthetic tables and attempt states, not production code; it runs in the `extended` profile:
+
+```shell
+./mvnw -B verify -Pextended -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=OrderingPrototypeIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+Write cost, 8 writers with 400 transactions each, Switchyard rows per transaction and latency of the whole transaction, two runs:
+
+| Scheme | Owners | Switchyard rows | Median | p99 | Deadlocks |
+|---|---|---|---|---|---|
+| Chains | 50 users | 5.58 | 800–890 µs | 2.1–3.2 ms | 0 |
+| Claims | 50 users | 3.51 | 440–550 µs | 1.2–2.2 ms | 0 |
+| Chains | one hot user | 5.50 | 880–970 µs | 13–16 ms | 0 |
+| Claims | one hot user | 3.50 | 470–530 µs | 6.7–7.6 ms | 0 |
+
+- Chains stay linear when 8 writers race on 40 owners, 20 of them first inserted by the race, but a tail appended before a later flush of the same transaction deadlocks with a second writer (40P01); appended after the last flush, both commit.
+- Claims, 6 writers for 10 s and 4 relays: 82,000–89,000 obligations, 14,000–15,000 sealed values for logouts, deletions and revoked tokens, 2,500–2,700 uncertain attempts delivered late at random up to twice the fence, 2% of claims lost after reserving, claims of at most 16 obligations with a mean of 6; every obligation and sealed value reached the target, which holds each entity's current state, with no regression, resurrection or session before its user.
+- Disabling the recheck under the guard produces regressions and resurrections, so the checks detect a crossed attempt.
+- When every unexpired reservation defers other senders on a shared owner, overlapping reservations cancel each other: 4 or 5 obligations stayed outstanding for over 40 s without writers in both runs.
+  Deferring only to an attempt marked in flight under the guard drains cleanly.
+  A later send carries an unsent reservation's snapshots, as it re-reads current state under the guard, but not its sealed values; overtaking those is safe only because a terminal one shows as an absent entity in the current state and is safe to apply late, and an insert-only one changes no snapshot state, which the run confirms with no resurrection.
+  Deferring to in-flight attempts and older reservations also passes, with twice the deferrals and a slower drain.
+- An ordered scan must seek from a random key with a wrap to the lowest key: a random sort of the backlog spilled to disk and could not drain 75,000 obligations in a minute, and a wrap from the signed minimum UUID skipped the lower half of PostgreSQL's unsigned order.
+
+Conclusion: bounded claims preserve every identity, dependency and sealed value under crash and interleaving tests and save two rows per transaction; terminal and insert-only sealed values need no order among themselves (`R-SPI-75`), and the only explicit ordering retained is between attempts on a shared owner, through the in-flight mark and the fence.
+Decision: bounded guarded claims without owner tails or links (`D-366`), with `R-SPI-76` refined to defer while an earlier attempt is in flight.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -210,12 +239,12 @@ Do not infer termination from absence of a report.
 
 ### Concurrency control
 
-Map the revision of `SWITCHYARD_DISPATCH`, `SWITCHYARD_STATE` and mutable owner tails to an unindexed `@Version long version` (`D-365`).
+Map the revision of `SWITCHYARD_DISPATCH` and `SWITCHYARD_STATE` to an unindexed `@Version long version` (`D-365`).
 Keep immutable obligations and insert-only receipts unversioned; the receipt key arbitrates duplicate inserts.
 The version detects stale database updates, not stale network messages: retain attempt UUIDs and routing generations independently.
 For bulk or native mutations that bypass Hibernate, explicitly check the expected version and advance it on update.
 On a conflict roll back and re-evaluate in a fresh transaction, never repeat an HTTP send just because recording its result conflicted.
-Keep pessimistic state transition locks and use owner-tail locks only where needed for append ordering.
+Keep pessimistic state transition locks; the owner relations are insert-only and take no tail lock (`D-366`).
 
 ### Outbox and dispatch indexes
 
@@ -300,13 +329,9 @@ Use a common claim operation for live proxy dispatch and relay:
 
 1. Find candidate groups by indexed due scans, not a table count.
    Treat scan results as candidates only; neither the scan nor the claim locks immutable outbox rows.
-   Keep explicit predecessor links as the correctness baseline and evaluate a simpler path for reconstructible snapshots (`D-366`).
-   In the baseline append a link for every owner, including one with a model row, in the writer transaction.
-   Scope the tail by source, epoch, realm and owner; append once per distinct owner in canonical order after the business writes.
-   Use a conditional tail update against the observed predecessor, with a unique key for first insertion.
-   Keep this metadata separate from the guarded send: a sender never holds a tail lock over HTTP.
-   Keep resolved links until dependents can traverse past them; compact resolved prefixes without severing an older unresolved dependency.
-   Prove bounded contention and no lock inversion with deferred flushes, concurrent first insertions and multi-owner writes before adopting this scheme.
+   Start the scan from a random key and wrap to the lowest key, so relays spread without sorting the backlog.
+   Record no predecessor links or owner tails: each obligation inserts only its owner relations (`D-366`).
+   Claim with the candidate every due obligation that shares an owner with it, up to a bounded number, skipping locked ones; the send carries their terminal items and the state read after all of them were written.
    If a dialect requires waiting on a dispatch lock or ordinary contention causes request failures, reopen the design rather than add an unbounded wait or drop an obligation.
    Never infer commit order from timestamps, UUID sort or a database sequence.
 2. Exclude the group's own entries and resolve dependencies for every touched owner including each session's user.
@@ -319,6 +344,9 @@ Use a common claim operation for live proxy dispatch and relay:
    If any required row is missing, busy or ineligible, release the whole claim without sending a subset.
    Commit the reservation and release dispatch locks before opening the guarded send transaction.
    Under `Guard` take existing user, federated and session locks in canonical order and recheck ownership, predecessor state, current route, epoch, deadline and committed reservation.
+   Defer only to another attempt in flight on a shared owner, not to an unsent reservation: overlapping reservations that defer to each other never drain (T-408).
+   Overtaking an unsent reservation is safe for snapshots because the send carries the current state, and for sealed values only because they are terminal, with their effect visible as an absent entity, or insert-only (`R-SPI-76`).
+   Before any I/O mark the attempt in flight durably while holding the guard, so a later sender sees it until it resolves or its fence expires.
    If the check fails before any I/O, cancel the reservation transactionally without imposing a new fence; preserve any prior fence.
    If cancellation cannot be committed or sending is uncertain, retain the conservative deadline and show when retry becomes eligible.
    Keep only the model guard locks through snapshot read and HTTP completion.
@@ -557,12 +585,12 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
 - **D-365** Combine optimistic versions on mutable coordination rows with short non-waiting pessimistic dispatch claims and durable attempt reservations.
   An optimistic check after delivery is too late to exclude another sender; a dispatch lock across HTTP unnecessarily blocks callbacks.
   Revisit if a supported dialect cannot skip busy claims or a reservation cannot cover the full send and fence.
-- **D-366** Compare explicit owner chains with guarded re-reads for outstanding snapshot-only work.
-  Under the existing guard, test claiming all eligible snapshot obligations for the same owner and reading current state once without recording a tail update on each write.
+- **D-366** Order work by bounded claims re-read under the guard, not by explicit owner chains.
+  A claim takes the due obligations that share an owner with its candidate, up to a bound, and sends their terminal items and the current state read under the guard, users first; only an attempt in flight on a shared owner defers it, until that attempt resolves or its fence expires.
   Preserve every obligation's identity, original group and dependencies; do not fold away receipts or infer supersession merely because a snapshot is newer.
-  Keep explicit ordering for sealed changes and mixed dependencies until proven unnecessary.
-  Reject the shortcut if it can cross an uncertain attempt, deletion, logout or user-before-session dependency, or needs an unbounded claim.
-  Decide from crash and interleaving tests plus measured write savings, not attempt order alone.
+  Sealed values are terminal or insert-only (`R-SPI-75`), so their relative order does not matter.
+  Rejected: chains of predecessor links and owner tails, which preserve every rule too but write two more rows per transaction, double the median latency and deadlock unless appended after the last flush; deferring to every unsent reservation, which never drains overlapping claims (T-408 evidence).
+  Revisit if a later item kind is sealed but neither terminal nor insert-only, or a dialect cannot mark an attempt in flight without waiting.
 
 ## Requirement → verification mapping
 

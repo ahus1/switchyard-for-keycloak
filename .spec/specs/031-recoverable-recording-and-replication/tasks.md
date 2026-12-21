@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-408, the PostgreSQL prototype of the dependency alternatives; T-407 replaced the timeout wait with each node's drain and PostgreSQL's snapshot barrier (`R-CAP-26`, `R-CAP-31`).
+Next: T-409, the extension-owned schema; T-408 selected bounded claims re-read under the guard without owner tails, deferring only to attempts in flight (`D-366`, `R-SPI-76`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -69,7 +69,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   If not, stop for a specification decision rather than adding a margin.
   Prerequisites: T-406.
 
-- [ ] **T-408 Choose the ordering mechanism from evidence.**
+- [x] **T-408 Choose the ordering mechanism from evidence.**
   Compare explicit predecessor links with bounded guarded re-reads for snapshot-only work using an isolated PostgreSQL prototype with synthetic attempt states, not production dispatch code (`D-366`, `R-SPI-76`, `R-DLV-26`, `R-TST-32`).
   Race two writers, overlapping multi-owner groups, first insertions, deferred flushes, unsent sealed values, uncertain attempts, logout and deletion across restart.
   Done when: record the write cost and lock behavior, preserve every identity and dependency, and retain explicit ordering wherever the shortcut fails.
