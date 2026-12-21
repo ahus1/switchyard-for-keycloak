@@ -27,6 +27,7 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.storage.UserStorageUtil;
+import org.keycloak.transaction.JtaTransactionManagerLookup;
 
 /**
  * Arms the probe's faults, runs writes that only an extension can make in one transaction, and reads markers through this node's own
@@ -82,7 +83,9 @@ public final class ProbeResource {
     /**
      * Makes the requested writes for one user in this request's transaction, then rolls it back if {@code fail} is set. The body may have
      * {@code mirror}, {@code attribute}, {@code removeAttribute}, {@code federatedSet}, {@code federatedRemove}, {@code event} ({@code success} or {@code error}) with
-     * {@code immediate}, {@code singleUse}, {@code userSession} and {@code fail}.
+     * {@code immediate}, {@code singleUse}, {@code userSession}, {@code slowAttribute}, {@code sleepMillis} and {@code fail}.
+     * {@code sleepMillis} holds the transaction open after its writes, before it completes; {@code slowAttribute} sets the attribute
+     * {@code probe-slow}, which a test's deferred trigger can delay at commit (T-407).
      */
     @POST
     @Path("users/{id}/write")
@@ -129,6 +132,18 @@ public final class ProbeResource {
                     "127.0.0.1", "probe", false, null, null, UserSessionModel.SessionPersistenceState.PERSISTENT);
             result.put("userSession", userSession.getId());
         }
+        if (body.get("slowAttribute") != null) {
+            user.setSingleAttribute("probe-slow", (String) body.get("slowAttribute"));
+        }
+        if (body.get("sleepMillis") != null) {
+            result.put("remainingMillis", String.valueOf(remainingMillis()));
+            try {
+                Thread.sleep(((Number) body.get("sleepMillis")).longValue());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
         if (Boolean.TRUE.equals(body.get("fail"))) {
             throw new BadRequestException("probe rollback");
         }
@@ -164,6 +179,56 @@ public final class ProbeResource {
             }
             return markers;
         });
+    }
+
+    /**
+     * The transaction timeouts this node applies (T-407): Narayana's default, the one of this request's transaction and what is left of it,
+     * and the configuration values from which Keycloak derives them and its overrides.
+     */
+    @GET
+    @Path("timeouts")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Map<String, Object> timeouts() {
+        em().createNativeQuery("SELECT 1").getSingleResult();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("narayanaDefaultSeconds", invoke(null, "com.arjuna.ats.arjuna.coordinator.TxControl", "getDefaultTimeout"));
+        result.put("remainingMillis", remainingMillis());
+        Object config = invoke(null, "org.eclipse.microprofile.config.ConfigProvider", "getConfig");
+        for (String name : List.of("quarkus.transaction-manager.default-transaction-timeout", "kc.transaction-default-timeout",
+                "kc.transaction-setup-timeout", "kc.spi-connections-jpa--quarkus--migration-transaction-timeout", "kc.spi-dblock--jpa--lock-wait-timeout",
+                "kc.spi-timer--basic--transaction-timeout")) {
+            try {
+                Object value = config.getClass().getMethod("getConfigValue", String.class).invoke(config, name);
+                result.put(name, value.getClass().getMethod("getValue").invoke(value));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                result.put(name, "error: " + e);
+            }
+        }
+        return result;
+    }
+
+    private Object transactionManager() {
+        JtaTransactionManagerLookup lookup = session.getProvider(JtaTransactionManagerLookup.class);
+        return lookup == null ? null : lookup.getTransactionManager();
+    }
+
+    /** What is left of this request's JTA transaction, from Narayana's {@code TransactionImple}, or -1 if unknown. */
+    private long remainingMillis() {
+        try {
+            Object transaction = transactionManager().getClass().getMethod("getTransaction").invoke(transactionManager());
+            return ((Number) transaction.getClass().getMethod("getRemainingTimeoutMills").invoke(transaction)).longValue();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    private static Object invoke(Object target, String className, String method) {
+        try {
+            Class<?> type = target == null ? Class.forName(className, true, Thread.currentThread().getContextClassLoader()) : target.getClass();
+            return type.getMethod(method).invoke(target);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "error: " + e;
+        }
     }
 
     private EntityManager em() {

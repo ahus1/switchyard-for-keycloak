@@ -128,6 +128,37 @@ Check that a late write either cannot commit or commits with protection before r
 If the configured timeout is not a bound, do not certify readiness by adding an arbitrary margin.
 Bring the evidence back for a decision on an enforceable barrier or additional operating prerequisite.
 
+#### Clone boundary evidence (T-407)
+
+`CloneBoundaryIT` (extended profile) runs two nodes of one version on one PostgreSQL database with the test probe of T-405.
+Node 1 keeps Keycloak's defaults and reports its timeouts; node 2 runs with an explicit `transaction-default-timeout` of 10 s, so that real expiry takes seconds, and holds a write 18 s.
+A connection of the test's own polls when, if ever, the write becomes visible.
+Command per minor: `./mvnw -B verify -Pextended -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CloneBoundaryIT -Dfailsafe.failIfNoSpecifiedTests=false -Dkeycloak.blue.version=V -Dkeycloak.green.version=V`, about 2 minutes.
+
+| Case | 26.6.4 | 26.7.5 | 26.8.3 |
+|---|---|---|---|
+| Unmodified node: Narayana default, request transaction | 300 s, 300 s | the same | the same |
+| Unmodified node: `transaction-setup-timeout` | 30m | the same | the same |
+| Write held in the transaction's body beyond the timeout | 500, rolled back | the same | the same |
+| Write paused in before-completion, after the flush, beyond the timeout | 500, rolled back | the same | the same |
+| Flush waiting for a row lock beyond the timeout | 500 before the lock is released, rolled back | the same | the same |
+| Commit that the database delays beyond the timeout | 200, visible after 18 s | 500, visible after 18 s | 500, visible after 18 s |
+
+Observations:
+
+- Narayana's reaper aborts a transaction that has not started its commit when the timeout expires, also while it runs before-completion or waits for a lock; on 26.6 without the query timeout of later minors too.
+- Once the commit has started, the database completes it whatever the timeout; 26.7 and later set the connection's network timeout to the transaction timeout plus 1 s, so the client sees an error for a commit that still happens.
+  A deferred constraint trigger delays the commit in the test; in production synchronous replication, a full disk or a slow fsync can do the same.
+- Overrides that set a longer timeout for a thread (`KeycloakModelUtils.setTransactionLimit`):
+  - bootstrap and export or import run with `transaction-setup-timeout`, 30m by default, and the extension's `postInit`, which starts the node reports, runs before bootstrap (`KeycloakApplication.runBootstrap`);
+  - the database migration and on 26.8 the index check run with the setup timeout before `postInit`;
+  - scheduled tasks with the timer SPI option `transactionTimeout`, default 0, which keeps the default;
+  - on 26.7 and later the expiration tasks of authentication sessions, login failures, single-use records and revoked tokens with their own `expirationTaskTimeoutSeconds`, default 300 s, independent of `transaction-default-timeout`; each cluster runs them on its own and Switchyard captures nothing for them.
+- Writes queued before wake for another writer, Keycloak's deferred session writes and the 26.6 worker, run in transactions of their own with their own timeout, and the capture decides in the transaction that writes the row (T-405), so they need no bound of their own.
+
+Conclusion: the reported timeout bounds when an uncaptured transaction can start its commit, not when that commit becomes visible, and bootstrap can run a 30m transaction on a node that already reports.
+`A-102` does not hold as stated; T-407 stays open for a decision on an enforceable barrier or an operating prerequisite (`R-DOC-66` already plans one for transactions that outlive the reported timeout).
+
 ## Design
 
 ### Durable records in `switchyard-spi`
