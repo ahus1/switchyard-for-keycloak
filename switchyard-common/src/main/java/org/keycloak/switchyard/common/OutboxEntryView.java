@@ -7,6 +7,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 /**
  * An outbox entry as the administrator's list shows it, never with its payload (R-APL-33).
  *
+ * @param group the transaction group that the entry belongs to, which a requeue or removal takes as a whole; {@code null} where each entry
+ *     stands alone
  * @param entity the entity's owner key, such as {@code user:<id>}
  * @param type {@code snapshot} or the item type of a terminal item
  * @param reason the error of the last failed send, {@code null} before the first
@@ -15,7 +17,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record OutboxEntryView(String id, String realm, String entity, String type, Status status, int attempts, String reason, long createdAt,
+public record OutboxEntryView(String id, String group, String realm, String entity, String type, Status status, int attempts, String reason, long createdAt,
         Long nextAttemptAt) {
 
     public enum Status {

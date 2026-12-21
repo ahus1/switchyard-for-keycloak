@@ -64,8 +64,8 @@ class SchemaIT {
     private static final String CUT = "6f1c1a8e-0000-4000-8000-000000000004";
     private static final String EXPORT = "/tmp/switchyard-update.sql";
     private static final List<String> ENTITIES = List.of("SwitchyardCutEntity", "SwitchyardCutMemberEntity", "SwitchyardDispatchEntity",
-            "SwitchyardEpochGuardEntity", "SwitchyardObligationEntity", "SwitchyardOutcomeEntity", "SwitchyardOwnerEntity", "SwitchyardReceiptEntity",
-            "SwitchyardSplitMemberEntity", "SwitchyardStateEntity");
+            "SwitchyardEpochGuardEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity", "SwitchyardReceiptEntity",
+            "SwitchyardStateEntity");
 
     private static final Network NETWORK = Network.newNetwork();
     private static final List<GenericContainer<?>> CONTAINERS = new ArrayList<>();
@@ -173,15 +173,12 @@ class SchemaIT {
             statement.execute("INSERT INTO switchyard_outbox (obligation_id, source_cluster, epoch, realm_id, group_id, group_position, bucket, kind, owner_key,"
                     + " sealed_item, sealed_header, created_at) VALUES ('" + OBLIGATION + "', 'BLUE', '" + EPOCH + "', 'realm', '" + GROUP
                     + "', 0, 5, 'USER_UPSERT', 'u:user', 'item', 'header', 1700000000000)");
-            statement.execute("INSERT INTO switchyard_dispatch (group_id, original_group_id, source_cluster, epoch, bucket, state, route, due_at, version)"
-                    + " VALUES ('" + GROUP + "', '" + GROUP + "', 'BLUE', '" + EPOCH + "', 5, 'PENDING', 'PROXY', 1700000000000, 0)");
+            statement.execute("INSERT INTO switchyard_dispatch (group_id, source_cluster, epoch, bucket, state, route, due_at, version)"
+                    + " VALUES ('" + GROUP + "', 'BLUE', '" + EPOCH + "', 5, 'PENDING', 'PROXY', 1700000000000, 0)");
             statement.execute("INSERT INTO switchyard_receipt (epoch, source_cluster, realm_id, obligation_id) VALUES ('" + EPOCH + "', 'GREEN', 'realm', '" + GROUP + "')");
             statement.execute("INSERT INTO switchyard_cut (cut_id, source_cluster, epoch, state, created_at) VALUES ('" + CUT + "', 'BLUE', '" + EPOCH + "', 'OPEN', 1700000000000)");
             statement.execute("INSERT INTO switchyard_cut_member (cut_id, obligation_id) VALUES ('" + CUT + "', '" + OBLIGATION + "')");
             statement.execute("INSERT INTO switchyard_owner (owner_key, obligation_id) VALUES ('u:user', '" + OBLIGATION + "')");
-            statement.execute("INSERT INTO switchyard_split (group_id, obligation_id) VALUES ('" + GROUP + "', '" + OBLIGATION + "')");
-            statement.execute("INSERT INTO switchyard_outcome (original_group_id, obligation_id, outcome, recorded_at) VALUES ('" + GROUP + "', '" + OBLIGATION
-                    + "', 'RESOLVED', 1700000000000)");
         }
     }
 
@@ -290,7 +287,7 @@ class SchemaIT {
         assertEquals(createsChangelogTable() ? "tables=0 changelog=true" : "tables=0 changelog=false", afterValidate);
         if (minor == 6) {
             // 26.6 applies the extension's changesets instead of exporting them, then still refuses (KF-19, L-53)
-            assertEquals("tables=10 changelog=true", afterManual);
+            assertEquals("tables=8 changelog=true", afterManual);
         } else {
             assertEquals("tables=0 changelog=true", afterManual);
             String export = manualExport.toLowerCase(Locale.ROOT);
@@ -304,7 +301,7 @@ class SchemaIT {
     void durableStateSurvivesRestartsAndUpgrades() throws Exception {
         Map<String, Step> steps = upgrades.get();
         Step seeded = steps.get("seeded");
-        assertEquals(10, seeded.changesets().size(), seeded.changesets().toString());
+        assertEquals(8, seeded.changesets().size(), seeded.changesets().toString());
         assertTrue(seeded.rows().values().stream().allMatch(rows -> !rows.isEmpty()), seeded.rows().toString());
         for (String name : List.of("restart", "keycloak-upgrade")) {
             Step step = steps.get(name);
@@ -358,8 +355,8 @@ class SchemaIT {
 
     private static void assertSwitchyardSchema(String name) throws SQLException {
         try (Connection connection = connect(name); Statement statement = connection.createStatement()) {
-            assertEquals(10, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
-            assertEquals(10, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
+            assertEquals(8, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
+            assertEquals(8, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
             // a large object outlives its deleted row and is not supported by every PostgreSQL-compatible database (keycloak/keycloak#55605)
             assertEquals(0, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'oid' AND table_name LIKE '%switchyard%'"));
             assertEquals(2, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'switchyard_outbox' AND data_type = 'text'"));

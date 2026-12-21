@@ -13,10 +13,8 @@ import org.switchyardforkeycloak.spi.store.SwitchyardCutMemberEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
-import org.switchyardforkeycloak.spi.store.SwitchyardOutcomeEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
-import org.switchyardforkeycloak.spi.store.SwitchyardSplitMemberEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
 /**
@@ -32,7 +30,7 @@ public final class SwitchyardJpaEntityProviderFactory implements JpaEntityProvid
 
     static final List<Class<?>> ENTITIES = List.of(SwitchyardStateEntity.class, SwitchyardEpochGuardEntity.class, SwitchyardObligationEntity.class,
             SwitchyardDispatchEntity.class, SwitchyardReceiptEntity.class, SwitchyardCutEntity.class, SwitchyardCutMemberEntity.class,
-            SwitchyardOwnerEntity.class, SwitchyardSplitMemberEntity.class, SwitchyardOutcomeEntity.class);
+            SwitchyardOwnerEntity.class);
 
     @Override
     public JpaEntityProvider create(KeycloakSession session) {

@@ -12,7 +12,5 @@ public enum DispatchState {
     /** Accepted into a controller queue incarnation, waiting for its outcome. */
     QUEUED,
     /** Failed permanently, until the operator requeues or removes it. */
-    DEAD_LETTER,
-    /** The coordinator of a split original group, never sent itself. */
-    SPLIT
+    DEAD_LETTER
 }

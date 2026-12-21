@@ -9,8 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -28,8 +30,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.spi.store.DispatchStore.Claim;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
+import org.keycloak.switchyard.spi.store.DispatchStore.Disposition;
+import org.keycloak.switchyard.spi.store.DispatchStore.Entry;
 import org.keycloak.switchyard.spi.store.DispatchStore.NewObligation;
 import org.keycloak.switchyard.spi.store.DispatchStore.Refusal;
 import org.switchyardforkeycloak.spi.store.Buckets;
@@ -75,7 +80,6 @@ class DispatchStoreTest {
         inTransaction(em -> {
             SwitchyardDispatchEntity dispatch = em.find(SwitchyardDispatchEntity.class, group);
             assertEquals(DispatchState.PENDING, dispatch.getState());
-            assertEquals(group, dispatch.getOriginalGroupId());
             assertEquals(Buckets.of(group), dispatch.getBucket());
             assertEquals(NOW, dispatch.getDueAt());
             List<SwitchyardObligationEntity> obligations = em.createQuery("SELECT b FROM SwitchyardObligationEntity b WHERE b.groupId = :g"
@@ -273,6 +277,157 @@ class DispatchStoreTest {
         });
     }
 
+    @Test
+    void aFailedItemDeadLettersTheWholeGroupWhichSurvivesARestart() {
+        String group = group(List.of(obligation("user:u1", null), obligation("session:s1", "user:u1")), NOW);
+        List<String> ids = obligations(group);
+        Claim claim = claim(group).claim();
+
+        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
+                Disposition.deadLetter("not_applicable")), NOW + 10)));
+
+        List<Entry> entries = inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10));
+        assertEquals(ids, entries.stream().map(Entry::obligationId).toList());
+        for (Entry entry : entries) {
+            assertEquals(group, entry.groupId());
+            assertEquals(DispatchState.DEAD_LETTER, entry.state());
+            assertEquals("not_applicable", entry.reason());
+            assertNull(entry.dueAt());
+        }
+        assertEquals(List.of(), inTransaction(em -> DispatchStore.due(em, SOURCE, EPOCH, 0, Long.MAX_VALUE - 1, 10)));
+    }
+
+    @Test
+    void aRetryKeepsTheGroupUntilItsLatestRetryTime() {
+        String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
+        List<String> ids = obligations(group);
+        Claim claim = claim(group).claim();
+
+        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.retry(NOW + 100, "timeout"),
+                ids.get(1), Disposition.retry(NOW + 200, "timeout")), NOW + 10)));
+
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PENDING, row.getState());
+            assertEquals(NOW + 200, row.getDueAt());
+            assertEquals(NOW + 10, row.getFailedSince());
+            return null;
+        });
+    }
+
+    @Test
+    void aGroupRetiresOnlyWhenEveryObligationIsResolved() {
+        String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
+        List<String> ids = obligations(group);
+        Claim claim = claim(group).claim();
+
+        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved()), NOW)));
+        assertEquals(0, count(em -> DispatchStore.settle(em, UUID.randomUUID().toString(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
+                Disposition.resolved()), NOW)), "another attempt's outcome is stale");
+        assertEquals(2, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
+
+        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
+                Disposition.resolved()), NOW)));
+        assertStoreEmpty();
+    }
+
+    @Test
+    void requeueRestartsTheWholeGroupAfterTheFenceAndMakesOldOutcomesStale() {
+        String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
+        List<String> ids = obligations(group);
+        Claim claim = claim(group).claim();
+        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(1), Disposition.deadLetter("refused")), NOW));
+
+        assertEquals(2, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", List.of(ids.get(1)), NOW + 1)));
+
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PENDING, row.getState());
+            assertNull(row.getAttemptId());
+            assertNull(row.getReason());
+            assertNull(row.getFailedSince());
+            assertEquals(FENCE, row.getDueAt(), "a requeued group waits for the old attempt's fence");
+            return null;
+        });
+        assertEquals(ids, obligations(group), "requeue keeps the obligation IDs");
+        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
+                Disposition.resolved()), NOW + 2)), "the old attempt cannot retire the requeued group");
+        assertEquals(0, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "other-realm", ids, NOW + 2)));
+    }
+
+    @Test
+    void requeueLeavesAnAttemptInProgressAlone() {
+        String group = group(List.of(obligation("user:u1", null)), NOW);
+        Claim claim = claim(group).claim();
+
+        assertEquals(0, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", obligations(group), NOW + 1)));
+        assertEquals(claim.attemptId(), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, group).getAttemptId()));
+    }
+
+    @Test
+    void removalDropsTheWholeGroupWithoutConfirmingIt() {
+        String group = group(List.of(obligation("user:u1", null), obligation("session:s1", "user:u1")), NOW);
+        List<String> ids = obligations(group);
+        Claim claim = claim(group).claim();
+
+        assertEquals(2, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of(ids.get(0)))));
+
+        assertStoreEmpty();
+        long receipts = inTransaction(em -> em.createQuery("SELECT COUNT(r) FROM SwitchyardReceiptEntity r", Long.class).getSingleResult());
+        assertEquals(0, receipts);
+        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
+                Disposition.resolved()), NOW + 2)));
+    }
+
+    @Test
+    void administeringAllTakesOnlyDeadLetters() {
+        String dead = group(List.of(obligation("user:u1", null)), NOW);
+        String pending = group(List.of(obligation("user:u2", null)), NOW + 1_000);
+        Claim claim = claim(dead).claim();
+        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(obligations(dead).get(0), Disposition.deadLetter("refused")), NOW));
+
+        assertEquals(1, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", null, NOW + 1)));
+        claim(dead, FENCE + 1);
+        count(em -> DispatchStore.settle(em, inTransaction(e -> e.find(SwitchyardDispatchEntity.class, dead).getAttemptId()),
+                Map.of(obligations(dead).get(0), Disposition.deadLetter("refused")), FENCE + 1));
+        assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", null)));
+
+        inTransaction(em -> {
+            assertNull(em.find(SwitchyardDispatchEntity.class, dead));
+            assertEquals(DispatchState.PENDING, em.find(SwitchyardDispatchEntity.class, pending).getState());
+            return null;
+        });
+    }
+
+    @Test
+    void theAdministratorSeesEachGroupAndActsOnItAsAWhole() {
+        String dead = group(List.of(obligation("user:u1", null), obligation("session:s1", "user:u1")), NOW);
+        // created later, so the listing does not depend on the order of the random group IDs
+        String pending = UUID.randomUUID().toString();
+        inTransaction(em -> {
+            DispatchStore.record(em, SOURCE, EPOCH, pending, List.of(obligation("user:u2", null)), NOW + 1, NOW + 1_000);
+            return null;
+        });
+        List<String> ids = obligations(dead);
+        Claim claim = claim(dead).claim();
+        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(1), Disposition.deadLetter("not_applicable")), NOW));
+
+        List<OutboxEntryView> entries = inTransaction(em -> new StoreOutboxAdministration(s -> em, SOURCE, () -> EPOCH).entries(null, "realm", 10));
+
+        assertEquals(List.of(dead, dead, pending), entries.stream().map(OutboxEntryView::group).toList());
+        assertEquals(OutboxEntryView.Status.DEAD_LETTER, entries.get(0).status());
+        assertEquals("not_applicable", entries.get(1).reason());
+        assertNull(entries.get(1).nextAttemptAt());
+        assertEquals(OutboxEntryView.Status.PENDING, entries.get(2).status());
+        assertEquals(NOW + 1_000, entries.get(2).nextAttemptAt());
+        assertEquals(List.of(), inTransaction(em -> new StoreOutboxAdministration(s -> em, SOURCE, () -> "epoch-0").entries(null, "realm", 10)));
+        assertEquals(2, count(em -> new StoreOutboxAdministration(s -> em, SOURCE, () -> EPOCH).requeue(null, "realm", List.of(ids.get(0)),
+                Instant.ofEpochMilli(NOW + 1))));
+        assertEquals(3, count(em -> new StoreOutboxAdministration(s -> em, SOURCE, () -> EPOCH).remove(null, "realm", List.of(ids.get(1),
+                obligations(pending).get(0)))));
+        assertStoreEmpty();
+    }
+
     private ClaimResult claim(String candidate) {
         return claim(candidate, NOW);
     }
@@ -299,6 +454,20 @@ class DispatchStoreTest {
         return em.createQuery("SELECT b.obligationId FROM SwitchyardObligationEntity b WHERE b.groupId = :g", String.class)
                 .setParameter("g", group)
                 .getSingleResult();
+    }
+
+    private List<String> obligations(String group) {
+        return inTransaction(em -> em.createQuery("SELECT b.obligationId FROM SwitchyardObligationEntity b WHERE b.groupId = :g"
+                + " ORDER BY b.groupPosition", String.class).setParameter("g", group).getResultList());
+    }
+
+    private void assertStoreEmpty() {
+        inTransaction(em -> {
+            for (String entity : List.of("SwitchyardDispatchEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity")) {
+                assertEquals(0L, em.createQuery("SELECT COUNT(x) FROM " + entity + " x", Long.class).getSingleResult(), entity);
+            }
+            return null;
+        });
     }
 
     private static List<String> sorted(String... ids) {

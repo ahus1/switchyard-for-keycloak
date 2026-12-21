@@ -13,7 +13,7 @@ public final class Buckets {
     }
 
     /** The bucket of an original group, the same for all its obligations and scheduling rows, on every node and across restarts. */
-    public static short of(String originalGroupId) {
-        return (short) Math.floorMod(originalGroupId.hashCode(), COUNT);
+    public static short of(String groupId) {
+        return (short) Math.floorMod(groupId.hashCode(), COUNT);
     }
 }

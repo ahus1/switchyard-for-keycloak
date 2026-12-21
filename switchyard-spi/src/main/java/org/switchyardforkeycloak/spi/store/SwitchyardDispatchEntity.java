@@ -23,9 +23,6 @@ public class SwitchyardDispatchEntity {
     @Column(name = "GROUP_ID", length = 36)
     private String groupId;
 
-    @Column(name = "ORIGINAL_GROUP_ID", nullable = false, length = 36)
-    private String originalGroupId;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "SOURCE_CLUSTER", nullable = false, length = 16)
     private ClusterName sourceCluster;
@@ -72,14 +69,6 @@ public class SwitchyardDispatchEntity {
 
     public void setGroupId(String groupId) {
         this.groupId = groupId;
-    }
-
-    public String getOriginalGroupId() {
-        return originalGroupId;
-    }
-
-    public void setOriginalGroupId(String originalGroupId) {
-        this.originalGroupId = originalGroupId;
     }
 
     public ClusterName getSourceCluster() {

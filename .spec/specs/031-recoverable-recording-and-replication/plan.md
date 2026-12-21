@@ -250,6 +250,23 @@ Conclusion: restarts and Keycloak upgrades preserve local obligations (`R-SPI-87
 
 Conclusion: claims on the actual schema keep T-408's guarantees across nodes, and both timestamp indexes serve their scans; the write cost of about 1.5 ms per recorded transaction is acceptable beside a login, so the design stands.
 
+### Group outcomes and administration (T-413)
+
+`DispatchStore` settles, requeues, removes and lists whole groups; `StoreOutboxAdministration` offers these through `OutboxAdministration`, which `OutboxResource` now takes, and stays staged until T-432 replaces `JpaOutbox`.
+`DispatchStoreTest` covers it on H2, and `SchemaIT` and `DispatchClaimIT` pass on PostgreSQL with the smaller schema:
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='DispatchStoreTest,SwitchyardSchemaTest,OutboxResourceTest,JpaOutboxTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SchemaIT,DispatchClaimIT' -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- One dead-letter outcome makes the whole group a dead letter with its reason; retries make it pending at the latest due time; it retires only when every member is reported resolved, and an outcome of an older attempt changes nothing.
+- A requeue by any member's ID makes the whole group pending after its retry fence and clears the attempt, so the earlier attempt's outcomes are stale; it leaves a group with an attempt in progress alone.
+- A removal deletes the whole group without a receipt or confirmation; `all` takes only dead letters.
+- The list shows each obligation with its group, its state and reason, in recording order, scoped to the source and the current epoch.
+
+Conclusion: the target applies a batch in one transaction with one outcome, so an all-or-nothing group needs neither split membership nor outcome rows; the schema drops both tables and the original group column (`D-364`).
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -265,21 +282,19 @@ For a future destructive changeset use a simple state precondition only where po
 |---|---|
 | `SWITCHYARD_STATE` | Singleton committed generation, destination, capture mode, active source, epoch, clone marker, drain phase, direction and absolute deadline; compare and update under row lock. Retain across sleep and upgrades. |
 | `SWITCHYARD_OUTBOX` | One immutable row per obligation: UUID primary key also used by administration, local source, epoch, realm, original group UUID and position, bucket, kind, owner references, optional sealed wire item and authenticated header, creation time. |
-| `SWITCHYARD_DISPATCH` | One mutable row per scheduling group: group UUID primary key, original group UUID, source, epoch, bucket, state, attempt UUID, route, incarnation, retry fence, due time, failure start, reason code and version. |
+| `SWITCHYARD_DISPATCH` | One mutable row per group: group UUID primary key, source, epoch, bucket, state, attempt UUID, route, incarnation, retry fence, due time, failure start, reason code and version. |
 | `SWITCHYARD_RECEIPT` | Unique composite key of epoch, source, realm and obligation ID only. No payload, attempt, sequence or timestamps. |
-| Auxiliary relations | Owner dependencies for sessions, users and hashed single-use keys; exceptional split membership and terminal outcomes. Remove dependent metadata with the corresponding work. |
+| Auxiliary relations | Owner dependencies for sessions, users and hashed single-use keys. Remove dependent metadata with the corresponding work. |
 
 Insert the obligations and their single dispatch row atomically with the captured change (`D-364`).
-Initially the scheduling group ID is the original group ID, so no separate membership writes are needed.
-Claim, reserve, retry and record acceptance once per scheduling group without rewriting its obligations.
+The group is the source transaction's batch and stays one unit for its whole life, as the target applies it in one transaction with one outcome (`R-APL-38`).
+Claim, reserve, retry and record acceptance once per group without rewriting its obligations.
 If a send combines groups, reserve all affected rows in stable ID order and retain their separate identities.
 
-Only when outcomes or administrative actions diverge, lock the original dispatch row and atomically record the partition by obligation ID there.
-Keep that row as the original group's coordinator, with no due time, and create child dispatch rows for independently scheduled subsets, including separately requeueable dead letters.
-Each child names the original group and its member IDs; reconstruct it from the original positions without copying payloads.
-Record resolved or explicitly abandoned members separately from pending ones.
-Preserve matching in-flight attempts for unaffected members and invalidate stale results for requeued or removed members.
-Callbacks resolve obligation IDs through the outbox primary key and the original coordinator, not an attempt index.
+Settle a group from the per-obligation outcomes by its worst one: any dead letter makes the whole group a dead letter, else any retry makes it pending again at the latest due time, and only when every member is resolved does it retire.
+A requeue or removal of a named obligation acts on its whole group; `all` takes only dead letters.
+Requeue clears the attempt, so replies to the earlier attempt are stale; a requeue skips a group whose attempt is in progress, a removal does not.
+Callbacks resolve obligation IDs through the outbox primary key and the group, not an attempt index.
 Retire the group and its scheduling metadata atomically when settled; removal is not confirmation.
 Keep counts, switch cuts and receipts per obligation, not per scheduling row.
 
@@ -324,7 +339,7 @@ Keep the whole group together across retries; neither bucket nor timestamp deter
 Rotate the dispatcher's starting bucket across scans and stagger it across nodes.
 Seek `due_at <= now` in `(due_at, group_id)` order with bounded pages, visiting every bucket even under sustained writes.
 For backlog age take the minimum of the first pending timestamp per bucket in one database query, not one network round trip per bucket.
-Check dispatch state and split membership before selecting each bucket's oldest pending obligation, skipping dead letters and resolved siblings.
+Check dispatch state before selecting each bucket's oldest pending obligation, skipping dead letters.
 Do not add an unbucketed timestamp index for status or administration that recreates the same write hotspot.
 Retain the oldest-entry index unless measurements justify an alternative that preserves the metric.
 Leave database-specific tuning such as PostgreSQL `fillfactor` to measurements.
@@ -635,9 +650,11 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
 - **D-363** Distribute both timestamp indexes across 64 stable buckets by original group.
   A random ID after the timestamp breaks ties but does not distribute successive timestamps across the tree.
   Revisit the bucket count against measured insert latency and scan cost, not worker count.
-- **D-364** Separate immutable obligations from batch scheduling, splitting only when members need different outcomes.
+- **D-364** Separate immutable obligations from batch scheduling, and keep a group all or nothing: it settles, requeues and is removed as a whole.
   Per-item updates and secondary indexes on state or incarnation multiply writes on the common path.
-  Accept bounded recovery scans instead; revisit if queue replacement or idle detection cannot recover promptly at scale.
+  The target applies a batch in one transaction with one outcome (`R-APL-38`), so members of one group rarely diverge, and receipts make a re-sent member that was applied a no-op.
+  Rejected: splitting a group into child groups with a membership and an outcome table when members' outcomes or administration diverge, which keeps per-obligation dead letters but adds two tables, a coordinator row and their recovery for a case the target does not produce; a current-group column on each obligation, which still rewrites obligations on the rare path and leaves the original group's identity to reconstruct.
+  Accept bounded recovery scans instead; revisit if queue replacement or idle detection cannot recover promptly at scale, or if a target starts to apply members of one batch separately.
 - **D-365** Combine optimistic versions on mutable coordination rows with short non-waiting pessimistic dispatch claims and durable attempt reservations.
   An optimistic check after delivery is too late to exclude another sender; a dispatch lock across HTTP unnecessarily blocks callbacks.
   Revisit if a supported dialect cannot skip busy claims or a reservation cannot cover the full send and fence.
