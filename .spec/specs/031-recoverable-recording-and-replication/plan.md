@@ -314,6 +314,27 @@ Results: `CycleStoreTest` (5 tests), `StateStoreTest` (11 tests), `DispatchClaim
 
 Conclusion: the rejection of batches while sleeping (`R-CAP-3`) follows from the local epoch check of T-417, which also races sleep against a blocked apply on each database.
 
+### Obligations in the writer (T-416)
+
+`WriterCapture` records each obligation in the transaction that makes the change, staged until T-432 replaces the production capture:
+`WriterRowListener` turns every write of a session row into a snapshot obligation (`D-369`), the probe's provider wrappers add user and federated user snapshots and sealed items, and a Hibernate before-completion step seals and inserts them after the last flush.
+26.6's batched session writes are left to the preflight check of T-432 (`R-PRE-20`).
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='WriterCaptureTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=WriterBoundaryIT -Dfailsafe.failIfNoSpecifiedTests=false -Dkeycloak.blue.version=V -Dkeycloak.green.version=V
+```
+
+- A user write and its `USER_UPSERT` obligation commit with the same transaction ID (`xmin`), and so do a federated attribute and its `FEDERATED_USER_UPSERT`; a rollback leaves no obligation.
+- A sealing failure fails the commit with status 500 and leaves neither the attribute, the event nor an obligation (`R-SPI-108`).
+- An immediate event commits its `STORED_EVENT` with the event row, and a single-use write survives a rollback as `SINGLE_USE_PUT` in a group of its own, owned by a hash of its key; neither the key nor the event's detail appears in the rows or the logs (`R-SPI-114`, `R-TST-44`).
+- A login, two refreshes and a logout of an offline session record one `SESSION_SYNC` each, with the transaction ID of the session row's write.
+- An applied batch records nothing, so an inbound apply does not echo.
+- While recording, removing every session of a realm in one statement fails with status 500 and the sessions remain (`R-SPI-119`).
+- The probe's persister wrapper needs a higher order than Keycloak's JPA persister (100) to be the default provider.
+
+Results: `WriterCaptureTest` (5 tests) and `WriterBoundaryIT` on 26.6.4 (24 tests), 26.7.5 (24 tests, one skipped as before) and 26.8.3 (24 tests, one skipped as before) and the module verify (3:20 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -406,6 +427,10 @@ For a deferred session change insert its obligation **only in the transaction th
 The relay cannot see that obligation until the session change commits; an absent row before then is not evidence of logout.
 Bind related user work through the session's user dependency and preserve each actual transaction's group.
 Require the hook to cover inserts and removals, including bulk operations, as well as updates.
+Every insert, update and delete of a user or client session row, a timestamp-only update included, records a snapshot of its session in the writing transaction (`D-369`); events no longer add session obligations.
+Of the persister's bulk statements, which raise no row events, `updateLastSessionRefreshes` records one snapshot per session, `removeUserSessions` of a realm is refused while recording (`R-SPI-119`), `onUserRemoved` is covered by the user's `USER_DELETE`, `onClientRemoved` and `onRealmRemoved` by the freeze, and `removeExpired` needs nothing, as the target expires its own sessions.
+Where Keycloak writes session rows outside this hook, the preflight check reports it once T-432 activates this capture: 26.6's batched session writes as an error that refuses a wake and a cutover (`R-PRE-20`), and online sessions kept only in memory, which write no rows, as a warning (`R-PRE-19`).
+A snapshot stores the `OutboxEntries.Snapshot` identifiers without a sealed header; a sealed item stores the sealed `SwitchyardItem` and a header with the schema version, realm name, source version, key ID and capture time; sealing runs before completion, so its failure fails the commit.
 If the hook cannot identify the originating epoch and distinguish mirror writes, stop at `A-99`; neither delayed dispatch nor a longer grace period fixes that gap.
 Propagate failures and set rollback-only even when an event listener caller catches the exception.
 Keep immediate surviving single-use writes separate on rollback; never send rolled-back user or session work.
@@ -719,6 +744,10 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   `@Lob` maps to a PostgreSQL `oid` large object, which outlives its deleted row and which some PostgreSQL-compatible databases lack (keycloak/keycloak#55605); time zone columns differ between dialects.
   Rejected: `BLOB` or `@Lob` columns and `TIMESTAMP` columns.
   Revisit if a supported database cannot hold the largest item in its `NCLOB` mapping.
+- **D-369** Take a session's obligation from every write of its user or client session rows, timestamp-only updates included, in the transaction that writes them, through Hibernate's row events, and no longer from events.
+  The row write is the only point that sees every change of a session in the transaction that commits it, including the deferred and detached writes that run after the request's own transaction; an event names neither those writes nor their transaction.
+  Rejected: a realm-wide logout item for the bulk removal, as a reordering could resurrect or remove the wrong sessions and the freeze already rejects the administrator's sign-out of all sessions; replaying Infinispan's session changelog at the target, whose tasks are code without a wire format, differ between minors, need exactly-once, in-order delivery and miss the bulk and detached paths.
+  Revisit if Keycloak writes a session change without a row event, or offers a supported session change log.
 
 ## Requirement → verification mapping
 
@@ -732,7 +761,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CaptureMonitorTest`, `NodeReportsTest`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
 | `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
-| `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
+| `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-SPI-119`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
 | `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |
 | `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
 | `R-APL-38`, `R-TST-40` | `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
@@ -747,6 +776,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
 | `R-STA-41`, `R-STA-42`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
+| `R-PRE-2`, `R-PRE-19`, `R-PRE-20` | `PreflightTest`, `CutoverTest`: a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes; a wake and a cutover refused while a node writes in batches. |
 | `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |
 
 Keep the default continuation scenario in `verify`: log in, interrupt dispatch, start the clone, lose the queue, recover, switch, refresh the same session and roll back.

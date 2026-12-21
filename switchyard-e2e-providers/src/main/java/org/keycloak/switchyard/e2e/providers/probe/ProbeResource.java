@@ -25,8 +25,11 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.storage.UserStorageUtil;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.transaction.JtaTransactionManagerLookup;
 
 /**
@@ -80,10 +83,32 @@ public final class ProbeResource {
         em().createNativeQuery("UPDATE PROBE_STATE SET EPOCH = ?1 WHERE ID = 1").setParameter(1, epoch).executeUpdate();
     }
 
+    /** Makes the writer capture record for the epoch in the body, on the route {@code route} (T-416). */
+    @POST
+    @Path("capture")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public void record(Map<String, Object> body) {
+        ProbeCapture.record((String) body.get("epoch"), CaptureRoute.valueOf((String) body.get("route")));
+    }
+
+    /** Makes sealing fail while {@code fail} is set, so a test sees that the writer then fails too. */
+    @POST
+    @Path("capture/sealing")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public void sealing(Map<String, Object> body) {
+        ProbeCapture.failSealing(Boolean.TRUE.equals(body.get("fail")));
+    }
+
+    @DELETE
+    @Path("capture")
+    public void sleep() {
+        ProbeCapture.sleep();
+    }
+
     /**
      * Makes the requested writes for one user in this request's transaction, then rolls it back if {@code fail} is set. The body may have
      * {@code mirror}, {@code attribute}, {@code removeAttribute}, {@code federatedSet}, {@code federatedRemove}, {@code event} ({@code success} or {@code error}) with
-     * {@code immediate}, {@code singleUse}, {@code userSession}, {@code slowAttribute}, {@code sleepMillis} and {@code fail}.
+     * {@code immediate} and {@code eventDetail}, {@code singleUse}, {@code userSession}, {@code removeRealmSessions}, {@code slowAttribute}, {@code sleepMillis} and {@code fail}.
      * {@code sleepMillis} holds the transaction open after its writes, before it completes; {@code slowAttribute} sets the attribute
      * {@code probe-slow}, which a test's deferred trigger can delay at commit (T-407).
      */
@@ -118,6 +143,9 @@ public final class ProbeResource {
             if (body.get("immediate") != null) {
                 event.storeImmediately(Boolean.TRUE.equals(body.get("immediate")));
             }
+            if (body.get("eventDetail") != null) {
+                event.detail("probe", (String) body.get("eventDetail"));
+            }
             if ("error".equals(body.get("event"))) {
                 event.error("probe");
             } else {
@@ -125,12 +153,17 @@ public final class ProbeResource {
             }
         }
         if (body.get("singleUse") != null) {
-            result.put("singleUse", Boolean.toString(session.singleUseObjects().putIfAbsent((String) body.get("singleUse"), 300)));
+            String key = (String) body.get("singleUse");
+            result.put("singleUse", Boolean.toString(session.singleUseObjects().putIfAbsent(key, 300)));
+            ProbeCapture.capture().singleUse(session, realm.getId(), new SingleUsePut(key, System.currentTimeMillis() + 300_000, null));
         }
         if (Boolean.TRUE.equals(body.get("userSession"))) {
             UserSessionModel userSession = session.sessions().createUserSession(KeycloakModelUtils.generateId(), realm, user, user.getUsername(),
                     "127.0.0.1", "probe", false, null, null, UserSessionModel.SessionPersistenceState.PERSISTENT);
             result.put("userSession", userSession.getId());
+        }
+        if (Boolean.TRUE.equals(body.get("removeRealmSessions"))) {
+            session.getProvider(UserSessionPersisterProvider.class).removeUserSessions(realm, false);
         }
         if (body.get("slowAttribute") != null) {
             user.setSingleAttribute("probe-slow", (String) body.get("slowAttribute"));

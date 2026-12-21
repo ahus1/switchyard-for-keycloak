@@ -74,6 +74,14 @@ public final class CaptureSwitch {
         }
     }
 
+    /**
+     * The committed state this node acts on, with its recording epoch, or {@code null} while it sleeps without a committed generation;
+     * a protected writer reads it once and stays bound to its epoch (R-SPI-101).
+     */
+    public CaptureRecord view() {
+        return record;
+    }
+
     /** Whether the node captures and sends its changes (R-CAP-3). */
     public boolean recording() {
         return recording;
