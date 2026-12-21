@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-412, the scheduling groups alongside `JpaOutbox`; T-411 added the version 4 records and headers, with recording epoch and attempt on the batch and obligation and group on the item, all bound in the authenticated data, while production still sends them empty until T-432.
+Next: T-413, split membership, terminal dispositions, requeue and removal on top of `DispatchStore`; T-412 stores and claims scheduling groups on the actual schema, proven across two nodes on PostgreSQL by `DispatchClaimIT`.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -100,12 +100,13 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-410.
   Outcome: the batch carries `recordingEpoch` and `attemptId`, the item `obligationId` and `groupId`, all in the authenticated data under the unchanged label; `SCHEMA_VERSION` is 4 and no constructor keeps the old shape, as versions are not mixed.
 
-- [ ] **T-412 Store and claim scheduling groups.**
+- [x] **T-412 Store and claim scheduling groups.**
   Implement atomic immutable obligations and one dispatch row per group, ordered owner relations, due scans, short non-waiting claims, version checks and durable reservations in a new implementation alongside `JpaOutbox` (`D-358`, `D-364`, `D-365`, `R-SPI-76`, `R-SPI-77`).
   Repeat T-408's competing claims on the actual schema and inspect PostgreSQL insert and due-scan costs with both timestamp indexes before building on them.
   Use a second transaction to simulate the callback update until T-422 supplies the endpoint.
   Done when: `OutboxIT` proves concurrent nodes cannot claim the same work, a busy member prevents a partial claim without stalling unrelated keys, and a stale update cannot overwrite a committed callback.
   Prerequisites: T-411.
+  Outcome: `DispatchStore` holds the staged store and `DispatchClaimIT` the PostgreSQL proof, instead of `OutboxIT`, which keeps covering the production `JpaOutbox` until T-432; a queued group still blocks its owners until T-418.
 
 - [ ] **T-413 Settle divergent outcomes without losing group identity.**
   Implement split membership, terminal dispositions, requeue and targeted removal through `OutboxResource` (`R-SPI-103`, `R-SPI-113`, `R-APL-33`, `R-TST-42`).

@@ -71,6 +71,20 @@
             <artifactId>testcontainers-postgresql</artifactId>
         </dependency>
         <dependency>
+            <!-- DispatchClaimIT runs the extension's staged store through Hibernate on the changelog's schema in PostgreSQL (031) -->
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-model-jpa</artifactId>
+            <version>${keycloak.baseline.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <!-- keeps slf4j-simple as the only provider, so the tests' evidence lines reach the output -->
+                    <groupId>org.jboss.slf4j</groupId>
+                    <artifactId>slf4j-jboss-logmanager</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <!-- the transaction probes read and lock rows through a connection of their own (031) -->
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
@@ -181,6 +195,7 @@
                         <exclude>**/MultiNodeIT.java</exclude>
                         <exclude>**/WriterBoundaryIT.java</exclude>
                         <exclude>**/CloneBoundaryIT.java</exclude>
+                        <exclude>**/DispatchClaimIT.java</exclude>
                         <exclude>**/OrderingPrototypeIT.java</exclude>
                         <exclude>**/ProxyHaIT.java</exclude>
                         <exclude>**/SchemaIT.java</exclude>
@@ -227,6 +242,7 @@
                                 <include>**/MultiNodeIT.java</include>
                                 <include>**/WriterBoundaryIT.java</include>
                                 <include>**/CloneBoundaryIT.java</include>
+                                <include>**/DispatchClaimIT.java</include>
                                 <include>**/OrderingPrototypeIT.java</include>
                                 <include>**/ProxyHaIT.java</include>
                                 <include>**/SchemaIT.java</include>
