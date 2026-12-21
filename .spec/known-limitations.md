@@ -145,6 +145,10 @@ Operators plan around a constraint or do extra work.
   The window normally ends when the process stops, but its length is not guaranteed, and a departure is not guaranteed after a crash, forced kill or controller outage that outlasts the wait (`R-PRX-147`).
   The operator avoids a switch or freeze change until the old proxy has stopped, checking its Pod or process and not only the rollout.
   - Source: [038 spec](specs/038-coordinated-shutdown/spec.md); status: accepted, as a separate admission guard would add a wait and a failure mode (`D-355`); not planned.
+- **L-53** On Keycloak 26.6 and 26.7, the first start with the extension changes the database even when the migration strategy `manual` or `validate` makes Keycloak refuse to start: both create the extension's changelog table, and 26.6 under `manual` creates all of the extension's tables instead of writing them to the export file.
+  The changelog table is created without Keycloak's database lock, so when several nodes first start with the extension at the same moment, one of them can fail to start.
+  The operator starts one node first, and under `manual` on 26.6 starts the node again after the refusal.
+  - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md); status: accepted, as Keycloak 26.7 and 26.8 fix it (`KF-19`); not planned.
 
 ## Removed
 

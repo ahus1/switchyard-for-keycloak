@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The entities map their NCLOB columns as Keycloak does, as a nationalized string without @Lob, which Hibernate's schema validator reads as NVARCHAR; this test-only override lets it accept the CLOB the changelog creates.
+     Never use @Lob in the entities: on PostgreSQL Hibernate then stores the text as a large object, which outlives its deleted row (keycloak/keycloak#55605). -->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.1">
+    <entity class="org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity" metadata-complete="false">
+        <attributes>
+            <basic name="sealedItem">
+                <column name="SEALED_ITEM"/>
+                <lob/>
+            </basic>
+            <basic name="sealedHeader">
+                <column name="SEALED_HEADER"/>
+                <lob/>
+            </basic>
+        </attributes>
+    </entity>
+</entity-mappings>

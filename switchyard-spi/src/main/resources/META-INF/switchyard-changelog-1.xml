@@ -1,0 +1,300 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.1.xsd">
+
+    <!-- one row, written with the first publication of a routing decision (R-PRX-157); unindexed version (D-365) -->
+    <changeSet author="switchyard" id="switchyard-1-state">
+        <createTable tableName="SWITCHYARD_STATE">
+            <column name="ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="GENERATION" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="DESTINATION" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="CAPTURE_MODE" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ACTIVE_SOURCE" type="VARCHAR(16)"/>
+            <column name="EPOCH" type="VARCHAR(36)"/>
+            <column name="CLONE_MARKER" type="VARCHAR(36)"/>
+            <column name="CLONE_MARKED_AT" type="BIGINT"/>
+            <column name="CLONE_VERIFIED" type="BOOLEAN"/>
+            <column name="DRAIN_PHASE" type="VARCHAR(32)"/>
+            <column name="DRAIN_DIRECTION" type="VARCHAR(32)"/>
+            <column name="DRAIN_DEADLINE" type="BIGINT"/>
+            <column name="VERSION" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_STATE" columnNames="ID" constraintName="PK_SWITCHYARD_STATE"/>
+    </changeSet>
+
+    <!-- a fixed set of stripes that fence apply against sleep, one per bucket -->
+    <changeSet author="switchyard" id="switchyard-1-epoch-guard">
+        <createTable tableName="SWITCHYARD_EPOCH_GUARD">
+            <column name="STRIPE" type="SMALLINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_EPOCH_GUARD" columnNames="STRIPE" constraintName="PK_SWITCHYARD_EPOCH_GUARD"/>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="0"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="1"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="2"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="3"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="4"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="5"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="6"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="7"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="8"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="9"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="10"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="11"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="12"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="13"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="14"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="15"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="16"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="17"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="18"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="19"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="20"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="21"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="22"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="23"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="24"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="25"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="26"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="27"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="28"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="29"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="30"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="31"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="32"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="33"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="34"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="35"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="36"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="37"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="38"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="39"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="40"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="41"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="42"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="43"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="44"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="45"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="46"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="47"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="48"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="49"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="50"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="51"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="52"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="53"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="54"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="55"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="56"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="57"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="58"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="59"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="60"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="61"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="62"/></insert>
+        <insert tableName="SWITCHYARD_EPOCH_GUARD"><column name="STRIPE" valueNumeric="63"/></insert>
+    </changeSet>
+
+    <!-- immutable obligations, three of the six delivery indexes (D-363, D-364) -->
+    <changeSet author="switchyard" id="switchyard-1-outbox">
+        <createTable tableName="SWITCHYARD_OUTBOX">
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REALM_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="GROUP_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="GROUP_POSITION" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="BUCKET" type="SMALLINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="KIND" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OWNER_KEY" type="VARCHAR(64)"/>
+            <column name="CONTAINER_KEY" type="VARCHAR(64)"/>
+            <column name="SEALED_ITEM" type="NCLOB"/>
+            <column name="SEALED_HEADER" type="NCLOB"/>
+            <column name="CREATED_AT" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_OUTBOX" columnNames="OBLIGATION_ID" constraintName="PK_SWITCHYARD_OUTBOX"/>
+        <createIndex tableName="SWITCHYARD_OUTBOX" indexName="IDX_SWITCHYARD_OUTBOX_GROUP">
+            <column name="GROUP_ID" type="VARCHAR(36)"/>
+            <column name="GROUP_POSITION" type="INT"/>
+        </createIndex>
+        <createIndex tableName="SWITCHYARD_OUTBOX" indexName="IDX_SWITCHYARD_OUTBOX_OLDEST">
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)"/>
+            <column name="EPOCH" type="VARCHAR(36)"/>
+            <column name="BUCKET" type="SMALLINT"/>
+            <column name="CREATED_AT" type="BIGINT"/>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- scheduling rows, two of the six delivery indexes; unindexed version (D-363, D-364, D-365) -->
+    <changeSet author="switchyard" id="switchyard-1-dispatch">
+        <createTable tableName="SWITCHYARD_DISPATCH">
+            <column name="GROUP_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ORIGINAL_GROUP_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="BUCKET" type="SMALLINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="STATE" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ATTEMPT_ID" type="VARCHAR(36)"/>
+            <column name="ROUTE" type="VARCHAR(16)"/>
+            <column name="INCARNATION" type="VARCHAR(36)"/>
+            <column name="RETRY_FENCE" type="BIGINT"/>
+            <column name="DUE_AT" type="BIGINT"/>
+            <column name="FAILED_SINCE" type="BIGINT"/>
+            <column name="REASON" type="VARCHAR(64)"/>
+            <column name="VERSION" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_DISPATCH" columnNames="GROUP_ID" constraintName="PK_SWITCHYARD_DISPATCH"/>
+        <createIndex tableName="SWITCHYARD_DISPATCH" indexName="IDX_SWITCHYARD_DISPATCH_DUE">
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)"/>
+            <column name="EPOCH" type="VARCHAR(36)"/>
+            <column name="BUCKET" type="SMALLINT"/>
+            <column name="DUE_AT" type="BIGINT"/>
+            <column name="GROUP_ID" type="VARCHAR(36)"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- receipts, the last of the six delivery indexes -->
+    <changeSet author="switchyard" id="switchyard-1-receipt">
+        <createTable tableName="SWITCHYARD_RECEIPT">
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REALM_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_RECEIPT" columnNames="EPOCH, SOURCE_CLUSTER, REALM_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_RECEIPT"/>
+    </changeSet>
+
+    <!-- fixed source cuts (D-359) -->
+    <changeSet author="switchyard" id="switchyard-1-cut">
+        <createTable tableName="SWITCHYARD_CUT">
+            <column name="CUT_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="STATE" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="CREATED_AT" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_CUT" columnNames="CUT_ID" constraintName="PK_SWITCHYARD_CUT"/>
+    </changeSet>
+
+    <!-- the obligations outstanding at a cut -->
+    <changeSet author="switchyard" id="switchyard-1-cut-member">
+        <createTable tableName="SWITCHYARD_CUT_MEMBER">
+            <column name="CUT_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_CUT_MEMBER" columnNames="CUT_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_CUT_MEMBER"/>
+    </changeSet>
+
+    <!-- insert-only owner relations, without tails or links (D-366) -->
+    <changeSet author="switchyard" id="switchyard-1-owner">
+        <createTable tableName="SWITCHYARD_OWNER">
+            <column name="OWNER_KEY" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_OWNER" columnNames="OWNER_KEY, OBLIGATION_ID" constraintName="PK_SWITCHYARD_OWNER"/>
+    </changeSet>
+
+    <!-- the members of a child group of a split original group (D-364) -->
+    <changeSet author="switchyard" id="switchyard-1-split">
+        <createTable tableName="SWITCHYARD_SPLIT">
+            <column name="GROUP_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_SPLIT" columnNames="GROUP_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_SPLIT"/>
+    </changeSet>
+
+    <!-- terminal outcomes of the members of a split group -->
+    <changeSet author="switchyard" id="switchyard-1-outcome">
+        <createTable tableName="SWITCHYARD_OUTCOME">
+            <column name="ORIGINAL_GROUP_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OUTCOME" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REASON" type="VARCHAR(64)"/>
+            <column name="RECORDED_AT" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_OUTCOME" columnNames="ORIGINAL_GROUP_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_OUTCOME"/>
+    </changeSet>
+
+</databaseChangeLog>

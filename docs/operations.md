@@ -383,6 +383,11 @@ The extension also wraps five Keycloak providers to see every change to users, s
 Don't select a provider for these with an option such as `--spi-user--provider`; Keycloak then bypasses the wrapper, and the extension logs an `ERROR` at startup, see [Custom extensions](#custom-extensions).
 
 Restart the nodes one at a time, as for any rolling update; Keycloak loads providers only at startup.
+At its first start, the extension adds its own tables to Keycloak's database, named `SWITCHYARD_*`, and its changelog table `DATABASECHANGELOG_SWITCHYARD`; it leaves Keycloak's tables unchanged.
+With Keycloak's default migration strategy, `update`, this needs no action.
+With `manual`, Keycloak refuses the start and writes the SQL for the new tables to its export file, as for its own changes; with `validate`, it refuses the start until you allow the migration.
+On Keycloak 26.6 and 26.7, start one node with the extension first and the others when it is up: these versions create the changelog table without the database lock, even with `manual` or `validate`, and nodes that start at the same moment can collide, so one of them fails to start. <!-- L-53 -->
+With `manual` on Keycloak 26.6, the refused start already creates the extension's tables instead of writing them to the export file; start the node again, and it starts. <!-- L-53 -->
 The nodes sleep, as on every new installation.
 [Block the extension's endpoints](#block-the-extensions-endpoints) before the first node starts with the extension.
 

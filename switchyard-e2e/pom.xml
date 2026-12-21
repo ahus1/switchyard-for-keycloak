@@ -183,6 +183,7 @@
                         <exclude>**/CloneBoundaryIT.java</exclude>
                         <exclude>**/OrderingPrototypeIT.java</exclude>
                         <exclude>**/ProxyHaIT.java</exclude>
+                        <exclude>**/SchemaIT.java</exclude>
                         <exclude>**/SpillIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
                         <exclude>**/VerifiableCredentialsIT.java</exclude>
@@ -228,6 +229,7 @@
                                 <include>**/CloneBoundaryIT.java</include>
                                 <include>**/OrderingPrototypeIT.java</include>
                                 <include>**/ProxyHaIT.java</include>
+                                <include>**/SchemaIT.java</include>
                                 <include>**/SpillIT.java</include>
                                 <include>**/StatelessIT.java</include>
                                 <include>**/VerifiableCredentialsIT.java</include>
