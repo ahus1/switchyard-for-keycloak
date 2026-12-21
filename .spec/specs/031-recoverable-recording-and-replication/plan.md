@@ -143,6 +143,7 @@ Command per minor: `./mvnw -B verify -Pextended -pl switchyard-e2e -Dtest=none -
 | Write paused in before-completion, after the flush, beyond the timeout | 500, rolled back | the same | the same |
 | Flush waiting for a row lock beyond the timeout | 500 before the lock is released, rolled back | the same | the same |
 | Commit that the database delays beyond the timeout | 200, visible after 18 s | 500, visible after 18 s | 500, visible after 18 s |
+| PostgreSQL snapshot barrier sampled after the node gave up on the delayed commit | open after 18.1 s, with the commit | the same | the same |
 
 Observations:
 
@@ -157,7 +158,11 @@ Observations:
 - Writes queued before wake for another writer, Keycloak's deferred session writes and the 26.6 worker, run in transactions of their own with their own timeout, and the capture decides in the transaction that writes the row (T-405), so they need no bound of their own.
 
 Conclusion: the reported timeout bounds when an uncaptured transaction can start its commit, not when that commit becomes visible, and bootstrap can run a 30m transaction on a node that already reports.
-`A-102` does not hold as stated.
+
+The barrier's sample takes a new transaction ID; a first attempt with a snapshot's `xmax` opened 24 ms after sampling, 6.6 s before the commit was visible.
+The delayed transaction appears in `pg_stat_activity` with its transaction ID and its start time throughout, which gives the status its age.
+
+`A-102` as first stated, a bound by the timeout, does not hold; restated for the snapshot barrier, it holds on all three minors.
 Decision: each node drains its own transactions that decided not to record and confirms only after bootstrap (`R-CAP-31`); PostgreSQL adds a snapshot barrier for commits that outlive their client, and other databases keep an operator check (`R-CAP-26`, `R-DOC-66`).
 
 ## Design
@@ -438,7 +443,8 @@ Fence delayed futures by operation identity.
 `CaptureMonitor` and `NodeReports` track first confirmation by member and epoch and fresh membership.
 Require every expected cache cluster, agreement within each view and every known member, plus the no-view fallback wherever applicable.
 A node confirms only after its drain is empty (`R-CAP-31`): `CaptureSwitch` counts open transactions that decided not to record, registered before reading the view and released in after-completion, and `NodeReporter` reports from the end of bootstrap.
-After the last required first confirmation, one SPI node on PostgreSQL samples `pg_snapshot_xmax(pg_current_snapshot())` once and polls until `pg_snapshot_xmin(pg_current_snapshot())` reaches it, persisting the sample with the epoch so a restart resumes it rather than restarting it.
+After the last required first confirmation, one SPI node on PostgreSQL takes `X = pg_current_xact_id()` once in a transaction of its own and polls until `pg_snapshot_xmin(pg_current_snapshot())` exceeds it, persisting the sample with the epoch so a restart resumes it rather than restarting it.
+Do not sample a snapshot's `xmax`: it is one past the latest completed ID and lies below a running transaction that received its ID after that, so the barrier would open at once (T-407).
 Every transaction that reaches the database barrier already wrote and so holds a transaction ID, because the node drained every transaction that might still write.
 For status read the oldest `xact_start` in `pg_stat_activity` for an older transaction where the role can see it.
 Other databases store the marker after the confirmations and the no-view wait with an unverified flag.
