@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * What a node sends to the proxy's management interface about itself (R-CAP-12, R-PRE-7, D-171).
@@ -24,15 +25,24 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param sentAt                 the node's clock at sending, in epoch milliseconds
  * @param directSends            the node process's direct-send counts and report sequence (R-SPI-95)
  * @param departing              whether the process is shutting down (R-CAP-19)
+ * @param recording              the node's confirmation of recording; {@code null} from a node that does not report it (R-CAP-31)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable, Long peerCheckedAt,
         long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt, DirectSendCounts directSends,
-        boolean departing) {
+        boolean departing, @JsonInclude(JsonInclude.Include.NON_NULL) Recording recording) {
 
     public NodeReport {
         route = route == null ? CaptureRoute.PROXY : route;
         sharedDatabase = sharedDatabase == null ? List.of() : List.copyOf(sharedDatabase);
+    }
+
+    /** A report without a confirmation of recording. */
+    public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable,
+            Long peerCheckedAt, long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt,
+            DirectSendCounts directSends, boolean departing) {
+        this(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase,
+                facts, sentAt, directSends, departing, null);
     }
 
     /** A report from before direct routing uses the proxy route and has no peer check yet. */
@@ -50,22 +60,42 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
 
     public NodeReport withSentAt(long sentAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing);
+                sharedDatabase, facts, sentAt, directSends, departing, recording);
     }
 
     public NodeReport withPeerProbe(boolean reachable, long checkedAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, reachable, checkedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing);
+                sharedDatabase, facts, sentAt, directSends, departing, recording);
     }
 
     public NodeReport withDirectSends(DirectSendCounts directSends) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing);
+                sharedDatabase, facts, sentAt, directSends, departing, recording);
+    }
+
+    public NodeReport withRecording(Recording recording) {
+        return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
+                sharedDatabase, facts, sentAt, directSends, departing, recording);
     }
 
     public NodeReport asDeparture() {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, true);
+                sharedDatabase, facts, sentAt, directSends, true, recording);
+    }
+
+    /**
+     * The node's confirmation of recording (R-CAP-31).
+     *
+     * @param epoch                the epoch the node's capture view records, or {@code null} while it sleeps
+     * @param bootstrapped         whether Keycloak's bootstrap has completed on the node
+     * @param confirmedEpoch       {@code epoch} once the node is bootstrapped and no transaction that might not record is still open; else
+     *                             {@code null}
+     * @param waitingTransactions  how many of the node's transactions decided not to record, or have not decided yet, and are still open
+     * @param oldestWaitingMillis  the age of the oldest of them by the node's clock; {@code null} when there are none
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Recording(String epoch, boolean bootstrapped, String confirmedEpoch, int waitingTransactions, Long oldestWaitingMillis) {
     }
 
     /**
