@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-409, the extension-owned schema; T-408 selected bounded claims re-read under the guard without owner tails, deferring only to attempts in flight (`D-366`, `R-SPI-76`).
+Next: T-410, durable state through upgrades; T-409 installed the schema with entities in `org.switchyardforkeycloak.spi.store` (`D-367`, `D-368`), and `SchemaIT`, now in `-Pextended`, asserts how Keycloak 26.6 and 26.7 change the database before refusing `manual` and `validate` (`KF-19`, `L-53`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -78,10 +78,11 @@ Default `verify` includes the module tests and the shared-environment continuati
 
 ## Phase B: durable records and contracts
 
-- [ ] **T-409 Install the extension-owned schema.**
+- [x] **T-409 Install the extension-owned schema.**
   Register the JPA provider and immutable Liquibase changesets for state, epoch guards, outbox, dispatch, receipts, cuts and the selected owner relations (`R-SPI-112`, `R-CAP-30`, `D-363`, `D-364`, `D-365`).
   Include split membership, terminal outcomes, the six delivery indexes, stable 64-bucket assignment and unindexed versions on mutable coordination rows.
   Done when: `SchemaIT` proves automatic creation on new and existing databases on every supported minor, including 26.6, honors `manual` and `validate`, and leaves Keycloak's own tables untouched (`R-TST-41`).
+  Outcome: on 26.6 and 26.7 Keycloak changes the database before refusing `manual` or `validate`; the maintainer accepted this as `L-53` (`KF-19`).
   Prerequisites: T-408.
 
 - [ ] **T-410 Preserve durable state through upgrades.**

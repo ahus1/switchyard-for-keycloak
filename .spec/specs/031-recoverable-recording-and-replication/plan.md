@@ -194,6 +194,24 @@ Write cost, 8 writers with 400 transactions each, Switchyard rows per transactio
 Conclusion: bounded claims preserve every identity, dependency and sealed value under crash and interleaving tests and save two rows per transaction; terminal and insert-only sealed values need no order among themselves (`R-SPI-75`), and the only explicit ordering retained is between attempts on a shared owner, through the in-flight mark and the fence.
 Decision: bounded guarded claims without owner tails or links (`D-366`), with `R-SPI-76` refined to defer while an earlier attempt is in flight.
 
+### Schema on each minor (T-409)
+
+`SchemaIT` in `-Pextended` starts Keycloak 26.6.4, 26.7.5 and 26.8.3 with PostgreSQL on a fresh database and on one that a Keycloak without the extension initialized, with `./mvnw -B verify -pl switchyard-e2e -am -Dit.test=SchemaIT -Pextended -Dkeycloak.blue.version=<version>`; `SwitchyardSchemaTest` validates the mapping against the changelog on H2.
+
+| Minor | After `validate` refused | After `manual` refused | Export names the extension's tables |
+|---|---|---|---|
+| 26.6.4 | changelog table only | all 10 tables, changesets recorded | no |
+| 26.7.5 | changelog table only | changelog table only | yes |
+| 26.8.3 | nothing | changelog table only | yes |
+
+- On every minor the default `update` creates the 10 tables and changesets on both databases, Keycloak maps all 10 entities, the 64 epoch guards exist, and Keycloak's own columns, indexes and changesets are unchanged.
+- No column is a PostgreSQL `oid`; the two serialized columns of `SWITCHYARD_OUTBOX` are `text` and round-trip 120,000 characters including ones outside the Basic Multilingual Plane (`D-368`).
+- 26.6.4 applies a provider's outdated changelog under `manual` instead of exporting it, because it creates the export writer only when Keycloak's own changelog is outdated; keycloak/keycloak#49061 fixed it in 26.7 (`KF-19`).
+- 26.6.4 and 26.7.5 create a provider's changelog table whenever they read the changelog at startup, without the database lock, whatever the strategy; keycloak/keycloak#54322 fixed it in 26.8 (`KF-19`).
+- Keycloak 26.6 and 26.7 skip entities in packages under `org.keycloak` when they build the persistence unit, so the entities live in `org.switchyardforkeycloak.spi.store` (`D-367`).
+
+Conclusion: the schema installs additively on every supported minor; the two older minors change the database before refusing `manual` or `validate`, which the operations guide states (`L-53`) and `SchemaIT` asserts per minor.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -591,6 +609,14 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   Sealed values are terminal or insert-only (`R-SPI-75`), so their relative order does not matter.
   Rejected: chains of predecessor links and owner tails, which preserve every rule too but write two more rows per transaction, double the median latency and deadlock unless appended after the last flush; deferring to every unsent reservation, which never drains overlapping claims (T-408 evidence).
   Revisit if a later item kind is sealed but neither terminal nor insert-only, or a dialect cannot mark an attempt in flight without waiting.
+- **D-367** Put the extension's entities in `org.switchyardforkeycloak.spi.store`, outside `org.keycloak`, and keep the provider factory in `org.keycloak.switchyard.spi.store`.
+  Keycloak 26.6 and 26.7 leave entities under `org.keycloak` out of the persistence unit, so they were never mapped there; a package under `org.switchyard-for-keycloak` is not a valid Java name.
+  Rejected: `de.ahus1.switchyard.spi.store`, a personal namespace for a community project.
+  Revisit if the project gets a domain of its own.
+- **D-368** Store instants as `BIGINT` epoch milliseconds, enums by name in `VARCHAR(16)` and serialized items as `NCLOB` mapped to a `@Nationalized String` without `@Lob`, as Keycloak's `OUTBOX_ENTRY` does.
+  `@Lob` maps to a PostgreSQL `oid` large object, which outlives its deleted row and which some PostgreSQL-compatible databases lack (keycloak/keycloak#55605); time zone columns differ between dialects.
+  Rejected: `BLOB` or `@Lob` columns and `TIMESTAMP` columns.
+  Revisit if a supported database cannot hold the largest item in its `NCLOB` mapping.
 
 ## Requirement → verification mapping
 

@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture changes without reading state that Keycloak is about to remove, relying on a later snapshot, or wrapping Keycloak's classes.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and an entry that Switchyard no longer needs moves to its own section with one line; the git history keeps its details.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md), `KF-17` while implementing the [009 spec](specs/009-hardening/spec.md), and `KF-18` while planning the [026 spec](specs/026-durable-replication/spec.md).
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md), `KF-17` while implementing the [009 spec](specs/009-hardening/spec.md), `KF-18` while planning the [026 spec](specs/026-durable-replication/spec.md), and `KF-19` while implementing the [031 spec](specs/031-recoverable-recording-and-replication/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -87,6 +87,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: the extension writes its own JPQL on `OutboxEntryEntity`, compiled against a stub, with an entry kind of its own that Keycloak's drainer and purges leave alone (`D-301`, `A-86`); without the class, as on 26.6, it only logs a failed send.
   - Proposal: an outbox SPI for extensions: insert, claim with a lock that skips rows other nodes hold, count by status and owner, and mark dead letters, for an entry kind that the extension owns, with the table's schema kept stable across minors.
   - Status: open, not filed upstream.
+- **KF-19** Keycloak 26.6 and 26.7 change the database for a provider's Liquibase changelog before they refuse to start under the migration strategies `manual` and `validate` (26.6.4 and 26.7.5).
+  Reading the changelog creates its changelog table without the database lock, whatever the strategy, so nodes that first start together can collide; and 26.6 applies an outdated changelog under `manual` instead of exporting it, when Keycloak's own changelog is current.
+  - Workaround: none in the extension; the operations guide says to start one node first and to start again after the refusal (`L-53`), and `SchemaIT` asserts each minor's behaviour.
+  - Proposal: backport keycloak/keycloak#49061, which exports the changesets under `manual`, to 26.6, and keycloak/keycloak#54322, which reads the changelog table without creating it, to 26.6 and 26.7.
+  - Status: resolved in Keycloak 26.7 for `manual` and 26.8 for the changelog table; not backported.
 
 ## No longer needed
 
