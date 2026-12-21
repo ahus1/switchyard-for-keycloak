@@ -58,14 +58,19 @@ These are proposed changes to the living capabilities, not a description of the 
 
 - **R-CAP-25** WHEN a new wake passes the existing proxy freeze barrier, THE controller SHALL persist a fresh epoch and the identity of the active source and start recording on that cluster only.
   Repeated wake requests, retries, controller restarts, cutovers and rollbacks within the cycle keep that epoch.
-- **R-CAP-31** WHEN reporting node state, THE SPI SHALL include the node's configured Keycloak transaction timeout, distinguishing an unknown or unbounded timeout from a finite duration.
+- **R-CAP-31** WHEN reporting node state, THE SPI SHALL confirm recording for an epoch only after Keycloak's bootstrap has completed on that node and every local transaction that decided not to record before the node switched to recording has completed, and SHALL report the number and age of the oldest such transaction while it waits.
+  A transaction registers before it reads the capture view, so none can slip past the switch; it leaves at completion, whether it commits, rolls back or fails.
+  Why: Keycloak's reported transaction timeout bounds when a transaction can start its commit, not when it ends, and bootstrap, import and some scheduled tasks run with longer timeouts (T-407); the node knows its open transactions exactly.
+  Rejected: waiting the reported timeout, which a started commit outlives and which makes every demonstration wait five minutes by default.
 - **R-CAP-26** BEFORE advising the operator to clone, THE controller SHALL have the active cluster persist the clone-ready marker alongside the epoch in its database only after fresh reports confirm recording for that epoch from every known active member.
   Where membership views exist, require all members of each view to confirm and the views within each cache cluster to agree (`R-CAP-17`).
   Where nodes report no transport view (`R-CAP-13`), require at least one such report and also wait one full capture refresh interval from wake.
-  Before storing the marker, wait the longest configured Keycloak transaction timeout reported by the active nodes, measured from the last required node's first confirmation of recording in this epoch (`A-102`).
-  This gives transactions that changed data before recording began time to finish without tracking individual transactions while sleeping or pausing new requests.
-  Repeated confirmations do not restart the wait, and the no-view refresh wait may run concurrently.
-  If a required timeout is unknown or unbounded, withhold the marker and identify the affected node.
+  On PostgreSQL, after the last required node's first confirmation of recording in this epoch, take the database's next transaction ID and store the marker only once no older transaction is still in progress (`A-102`).
+  This covers a commit that the database completes after Keycloak gave up on it, and needs no privileges and no work on each write.
+  On other databases, store the marker after the confirmations, but report readiness as unverified for commits that the database completes after Keycloak gave up on them, so that the operator checks the database before cloning (`R-DOC-66`).
+  Repeated confirmations do not restart the barrier, and the no-view refresh wait may run concurrently.
+  Why: the node's drain (`R-CAP-31`) covers every transaction the node still waits for, and only the database knows about a commit that outlives its client.
+  Rejected: a row lock that every write takes and the barrier waits for, which costs every write while recording; database-specific barriers for the untested databases.
   Elapsed time never substitutes for a missing or stale report from a known member, a missing cache cluster, a conflicting view or a node not recording the current epoch.
   A copy taken after wake but before this marker must not qualify merely because its nodes later report recording.
 - **R-CAP-27** WHEN the standby starts, THE SPI SHALL read the inherited recording state, epoch and marker before serving, and report them without copying a missing marker from the controller or manufacturing one locally.
@@ -110,8 +115,9 @@ These are proposed changes to the living capabilities, not a description of the 
   Dead letters remain visible for operator action; explicit administrative removal or ending the cycle abandons recovery, not a successful apply.
 - **R-SPI-104** WHEN a source node or controller restarts or connectivity returns, THE relay SHALL automatically resume outstanding work for its own source and epoch without requiring a list of affected users, a fresh clone or a surviving controller queue.
   An unavailable peer during preparation must not exhaust the retry budget or cause unbounded duplicate queue growth.
-- **R-SPI-105** WHEN starting on a database clone, THE standby SHALL delete the original source's copied outbox entries, including dead letters, without sending or acknowledging them.
-  Only the copies are deleted; the original source remains responsible for delivery.
+- **R-SPI-105** WHEN starting on a database clone, THE standby SHALL turn the original source's copied outbox entries, including dead letters, into receipts for their epoch, source, realm and obligation ID, in one transaction before it accepts batches, without sending them.
+  The clone already holds each copied entry's change, because an entry commits with its change; the original source remains responsible for delivery, and the standby acknowledges these obligations as applied when they arrive.
+  This relies on each transaction inserting its own obligation, never merging into an obligation of another transaction.
 - **R-SPI-116** WHEN relaying work, checking switch blockers or reporting outbox statistics and recovery rates, THE SYSTEM SHALL consider only obligations belonging to the local source and its active recording epoch.
   Exclude obsolete work even before cleanup completes, without hiding a stale cluster's capture state or counting cleanup as successful delivery.
 - **R-SPI-106** WHEN a protected source receives `queued`, THE SPI SHALL associate the outstanding work with the target queue's accepting incarnation and avoid resending it merely because the peer has not confirmed it yet.
@@ -283,7 +289,8 @@ These are proposed changes to the living capabilities, not a description of the 
   Missing statistics must not appear as an empty outbox.
 - **R-STA-42** WHEN reporting clone readiness, THE controller SHALL expose `cloneReady` in the status JSON and show the next action on the status page without requiring operators to compare epoch identifiers.
   While waiting, show how many active members have confirmed recording out of the known total, or say that membership is unknown.
-  Show the remaining wait for transactions that began before recording in the status JSON and on the page.
+  While nodes or the database barrier wait for transactions that began before recording, show in the status JSON and on the page how long the barrier has waited and the age of the oldest transaction it waits for, where known.
+  On databases other than PostgreSQL show that readiness is unverified for commits the database completes after Keycloak gave up on them, and link the operator's check.
   When using the no-view fallback, show the wait and indicate in both JSON and the page even after readiness that Switchyard cannot verify whether every node has reported.
   Only after the marker is stored for the current epoch may the page advise cloning the named source and starting the standby from that clone.
   Show the epoch in authenticated status JSON for troubleshooting.
@@ -301,7 +308,7 @@ These are proposed changes to the living capabilities, not a description of the 
   Explain how recovery works in the architecture guide.
   Explain that without membership views a node that never reports could miss changes, and tell operators to compare reporting nodes with their deployment before cloning.
   Explain that a pre-recording write committed after the snapshot could be absent from both the clone and the outbox.
-  Where a transaction can outlive the reported timeout, instruct operators to verify those transactions have finished before cloning.
+  For databases other than PostgreSQL, instruct operators to check that no database transaction that started before the clone-ready time is still open before cloning, and show how for each supported database.
   Show how to correct the cause and requeue dead letters, distinct from deliberately reconciling current state through the administrative resync API.
   Demonstrate toggling recording without a standby and rebuilding the standby before switching in a new cycle, without a demo bypass.
   Explain that a purged buffer can refill from either source's outbox.
@@ -337,11 +344,11 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
   Race two nodes changing the same key with handover in both directions of migration.
   Verify no direct attempt starts after proxy-route acknowledgement, no unresolved direct attempt is overtaken and drain-time dispatch remains synchronous.
 - **R-TST-30** THE tests SHALL cover wake retries, missing members, a premature clone, a previous epoch, copied outbox rows, delayed sends, a standby offline at sleep, repeated switches in one cycle and a new wake requiring a fresh clone.
-  Verify that standby startup deletes copied pending entries and dead letters without dispatch or confirmation and leaves the originals intact on the source.
+  Verify that standby startup turns copied pending entries and dead letters into receipts before accepting batches, without dispatch, that the original source's later delivery is acknowledged without a second apply and that the originals stay intact on the source.
   Verify that missing known members or conflicting views block readiness even after a refresh interval.
   With a controlled clock and no transport view, check just before and exactly one refresh interval after wake, including a known node still sleeping.
-  Check just before and at the transaction deadline with different node timeouts, a late first confirmation and repeated reports.
-  Verify that both waits must expire, that an unknown or unbounded timeout blocks readiness and that new requests continue during the wait.
+  Verify that a node confirms only after bootstrap and once its transactions that decided not to record have completed, including one that fails, with a late first confirmation and repeated reports.
+  On PostgreSQL verify that a transaction older than the barrier's sample blocks the marker until it ends; elsewhere verify the unverified flag; verify that new requests continue during the wait.
   Verify that neither status JSON nor the page indicates readiness before marker persistence and that both distinguish fallback readiness from verified membership.
   Verify that a standby restart and a fresh rebuild before first serving both retain the epoch and still require catch-up before cutover.
 - **R-TST-31** THE tests SHALL verify recovery after interruption between source commit and dispatch, loss of queued work after controller acceptance, and loss of confirmation after peer commit, including a lost reply.
@@ -510,8 +517,8 @@ The proposal does not claim to solve `L-37`, `L-41` or `L-43`.
   Verified by: `R-PRE-17` checks reported clock offsets at wake and cutover, not continuously during delivery.
 - **A-101** Operators upgrade Switchyard itself only while it sleeps, with no recording cycle or outstanding obligations to carry across versions.
   Verified by: operators check the sleeping state before the upgrade (`R-DOC-68`).
-- **A-102** The configured transaction timeout bounds how long a transaction with an uncaptured write can still commit after its node starts recording.
-  Verified by: still open; check timeout overrides and delayed timeout enforcement on each supported Keycloak minor before relying on this bound.
+- **A-102** On PostgreSQL, a transaction with an uncaptured write that its node no longer waits for holds a transaction ID until its commit is visible, so a snapshot taken after the node's confirmation shows it as in progress.
+  Verified by: T-407; the configured transaction timeout bounds only the start of a commit, not its end, so the timeout is not the bound.
 
 ## Ideas for the plan
 

@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-407, which waits for a decision: a commit that has started completes after the reported timeout, and bootstrap runs with the setup timeout on a node that already reports (plan, Clone boundary evidence).
+Next: T-407, which checks the decided barrier: a node's drain and PostgreSQL's snapshot barrier replace the timeout wait (`R-CAP-26`, `R-CAP-31`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -64,7 +64,8 @@ Default `verify` includes the module tests and the shared-environment continuati
   Use a short explicit Keycloak timeout for real expiry tests; T-428 covers the controller's wait.
   Do not shorten the production wait or add five minutes to each test run.
   Hold a write across wake and delay the writer beyond the reported timeout.
-  Done when: the recorded evidence establishes that no unprotected change can commit after the proposed wait, including on fallback paths.
+  Then show in `CloneBoundaryIT` that PostgreSQL's snapshot barrier sampled during the delayed commit stays closed until that commit is visible, and opens once no older transaction is open.
+  Done when: the recorded evidence establishes that no unprotected change can commit after the barrier, including on fallback paths.
   If not, stop for a specification decision rather than adding a margin.
   Prerequisites: T-406.
 
@@ -109,13 +110,13 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-412.
 
 - [ ] **T-414 Persist capture and routing decisions at the SPI.**
-  Implement conditional generation writes and fresh reads in `SWITCHYARD_STATE`, startup loading, node reports, timeout and capability evidence and epoch guards (`R-CAP-1`, `R-CAP-5`, `R-CAP-27`, `R-CAP-30`, `R-CAP-31`).
+  Implement conditional generation writes and fresh reads in `SWITCHYARD_STATE`, startup loading, node reports confirming after bootstrap and the local drain, capability evidence and epoch guards (`R-CAP-1`, `R-CAP-5`, `R-CAP-27`, `R-CAP-30`, `R-CAP-31`).
   Done when: the SPI rejects older or conflicting decisions, accepts identical retries, retains the sleeping destination and never manufactures missing clone evidence.
   Prerequisites: T-413.
 
 - [ ] **T-415 Isolate clones and ended cycles.**
-  Scope reads and claims to the local active epoch; delete foreign copied entries before relay, and clean ended obligations, dispatch metadata, dead letters and receipts in bounded passes even while sleeping (`R-CAP-3`, `R-CAP-28`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`).
-  Done when: `CaptureIT` and `OutboxIT` prove no copied work is sent or acknowledged, originals remain intact, late commits are cleaned and a delayed sleep cannot erase newer state (`R-TST-30`, `R-TST-35`).
+  Scope reads and claims to the local active epoch; turn foreign copied entries into receipts before accepting batches, and clean ended obligations, dispatch metadata, dead letters and receipts in bounded passes even while sleeping (`R-CAP-3`, `R-CAP-28`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`).
+  Done when: `CaptureIT` and `OutboxIT` prove no copied work is sent, the original source's delivery of it is acknowledged without a second apply, originals remain intact, late commits are cleaned and a delayed sleep cannot erase newer state (`R-TST-30`, `R-TST-35`).
   Prerequisites: T-414.
 
 ## Phase C: protected replication components
@@ -187,10 +188,10 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-426.
 
 - [ ] **T-428 Publish clone readiness only after durable confirmation.**
-  Implement the member, view and timeout barrier in `CaptureMonitor` and `NodeReports`, conditional marker persistence and peer eligibility on both routes (`R-CAP-18`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`).
-  Explain the default five-minute wait before cloning and continued request processing in the operator checklist, using the actual reported timeout for the countdown.
-  Advance a controlled clock to just before and exactly five minutes after the last required node first confirms recording, then repeat with different node overrides.
-  Done when: controlled time covers exact boundaries, mixed membership, late joins, stale evidence, repeated reports and failed persistence; early copies cannot qualify, but a fresh pre-service rebuild can (`R-TST-30`).
+  Implement the member, view, drain and PostgreSQL snapshot barrier in `CaptureMonitor` and `NodeReports`, conditional marker persistence and peer eligibility on both routes (`R-CAP-18`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`).
+  Explain the wait before cloning, its age in the status and the check for databases other than PostgreSQL in the operator checklist.
+  Hold a transaction that decided not to record across wake on one node and a delayed commit across the barrier, and verify the marker waits for both.
+  Done when: tests cover the drain, the barrier's restart, mixed membership, late joins, stale evidence, repeated reports, the unverified flag and failed persistence; early copies cannot qualify, but a fresh pre-service rebuild can (`R-TST-30`).
   Prerequisites: T-427.
 
 - [ ] **T-429 Take fixed source cuts.**

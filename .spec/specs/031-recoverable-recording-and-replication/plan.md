@@ -157,7 +157,8 @@ Observations:
 - Writes queued before wake for another writer, Keycloak's deferred session writes and the 26.6 worker, run in transactions of their own with their own timeout, and the capture decides in the transaction that writes the row (T-405), so they need no bound of their own.
 
 Conclusion: the reported timeout bounds when an uncaptured transaction can start its commit, not when that commit becomes visible, and bootstrap can run a 30m transaction on a node that already reports.
-`A-102` does not hold as stated; T-407 stays open for a decision on an enforceable barrier or an operating prerequisite (`R-DOC-66` already plans one for transactions that outlive the reported timeout).
+`A-102` does not hold as stated.
+Decision: each node drains its own transactions that decided not to record and confirms only after bootstrap (`R-CAP-31`); PostgreSQL adds a snapshot barrier for commits that outlive their client, and other databases keep an operator check (`R-CAP-26`, `R-DOC-66`).
 
 ## Design
 
@@ -434,9 +435,13 @@ Fence delayed futures by operation identity.
 | Cancel | Commit above even an uncertain generation on the return cluster. Do not wait for the unavailable target. |
 | Sleep | Commit on the serving cluster, clear marker and epoch, retain destination and generation, then propagate sleep guarded by the ended epoch and decision generation. |
 
-`CaptureMonitor` and `NodeReports` track first confirmation by member and epoch, fresh membership and effective finite transaction timeouts.
+`CaptureMonitor` and `NodeReports` track first confirmation by member and epoch and fresh membership.
 Require every expected cache cluster, agreement within each view and every known member, plus the no-view fallback wherever applicable.
-Use the later of the no-view refresh deadline and the last required first confirmation plus the maximum reported bound.
+A node confirms only after its drain is empty (`R-CAP-31`): `CaptureSwitch` counts open transactions that decided not to record, registered before reading the view and released in after-completion, and `NodeReporter` reports from the end of bootstrap.
+After the last required first confirmation, one SPI node on PostgreSQL samples `pg_snapshot_xmax(pg_current_snapshot())` once and polls until `pg_snapshot_xmin(pg_current_snapshot())` reaches it, persisting the sample with the epoch so a restart resumes it rather than restarting it.
+Every transaction that reaches the database barrier already wrote and so holds a transaction ID, because the node drained every transaction that might still write.
+For status read the oldest `xact_start` in `pg_stat_activity` for an older transaction where the role can see it.
+Other databases store the marker after the confirmations and the no-view wait with an unverified flag.
 Joining nodes extend the wait; duplicates do not.
 Recompute on orderly departure, loss of freshness or view change; never age out a required member merely to finish.
 Rebuild transient timers conservatively after restart.
