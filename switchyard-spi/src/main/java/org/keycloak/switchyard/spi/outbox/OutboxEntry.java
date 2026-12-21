@@ -19,7 +19,7 @@ public record OutboxEntry(String id, String realmId, String ownerKey, String con
 
     /** The entry without its payload (R-APL-33). */
     public OutboxEntryView view() {
-        return new OutboxEntryView(id, realmId, ownerKey, type, status, attempts, lastError, createdAt.toEpochMilli(),
+        return new OutboxEntryView(id, null, realmId, ownerKey, type, status, attempts, lastError, createdAt.toEpochMilli(),
                 nextAttemptAt == null ? null : nextAttemptAt.toEpochMilli());
     }
 

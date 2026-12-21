@@ -24,7 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-413, split membership, terminal dispositions, requeue and removal on top of `DispatchStore`; T-412 stores and claims scheduling groups on the actual schema, proven across two nodes on PostgreSQL by `DispatchClaimIT`.
+Next: T-414, persisting capture and routing decisions at the SPI; T-413 settles, requeues and removes whole groups on top of `DispatchStore`, staged behind `OutboxAdministration` until T-432.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -108,10 +108,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-411.
   Outcome: `DispatchStore` holds the staged store and `DispatchClaimIT` the PostgreSQL proof, instead of `OutboxIT`, which keeps covering the production `JpaOutbox` until T-432; a queued group still blocks its owners until T-418.
 
-- [ ] **T-413 Settle divergent outcomes without losing group identity.**
-  Implement split membership, terminal dispositions, requeue and targeted removal through `OutboxResource` (`R-SPI-103`, `R-SPI-113`, `R-APL-33`, `R-TST-42`).
+- [x] **T-413 Settle divergent outcomes without losing group identity.**
+  Implement terminal dispositions of whole groups, requeue and targeted removal through `OutboxResource` (`R-SPI-103`, `R-SPI-113`, `R-APL-33`, `R-TST-42`, `D-364`).
   Done when: partial failure survives restart, requeue preserves original IDs, stale replies cannot retire new attempts, removal is not confirmation and settlement leaves no orphan rows.
   Prerequisites: T-412.
+  Outcome: by the user's decision a group is all or nothing (`D-364`, `R-APL-33` restated), so a partial failure makes the whole group a dead letter and the split and outcome tables and the original group column are gone; `StoreOutboxAdministration` stays staged until T-432; the list reports no attempt count, which the schema does not keep, and the recording time, not the time of the last requeue.
 
 - [ ] **T-414 Persist capture and routing decisions at the SPI.**
   Implement conditional generation writes and fresh reads in `SWITCHYARD_STATE`, startup loading, node reports confirming after bootstrap and the local drain, capability evidence and epoch guards (`R-CAP-1`, `R-CAP-5`, `R-CAP-27`, `R-CAP-30`, `R-CAP-31`).

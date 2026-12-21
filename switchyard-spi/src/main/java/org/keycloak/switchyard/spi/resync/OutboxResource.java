@@ -25,8 +25,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
-import org.keycloak.switchyard.spi.outbox.Outbox;
-import org.keycloak.switchyard.spi.outbox.OutboxEntry;
+import org.keycloak.switchyard.spi.outbox.OutboxAdministration;
 
 /**
  * {@code /admin/realms/{realm}/switchyard/outbox}: lists, requeues and removes the outbox entries of the node's cluster in the realm, for an
@@ -43,10 +42,11 @@ public final class OutboxResource {
     private final KeycloakSession session;
     private final RealmModel realm;
     private final AdminPermissionEvaluator auth;
-    private final Optional<Outbox> outbox;
+    private final Optional<? extends OutboxAdministration> outbox;
     private final SwitchyardMetrics metrics;
 
-    OutboxResource(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, Optional<Outbox> outbox, SwitchyardMetrics metrics) {
+    OutboxResource(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, Optional<? extends OutboxAdministration> outbox,
+            SwitchyardMetrics metrics) {
         this.session = session;
         this.realm = realm;
         this.auth = auth;
@@ -88,11 +88,11 @@ public final class OutboxResource {
             return error(400, "invalid_request", "max must be between 1 and " + MAX);
         }
         int limit = max == null ? DEFAULT_MAX : max;
-        List<OutboxEntry> entries = outbox.get().list(session, realm.getId(), limit);
+        List<OutboxEntryView> entries = outbox.get().entries(session, realm.getId(), limit);
         List<OutboxEntryView> pending = new ArrayList<>();
         List<OutboxEntryView> deadLetters = new ArrayList<>();
-        for (OutboxEntry entry : entries) {
-            (entry.status() == OutboxEntryView.Status.DEAD_LETTER ? deadLetters : pending).add(entry.view());
+        for (OutboxEntryView entry : entries) {
+            (entry.status() == OutboxEntryView.Status.DEAD_LETTER ? deadLetters : pending).add(entry);
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("pending", pending);

@@ -7,19 +7,17 @@ import java.util.List;
 import java.util.Set;
 
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.OutboxSummary;
 
 /**
  * The entries of the node's cluster in Keycloak's {@code OUTBOX_ENTRY} table, each method in the session's transaction (R-SPI-72 … R-SPI-87,
  * D-301); {@link NoOutbox} stands in on Keycloak 26.6, which has no table (R-SPI-84).
  */
-public interface Outbox {
+public interface Outbox extends OutboxAdministration {
 
     /** The snapshot entry's type; a terminal item's entry has the item's type. */
     String SNAPSHOT = "snapshot";
-
-    /** Whether entries are written; {@code false} on Keycloak 26.6, where the extension logs the resync body instead (R-SPI-84). */
-    boolean durable();
 
     /** The owner keys among {@code ownerKeys} that have a pending entry; a dead letter does not count (R-SPI-76, R-SPI-83). */
     Set<String> pendingOwners(KeycloakSession session, Collection<String> ownerKeys);
@@ -49,14 +47,10 @@ public interface Outbox {
     /** The realm's entries, oldest first, up to {@code max} (R-APL-33). */
     List<OutboxEntry> list(KeycloakSession session, String realmId, int max);
 
-    /**
-     * Makes the realm's entries pending again, due at {@code now} and with their time restarted; {@code ids} {@code null} takes every dead
-     * letter of the realm; returns the number of entries (R-APL-33).
-     */
-    int requeue(KeycloakSession session, String realmId, Collection<String> ids, Instant now);
-
-    /** Deletes the realm's entries; {@code ids} {@code null} takes every dead letter of the realm; returns the number (R-APL-33). */
-    int remove(KeycloakSession session, String realmId, Collection<String> ids);
+    @Override
+    default List<OutboxEntryView> entries(KeycloakSession session, String realmId, int max) {
+        return list(session, realmId, max).stream().map(OutboxEntry::view).toList();
+    }
 
     /** Deletes every entry of the node's cluster, dead letters included, as the capture state becomes {@code SLEEPING} (R-SPI-85). */
     int purge(KeycloakSession session);

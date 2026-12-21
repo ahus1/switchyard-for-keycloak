@@ -24,6 +24,8 @@ import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
 /**
  * Records immutable obligations with one dispatch row per scheduling group, and claims due groups for one attempt (D-364, D-365, D-366).
  * Every method runs in the caller's transaction; a claim commits its reservation before any network I/O, and never waits for a locked row.
+ * A group is all or nothing: it is confirmed, retried, dead-lettered, requeued and removed as a whole, as the target applies it in one
+ * transaction and its receipts make a repeated send of already applied items harmless (R-APL-38).
  * Staged next to {@code JpaOutbox} until T-432 wires it into production.
  */
 public final class DispatchStore {
@@ -55,6 +57,36 @@ public final class DispatchStore {
         NOT_DUE,
         /** An earlier attempt on one of its owners is in flight or queued (R-SPI-76). */
         BLOCKED
+    }
+
+    /** What became of one obligation of an attempt, as the controller or a direct send reports it. */
+    public record Disposition(Kind kind, long dueAt, String reason) {
+
+        public enum Kind {
+            /** Applied, or settled without an apply such as a suppressed logout. */
+            RESOLVED,
+            /** Failed for now: the group is pending again at {@code dueAt}. */
+            RETRY,
+            /** Failed permanently: the group is kept for the administrator with the reason (R-SPI-113). */
+            DEAD_LETTER
+        }
+
+        public static Disposition resolved() {
+            return new Disposition(Kind.RESOLVED, 0, null);
+        }
+
+        public static Disposition retry(long dueAt, String reason) {
+            return new Disposition(Kind.RETRY, dueAt, reason);
+        }
+
+        public static Disposition deadLetter(String reason) {
+            return new Disposition(Kind.DEAD_LETTER, 0, reason);
+        }
+    }
+
+    /** An obligation as the administrator sees it, with its group but without its sealed item (R-APL-33). */
+    public record Entry(String obligationId, String groupId, String realmId, String ownerKey, String kind, DispatchState state, String reason,
+            long createdAt, Long dueAt) {
     }
 
     /** Either a claim or the reason there is none. */
@@ -97,7 +129,6 @@ public final class DispatchStore {
         }
         SwitchyardDispatchEntity dispatch = new SwitchyardDispatchEntity();
         dispatch.setGroupId(groupId);
-        dispatch.setOriginalGroupId(groupId);
         dispatch.setSourceCluster(source);
         dispatch.setEpoch(epoch);
         dispatch.setBucket(bucket);
@@ -231,9 +262,142 @@ public final class DispatchStore {
         if (row == null || !attemptId.equals(row.getAttemptId())) {
             return false;
         }
+        delete(em, row);
+        return true;
+    }
+
+    /**
+     * Settles the groups of {@code attemptId} that the dispositions name, each as a whole by its worst disposition: a dead letter if any
+     * obligation failed permanently, else pending again at the latest retry time if any failed for now, else retired once every obligation is
+     * resolved. A group that a newer attempt or a requeue holds is left alone. Returns the number of groups changed.
+     */
+    public static int settle(EntityManager em, String attemptId, Map<String, Disposition> dispositions, long now) {
+        int settled = 0;
+        for (Map.Entry<String, List<String>> group : groupsOf(em, dispositions.keySet()).entrySet()) {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group.getKey(), LockModeType.PESSIMISTIC_WRITE);
+            if (row == null || !attemptId.equals(row.getAttemptId())) {
+                continue;
+            }
+            List<Disposition> reported = group.getValue().stream().map(dispositions::get).toList();
+            Disposition dead = reported.stream().filter(d -> d.kind() == Disposition.Kind.DEAD_LETTER).findFirst().orElse(null);
+            List<Disposition> retries = reported.stream().filter(d -> d.kind() == Disposition.Kind.RETRY).toList();
+            if (dead != null) {
+                row.setState(DispatchState.DEAD_LETTER);
+                row.setDueAt(null);
+                row.setReason(dead.reason());
+                failing(row, now);
+            } else if (!retries.isEmpty()) {
+                row.setState(DispatchState.PENDING);
+                row.setDueAt(retries.stream().mapToLong(Disposition::dueAt).max().orElseThrow());
+                row.setReason(retries.get(0).reason());
+                failing(row, now);
+            } else if (group.getValue().size() == size(em, row.getGroupId())) {
+                delete(em, row);
+            } else {
+                continue;
+            }
+            settled++;
+        }
+        em.flush();
+        return settled;
+    }
+
+    /**
+     * Makes the pending or dead-lettered groups of the named obligations, or all dead letters if {@code obligationIds} is null, pending again
+     * with the time restarted, never before the fence of their last attempt; dropping the attempt makes its late outcomes stale. Returns the
+     * number of obligations requeued.
+     */
+    public static int requeue(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds, long now) {
+        int count = 0;
+        for (String groupId : selected(em, source, epoch, realmId, obligationIds)) {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
+            if (row == null || row.getState() != DispatchState.DEAD_LETTER && (obligationIds == null || row.getState() != DispatchState.PENDING)) {
+                continue;
+            }
+            row.setState(DispatchState.PENDING);
+            row.setDueAt(row.getRetryFence() == null ? now : Math.max(now, row.getRetryFence()));
+            row.setAttemptId(null);
+            row.setFailedSince(null);
+            row.setReason(null);
+            count += (int) size(em, groupId);
+        }
+        em.flush();
+        return count;
+    }
+
+    /**
+     * Removes the groups of the named obligations, or all dead letters if {@code obligationIds} is null, without a receipt: removal is not
+     * confirmation. Returns the number of obligations removed.
+     */
+    public static int remove(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds) {
+        int count = 0;
+        for (String groupId : selected(em, source, epoch, realmId, obligationIds)) {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
+            if (row == null || obligationIds == null && row.getState() != DispatchState.DEAD_LETTER) {
+                continue;
+            }
+            count += (int) size(em, groupId);
+            delete(em, row);
+        }
+        return count;
+    }
+
+    /** The realm's obligations of {@code source} and {@code epoch}, oldest first, at most {@code max}. */
+    public static List<Entry> list(EntityManager em, ClusterName source, String epoch, String realmId, int max) {
+        return em.createQuery("SELECT b.obligationId, b.groupId, b.realmId, b.ownerKey, b.kind, d.state, d.reason, b.createdAt, d.dueAt"
+                + " FROM SwitchyardObligationEntity b, SwitchyardDispatchEntity d WHERE d.groupId = b.groupId AND b.sourceCluster = :source"
+                + " AND b.epoch = :epoch AND b.realmId = :realm ORDER BY b.createdAt, b.groupId, b.groupPosition", Object[].class)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("realm", realmId)
+                .setMaxResults(max)
+                .getResultList().stream()
+                .map(r -> new Entry((String) r[0], (String) r[1], (String) r[2], (String) r[3], (String) r[4], (DispatchState) r[5], (String) r[6],
+                        (Long) r[7], (Long) r[8]))
+                .toList();
+    }
+
+    private static void failing(SwitchyardDispatchEntity row, long now) {
+        if (row.getFailedSince() == null) {
+            row.setFailedSince(now);
+        }
+    }
+
+    private static long size(EntityManager em, String groupId) {
+        return em.createQuery("SELECT COUNT(b) FROM SwitchyardObligationEntity b WHERE b.groupId = :group", Long.class)
+                .setParameter("group", groupId)
+                .getSingleResult();
+    }
+
+    /** The groups of the obligations, in stable ID order so concurrent settlements lock them in the same order. */
+    private static Map<String, List<String>> groupsOf(EntityManager em, Collection<String> obligationIds) {
+        Map<String, List<String>> groups = new TreeMap<>();
+        if (obligationIds.isEmpty()) {
+            return groups;
+        }
+        for (Object[] row : em.createQuery("SELECT b.groupId, b.obligationId FROM SwitchyardObligationEntity b WHERE b.obligationId IN :ids",
+                Object[].class).setParameter("ids", obligationIds).getResultList()) {
+            groups.computeIfAbsent((String) row[0], g -> new ArrayList<>()).add((String) row[1]);
+        }
+        return groups;
+    }
+
+    private static List<String> selected(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds) {
+        if (obligationIds != null && obligationIds.isEmpty()) {
+            return List.of();
+        }
+        String query = "SELECT DISTINCT b.groupId FROM SwitchyardObligationEntity b, SwitchyardDispatchEntity d WHERE d.groupId = b.groupId"
+                + " AND b.sourceCluster = :source AND b.epoch = :epoch AND b.realmId = :realm"
+                + (obligationIds == null ? " AND d.state = :dead" : " AND b.obligationId IN :ids") + " ORDER BY b.groupId";
+        var select = em.createQuery(query, String.class).setParameter("source", source).setParameter("epoch", epoch).setParameter("realm", realmId);
+        return (obligationIds == null ? select.setParameter("dead", DispatchState.DEAD_LETTER) : select.setParameter("ids", obligationIds))
+                .getResultList();
+    }
+
+    private static void delete(EntityManager em, SwitchyardDispatchEntity row) {
         List<Object[]> members = em.createQuery("SELECT b.obligationId, b.ownerKey, b.containerKey FROM SwitchyardObligationEntity b"
                 + " WHERE b.groupId = :group", Object[].class)
-                .setParameter("group", row.getOriginalGroupId())
+                .setParameter("group", row.getGroupId())
                 .getResultList();
         Set<String> obligations = new TreeSet<>();
         Set<String> owners = new TreeSet<>();
@@ -247,10 +411,9 @@ public final class DispatchStore {
                     .setParameter("obligations", obligations)
                     .executeUpdate();
         }
-        em.createQuery("DELETE FROM SwitchyardObligationEntity b WHERE b.groupId = :group").setParameter("group", row.getOriginalGroupId()).executeUpdate();
+        em.createQuery("DELETE FROM SwitchyardObligationEntity b WHERE b.groupId = :group").setParameter("group", row.getGroupId()).executeUpdate();
         em.remove(row);
         em.flush();
-        return true;
     }
 
     private static boolean isDue(SwitchyardDispatchEntity row, long now) {

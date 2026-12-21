@@ -161,9 +161,6 @@
             <column name="GROUP_ID" type="VARCHAR(36)">
                 <constraints nullable="false"/>
             </column>
-            <column name="ORIGINAL_GROUP_ID" type="VARCHAR(36)">
-                <constraints nullable="false"/>
-            </column>
             <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
                 <constraints nullable="false"/>
             </column>
@@ -262,39 +259,6 @@
             </column>
         </createTable>
         <addPrimaryKey tableName="SWITCHYARD_OWNER" columnNames="OWNER_KEY, OBLIGATION_ID" constraintName="PK_SWITCHYARD_OWNER"/>
-    </changeSet>
-
-    <!-- the members of a child group of a split original group (D-364) -->
-    <changeSet author="switchyard" id="switchyard-1-split">
-        <createTable tableName="SWITCHYARD_SPLIT">
-            <column name="GROUP_ID" type="VARCHAR(36)">
-                <constraints nullable="false"/>
-            </column>
-            <column name="OBLIGATION_ID" type="VARCHAR(36)">
-                <constraints nullable="false"/>
-            </column>
-        </createTable>
-        <addPrimaryKey tableName="SWITCHYARD_SPLIT" columnNames="GROUP_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_SPLIT"/>
-    </changeSet>
-
-    <!-- terminal outcomes of the members of a split group -->
-    <changeSet author="switchyard" id="switchyard-1-outcome">
-        <createTable tableName="SWITCHYARD_OUTCOME">
-            <column name="ORIGINAL_GROUP_ID" type="VARCHAR(36)">
-                <constraints nullable="false"/>
-            </column>
-            <column name="OBLIGATION_ID" type="VARCHAR(36)">
-                <constraints nullable="false"/>
-            </column>
-            <column name="OUTCOME" type="VARCHAR(16)">
-                <constraints nullable="false"/>
-            </column>
-            <column name="REASON" type="VARCHAR(64)"/>
-            <column name="RECORDED_AT" type="BIGINT">
-                <constraints nullable="false"/>
-            </column>
-        </createTable>
-        <addPrimaryKey tableName="SWITCHYARD_OUTCOME" columnNames="ORIGINAL_GROUP_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_OUTCOME"/>
     </changeSet>
 
 </databaseChangeLog>

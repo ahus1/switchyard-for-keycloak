@@ -1109,7 +1109,7 @@ To remove Switchyard for good:
 A sleeping cluster sends nothing, so there is nothing left to deliver.
 
 Removing the extension leaves its tables in Keycloak's database, which Keycloak ignores; neither sleep nor removal drops them.
-To remove them, once no node runs the extension, drop the tables `SWITCHYARD_CUT_MEMBER`, `SWITCHYARD_CUT`, `SWITCHYARD_SPLIT`, `SWITCHYARD_OUTCOME`, `SWITCHYARD_OWNER`, `SWITCHYARD_RECEIPT`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_OUTBOX`, `SWITCHYARD_EPOCH_GUARD`, `SWITCHYARD_STATE` and `DATABASECHANGELOG_SWITCHYARD`, for example with `DROP TABLE` in your database's tool.
+To remove them, once no node runs the extension, drop the tables `SWITCHYARD_CUT_MEMBER`, `SWITCHYARD_CUT`, `SWITCHYARD_OWNER`, `SWITCHYARD_RECEIPT`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_OUTBOX`, `SWITCHYARD_EPOCH_GUARD`, `SWITCHYARD_STATE` and `DATABASECHANGELOG_SWITCHYARD`, for example with `DROP TABLE` in your database's tool.
 Installing the extension again later creates them again, empty.
 
 ## Between upgrades
