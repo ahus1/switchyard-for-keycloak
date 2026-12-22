@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.queue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch;
 
@@ -460,39 +461,31 @@ class SpillTest {
         assertEquals(List.of(stored.get(0), stored.get(1), stored.get(2), stored.get(4)), delivered.subList(0, 4), "the rest keeps its order");
     }
 
+    // R-PRX-80
     @Test
-    void anUnreadableRecordLosesTheUnreadBatchesDeletesTheFilesAndTheTargetSpillsAgain() throws Exception {
-        long writtenFirst = putOk("u0", THREE);
-        for (int i = 1; i < 6; i++) {
-            putOk("u" + i, THREE);
-        }
-        Path segment = dir.resolve("spill-GREEN-0.seg");
-        await("the records written", () -> files().contains(segment.getFileName().toString()) && Files.size(segment) > 3 * 100);
-        try (RandomAccessFile file = new RandomAccessFile(segment.toFile(), "rw")) {
-            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
-            int b = file.read();
-            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
-            file.write(b ^ 0xff);
-        }
+    void anUnreadableRecordLatchesAFaultThatStopsDeliveryAndKeepsTheBatches() throws Exception {
+        String queueId = store.queueId(TARGET);
+        faultTheSpill();
 
-        List<QueuedBatch> inMemory = store.claimNext(TARGET, 10);
-        assertEquals(3, inMemory.size());
-        assertEquals(writtenFirst, inMemory.getFirst().seqId());
-        inMemory.forEach(q -> complete(q.seqId()));
+        TargetStats faulted = stats();
+        assertTrue(faulted.spillFault().cause().contains("Exception"), faulted.spillFault().cause());
+        assertEquals(3, faulted.spillFault().unreadBatches());
+        assertEquals(3, faulted.spilledBatches(), "the unread batches are kept, not lost");
+        assertTrue(faulted.behindSpill());
+        assertTrue(faulted.spilling(), "the episode stays");
+        Stored after = put("after", THREE);
+        assertTrue(after.accepted(), "admission stays open, so sources keep their obligations");
+        assertEquals(queueId, store.queueId(TARGET), "a fault replaces no incarnation");
+        assertEquals(List.of(), store.claimNext(TARGET, 10), "nothing is delivered, batches in memory included");
+        assertTrue(store.claim(TARGET, after.seqIdOrThrow()).isEmpty());
+        assertFalse(files().isEmpty(), "the files stay for inspection");
 
-        await("the loss", () -> stats().lostBatches() == 3);
-        assertEquals(0, stats().spilledBatches());
-        assertEquals(0, stats().spilledBytes());
-        await("the files deleted", () -> files().isEmpty());
-        long again = putOk("u9", new Limits(100, HEADROOM + 100_000, true));
-        long spilledAgain = putOk("u10", new Limits(100, HEADROOM + 100_000, true));
-        assertEquals(List.of(again), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
-        complete(again);
-        await("the next episode reads back", () -> store.claimNext(TARGET, 10).stream().anyMatch(q -> q.seqId() == spilledAgain));
+        long other = store.store(batch(TARGET, "other"), 100, THREE, false).seqIdOrThrow();
+        assertEquals(List.of(other), store.claimNext(ClusterName.BLUE, 10).stream().map(QueuedBatch::seqId).toList(), "the other target delivers");
     }
 
-    /** Spills five of six batches' worth, corrupts the first record and delivers the batches in memory, so the reader loses the spill. */
-    private void loseTheSpill() throws Exception {
+    /** Spills three of six batches, corrupts the first record and delivers the batches in memory, so the reader latches the fault. */
+    private void faultTheSpill() throws Exception {
         for (int i = 0; i < 6; i++) {
             putOk("u" + i, THREE);
         }
@@ -504,26 +497,10 @@ class SpillTest {
             file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
             file.write(b ^ 0xff);
         }
-        store.claimNext(TARGET, 10).forEach(q -> complete(q.seqId()));
-        await("the loss", () -> stats().lostBatches() == 3);
-    }
-
-    // R-PRX-80
-    @Test
-    void aLostSpillKeepsTheClusterBehindItAndNeedingAnewCloneUntilASleepClearsIt() throws Exception {
-        loseTheSpill();
-
-        TargetStats lost = stats();
-        assertTrue(lost.spillLost());
-        assertTrue(lost.behindSpill(), "whatever the queue holds");
-        assertFalse(lost.spilling());
-        assertEquals(0, lost.spilledBatches());
-
-        store.clearLostSpill(TARGET);
-
-        assertFalse(stats().spillLost());
-        assertFalse(stats().behindSpill());
-        assertEquals(3, stats().lostBatches(), "the count stays");
+        await("the fault", () -> {
+            store.claimNext(TARGET, 10).forEach(q -> complete(q.seqId()));
+            return stats().spillFault() != null;
+        });
     }
 
     // R-PRX-37, R-PRX-80
@@ -560,15 +537,18 @@ class SpillTest {
 
     // R-PRX-80, R-PRX-37
     @Test
-    void aPurgeClearsALostSpill() throws Exception {
-        loseTheSpill();
-        assertTrue(stats().spillLost());
+    void aPurgeRemovesTheBatchesOfAFaultedSpillButKeepsTheFault() throws Exception {
+        faultTheSpill();
+        TargetStats.SpillFault fault = stats().spillFault();
 
         var purged = store.purge(TARGET);
 
-        assertEquals(0, purged.count());
-        assertFalse(stats().spillLost());
-        assertFalse(stats().behindSpill());
+        assertEquals(3, purged.count());
+        assertEquals(0, stats().spilledBatches());
+        assertEquals(fault, stats().spillFault(), "only a restart of the controller clears the fault");
+        assertTrue(stats().behindSpill());
+        long next = putOk("after", THREE);
+        assertTrue(store.claim(TARGET, next).isEmpty());
     }
 
     /** A clock that stands where a test sets it, so the time of acceptance of each batch is known. */
@@ -694,7 +674,7 @@ class SpillTest {
         release[1].countDown();
 
         await("the fifth batch is read back", () -> stats().spilledBatches() == 0);
-        assertFalse(stats().spillLost());
+        assertNull(stats().spillFault());
         assertEquals(List.of(stored.get(2), stored.get(3), fifth), deliver(TARGET, 3).stream().map(QueuedBatch::seqId).toList());
     }
 

@@ -107,7 +107,7 @@ class SpillIT {
 
         // 5. both clusters agree
         JsonNode spill = spill(proxy);
-        assertEquals(0, spill.get("lostBatches").asLong(), spill.toString());
+        assertFalse(spill.has("fault"), spill.toString());
         assertEquals(0, spill.get("lostKeys").asLong(), spill.toString());
         for (String sid : spilledSids) {
             assertNotNull(session(green, signingIn.id(), sid), "a session of a spilled batch on GREEN: " + sid);

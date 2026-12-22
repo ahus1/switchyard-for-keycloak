@@ -33,6 +33,8 @@ import org.keycloak.switchyard.proxy.state.ControllerStatus;
  */
 final class StatusPage {
 
+    private static final String SPILL_FAULT_REMEDY = "inspect the controller's log, correct the cause, then restart the controller; its shutdown line names the batches that the clusters send again and those that need a resync or a new clone.";
+
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
     private static final String LOGO_PATH = "/switchyard-compact.svg";
 
@@ -268,8 +270,8 @@ final class StatusPage {
                 String when = outbox.state() == OutboxStatus.State.STALE ? " (last reported; the cluster does not answer now)" : "";
                 problems.add(new Notice(ManagementRoutes.Level.Problem, name + ": " + count + (count == 1 ? " dead letter" : " dead letters") + " in the outbox" + when));
             }
-            if (c.stats().spillLost()) {
-                problems.add(new Notice(ManagementRoutes.Level.Problem, name + " lost its spilled batches: clone the database of the other cluster again, then purge its queue or put Switchyard to sleep."));
+            if (c.stats().spillFault() != null) {
+                problems.add(new Notice(ManagementRoutes.Level.Problem, name + ": its spill cannot be read, so the controller delivers nothing to it: " + SPILL_FAULT_REMEDY));
             }
         }
         var controller = m.controller();
@@ -419,18 +421,21 @@ final class StatusPage {
 
         page.append("<section id=\"spill\">\n<h2>Spill</h2>\n<div class=\"scroll\"><table><caption>The spill of each cluster's queue to disk, as it is now</caption>"
                 + "<tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"
-                + "<th>Resync of keys running</th><th>Lost batches</th></tr>\n");
+                + "<th>Resync of keys running</th><th>Fault</th></tr>\n");
         for (Cluster c : m.clusters()) {
             var s = c.stats();
             page.append("<tr><td>").append(escape(c.name().name())).append("</td><td>").append(s.spilling() ? "yes" : "no")
                     .append("</td><td>").append(s.spilledBatches()).append("</td><td>").append(s.spilledBytes()).append("</td><td>").append(s.diskBytes())
                     .append("</td><td>").append(s.behindSpill() ? "yes" : "no").append("</td><td>").append(s.parkedKeys())
-                    .append("</td><td>").append(c.resyncing() ? "yes" : "no").append("</td><td>").append(s.lostBatches()).append("</td></tr>\n");
+                    .append("</td><td>").append(c.resyncing() ? "yes" : "no").append("</td><td>")
+                    .append(s.spillFault() == null ? "none" : escape(s.spillFault().cause()) + " since " + s.spillFault().since().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+                    .append("</td></tr>\n");
         }
         page.append("</table></div>\n");
         for (Cluster c : m.clusters()) {
-            if (c.stats().spillLost()) {
-                page.append("<p><strong class=\"Problem\">").append(escape(c.name().name())).append("</strong> lost its spilled batches: clone the database of the other cluster again, then purge its queue or put Switchyard to sleep.</p>\n");
+            if (c.stats().spillFault() != null) {
+                page.append("<p><strong class=\"Problem\">").append(escape(c.name().name())).append("</strong>: its spill cannot be read, so the controller delivers nothing to it: ")
+                        .append(escape(SPILL_FAULT_REMEDY)).append("</p>\n");
             }
         }
         page.append("</section>\n");

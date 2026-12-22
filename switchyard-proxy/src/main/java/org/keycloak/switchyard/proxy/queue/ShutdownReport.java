@@ -32,24 +32,47 @@ public class ShutdownReport {
     }
 
     public void onShutdown() {
-        discardLines().forEach(LOG::error);
+        for (Discard discard : discards()) {
+            if (discard.recoverable()) {
+                LOG.warn(discard.text());
+            } else {
+                LOG.error(discard.text());
+            }
+        }
         recordingLine().ifPresent(LOG::warn);
+    }
+
+    /** A line of what a shutdown discards, recoverable when its source sends all of it again to the next controller (R-DLV-9). */
+    record Discard(boolean recoverable, String text) {
+    }
+
+    List<String> discardLines() {
+        return discards().stream().map(Discard::text).toList();
     }
 
     /**
      * One line per target with batches or parked keys, without reading the files, which the store's writers delete as it closes (R-PRX-81).
      * Neither the files nor the key file survive the proxy, as the key that encrypts them is only in memory.
+     * The batches that carry an attempt are not lost, as their source keeps their obligations until it learns an outcome; the others and the parked keys are.
      */
-    List<String> discardLines() {
-        List<String> lines = new ArrayList<>();
+    List<Discard> discards() {
+        List<Discard> lines = new ArrayList<>();
         for (ClusterName target : ClusterName.values()) {
-            store.discardReport(target).ifPresent(report -> lines.add(
-                    ("Shutdown discards the queue of %s: %d batches in memory, %d of them in delivery, and %d spilled batches, of %d bytes, seqId %s, the oldest queued at %s, and %d parked keys; "
-                            + "they are lost, so clone the database of %s again or resync the users who changed since then").formatted(
-                    target, report.inMemory(), report.inDelivery(), report.spilled(), report.bytes(),
-                    report.fromSeqId() == null ? "none" : report.fromSeqId() + " to " + report.toSeqId(),
-                    report.oldestQueuedAt() == null ? "never" : report.oldestQueuedAt().truncatedTo(ChronoUnit.SECONDS),
-                    report.parkedKeys(), target.peer())));
+            store.discardReport(target).ifPresent(report -> {
+                long unknown = report.inMemory() + report.spilled() - report.protectedBatches();
+                boolean recoverable = unknown == 0 && report.parkedKeys() == 0;
+                String lost = "clone the database of %s again or resync the users who changed since then".formatted(target.peer());
+                String fate = report.protectedBatches() == 0 ? "they are lost, so " + lost
+                        : recoverable ? "all of them carry an attempt, so their sources send them again to the next controller"
+                        : "%d of them carry an attempt, so their sources send them again to the next controller, but the other %d batches and the parked keys are lost, so %s"
+                                .formatted(report.protectedBatches(), unknown, lost);
+                lines.add(new Discard(recoverable,
+                        ("Shutdown discards the queue of %s: %d batches in memory, %d of them in delivery, and %d spilled batches, of %d bytes, seqId %s, the oldest queued at %s, and %d parked keys; %s")
+                                .formatted(target, report.inMemory(), report.inDelivery(), report.spilled(), report.bytes(),
+                                        report.fromSeqId() == null ? "none" : report.fromSeqId() + " to " + report.toSeqId(),
+                                        report.oldestQueuedAt() == null ? "never" : report.oldestQueuedAt().truncatedTo(ChronoUnit.SECONDS),
+                                        report.parkedKeys(), fate)));
+            });
         }
         return lines;
     }

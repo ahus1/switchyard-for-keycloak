@@ -422,7 +422,8 @@ The header holds the batch's `seqId`, its size, the time the controller accepted
 The key is random, generated when the controller starts and kept only in its memory; the nonce is a random prefix and a counter that both targets share, so no nonce repeats under the key. <!-- D-225 -->
 The whole header is the associated data, so a record cannot be swapped for another, and a changed size or time fails the authentication.
 The items' bodies are encrypted end to end already; the second encryption covers the fields in clear, such as the user and session IDs.
-A record that cannot be read, decrypted or parsed loses the target's unread batches: the controller deletes its spill and shows that the cluster needs a new clone.
+A record that cannot be read, decrypted or parsed latches a fault on the target's queue: the controller stops delivering to that target, keeps its batches and its spill files, still accepts batches up to the queue's limit, and shows the fault in the status until it restarts. <!-- R-PRX-80 -->
+A refused or failed write to the spill, a lost parked key and a refused parking return their attempts to the source for another send, while an expired or failed delivery is final.
 
 ### Behind its spill
 

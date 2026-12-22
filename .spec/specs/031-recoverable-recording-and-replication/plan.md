@@ -510,6 +510,35 @@ Outcomes that wait for a slot stay in memory, charged to the queue's bytes, rath
 
 Results: the tests and the module verify (3:18 min) pass.
 
+### Spill faults (T-424)
+
+A failed write to the spill frees the batch's accounting as before and now settles its parked obligations as retryable `spill write failed` failures, so the source sends their groups again within its retry budget (`R-PRX-79`, `R-SPI-113`).
+A lost parked key, an unreadable key file and a refused parking settle retryable too; an expired or failed delivery and a missing resync stay final.
+A record that cannot be read, decrypted or parsed latches a `SpillFault` with its cause, time and unread batches on the target's queue until the controller restarts (`R-PRX-80`).
+The queue then delivers nothing, keeps its batches, spill files and incarnation, and still admits batches up to the queue's limit, so their sources keep their obligations instead of exhausting their retries; the other direction runs on.
+A purge removes the batches but keeps the fault, and the status shows `spill.fault` instead of `lostBatches` and `needsClone`, the gauge `switchyard_spill_fault` replaces `switchyard_spill_lost_batches_total`, and a switch, forced or not, is refused with `SPILL_FAULT` before `BACKLOG_SPILLED`.
+`ShutdownReport` counts the batches carrying an attempt, in memory and in the spill, apart from the unknown ones and the parked keys, and logs at `WARN` when all are recoverable (`R-DLV-9`, `R-STA-37`).
+
+```shell
+./mvnw -B test -pl switchyard-proxy -Dtest='SpillTest,BehindSpillTest,EventStoreEquivalenceTest,OutcomeLedgerTest,OutcomeCallbacksTest,QueueMetricsTest,StatusTest,StatusPageTest,StatusPageViewTest,AdviceTest,CutoverCheckTest,CutoverTest,ShutdownReportTest,InMemoryEventStoreTest,ParkedKeyResyncTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false '-Dit.test=SpillIT' -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `SpillTest` latches the fault on a corrupted record, keeps the unread batches and files, admits further batches under the same queue ID, delivers nothing from the faulted queue, in memory included, while the other target delivers, and keeps the fault across a purge.
+- `BehindSpillTest` keeps the cluster behind its faulted spill across a purge.
+- `OutcomeLedgerTest` reports a failed spill write as retryable.
+- `CutoverCheckTest` refuses a switch with `SPILL_FAULT` before `BACKLOG_SPILLED`.
+- `ShutdownReportTest` logs a queue of protected batches as recoverable and separates them from an unprotected one.
+- `QueueMetricsTest`, `StatusTest`, `StatusPageTest` and `StatusPageViewTest` show the fault gauge, the status field and the page's remedy; `EventStoreEquivalenceTest` keeps the reference store in step.
+- `SpillIT` asserts no fault after GREEN catches up with its spill.
+
+Deviations: idle suppression while faulted comes with T-425, which samples `NodeReports` idle per direction, and so does the node report's queue ID that T-422 left for this task.
+The end-to-end recovery by a controlled restart (`R-TST-47`) is proved at T-437, after T-425 and T-432; corrupting the controller's spill inside the e2e environment would prove no more than `SpillTest`.
+Production batches carry no attempt before T-432, so every discarded batch counts as unknown until then, and the operator guidance names the shutdown line rather than promising automatic recovery.
+Removing resync bodies and the outbox flag from failure handling stays with T-433.
+
+Results: the tests, `SpillIT`, the module verify (3:19 min), `dev/ci.sh lint docs` and CheckIds pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

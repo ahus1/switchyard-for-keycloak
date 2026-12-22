@@ -217,7 +217,7 @@ public final class Advice {
     /** The reasons the proxy refuses the request for {@code requested} now. */
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                c -> clusters.get(c).nodes(), c -> CutoverCheck.backlogSpilled(clusters.get(c).stats(), clusters.get(c).resyncRunning()));
+                c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats(), clusters.get(c).resyncRunning()));
     }
 
     /** An extension of another Switchyard version (R-STA-10) or a node whose clock differs from the proxy's (R-PRE-17) blocks a wake and the start of a cutover. */
@@ -278,6 +278,7 @@ public final class Advice {
                 case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
                         : "batches are queued for " + name;
                 case BACKLOG_SPILLED -> "the queue or the parked keys of " + name + " are spilled to disk";
+                case SPILL_FAULT -> "the spill of " + name + " cannot be read until the controller restarts";
                 case OUTBOX_NOT_EMPTY -> "the outbox of " + name + " has entries";
                 case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
                 case SPLIT_VIEW -> "the cache cluster of " + name + " is split";

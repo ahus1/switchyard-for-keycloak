@@ -51,6 +51,8 @@ public enum StatusCode {
     BACKLOG_TOO_OLD(Kind.REFUSAL),
     /** A target has spilled batches, parked keys or a resync of them in progress, so a switch would lose or reorder changes. */
     BACKLOG_SPILLED(Kind.REFUSAL),
+    /** The spill of a target has a record that cannot be read, which stops the target's delivery until the controller restarts (R-PRX-80). */
+    SPILL_FAULT(Kind.REFUSAL),
     /** The outbox of a cluster has an entry, a dead letter included, which a cutover and the closing step of a drain wait for (R-PRX-112). */
     OUTBOX_NOT_EMPTY(Kind.REFUSAL),
     /** A cluster's capture record or one of its nodes does not use the proxy route, which a cutover needs (R-PRX-111). */

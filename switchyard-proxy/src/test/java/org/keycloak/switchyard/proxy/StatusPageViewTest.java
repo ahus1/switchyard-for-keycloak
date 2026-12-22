@@ -30,8 +30,9 @@ class StatusPageViewTest {
 
     private static final Instant NOW = Instant.parse("2026-03-01T12:00:00Z");
 
-    private static TargetStats stats(long pending, long failedOpen, boolean spillLost, long lostBatches) {
-        return new TargetStats(pending, 0, 5, 9, 0, failedOpen, 7, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, lostBatches, false, false, spillLost, 0, 0, 0,
+    private static TargetStats stats(long pending, long failedOpen, boolean spillFault) {
+        return new TargetStats(pending, 0, 5, 9, 0, failedOpen, 7, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false,
+                spillFault ? new TargetStats.SpillFault("java.io.IOException: bad", NOW, 2) : null, 0, 0, 0,
                 Map.of(), null);
     }
 
@@ -48,8 +49,8 @@ class StatusPageViewTest {
     }
 
     private static StatusPage.Model healthy() {
-        return model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
-                cluster(ClusterName.GREEN, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        return model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
+                cluster(ClusterName.GREEN, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
     }
 
     @Test
@@ -86,8 +87,8 @@ class StatusPageViewTest {
     void theOverviewIsCompactAndTheDiagnosticsKeepTheDetail() {
         var steps = List.of(new Advice.Step(StatusCode.SWITCH, ClusterName.GREEN, Advice.STATUS_COMMAND, List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), null),
                 new Advice.Step(StatusCode.SLEEP, null, Advice.PREFLIGHT_COMMAND, List.of(), null));
-        var model = model(null, null, steps, cluster(ClusterName.BLUE, stats(3, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
-                cluster(ClusterName.GREEN, stats(0, 0, false, 0), new OutboxStatus(OutboxStatus.State.UNSUPPORTED, null), new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(null, null, steps, cluster(ClusterName.BLUE, stats(3, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
+                cluster(ClusterName.GREEN, stats(0, 0, false), new OutboxStatus(OutboxStatus.State.UNSUPPORTED, null), new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.indexOf("Switchyard for Keycloak") < overview.indexOf("Switchyard on GitHub") && overview.contains("<h1>Switchyard for Keycloak</h1>"), overview);
         assertTrue(overview.contains("<title>Switchyard</title>") && overview.contains("Not yet: GREEN is not ready"), overview);
@@ -113,38 +114,38 @@ class StatusPageViewTest {
     void aNonemptyOutboxStillShowsItsOldestEntry() {
         var pending = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(1, 0, NOW.minusSeconds(30).toEpochMilli()));
         var dead = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 1, null));
-        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), pending, new ManagementRoutes.Verdict(ManagementRoutes.Level.Attention)),
-                cluster(ClusterName.GREEN, stats(0, 0, false, 0), dead, new ManagementRoutes.Verdict(ManagementRoutes.Level.Problem)));
+        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), pending, new ManagementRoutes.Verdict(ManagementRoutes.Level.Attention)),
+                cluster(ClusterName.GREEN, stats(0, 0, false), dead, new ManagementRoutes.Verdict(ManagementRoutes.Level.Problem)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("1 pending, 0 dead letters, oldest 30 s"), overview);
         assertTrue(overview.contains("0 pending, 1 dead letters, oldest unknown"), overview);
     }
 
     @Test
-    void aLostSpillDeadLettersAndFailedBatchesAreOnTheOverview() {
+    void aSpillFaultDeadLettersAndFailedBatchesAreOnTheOverview() {
         var dead = new OutboxStatus(OutboxStatus.State.STALE, new OutboxSummary(2, 4, null));
-        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 3, false, 0), dead, new ManagementRoutes.Verdict(ManagementRoutes.Level.Problem, List.of(), "x")),
-                cluster(ClusterName.GREEN, stats(0, 0, true, 2), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 3, false), dead, new ManagementRoutes.Verdict(ManagementRoutes.Level.Problem, List.of(), "x")),
+                cluster(ClusterName.GREEN, stats(0, 0, true), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
-        assertTrue(overview.contains("GREEN lost its spilled batches: clone the database"), overview);
+        assertTrue(overview.contains("GREEN: its spill cannot be read, so the controller delivers nothing to it: inspect the controller&#39;s log"), overview);
+        assertFalse(overview.contains("clone the database of"), overview);
         assertTrue(overview.contains("BLUE: 3 batches could not be applied"), overview);
         assertTrue(overview.contains("BLUE: 4 dead letters in the outbox (last reported; the cluster does not answer now)"), overview);
         assertTrue(overview.contains("unavailable, last reported 2 pending, 4 dead letters"), overview);
         assertFalse(overview.contains("Nothing needs attention"));
         assertTrue(overview.indexOf("Problems and attention") < overview.indexOf("<h2>Clusters</h2>"));
         String diagnostics = StatusPage.html(View.DIAGNOSTICS, false, model);
-        assertTrue(diagnostics.contains("GREEN lost its spilled batches: clone the database") && diagnostics.contains("BLUE: 4 dead letters in the outbox"), diagnostics);
+        assertTrue(diagnostics.contains("GREEN: its spill cannot be read") && diagnostics.contains("BLUE: 4 dead letters in the outbox"), diagnostics);
         assertTrue(diagnostics.contains("<h3>Desired mode</h3>") && diagnostics.contains("<h3>Desired capture</h3>") && diagnostics.contains("<h3>Migration status</h3>"), diagnostics);
         assertFalse(diagnostics.contains("Next step"), "the next step stays on the overview");
     }
 
     @Test
     void cumulativeCountersAreNotCurrentIncidents() {
-        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
-                cluster(ClusterName.GREEN, stats(0, 0, false, 4), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
+                cluster(ClusterName.GREEN, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
-        assertFalse(overview.contains("lost"), "lost batches of the past are history once the spill is purged");
-        assertFalse(overview.contains("id=\"attention\""), "failed 9, rejected 7 and lost 4 are history: " + overview);
+                assertFalse(overview.contains("id=\"attention\""), "failed 9 and rejected 7 are history: " + overview);
         assertFalse(overview.contains("could not be applied"));
     }
 
@@ -162,8 +163,8 @@ class StatusPageViewTest {
                 new ControllerStatus.Sampling(0, 1, 1),
                 List.of(proxy("secret-proxy-a", ControllerStatus.Connection.CONNECTED, null, unavailable),
                         proxy("secret-proxy-b", ControllerStatus.Connection.LOST_CONTACT, 4L, stale)));
-        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
-                cluster(ClusterName.GREEN, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
+                cluster(ClusterName.GREEN, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         for (View which : View.values()) {
             String page = StatusPage.html(which, false, model);
             assertFalse(page.contains("secret-proxy") || page.contains("secret-incarnation"), page);
@@ -187,7 +188,7 @@ class StatusPageViewTest {
         var counts = new ControllerStatus.Counters(ControllerStatus.Availability.CURRENT, 0L, NOW, Map.of(), Map.of(), null, Map.of());
         var view = new ControllerStatus.View(5, ControllerStatus.Freeze.FROZEN, null, null, null, 0, List.of(), List.of(),
                 new ControllerStatus.Sampling(1, 0, 0), List.of(proxy("secret-proxy", ControllerStatus.Connection.CONNECTED, 5L, counts)));
-        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("<p>Write freeze: <strong>frozen</strong></p><p>Proxies: <strong>1 up to date</strong></p>"), overview);
         assertFalse(overview.contains("current, 0") || overview.contains("Active known proxies") || overview.contains("without contact"), overview);
@@ -198,7 +199,7 @@ class StatusPageViewTest {
     @Test
     void aControllerViewWithoutActiveProxiesIsNotConfirmedRouting() {
         var view = new ControllerStatus.View(1, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of());
-        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         for (View which : View.values()) {
             String page = StatusPage.html(which, false, model);
             assertTrue(page.contains("No active proxies are known; routing is not confirmed."), page);
@@ -211,7 +212,7 @@ class StatusPageViewTest {
         var unavailable = new ControllerStatus.Counters(ControllerStatus.Availability.UNAVAILABLE, null, null, null, null, null, null);
         var view = new ControllerStatus.View(1, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 1),
                 List.of(proxy("p", ControllerStatus.Connection.CONNECTED, 1L, unavailable)));
-        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("1 proxies have not reported"), overview);
         assertFalse(overview.contains("unknown writes"), overview);
@@ -221,7 +222,7 @@ class StatusPageViewTest {
     void thePreflightOnTheOverviewIsAnEarlierCheckWithItsOwnTime() {
         var result = new Preflight.Result(NOW.minusSeconds(3 * 3600), List.of(new Preflight.Check(StatusCode.VERSION_MISMATCH, Preflight.Status.ERROR, ClusterName.GREEN,
                 "detail", "run the same release", null)));
-        var model = model(null, result, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false, 0), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        var model = model(null, result, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("<strong>1 check needs attention</strong>. Last checked <time datetime=\"2026-03-01T09:00:00Z\" title=\"2026-03-01T09:00:00Z\">3 h ago</time>"), overview);
         assertTrue(overview.contains("Read at 2026-03-01T12:00:00Z") && overview.contains("1 check needs attention"), overview);

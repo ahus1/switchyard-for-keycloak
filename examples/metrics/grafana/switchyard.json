@@ -2021,8 +2021,8 @@
     {
       "id": 34,
       "type": "stat",
-      "title": "Lost batches",
-      "description": "The batches that the target's spill lost because a record could not be read; the cluster needs a new clone after one. The example alert pages on each.",
+      "title": "Spill fault",
+      "description": "1 while a record of the target's spill could not be read, which stops the delivery to the target until the controller restarts. The example alert pages on it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2039,7 +2039,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "switchyard_spill_lost_batches_total{target=\"$target\"}",
+          "expr": "switchyard_spill_fault{target=\"$target\"}",
           "legendFormat": "{{target}}",
           "refId": "A",
           "instant": true,

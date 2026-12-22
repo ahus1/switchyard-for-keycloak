@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-424, failed spill writes distinguished from corruption; T-432 attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
+Next: T-425, stranded queue acceptances recovered through `NodeReports`, with idle suppressed by a spill fault and the node report's queue ID; T-432 attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -180,10 +180,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-422.
   Outcome: a window of 10,000 slots per direction bounds the attempts whose outcomes the source has not acknowledged; a full window pauses only its direction, a failed spill write waits in a reserve, and `OutcomeCallbacks` retries each realm's outcomes with backoff until the source stores them; T-432 wires both.
 
-- [ ] **T-424 Distinguish failed spill writes from corruption.**
+- [x] **T-424 Distinguish failed spill writes from corruption.**
   Roll back failed writes and notify the source to retry; latch unreadable spill faults until restart and distinguish recoverable from unknown work at shutdown (`R-PRX-79`, `R-PRX-80`, `R-DLV-9`, `R-STA-37`).
   Done when: `SpillIT` and shutdown tests prove no automatic reset, no false idle or switch, no impact on the opposite queue and actionable diagnostics (`R-TST-47`).
   Prerequisites: T-423.
+  Outcome: failed spill writes, lost parked keys and refused parking settle retryable; an unreadable record latches a `SpillFault` that stops only that queue's delivery, survives a purge, refuses switches with `SPILL_FAULT` and shows in status, metric and alert; the shutdown line separates attempt-carrying batches; idle suppression and the node report's queue ID move to T-425, the restart proof to T-437.
 
 - [ ] **T-425 Recover stranded queue acceptances.**
   Exchange queue knowledge through `NodeReports`, enforce expected IDs on all controller sends and implement replacement sweeps and idle retry (`R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-SPI-117`, `R-ING-11`).

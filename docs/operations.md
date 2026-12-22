@@ -1080,7 +1080,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
-A purge also clears the status's note that the cluster lost spilled batches and needs a new clone.
+A purge does not clear a [spill fault](#an-unreadable-spill): the controller delivers nothing to the cluster until it restarts.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
 The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
@@ -1401,11 +1401,32 @@ The line names no batch, user or resync body, as a queue can hold more batches t
 Do as the line says: clone the database of the other cluster again, or resync the users who changed since the time the oldest batch was queued, by their IDs, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 A batch that was being delivered may have arrived; resyncing its users again does no harm.
 The parked keys are changes that the cluster made itself while it was behind its spill; they are lost too, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
+A batch that carries an attempt of its source's outbox is not lost: the source keeps the attempt until it learns the outcome, and sends it again to the next controller.
+The line counts these batches apart, as `… of them carry an attempt, so their sources send them again to the next controller`, and when the queue holds nothing else, the controller logs the line as a `WARN` that ends `all of them carry an attempt, so their sources send them again to the next controller`; nothing then needs a clone or a resync.
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
 A crash or a forced kill logs nothing:
 
 - while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
 - while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the last time the status showed no pending batches.
+
+### An unreadable spill
+
+When the controller cannot read, decrypt or parse a record of a cluster's [spill](#memory-and-disk), for example because the disk of the spill directory fails, it stops delivering to that cluster.
+It logs an `ERROR` line that names the cluster, the cause and the number of unread batches:
+
+```text
+ERROR [org.keycloak.switchyard.proxy.queue.InMemoryEventStore] (switchyard-spill-reader-GREEN) The spill of cluster GREEN cannot be read (…); delivery to GREEN stops with 40 unread batches until the controller restarts. Correct the cause, such as the disk of the spill directory, then restart the controller and follow its shutdown line
+```
+
+The status shows the fault in `targets.<cluster>.spill.fault`, the metric `switchyard_spill_fault` is `1`, and the controller refuses to start a switch with `409 SPILL_FAULT`, even a forced one.
+The controller keeps the batches it holds for the cluster and still accepts new ones up to the queue's limit; the other cluster is not affected.
+Neither a [purge](#purge-the-queue-of-a-cluster-that-will-not-return) nor a sleep clears the fault, as only a restart replaces the spill.
+
+1. Read the controller's log for the cause, and correct it, for example by freeing or replacing the disk of the spill directory.
+2. Restart the controller gracefully.
+   Its shutdown line for the cluster, see [After a controller restart](#after-a-controller-restart), names the batches whose source clusters send them again to the restarted controller, and those that are lost.
+3. Do as the line says for the lost batches and the parked keys.
+4. Watch the status of both clusters until their queues are empty again.
 
 ### A controller that cannot be restarted
 
@@ -1904,7 +1925,7 @@ Read the row with these three caveats:
 | `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the controller rejects batches. | Bring the target cluster back; a higher limit needs a restart of the controller, which loses the queue, so size it before the upgrade. |
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above, then [resync](#failed-dispatches-and-resync) from the nodes' logs. |
 | `SwitchyardDeliveryFailed` | `page` | The controller gave up on a batch, so the clusters differ. | Find the batch in the status and the controller's log, its reason in the target's log, and resync. |
-| `SwitchyardSpillBatchLost` | `page` | The controller could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the controller's log for the record, check the disk of the spill directory, then clone the cluster again. |
+| `SwitchyardSpillFault` | `page` | The controller could not read a record of a spill, so it delivers nothing to the cluster until it restarts. | Follow [An unreadable spill](#an-unreadable-spill). |
 | `SwitchyardParkedResyncFailed` | `page` | A resync of the parked keys of a cluster failed, so snapshots that it wrote may be stale on the other cluster. | Check the controller's log and the cluster's readiness, then resync the users and sessions by hand. |
 | `SwitchyardParkedKeyLost` | `page` | The controller could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the controller's log, then resync the users and sessions it names. |
 | `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |

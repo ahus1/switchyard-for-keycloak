@@ -474,7 +474,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aLostSpillKeepsTheClusterBehindItsSpillUntilItIsCleared() throws Exception {
+    void aSpillFaultKeepsTheClusterBehindItsSpillAcrossAPurge() throws Exception {
         spillGreen();
         fromBehind(green(upsert("u1")));
         Path segment = dir.resolve("spill-GREEN-0.seg");
@@ -484,16 +484,17 @@ class BehindSpillTest {
         for (QueuedBatch claimed : store.claimNext(BEHIND, 10)) {
             store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
         }
-        await("the loss", () -> store.stats(BEHIND).lostBatches() > 0);
-        await("the memory delivered", () -> store.stats(BEHIND).pending() == 0 || !store.claimNext(BEHIND, 10).isEmpty());
-        for (QueuedBatch claimed : store.claimNext(BEHIND, 10)) {
-            store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
-        }
+        await("the fault", () -> {
+            for (QueuedBatch claimed : store.claimNext(BEHIND, 10)) {
+                store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
+            }
+            return store.stats(BEHIND).spillFault() != null;
+        });
 
         assertTrue(store.behindSpill(BEHIND));
         assertTrue(fromBehind(green(upsert("u2"))).parked(), "snapshots keep being parked");
-        store.clearLostSpill(BEHIND);
-        assertFalse(store.behindSpill(BEHIND));
+        store.purge(BEHIND);
+        assertTrue(store.behindSpill(BEHIND), "only a restart of the controller clears the fault");
     }
 
     @Test

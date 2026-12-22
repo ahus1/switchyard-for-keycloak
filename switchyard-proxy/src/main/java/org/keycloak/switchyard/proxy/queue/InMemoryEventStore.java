@@ -169,7 +169,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long failingBytes;
         long delivered;
         long memoryBytes;
-        long lostBatches;
         final Spill spill = new Spill();
         long rejected;
         long droppedItems;
@@ -233,8 +232,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long maxSize = Long.MAX_VALUE;
         long unread;
         boolean refilling;
-        /** The spill was lost (R-PRX-80): the cluster stays behind it, whatever its queue holds, until a purge or a sleep clears it. */
-        boolean lost;
+        /** A record could not be read (R-PRX-80): the queue delivers nothing and the cluster stays behind its spill until the controller restarts. */
+        TargetStats.SpillFault fault;
+        /** The spilled batches with an attempt, whose source keeps their obligations (R-DLV-9). */
+        long protectedCount;
         /** The seqId of the last batch handed to the spill, echoes included; the cluster is behind its spill while a batch up to it waits in memory (D-226). */
         long lastSpilledSeqId = Long.MIN_VALUE;
         /** The key file of the cluster's parked keys, which its writer writes; created with the first key, retired once every key is answered. */
@@ -506,6 +507,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         spill.spilledCount++;
         spill.spilledBytes += size;
         spill.lastSpilledSeqId = seqId;
+        if (batch.attemptId() != null) {
+            spill.protectedCount++;
+        }
         spill.handoffs.add(new BatchWork(seqId, batch, size, clock.instant(), spill.episode, SpillPayload.headers(context)));
         lock.notifyAll();
     }
@@ -535,6 +539,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     private static void clearSpilled(Spill spill) {
         spill.spilledCount = 0;
+        spill.protectedCount = 0;
         spill.spilledBytes = 0;
         spill.head = null;
         spill.next = null;
@@ -867,7 +872,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (kept) {
                     ledger.park(batch.sourceCluster(), key, refs);
                 } else {
-                    ledger.fail(refs, "parking refused");
+                    ledger.failRetryable(refs, "parking refused");
                 }
             }
         }
@@ -947,15 +952,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     /** D-226: the queue spills, or its first batch in memory is one handed to the spill or a later echo of it; constant time. */
     private static boolean behindSpill(Queue queue) {
         Spill spill = queue.spill;
-        return spill.lost || spill.episode != null || spill.spilledCount > 0
+        return spill.fault != null || spill.episode != null || spill.spilledCount > 0
                 || !queue.open.isEmpty() && queue.open.firstKey() <= spill.lastSpilledSeqId;
-    }
-
-    @Override
-    public void clearLostSpill(ClusterName cluster) {
-        synchronized (lock) {
-            queues.get(cluster).spill.lost = false;
-        }
     }
 
     @Override
@@ -988,7 +986,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 to = to == null ? lastSpilledSeqId(spill) : Math.max(to, lastSpilledSeqId(spill));
                 oldest = oldest == null || first.acceptedAt().isBefore(oldest) ? first.acceptedAt() : oldest;
             }
-            return Optional.of(new DiscardReport(inMemory, queue.inFlightCount, spill.spilledCount, queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys));
+            long protectedBatches = spill.protectedCount + queue.open.values().stream().filter(entry -> entry.batch.attemptId() != null).count();
+            return Optional.of(new DiscardReport(inMemory, queue.inFlightCount, spill.spilledCount, queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys,
+                    protectedBatches));
         }
     }
 
@@ -1166,7 +1166,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             } else {
                 ledger.fail(refs, reason);
             }
-            ledger.ended(entry.seqId, reason);
+            ledger.ended(entry.seqId, reason, false);
         }
     }
 
@@ -1175,6 +1175,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         List<QueuedBatch> claimed = new ArrayList<>();
         synchronized (lock) {
             Queue queue = queues.get(target);
+            if (queue.spill.fault != null) {
+                return claimed;
+            }
             promoteDue(queue, clock.instant());
             // R-DLV-31: an attempt that finds no outcome slot stays ready; the entries behind it share no key with it, so they may pass
             for (Iterator<Entry> it = queue.ready.iterator(); claimed.size() < limit && it.hasNext();) {
@@ -1196,7 +1199,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queues.get(target);
             promoteDue(queue, clock.instant());
             Entry wanted = queue.open.get(seqId);
-            if (wanted == null || !queue.ready.contains(wanted) || ledger != null && !ledger.holdSlot(wanted.batch)) {
+            if (wanted == null || queue.spill.fault != null || !queue.ready.contains(wanted) || ledger != null && !ledger.holdSlot(wanted.batch)) {
                 return Optional.empty();
             }
             queue.ready.remove(wanted);
@@ -1355,7 +1358,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (spill.episode != null) {
                 retire(spill);
             }
-            spill.lost = false;
             long keys = spill.parkedKeys;
             if (spill.keyFile != null) {
                 retireKeys(spill);
@@ -1409,7 +1411,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             return new TargetStats(queue.pendingCount + spill.spilledCount, queue.inFlightCount, queue.delivered, queue.failedTotal, queue.failedOmitted, queue.failed.size() + queue.failedOmitted, queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
-                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilledCount, queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
+                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilledCount, behindSpill(queue), spill.episode != null, spill.fault, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
         }
     }
@@ -1669,6 +1671,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private FailedBatch writeFailed(Queue queue, Spill spill, BatchWork work, Exception cause) {
         spill.spilledCount--;
         spill.spilledBytes -= work.size();
+        if (work.batch().attemptId() != null) {
+            spill.protectedCount--;
+        }
         String reason = "the write to the spill failed: " + cause;
         FailedBatch failed = new FailedBatch(work.seqId(), work.batch().batchId(), work.batch().realm(), work.batch().sourceCluster(), reason,
                 BatchSummary.of(work.batch().batchId(), work.batch().realm(), work.batch().items()).resync());
@@ -1676,7 +1681,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         queue.lastError = reason;
         if (ledger != null) {
             ledger.spillWriteFailed(OutcomeLedger.refs(work.batch(), work.batch().items()));
-            ledger.ended(work.seqId(), "spill write failed");
+            ledger.ended(work.seqId(), "spill write failed", true);
         }
         endIfDrained(spill);
         return failed;
@@ -1688,7 +1693,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Episode episode;
             synchronized (lock) {
                 try {
-                    while (!closed && !(spill.episode != null && spill.refilling && spill.unread > 0 && readBackFits(queue, spill))) {
+                    while (!closed && !(spill.fault == null && spill.episode != null && spill.refilling && spill.unread > 0 && readBackFits(queue, spill))) {
                         lock.wait();
                     }
                 } catch (InterruptedException e) {
@@ -1734,12 +1739,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                     failure = new IllegalStateException("the record after " + record.seqId() + " cannot be found");
                 }
                 if (failure != null) {
-                    lose(target, queue, failure);
+                    fault(target, queue, failure);
                     continue;
                 }
                 spill.unread--;
                 spill.spilledCount--;
                 spill.spilledBytes -= read.size();
+                if (batch.attemptId() != null) {
+                    spill.protectedCount--;
+                }
                 spill.head = following;
                 spill.next = null;
                 enter(queue, new Entry(record.seqId(), batch, read.size(), keys(batch), context, read.acceptedAt()));
@@ -1763,19 +1771,17 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     /**
-     * R-PRX-80: a record that cannot be read, decrypted or parsed fails the target's spill: its unread batches are lost and counted, and its files are deleted by
-     * the writer, outside the lock, once it has finished its current write, so the status of a later task shows the target as needing a new clone until a purge or a sleep clears it.
+     * R-PRX-80: a record that cannot be read, decrypted or parsed latches a fault on the target's queue until the controller restarts: it delivers nothing, keeps
+     * what it holds and still accepts batches within its maximum, so their sources keep their obligations and send them again once a restart replaces the queue.
+     * Neither a purge nor a sleep clears the fault, and no queue incarnation changes because of it.
      */
-    private void lose(ClusterName target, Queue queue, Exception cause) {
+    private void fault(ClusterName target, Queue queue, Exception cause) {
         Spill spill = queue.spill;
-        long lost = spill.spilledCount;
-        queue.lostBatches += lost;
-        clearSpilled(spill);
-        spill.lost = true;
-        // the parked keys of the cluster stay with the writer
-        spill.handoffs.removeIf(work -> work instanceof BatchWork);
-        retire(spill);
-        LOG.errorf("The spill of cluster %s cannot be read (%s); its %d unread batches are lost, and the cluster needs a new clone", target, cause, lost);
+        spill.fault = new TargetStats.SpillFault(String.valueOf(cause), clock.instant(), spill.spilledCount);
+        lock.notifyAll();
+        LOG.errorf("The spill of cluster %s cannot be read (%s); delivery to %s stops with %d unread batches until the controller restarts. "
+                + "Correct the cause, such as the disk of the spill directory, then restart the controller and follow its shutdown line", target, cause, target,
+                spill.spilledCount);
     }
 
     @Override

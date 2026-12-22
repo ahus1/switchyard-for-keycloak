@@ -189,9 +189,9 @@ class StatusPageTest {
         try {
             String page = get("/?view=diagnostics").body();
             assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"), page);
-            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>1</td><td>no</td><td>0</td>"), row(page, "<th>Spills</th>", "GREEN"));
-            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>0</td><td>no</td><td>0</td>", row(page, "<th>Spills</th>", "BLUE"));
-            assertFalse(page.contains("lost its spilled batches"), page);
+            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>1</td><td>no</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
+            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>0</td><td>no</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
+            assertFalse(page.contains("its spill cannot be read"), page);
         } finally {
             store.purge(ClusterName.GREEN);
         }

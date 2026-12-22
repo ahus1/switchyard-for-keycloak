@@ -237,7 +237,7 @@ public class QueueMetricsTest {
             assertEquals(0, spillRegistry.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "accepted").functionCounter().count());
             assertEquals(0, spillRegistry.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "failed").functionCounter().count());
             assertEquals(0, spillRegistry.get("switchyard.parked.keys.lost").tag("source", "GREEN").functionCounter().count());
-            assertEquals(0, spillRegistry.get("switchyard.spill.lost.batches").tag("target", "GREEN").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.spill.fault").tag("target", "GREEN").gauge().value());
 
             try (RandomAccessFile raf = new RandomAccessFile(dir.resolve("spill-GREEN-0.seg").toFile(), "rw")) {
                 long offset = SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3;
@@ -253,10 +253,10 @@ public class QueueMetricsTest {
                 for (QueuedBatch claimed : spilling.claimNext(ClusterName.GREEN, 10)) {
                     spilling.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
                 }
-                return spilling.stats(ClusterName.GREEN).lostBatches() > 0;
+                return spilling.stats(ClusterName.GREEN).spillFault() != null;
             });
-            assertEquals(spilling.stats(ClusterName.GREEN).lostBatches(),
-                    (long) spillRegistry.get("switchyard.spill.lost.batches").tag("target", "GREEN").functionCounter().count());
+            assertEquals(1, spillRegistry.get("switchyard.spill.fault").tag("target", "GREEN").gauge().value());
+            assertEquals(0, spillRegistry.get("switchyard.spill.fault").tag("target", "BLUE").gauge().value());
         } finally {
             spilling.close();
         }
