@@ -482,14 +482,15 @@ For a future destructive changeset use a simple state precondition only where po
 | Auxiliary relations | Owner dependencies for sessions, users and hashed single-use keys. Remove dependent metadata with the corresponding work. |
 
 Insert the obligations and their single dispatch row atomically with the captured change (`D-364`).
-The group is the source transaction's batch and stays one unit for its whole life, as the target applies it in one transaction with one outcome (`R-APL-38`).
+The group is the source transaction's batch for one realm and stays one unit for its whole life, as the target applies it in one transaction with one outcome (`R-APL-38`); a transaction that writes to two realms records two groups (`D-376`).
 Claim, reserve, retry and record acceptance once per group without rewriting its obligations.
 If a send combines groups, reserve all affected rows in stable ID order and retain their separate identities.
 
-Settle a group from the per-obligation outcomes by its worst one: any dead letter makes the whole group a dead letter, else any retry makes it pending again at the latest due time, and only when every member is resolved does it retire.
+A callback confirms one delivered batch, named by source, realm, epoch and attempt, and settles every group of that attempt in that realm by its worst failure: a permanent one makes the whole group a dead letter, a retryable one makes it pending again, and a group without a failure retires (`D-376`).
+It never counts members, as an attempt sends current state under new IDs and leaves out what a logout or deletion in the same batch removes.
 A requeue or removal of a named obligation acts on its whole group; `all` takes only dead letters.
 Requeue clears the attempt, so replies to the earlier attempt are stale; a requeue skips a group whose attempt is in progress, a removal does not.
-Callbacks resolve obligation IDs through the outbox primary key and the group, not an attempt index.
+A dead letter stays one until an administrator acts, even if a late confirmation of its attempt arrives.
 Retire the group and its scheduling metadata atomically when settled; removal is not confirmation.
 Keep counts, switch cuts and receipts per obligation, not per scheduling row.
 
@@ -690,13 +691,11 @@ Keep `DeliveryWorker`, `Deliverer`, `RequestHold`, readiness, per-key chains and
 Buffer within current bounds during preparation; deliver only with fresh matching clone evidence.
 `PeerProbe` requires the same evidence for direct delivery.
 
-Track original groups by attempt with unresolved item IDs, not a sequence watermark.
+Track each delivered batch by its attempt with unresolved item IDs, not a sequence watermark (`D-376`).
 Transfer responsibility atomically from queue to delivery to outcome tracking, including spill transitions.
 Suppression by logout resolves an item; `ParkedKeyResync` retains the original association until its separate delivery settles.
-For partial failures send a negative result with failed IDs and the disposition of resolved siblings.
-Keep unresolved siblings tracked; record resolved siblings durably as non-sendable until the source group settles.
-Do not treat partial success as a positive group confirmation.
-After requeue, combine the new outcome with those dispositions; never resend successful siblings merely because a parked delivery failed.
+Once every item of the batch has settled, send one outcome: confirmed, or the failed items with their group, whether they may be retried, and the reason.
+Do not treat partial success as a positive confirmation; the source settles the groups without a failed item, and a requeued group that is sent again finds its applied members receipted.
 Purge or expiry alone never means supersession.
 
 Reserve bounded per-direction outcome slots at delivery start, not once per admitted batch.
@@ -903,6 +902,11 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   The pool has a fixed number of threads, and admission bounds its queue to the slots; closing waits a bounded time, then interrupts, and the fences of the interrupted attempts protect their groups.
   Rejected: a queue of preclaimed work, which a restart loses and a busy owner blocks, and retrying a refused group at once, which loops hot against a held peer.
   Revisit when T-432 adds route and outage accounting, or if a node's scans contend on the dispatch index.
+- **D-376** Confirm a delivered batch, not its items, and record one group per realm and transaction.
+  The target applies a batch in one transaction, so its outcome is the batch's: a callback names the source, realm, epoch and attempt and lists only failed items with their group, and the source settles every group of that attempt in that realm.
+  A transaction writing to two realms records a group for each, as the target applies each realm's batch in a transaction of its own; so an attempt answered `applied` for one realm and `queued` for another retires the first realm's groups at once and waits for the callback only for the second's, and a realm with nothing left to send retires its groups.
+  Rejected: settling a group when every member is reported, which never happens as an attempt leaves out superseded members and adds current state under new IDs; one group across realms whose confirmation deletes the realm's obligations, which rewrites obligations against `D-364`.
+  Revisit if the target ever applies one batch in more than one transaction.
 
 ## Requirement → verification mapping
 

@@ -446,7 +446,7 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-WIRE-12** (restated) THE capture record and report SHALL include the committed generation and destination even while sleeping, and the recording epoch and clone-ready marker when present.
 - **R-WIRE-16** (restated) THE SPI SHALL include `recordingEpoch` in each encrypted item's authenticated data alongside the existing fields, so changing the envelope's epoch invalidates the item.
 - **R-APL-1** (restated) THE SPI SHALL require `R-APL-36` in addition to authentication before applying the batch in one transaction.
-- **R-APL-33** (restated) WHEN an administrator requeues or removes an outbox entry by ID, THE extension SHALL act on every entry recorded in the same source transaction, and SHALL list each entry with the ID of that transaction's group.
+- **R-APL-33** (restated) WHEN an administrator requeues or removes an outbox entry by ID, THE extension SHALL act on every entry recorded in the same source transaction for the same realm, and SHALL list each entry with the ID of that group.
   A group is applied in one transaction with one outcome (`R-APL-38`), so it fails, waits and is sent again as a whole (`D-364`).
 - **R-CAP-3** (restated) WHILE sleeping, THE SPI SHALL neither capture nor send nor take the race guard, and SHALL reject incoming replication batches rather than apply them.
 - **R-CAP-1** (restated) WHEN storing capture state, THE SPI SHALL use `SWITCHYARD_STATE` instead of Keycloak's `SERVER_CONFIG`, persist the cycle identity while recording and distinguish recording from clone readiness.
