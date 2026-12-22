@@ -17,6 +17,7 @@ public final class InMemoryStateStore implements StateStore {
 
     private final AtomicReference<State> state;
     private final Clock clock;
+    private DecisionRecord decisions = DecisionRecord.EMPTY;
 
     public InMemoryStateStore(Mode initial, Clock clock) {
         this.state = new AtomicReference<>(new State(Objects.requireNonNull(initial), null, null, null));
@@ -117,6 +118,20 @@ public final class InMemoryStateStore implements StateStore {
             return false;
         }
         state.set(before.withController(Objects.requireNonNull(next)));
+        return true;
+    }
+
+    @Override
+    public synchronized DecisionRecord decisions() {
+        return decisions;
+    }
+
+    @Override
+    public synchronized boolean compareAndSetDecisions(DecisionRecord expected, DecisionRecord next) {
+        if (!decisions.equals(Objects.requireNonNull(expected))) {
+            return false;
+        }
+        decisions = Objects.requireNonNull(next);
         return true;
     }
 

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy.routing;
+
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.LongFunction;
+import java.util.function.Supplier;
+
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DecisionAnswer;
+import org.keycloak.switchyard.common.RoutingDecision;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.state.DecisionRecord;
+import org.keycloak.switchyard.proxy.state.DecisionRecord.Kind;
+import org.keycloak.switchyard.proxy.state.DecisionRecord.Proposal;
+import org.keycloak.switchyard.proxy.state.StateStore;
+
+/**
+ * Commits each routing decision at its cluster before the controller publishes it (R-PRX-157, R-PRX-161, D-360).
+ * A transition persists its complete proposal with a generation above every committed and attempted one, commits it at its site, persists the
+ * settled decision, publishes it and only then copies it best-effort to the other cluster; a wake is never copied, so no standby adopts an
+ * epoch from a copy (R-CAP-25, R-CAP-27).
+ * An uncertain commit keeps the proposal and blocks every later transition but a cancellation until {@link #resolve()} settles it by a fresh read
+ * of its site; a cancellation commits above even the uncertain generation on the return cluster (R-PRX-161).
+ * No lock is held over a remote call, and an answer whose proposal has been replaced since changes nothing (R-PRX-158).
+ * Staged until T-432, which wires it to the controller's transitions and the extension's decision route.
+ */
+public final class DecisionWriter {
+
+    private static final Logger LOG = Logger.getLogger(DecisionWriter.class);
+
+    /** Where a decision is sent: its commit site, or the other cluster as a best-effort copy. */
+    public enum Site {
+        COMMIT,
+        COPY;
+
+        /** The value of the {@code site} query parameter. */
+        public String wireValue() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** Talks to a cluster's decision route; a failed stage means that the outcome is unknown. */
+    public interface Committer {
+
+        CompletionStage<DecisionAnswer> commit(ClusterName cluster, RoutingDecision decision, Site site);
+
+        /** The decision the cluster stores, read fresh; empty if it stores none. */
+        CompletionStage<Optional<CaptureRecord>> read(ClusterName cluster);
+    }
+
+    /** Publishes a settled decision to the proxies; called after it is persisted and before it is copied. */
+    @FunctionalInterface
+    public interface Publisher {
+        void publish(Kind kind, RoutingDecision decision);
+    }
+
+    /** The restrictive proxy freeze that a wake stages before it commits (R-CAP-25). */
+    public interface Freeze {
+
+        /** Stages the freeze; completes once every known proxy acknowledged it. */
+        CompletionStage<Void> stage();
+
+        /** Restores the freeze policy from before the staging, after the wake was definitely not committed. */
+        void restore();
+    }
+
+    public enum Status {
+        /** The decision is committed, persisted and published. */
+        COMMITTED,
+        /** A decision is committed already and nothing changed, so no generation was used. */
+        UNCHANGED,
+        /** The site refused the decision; nothing was published. */
+        REFUSED,
+        /** The commit's outcome is unknown; the proposal is kept and nothing is published until {@link #resolve()} settles it. */
+        UNCERTAIN,
+        /** An uncertain proposal blocks the transition; only a cancellation may pass it. */
+        BLOCKED,
+        /** A later proposal replaced this one, so its answer changed nothing. */
+        SUPERSEDED,
+        /** The wake's freeze was not acknowledged, so nothing was proposed and the freeze policy is restored. */
+        ABORTED,
+        /** A cluster already holds a decision that this controller does not know, so it is no first use; restart recovery decides (T-427). */
+        HELD
+    }
+
+    /**
+     * The outcome of a transition.
+     *
+     * @param decision the decision proposed, or {@code null} if none was
+     * @param held what the site holds after a refusal, or the decision a cluster holds already; otherwise {@code null}
+     */
+    public record Result(Status status, RoutingDecision decision, CaptureRecord held) {
+    }
+
+    private final StateStore store;
+    private final Committer committer;
+    private final Publisher publisher;
+    private final Supplier<String> ids;
+
+    public DecisionWriter(StateStore store, Committer committer, Publisher publisher) {
+        this(store, committer, publisher, () -> UUID.randomUUID().toString());
+    }
+
+    DecisionWriter(StateStore store, Committer committer, Publisher publisher, Supplier<String> ids) {
+        this.store = Objects.requireNonNull(store);
+        this.committer = Objects.requireNonNull(committer);
+        this.publisher = Objects.requireNonNull(publisher);
+        this.ids = Objects.requireNonNull(ids);
+    }
+
+    /**
+     * The decision that a controller file from before decisions restores: sleeping on the serving cluster on the stored route.
+     * Such a controller is upgraded while sleeping and not draining, as its file holds no epoch to continue a cycle with.
+     *
+     * @throws IllegalStateException if the file records or drains
+     */
+    public static RoutingDecision restored(StateStore.State state) {
+        if (state.capture() == CaptureState.RECORDING || state.mode().draining()) {
+            throw new IllegalStateException("The state file records or drains in mode " + state.mode()
+                    + ", so it holds no epoch to continue; upgrade the controller while Switchyard sleeps and no drain runs");
+        }
+        return new RoutingDecision(0, state.mode() == Mode.GREEN ? ClusterName.GREEN : ClusterName.BLUE, CaptureState.SLEEPING, state.route(), null,
+                null, null, null);
+    }
+
+    /**
+     * Publishes the first decision once (R-PRX-157, R-TST-41): after a decision is committed a repeated publication changes nothing and uses no
+     * generation. Without a decision it commits {@code restored}, the route a controller file from before decisions holds, or otherwise the
+     * {@code configured} sleeping destination, but only on proven first use: both clusters answer that they store none.
+     *
+     * @param restored the route of {@link #restored(StateStore.State)} without its generation, or {@code null} for a new controller file
+     */
+    public CompletionStage<Result> initialize(RoutingDecision restored, ClusterName configured, CaptureRoute route) {
+        DecisionRecord current = store.decisions();
+        if (current.proposal() != null) {
+            return resolve();
+        }
+        if (current.committed() != null) {
+            return CompletableFuture.completedFuture(new Result(Status.UNCHANGED, current.committed(), null));
+        }
+        if (restored != null) {
+            return propose(Kind.INITIAL, restored.destination(), generation -> withGeneration(restored, generation));
+        }
+        RoutingDecision first = new RoutingDecision(0, configured, CaptureState.SLEEPING, route, null, null, null, null);
+        return committer.read(configured).thenCombine(committer.read(configured.peer()), (a, b) -> a.or(() -> b))
+                .handle((held, failure) -> {
+                    if (failure != null) {
+                        return CompletableFuture.completedFuture(new Result(Status.UNCERTAIN, null, null));
+                    }
+                    if (held.isPresent()) {
+                        return CompletableFuture.completedFuture(new Result(Status.HELD, null, held.get()));
+                    }
+                    return propose(Kind.INITIAL, configured, generation -> withGeneration(first, generation));
+                }).thenCompose(stage -> stage);
+    }
+
+    /** Wakes the serving cluster: stages the freeze, waits for it, then commits recording with a fresh epoch (R-CAP-25). */
+    public CompletionStage<Result> wake(ClusterName serving, CaptureRoute route, Freeze freeze) {
+        if (store.decisions().proposal() != null) {
+            return CompletableFuture.completedFuture(new Result(Status.BLOCKED, null, null));
+        }
+        String epoch = ids.get();
+        return freeze.stage().handle((acknowledged, failure) -> failure).thenCompose(failure -> {
+            if (failure != null) {
+                freeze.restore();
+                return CompletableFuture.completedFuture(new Result(Status.ABORTED, null, null));
+            }
+            return propose(Kind.WAKE, serving, generation -> new RoutingDecision(generation, serving, CaptureState.RECORDING, route, epoch, null, null, null))
+                    .thenApply(result -> {
+                        // a definite abort restores the policy, an uncertain commit keeps the freeze until it is resolved
+                        if (result.status() == Status.REFUSED || result.status() == Status.BLOCKED) {
+                            freeze.restore();
+                        }
+                        return result;
+                    });
+        });
+    }
+
+    /** Commits a drain's entry, deadline change, closing or completion on its target (R-PRX-157). */
+    public CompletionStage<Result> drain(ClusterName target, LongFunction<RoutingDecision> decision) {
+        return propose(Kind.DRAIN, target, decision);
+    }
+
+    /** Ends recording on the serving cluster, naming the ended epoch so a delayed sleep cannot end a later cycle (R-CAP-28). */
+    public CompletionStage<Result> sleep(ClusterName serving, CaptureRoute route, String endedEpoch) {
+        return propose(Kind.SLEEP, serving,
+                generation -> new RoutingDecision(generation, serving, CaptureState.SLEEPING, route, null, null, null, null, endedEpoch));
+    }
+
+    /** Cancels on the return cluster above every committed and attempted generation, also above an uncertain one (R-PRX-161). */
+    public CompletionStage<Result> cancel(ClusterName returnCluster, LongFunction<RoutingDecision> decision) {
+        return start(Kind.CANCEL, returnCluster, decision, true);
+    }
+
+    /**
+     * Settles an uncertain proposal by a fresh read of its site: stored there, it is settled and published; a higher generation there refuses it;
+     * otherwise the identical proposal is committed again, which succeeds whether or not the first attempt stored it (R-PRX-161).
+     */
+    public CompletionStage<Result> resolve() {
+        Proposal proposal = store.decisions().proposal();
+        if (proposal == null) {
+            DecisionRecord current = store.decisions();
+            return CompletableFuture.completedFuture(new Result(Status.UNCHANGED, current.committed(), null));
+        }
+        return committer.read(proposal.site()).handle((held, failure) -> {
+            if (failure != null) {
+                return CompletableFuture.completedFuture(new Result(Status.UNCERTAIN, proposal.decision(), null));
+            }
+            if (held.isPresent() && held.get().generation() != null && held.get().generation() > proposal.decision().generation()) {
+                return CompletableFuture.completedFuture(settled(proposal, new DecisionAnswer(DecisionAnswer.Outcome.STALE, held.get()), null));
+            }
+            return commit(proposal);
+        }).thenCompose(stage -> stage);
+    }
+
+    private CompletionStage<Result> propose(Kind kind, ClusterName site, LongFunction<RoutingDecision> decision) {
+        return start(kind, site, decision, false);
+    }
+
+    private CompletionStage<Result> start(Kind kind, ClusterName site, LongFunction<RoutingDecision> decision, boolean passUncertain) {
+        Proposal proposal;
+        synchronized (this) {
+            DecisionRecord before = store.decisions();
+            if (before.proposal() != null && !passUncertain) {
+                return CompletableFuture.completedFuture(new Result(Status.BLOCKED, null, null));
+            }
+            long generation = before.nextGeneration();
+            RoutingDecision next = decision.apply(generation);
+            if (next.generation() != generation) {
+                throw new IllegalArgumentException("The decision must use generation " + generation);
+            }
+            proposal = new Proposal(ids.get(), kind, next, site);
+            if (!store.compareAndSetDecisions(before, before.propose(proposal))) {
+                throw new IllegalStateException("The decisions changed outside the decision writer");
+            }
+        }
+        return commit(proposal);
+    }
+
+    private CompletionStage<Result> commit(Proposal proposal) {
+        return committer.commit(proposal.site(), proposal.decision(), Site.COMMIT).handle((answer, failure) -> settled(proposal, answer, failure));
+    }
+
+    private Result settled(Proposal proposal, DecisionAnswer answer, Throwable failure) {
+        synchronized (this) {
+            DecisionRecord before = store.decisions();
+            if (!proposal.equals(before.proposal())) {
+                return new Result(Status.SUPERSEDED, proposal.decision(), null);
+            }
+            if (failure != null || answer == null || answer.outcome() == null) {
+                LOG.warnf("The commit of routing generation %d on %s has an unknown outcome, so nothing is published until it is resolved: %s",
+                        proposal.decision().generation(), proposal.site(), failure);
+                return new Result(Status.UNCERTAIN, proposal.decision(), null);
+            }
+            if (!answer.outcome().stored()) {
+                LOG.warnf("%s refused routing generation %d as %s; it holds generation %s", proposal.site(), proposal.decision().generation(),
+                        answer.outcome(), answer.state() == null ? null : answer.state().generation());
+                store.compareAndSetDecisions(before, before.abandon());
+                return new Result(Status.REFUSED, proposal.decision(), answer.state());
+            }
+            store.compareAndSetDecisions(before, before.settle(proposal));
+        }
+        publisher.publish(proposal.kind(), proposal.decision());
+        if (proposal.kind() != Kind.WAKE) {
+            copy(proposal);
+        }
+        return new Result(Status.COMMITTED, proposal.decision(), null);
+    }
+
+    private void copy(Proposal proposal) {
+        ClusterName other = proposal.site().peer();
+        committer.commit(other, proposal.decision(), Site.COPY).whenComplete((answer, failure) -> {
+            if (failure != null || answer == null || answer.outcome() == null || !answer.outcome().stored()) {
+                LOG.debugf("The copy of routing generation %d to %s did not store it: %s", proposal.decision().generation(), other,
+                        failure != null ? failure : answer == null ? null : answer.outcome());
+            }
+        });
+    }
+
+    private static RoutingDecision withGeneration(RoutingDecision d, long generation) {
+        return new RoutingDecision(generation, d.destination(), d.captureState(), d.route(), d.recordingEpoch(), d.drainPhase(), d.drainFrom(),
+                d.drainDeadline(), d.endedEpoch());
+    }
+}

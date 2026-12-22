@@ -24,6 +24,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.RoutingDecision;
 import org.keycloak.switchyard.proxy.common.Mode;
 
 /**
@@ -36,11 +37,17 @@ import org.keycloak.switchyard.proxy.common.Mode;
  * Format version 3 adds {@code controller}: the desired-state version, pending capture, return barrier, counter high-water marks and membership (D-312).
  * Every write uses version 3, also with an empty controller state; a file of version 1 or 2 is read with an empty controller state.
  * A version 3 file without a well-formed controller state refuses the start rather than reset the membership (R-PRX-30).
+ * Format version 4 adds {@code decisions}, the routing decisions that the controller persists before it commits them (R-PRX-157).
+ * A write uses version 4 only once there are decisions, so a file without them stays readable by a release before them;
+ * a file of version 3 or less is read without decisions, and a version 4 file with malformed decisions refuses the start (R-PRX-30).
  */
 public final class FileStateStore implements StateStore {
 
     static final String FILE_NAME = "switchyard-state.json";
-    static final int FORMAT_VERSION = 3;
+    static final int FORMAT_VERSION = 4;
+
+    /** The version of a file without decisions, which a release before them still reads. */
+    static final int FORMAT_VERSION_WITHOUT_DECISIONS = 3;
 
     private static final Logger LOG = Logger.getLogger(FileStateStore.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -51,12 +58,15 @@ public final class FileStateStore implements StateStore {
     private final FileWriter writer;
     private final boolean lastStopGraceful;
     private volatile State state;
+    private volatile DecisionRecord decisions;
     private volatile boolean running;
 
-    private FileStateStore(Path directory, State state, Clock clock, UUID instance, boolean lastStopGraceful, FileWriter writer) {
+    private FileStateStore(Path directory, State state, DecisionRecord decisions, Clock clock, UUID instance, boolean lastStopGraceful,
+            FileWriter writer) {
         this.file = directory.resolve(FILE_NAME);
         this.temp = directory.resolve(tempName(instance));
         this.state = state;
+        this.decisions = decisions;
         this.clock = clock;
         this.lastStopGraceful = lastStopGraceful;
         this.writer = writer;
@@ -88,12 +98,17 @@ public final class FileStateStore implements StateStore {
         }
         Path file = dir.resolve(FILE_NAME);
         State state;
+        DecisionRecord decisions = DecisionRecord.EMPTY;
         boolean gracefulStop = true;
         if (Files.exists(file)) {
             try {
                 state = read(file);
+                JsonNode root = MAPPER.readTree(Files.readAllBytes(file));
+                if (root.path("formatVersion").intValue() >= 4) {
+                    decisions = readDecisions(root.get("decisions"));
+                }
                 // A file without the field comes from a release before it; that start must not claim a crash
-                gracefulStop = !MAPPER.readTree(Files.readAllBytes(file)).path("running").asBoolean(false);
+                gracefulStop = !root.path("running").asBoolean(false);
             } catch (IOException | RuntimeException e) {
                 throw new IllegalStateException("Cannot read the state file " + file + ": " + e, e);
             }
@@ -104,7 +119,7 @@ public final class FileStateStore implements StateStore {
             LOG.infof("The state file %s says that a cluster records; this is expected after a restart of the single controller, "
                     + "so check that no other controller runs on the same clusters", file);
         }
-        return new FileStateStore(dir, state, clock, instance, gracefulStop, writer);
+        return new FileStateStore(dir, state, decisions, clock, instance, gracefulStop, writer);
     }
 
     private static State read(Path file) throws IOException {
@@ -172,6 +187,46 @@ public final class FileStateStore implements StateStore {
         return new ControllerState(requiredCount(node, "desiredVersion"), readPending(node.get("pendingCapture")), readBarrier(node.get("returnBarrier")),
                 requiredCount(node, "counterHighWater"), requiredCount(node, "sessionHighWater"), members,
                 node.has("releaseVersion") ? requiredCount(node, "releaseVersion") : 0);
+    }
+
+    /** Reads the decisions strictly: malformed decisions fail the start, as reading them as none could reuse a generation (R-PRX-30). */
+    private static DecisionRecord readDecisions(JsonNode node) throws IOException {
+        if (node == null || !node.isObject()) {
+            throw new IOException("missing or malformed decisions");
+        }
+        try {
+            RoutingDecision committed = readDecision(node.get("committed"));
+            ClusterName committedAt = node.hasNonNull("committedAt") ? ClusterName.valueOf(requiredText(node, "committedAt")) : null;
+            DecisionRecord.Proposal proposal = null;
+            JsonNode p = node.get("proposal");
+            if (p != null && !p.isNull()) {
+                if (!p.isObject()) {
+                    throw new IOException("malformed proposal");
+                }
+                proposal = new DecisionRecord.Proposal(requiredText(p, "operationId"), DecisionRecord.Kind.valueOf(requiredText(p, "kind")),
+                        readDecision(p.get("decision")), ClusterName.valueOf(requiredText(p, "site")));
+                if (proposal.decision() == null) {
+                    throw new IOException("missing proposal decision");
+                }
+            }
+            return new DecisionRecord(committed, committedAt, requiredCount(node, "attempted"), proposal);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("malformed decisions: " + e.getMessage(), e);
+        }
+    }
+
+    private static RoutingDecision readDecision(JsonNode node) throws IOException {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isObject()) {
+            throw new IOException("malformed decision");
+        }
+        RoutingDecision decision = MAPPER.treeToValue(node, RoutingDecision.class);
+        if (decision.generation() < 1 || decision.destination() == null || decision.captureState() == null) {
+            throw new IOException("a decision needs a positive generation, a destination and a capture state");
+        }
+        return decision;
     }
 
     private static ControllerState.PendingCapture readPending(JsonNode node) throws IOException {
@@ -391,6 +446,21 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
+    public DecisionRecord decisions() {
+        return decisions;
+    }
+
+    @Override
+    public synchronized boolean compareAndSetDecisions(DecisionRecord expected, DecisionRecord next) {
+        if (!decisions.equals(Objects.requireNonNull(expected))) {
+            return false;
+        }
+        write(state, Objects.requireNonNull(next));
+        decisions = next;
+        return true;
+    }
+
+    @Override
     public synchronized void clearTimeline(String by) {
         State after = state.cleared(clock.instant(), by);
         write(after);
@@ -434,8 +504,12 @@ public final class FileStateStore implements StateStore {
     }
 
     private void write(State value) {
+        write(value, decisions);
+    }
+
+    private void write(State value, DecisionRecord routing) {
         var node = MAPPER.createObjectNode();
-        node.put("formatVersion", FORMAT_VERSION);
+        node.put("formatVersion", routing.equals(DecisionRecord.EMPTY) ? FORMAT_VERSION_WITHOUT_DECISIONS : FORMAT_VERSION);
         node.put("mode", value.mode().name());
         node.put("capture", value.capture() == null ? null : value.capture().name());
         node.put("changedAt", value.changedAt() == null ? null : value.changedAt().toString());
@@ -488,6 +562,21 @@ public final class FileStateStore implements StateStore {
         }
         timeline.put("dropped", value.timeline().dropped());
         writeController(node.putObject("controller"), value.controller());
+        if (!routing.equals(DecisionRecord.EMPTY)) {
+            var d = node.putObject("decisions");
+            if (routing.committed() != null) {
+                d.set("committed", MAPPER.valueToTree(routing.committed()));
+                d.put("committedAt", routing.committedAt().name());
+            }
+            d.put("attempted", routing.attempted());
+            if (routing.proposal() != null) {
+                var p = d.putObject("proposal");
+                p.put("operationId", routing.proposal().operationId());
+                p.put("kind", routing.proposal().kind().name());
+                p.set("decision", MAPPER.valueToTree(routing.proposal().decision()));
+                p.put("site", routing.proposal().site().name());
+            }
+        }
         try {
             byte[] bytes = (MAPPER.writeValueAsString(node) + "\n").getBytes(StandardCharsets.UTF_8);
             writer.replace(temp, file, bytes);
