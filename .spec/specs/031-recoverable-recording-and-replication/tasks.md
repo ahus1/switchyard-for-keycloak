@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-420, fencing controller admission and purge; T-419 schedules the staged direct attempts on parallel workers with `DirectDelivery`, which T-432 puts in place of the relay's direct sends (`D-375`).
+Next: T-421, carrying the original identity through delivery; T-420 fences the staged admission with `AdmissionFence` under the store's lock and gates delivery on the epoch with `EpochGate`, which T-432 wires into the HTTP ingest and the node reports.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -156,10 +156,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-418.
   Outcome: the staged `DirectDelivery` schedules direct attempts on four workers from commit signals and a periodic scan; `DirectDeliveryTest` and `DirectDeliveryIT` stand in for the named tests until T-432 (`D-375`).
 
-- [ ] **T-420 Fence controller admission and purge.**
+- [x] **T-420 Fence controller admission and purge.**
   Check epoch, admission deadline and expected incarnation atomically before sequencing or mutating chains in `Ingestion` and `InMemoryEventStore` (`R-ING-6`, `R-ING-7`, `R-ING-8`, `R-ING-9`, `R-ING-10`, `R-DLV-29`, `R-PRX-37`).
   Done when: rejected requests consume no sequence or queue changes, timely admission survives deadline expiry, restart replaces both IDs and only successful purge replaces its target ID (`R-TST-34`, `R-TST-35`, `R-TST-37`).
   Prerequisites: T-419.
+  Outcome: the store holds the queue IDs and runs the staged `Ingestion.admit`'s `AdmissionFence` under its lock before anything changes; `EpochGate` holds delivery to a standby outside the epoch; production ingestion keeps its path until T-432, and the node report's ID comes with T-424.
 
 - [ ] **T-421 Carry original identity through delivery.**
   Preserve original source, group, item and attempt through queueing, spill read-back, suppression, echo and parked resync (`R-DLV-26`, `R-DLV-27`, `R-DLV-30`, `R-PRX-84`).

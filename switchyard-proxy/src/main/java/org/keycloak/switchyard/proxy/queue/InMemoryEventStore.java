@@ -247,6 +247,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private final Sequencer sequencer;
     private final Clock clock;
     private final Map<ClusterName, Queue> queues = new EnumMap<>(ClusterName.class);
+    /** The incarnation ID per target queue, read and replaced under the lock (R-DLV-29, R-PRX-37). */
+    private final Map<ClusterName, String> queueIds = new EnumMap<>(ClusterName.class);
     private final Path spillDirectory;
     private final ObjectMapper mapper;
     private final List<BiConsumer<ClusterName, FailedBatch>> writeFailedListeners = new CopyOnWriteArrayList<>();
@@ -278,6 +280,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         this.droppedPutLog = new RateLimitedLog(LOG, clock, Duration.ofSeconds(20));
         for (ClusterName name : ClusterName.values()) {
             queues.put(name, new Queue());
+            queueIds.put(name, UUID.randomUUID().toString());
         }
     }
 
@@ -292,6 +295,33 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         flush();
         logged.emit(batch, context);
         return stored;
+    }
+
+    @Override
+    public Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context, Admission admission) {
+        Objects.requireNonNull(batch);
+        Objects.requireNonNull(admission);
+        Logged logged = new Logged();
+        Stored stored;
+        synchronized (lock) {
+            // R-ING-10: the incarnation is checked in the same step as the admission, so a purge cannot slip between them
+            String queueId = queueIds.get(batch.sourceCluster().peer());
+            Rejection refused = admission.check(queueId);
+            if (refused != null) {
+                return Stored.rejected(refused).withQueueId(queueId);
+            }
+            stored = storeLocked(batch, size, limits, draining, context, logged).withQueueId(queueId);
+        }
+        flush();
+        logged.emit(batch, context);
+        return stored;
+    }
+
+    @Override
+    public String queueId(ClusterName target) {
+        synchronized (lock) {
+            return queueIds.get(target);
+        }
     }
 
     /** Completes the futures of the entries that ended under the lock, outside it, so no waiter's code runs under it (R-PRX-97). */
@@ -1154,6 +1184,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 retireKeys(spill);
             }
             long failedBatches = queue.clearFailed();
+            // R-PRX-37: only the purged queue gets a new incarnation, in the same step as its purge
+            queueIds.put(target, UUID.randomUUID().toString());
             return new Purged(count, from, to, keys, failedBatches);
         }
     }

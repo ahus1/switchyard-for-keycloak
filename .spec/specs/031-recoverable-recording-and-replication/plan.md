@@ -411,6 +411,29 @@ Direct work is due at its commit, so its first attempt waits for no grace.
   One slot cannot keep up with 20 writes per second at 100 ms per send, two barely do, and four keep the backlog small; write latency does not depend on the slots, so four stays the default.
   The test measures neither database pool waits nor sends across several nodes; T-432 revisits these with the production relay.
 
+### Admission fence (T-420)
+
+`InMemoryEventStore` holds a fresh incarnation ID per target from its construction and replaces only the purged target's ID inside the purge's locked step (`R-DLV-29`, `R-PRX-37`).
+A staged `Ingestion.admit` passes an admission check to the store, which runs it under the queue's lock before the behind-spill split, the bounds, sequencing, suppression or echo; production `ingest` still stores without it until T-432.
+`AdmissionFence` builds the check from the controller's established epoch, `Switchyard-Accept-By` read against the clock at admission, and `Switchyard-Queue-Id` against the current ID (`R-ING-7`, `R-ING-9`, `R-ING-10`).
+`EpochGate` replaces readiness alone in the staged `DeliveryWorker` and in delivery before the answer, so work for a ready standby outside the epoch stays queued until it joins (`R-ING-6`).
+
+```shell
+./mvnw -B test -pl switchyard-proxy -Dtest='InMemoryEventStoreTest,IngestionTest,PurgeTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- `InMemoryEventStoreTest` shows a refusal for each reason that takes no `seqId`, drops no queued snapshot, echoes no logout while draining and counts no queue rejection, then the next batch takes the following `seqId` and carries the ID that accepted it.
+  A purge started while an admission check runs waits for it, purges the batch admitted under the previous ID, and a later batch checked against that ID is refused with the new one.
+  A new store has two IDs of its own; delivery does not change them, and every purge, also of an empty queue, replaces only its target's.
+- `IngestionTest` refuses a missing or different epoch, a missing, malformed or past deadline and a missing or different queue ID, each with the current ID and without changing the queue; a batch at its exact deadline is admitted.
+  A request that arrived in time but reached admission after its deadline is refused, while a batch admitted in time is delivered after its deadline, in `BLUE` and while draining, once its ready target joined the epoch and not while it proved another.
+- `PurgeTest` shows that each refused purge, while draining, of a routed target and of a ready target, keeps both IDs, and a successful one replaces only its target's.
+- A refusal at admission is no queue rejection: it leaves the `rejected` count and the full-queue warning alone and fails the ingestion with `AdmissionRefusedException`, which carries the reason and the current ID for the HTTP answer that T-432 wires.
+- The node report answer with the current ID (`R-ING-8`) comes with the queue knowledge in `NodeReports` at T-424, from `queueId(target)`.
+- `ParkedKeyResync` asks a cluster to resync its own parked keys and delivers no queued work, so it keeps readiness alone.
+
+Results: the three suites and the module verify (3:27 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -863,14 +886,14 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 |---|---|
 | `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `DirectDeliveryTest` and `DirectDeliveryIT` for the staged scheduler (T-419), then `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
 | `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CaptureMonitorTest`, `NodeReportsTest`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
-| `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
+| `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`, `PurgeTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
 | `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-SPI-119`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
 | `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |
 | `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
 | `R-APL-38`, `R-TST-40` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
 | `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
-| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
+| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |
 | `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `GroupDispatchTest`, `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |

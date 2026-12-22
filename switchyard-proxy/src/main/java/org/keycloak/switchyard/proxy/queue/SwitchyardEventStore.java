@@ -55,6 +55,33 @@ public interface SwitchyardEventStore {
     Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context);
 
     /**
+     * As {@link #store(SwitchyardBatch, long, Limits, boolean, Context)}, once {@code admission} has passed under the queue's lock, immediately before the store
+     * splits, sequences or changes anything (R-ING-7, R-ING-9, R-ING-10).
+     * A refusal stores nothing, takes no {@code seqId}, changes no queue and counts no rejection of the queue.
+     * The result carries the target queue's incarnation ID that admitted or refused the batch, checked in the same step, so a concurrent purge cannot admit work
+     * checked against the previous queue into its replacement.
+     */
+    default Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context, Admission admission) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no admission fence");
+    }
+
+    /**
+     * The current incarnation ID of the target's queue: fresh for each target when the store is created, before it accepts work, and replaced by each purge of
+     * that target alone (R-DLV-29, R-PRX-37).
+     */
+    default String queueId(ClusterName target) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no queue incarnations");
+    }
+
+    /** The check of {@link #store(SwitchyardBatch, long, Limits, boolean, Context, Admission)} that runs under the queue's lock. */
+    @FunctionalInterface
+    interface Admission {
+
+        /** The reason to refuse the batch, or null to admit it; {@code queueId} is the current incarnation ID of the batch's target queue. */
+        Rejection check(String queueId);
+    }
+
+    /**
      * The limits of one {@link #store} call (D-223).
      *
      * @param memorySize the bytes of batches in memory per target; the limit in force of a target that may not spill
@@ -80,14 +107,30 @@ public interface SwitchyardEventStore {
         /** The target's queue is at its limit in force (R-DLV-10). */
         QUEUE_FULL,
         /** The target's writer has too many batches waiting for it, because the spill's disk is behind (R-PRX-86). */
-        WRITER_BEHIND
+        WRITER_BEHIND,
+        /** The controller has no established recording epoch, or the batch's epoch is absent or another (R-ING-7). */
+        EPOCH,
+        /** The batch's admission deadline is missing, malformed or past (R-ING-9). */
+        DEADLINE,
+        /** The batch's expected target queue incarnation is missing or not the current one (R-ING-10). */
+        QUEUE_ID
     }
 
     /**
      * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code parked} for a batch from a cluster behind its
      * spill whose items the store parked or dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
+     * The {@code queueId} is the target queue's incarnation that admitted or refused the batch through an {@link Admission}, and null without one.
      */
-    record Stored(long seqId, Rejection rejection, boolean parked) {
+    record Stored(long seqId, Rejection rejection, boolean parked, String queueId) {
+
+        public Stored(long seqId, Rejection rejection, boolean parked) {
+            this(seqId, rejection, parked, null);
+        }
+
+        /** The same result under the queue incarnation {@code id}. */
+        public Stored withQueueId(String id) {
+            return new Stored(seqId, rejection, parked, id);
+        }
 
         public static Stored accepted(long seqId) {
             return new Stored(seqId, null, false);
