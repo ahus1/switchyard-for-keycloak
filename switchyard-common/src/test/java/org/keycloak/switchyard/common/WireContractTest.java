@@ -425,7 +425,8 @@ class WireContractTest {
         NodeReply reply = new NodeReply("queue-1", true, false);
         assertEquals(reply, mapper.readValue(mapper.writeValueAsString(reply), NodeReply.class));
         ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH,
-                List.of(new ObligationOutcomes.Entry("o1", ObligationOutcomes.Disposition.APPLIED), new ObligationOutcomes.Entry("o2", ObligationOutcomes.Disposition.SUPERSEDED)));
+                List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of()), new ObligationOutcomes.Attempt(UUID.randomUUID(),
+                        List.of(new ObligationOutcomes.Failure("o2", UUID.randomUUID(), true, "expired")))));
         assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
     }
 

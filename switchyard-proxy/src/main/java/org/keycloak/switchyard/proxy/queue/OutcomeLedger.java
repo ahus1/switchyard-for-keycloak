@@ -16,57 +16,64 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
-import org.keycloak.switchyard.common.ObligationOutcomes.Entry;
+import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
 
 /**
- * What became of each protected item of an original group, by the group's dispatch attempt, through the queue's transformations (R-DLV-30, R-PRX-84, D-361).
- * A group is tracked by its unresolved obligation IDs, not by a {@code seqId}: delivery resolves an item as applied, a logout or deletion that suppresses it
- * as superseded, a failed or expired delivery as failed; a parked item stays unresolved with its key until the separate delivery of the key's resync settles.
+ * What became of each protected item of an original batch, by the batch's dispatch attempt, through the queue's transformations (R-DLV-30, R-PRX-84, D-361).
+ * An attempt is tracked by its unresolved obligation IDs, not by a {@code seqId}: delivery resolves an item as applied, a logout or deletion that suppresses
+ * it as superseded, a failed or expired delivery as failed; a parked item stays unresolved with its key until the separate delivery of the key's resync
+ * settles.
  * Echoes and resyncs carry no attempt, so they never count as the original.
- * Purge abandons the groups of the purged queue without an outcome, as purge is not supersession and the source sends the work again.
- * Settled and failed groups wait in {@link #drain()} for the callbacks; nothing here calls out, so the store may call it under its lock.
+ * Purge abandons the attempts of the purged queue without an outcome, as purge is not supersession and the source sends the work again.
+ * An attempt settles once no item is unresolved, confirmed or with its failed items, and waits in {@link #drain()} for the callback, which settles the
+ * source's groups of the attempt (D-376); nothing here calls out, so the store may call it under its lock.
  */
 public final class OutcomeLedger {
 
-    /** One dispatch attempt of an original group. */
-    public record GroupKey(ClusterName source, String realm, String recordingEpoch, UUID groupId, UUID attemptId) {
+    /** What became of one item. */
+    public enum Disposition {
+        APPLIED,
+        SUPERSEDED,
+        FAILED
     }
 
-    /** One protected obligation of an attempt. */
-    public record Ref(GroupKey group, String obligationId) {
+    /** One dispatch attempt of the source, for one realm. */
+    public record AttemptKey(ClusterName source, String realm, String recordingEpoch, UUID attemptId) {
+    }
+
+    /** One protected obligation of an attempt, with the group that recorded it. */
+    public record Ref(AttemptKey attempt, UUID groupId, String obligationId) {
     }
 
     /**
-     * What the callbacks report for an attempt: once an item fails, the failed items with the dispositions of the resolved siblings, and once no item is
-     * left unresolved, every disposition (R-SPI-113).
+     * What the callback reports for a settled attempt (R-SPI-113).
      *
-     * @param settled whether no item of the attempt is left unresolved
+     * @param failures the items that did not apply, empty when the attempt is confirmed
      */
-    public record GroupOutcome(GroupKey group, List<Entry> outcomes, boolean settled) {
+    public record AttemptOutcome(AttemptKey attempt, List<Failure> failures) {
 
-        /** Whether the attempt is confirmed as a whole: settled, and no item failed. */
+        /** Whether the attempt is confirmed as a whole. */
         public boolean confirmed() {
-            return settled && outcomes.stream().noneMatch(e -> e.disposition() == Disposition.FAILED);
+            return failures.isEmpty();
         }
     }
 
-    private static final class Group {
+    private static final class Tracked {
         final Set<String> unresolved = new LinkedHashSet<>();
-        final Map<String, Disposition> resolved = new LinkedHashMap<>();
+        final Map<String, Failure> failures = new LinkedHashMap<>();
     }
 
-    private final Map<GroupKey, Group> groups = new HashMap<>();
+    private final Map<AttemptKey, Tracked> attempts = new HashMap<>();
     /** The obligations of parked items by their cluster and key, until a resync request asks for the key. */
     private final Map<ClusterName, Map<ParkedKey, List<Ref>>> parked = new EnumMap<>(ClusterName.class);
     /** The obligations of the keys a resync request asks for, until a resync batch of the cluster carries them. */
     private final Map<ClusterName, Map<ParkedKey, List<Ref>>> expected = new EnumMap<>(ClusterName.class);
     /** The obligations a queued resync batch carries, by its {@code seqId} and key, until its delivery settles. */
     private final Map<Long, Map<ParkedKey, List<Ref>>> linked = new HashMap<>();
-    private final List<GroupOutcome> outcomes = new ArrayList<>();
+    private final List<AttemptOutcome> outcomes = new ArrayList<>();
 
     public OutcomeLedger() {
         for (ClusterName cluster : ClusterName.values()) {
@@ -83,7 +90,8 @@ public final class OutcomeLedger {
         List<Ref> refs = new ArrayList<>();
         for (SwitchyardItem item : items) {
             if (item.obligationId() != null && item.groupId() != null) {
-                refs.add(new Ref(new GroupKey(batch.sourceCluster(), batch.realm(), batch.recordingEpoch(), item.groupId(), batch.attemptId()), item.obligationId()));
+                refs.add(new Ref(new AttemptKey(batch.sourceCluster(), batch.realm(), batch.recordingEpoch(), batch.attemptId()), item.groupId(),
+                        item.obligationId()));
             }
         }
         return refs;
@@ -99,34 +107,44 @@ public final class OutcomeLedger {
     /** The queue accepted the batch: its protected items are unresolved until their outcome is known. */
     public synchronized void accepted(SwitchyardBatch batch) {
         for (Ref ref : refs(batch, batch.items())) {
-            Group group = groups.computeIfAbsent(ref.group(), k -> new Group());
-            if (!group.resolved.containsKey(ref.obligationId())) {
-                group.unresolved.add(ref.obligationId());
-            }
+            attempts.computeIfAbsent(ref.attempt(), k -> new Tracked()).unresolved.add(ref.obligationId());
         }
     }
 
-    /** Resolves the obligations; an obligation of an abandoned or settled group is ignored. */
+    /** Resolves the obligations as applied or superseded; an obligation of an abandoned or settled attempt is ignored. */
     public synchronized void resolve(Collection<Ref> refs, Disposition disposition) {
-        Objects.requireNonNull(disposition);
-        Map<GroupKey, Boolean> touched = new LinkedHashMap<>();
+        if (disposition == Disposition.FAILED) {
+            throw new IllegalArgumentException("a failure needs its reason");
+        }
+        settle(refs, null);
+    }
+
+    /**
+     * Resolves the obligations as failed for the reason, a short code such as {@code expired}; the source sends their groups again only once T-424 decides
+     * which failures a retry can pass.
+     */
+    public synchronized void fail(Collection<Ref> refs, String reason) {
+        settle(refs, Objects.requireNonNull(reason));
+    }
+
+    private void settle(Collection<Ref> refs, String reason) {
+        Set<AttemptKey> touched = new LinkedHashSet<>();
         for (Ref ref : refs) {
-            Group group = groups.get(ref.group());
-            if (group != null && group.unresolved.remove(ref.obligationId())) {
-                group.resolved.put(ref.obligationId(), disposition);
-                touched.merge(ref.group(), disposition == Disposition.FAILED, Boolean::logicalOr);
+            Tracked tracked = attempts.get(ref.attempt());
+            if (tracked != null && tracked.unresolved.remove(ref.obligationId())) {
+                if (reason != null) {
+                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), false, reason));
+                }
+                touched.add(ref.attempt());
             }
         }
-        touched.forEach((key, failed) -> {
-            Group group = groups.get(key);
-            boolean settled = group.unresolved.isEmpty();
-            if (failed || settled) {
-                outcomes.add(new GroupOutcome(key, group.resolved.entrySet().stream().map(e -> new Entry(e.getKey(), e.getValue())).toList(), settled));
+        for (AttemptKey key : touched) {
+            Tracked tracked = attempts.get(key);
+            if (tracked.unresolved.isEmpty()) {
+                attempts.remove(key);
+                outcomes.add(new AttemptOutcome(key, List.copyOf(tracked.failures.values())));
             }
-            if (settled) {
-                groups.remove(key);
-            }
-        });
+        }
     }
 
     /** A parked item's obligations stay unresolved with its key until the key's resync settles (R-DLV-30). */
@@ -161,22 +179,22 @@ public final class OutcomeLedger {
     }
 
     /** A logout or deletion suppressed the key's item of the queued resync batch. */
-    public synchronized void resolveLinked(long seqId, ParkedKey key, Disposition disposition) {
+    public synchronized void supersedeLinked(long seqId, ParkedKey key) {
         Map<ParkedKey, List<Ref>> keys = linked.get(seqId);
         List<Ref> refs = keys == null ? null : keys.remove(normalized(key));
         if (refs != null) {
-            resolve(refs, disposition);
+            settle(refs, null);
         }
         if (keys != null && keys.isEmpty()) {
             linked.remove(seqId);
         }
     }
 
-    /** The delivery of the queued batch ended: the parked obligations it carried take its disposition. */
-    public synchronized void ended(long seqId, Disposition disposition) {
+    /** The delivery of the queued batch ended: the parked obligations it carried take its outcome, failed for the reason unless it is null. */
+    public synchronized void ended(long seqId, String reason) {
         Map<ParkedKey, List<Ref>> keys = linked.remove(seqId);
         if (keys != null) {
-            resolve(keys.values().stream().flatMap(List::stream).toList(), disposition);
+            settle(keys.values().stream().flatMap(List::stream).toList(), reason);
         }
     }
 
@@ -192,14 +210,14 @@ public final class OutcomeLedger {
                 failed.addAll(refs);
             }
         }
-        resolve(failed, Disposition.FAILED);
+        settle(failed, "no resync");
     }
 
     /** The parked key was lost before a resync could ask for it. */
     public synchronized void lostKey(ClusterName cluster, ParkedKey key) {
         List<Ref> refs = parked.get(cluster).remove(normalized(key));
         if (refs != null) {
-            resolve(refs, Disposition.FAILED);
+            settle(refs, "parked key lost");
         }
     }
 
@@ -210,14 +228,14 @@ public final class OutcomeLedger {
         expected.get(cluster).values().forEach(refs::addAll);
         parked.get(cluster).clear();
         expected.get(cluster).clear();
-        resolve(refs, Disposition.FAILED);
+        settle(refs, "parked key lost");
     }
 
-    /** The target's queue was purged: its groups are forgotten without an outcome, as purge is not supersession (R-DLV-30). */
+    /** The target's queue was purged: its attempts are forgotten without an outcome, as purge is not supersession (R-DLV-30). */
     public synchronized void abandon(ClusterName target) {
         ClusterName source = target.peer();
-        groups.keySet().removeIf(key -> key.source() == source);
-        Predicate<Ref> abandoned = ref -> ref.group().source() == source;
+        attempts.keySet().removeIf(key -> key.source() == source);
+        Predicate<Ref> abandoned = ref -> ref.attempt().source() == source;
         for (ClusterName cluster : ClusterName.values()) {
             removeRefs(parked.get(cluster), abandoned);
             removeRefs(expected.get(cluster), abandoned);
@@ -237,14 +255,14 @@ public final class OutcomeLedger {
     }
 
     /** The obligations of the attempt still unresolved; empty once it settled or when it is not tracked. */
-    public synchronized Set<String> unresolved(GroupKey group) {
-        Group tracked = groups.get(group);
+    public synchronized Set<String> unresolved(AttemptKey attempt) {
+        Tracked tracked = attempts.get(attempt);
         return tracked == null ? Set.of() : Set.copyOf(tracked.unresolved);
     }
 
     /** Takes the outcomes waiting for their callbacks, in the order they arose. */
-    public synchronized List<GroupOutcome> drain() {
-        List<GroupOutcome> drained = List.copyOf(outcomes);
+    public synchronized List<AttemptOutcome> drain() {
+        List<AttemptOutcome> drained = List.copyOf(outcomes);
         outcomes.clear();
         return drained;
     }

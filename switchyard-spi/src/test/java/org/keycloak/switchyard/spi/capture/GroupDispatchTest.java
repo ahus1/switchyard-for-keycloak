@@ -63,6 +63,8 @@ class GroupDispatchTest {
     private static final String EPOCH = UUID.randomUUID().toString();
     private static final String REALM_ID = "realm-id";
     private static final String REALM = "test";
+    // sorts before REALM_ID, so the attempt sends its batch first
+    private static final String OTHER_REALM_ID = "other-realm-id";
     private static final String VERSION = "26.8.3";
     private static final long NOW = 10_000_000;
     private static final long WINDOW = 5_000;
@@ -402,6 +404,34 @@ class GroupDispatchTest {
         assertEquals(DispatchState.DEAD_LETTER, row(rejected).getState());
     }
 
+    /** D-376: each realm's batch settles its own groups, so an applied realm retires at once and one the attempt never reached retries. */
+    @Test
+    void eachRealmsBatchSettlesTheGroupsOfThatRealm() {
+        view.set(recording(CaptureRoute.PROXY));
+        queue.set("queue-1");
+        String here = record(NOW, user("u1"));
+        String there = record(NOW, user("u1", OTHER_REALM_ID));
+        destination = batch -> REALM.equals(batch.realm()) ? new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true)
+                : new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true);
+
+        GroupDispatch.Result queued = dispatch.attempt(here, GroupDispatch.Origin.LIVE);
+
+        assertEquals(GroupDispatch.Kind.QUEUED, queued.kind());
+        assertEquals(Set.of(here, there), Set.copyOf(queued.groupIds()), "one attempt, a batch per realm");
+        assertNull(row(here), "the applied realm's group retires without waiting for the other realm's callback");
+        assertEquals(DispatchState.QUEUED, row(there).getState());
+
+        users.put("u2", OutboxRelayTest.upsert("u2", "bob"));
+        String notReached = record(NOW, user("u2"));
+        String rejected = record(NOW, user("u2", OTHER_REALM_ID));
+        destination = batch -> new GroupDispatch.Answer(503, null, null, null, true);
+
+        assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(notReached, GroupDispatch.Origin.LIVE).kind());
+        assertEquals("rejected 503", row(rejected).getReason());
+        assertEquals(DispatchState.PENDING, row(notReached).getState(), "the realm after the failed one was never sent");
+        assertEquals(GroupDispatch.NOT_SENT, row(notReached).getReason());
+    }
+
     @Test
     void anUnreadableGroupDeadLettersAloneAndARemovedRealmRetires() {
         String broken = UUID.randomUUID().toString();
@@ -481,7 +511,7 @@ class GroupDispatchTest {
         work.accept(new GroupDispatch.Snapshots() {
             @Override
             public String realmName() {
-                return REALM;
+                return REALM_ID.equals(realmId) ? REALM : realmId;
             }
 
             @Override
@@ -518,7 +548,11 @@ class GroupDispatchTest {
     }
 
     private static Member user(String userId) {
-        return group -> new DispatchStore.NewObligation(UUID.randomUUID().toString(), REALM_ID, UserUpsert.TYPE, OwnerKeys.user(userId), null,
+        return user(userId, REALM_ID);
+    }
+
+    private static Member user(String userId, String realmId) {
+        return group -> new DispatchStore.NewObligation(UUID.randomUUID().toString(), realmId, UserUpsert.TYPE, OwnerKeys.user(userId), null,
                 json(new OutboxEntries.Snapshot(userId, null, null)), null);
     }
 
