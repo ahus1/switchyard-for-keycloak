@@ -723,6 +723,8 @@ Do not treat partial success as a positive confirmation; the source settles the 
 Purge or expiry alone never means supersession.
 
 Reserve bounded per-direction outcome slots at delivery start, not once per admitted batch.
+The bound is a constant of 10,000 attempts per direction, not an option, shown in the status and metrics: it holds identifiers only, and losing what it holds loses no work, as a restarted or purged controller presents a new queue incarnation and the source redelivers what earlier incarnations left unconfirmed (`R-SPI-107`).
+An attempt that parks an item takes its slot at admission, as the source must not be confirmed before the resync; its parked obligations stay in memory within that bound, so a lost key file fails them at once instead of holding their slots until a restart.
 Keep suppression dispositions in the spillable queued group until an outcome slot is available, including for a fully suppressed group with no HTTP delivery.
 Reserve separate bounded failure capacity before starting each asynchronous spill write; release on success or transfer to the negative callback on failure.
 When those slots are exhausted pause new spill writes, retaining accepted work within the existing queue bounds.
