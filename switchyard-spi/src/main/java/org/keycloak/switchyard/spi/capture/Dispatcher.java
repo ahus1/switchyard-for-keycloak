@@ -28,10 +28,13 @@ import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.DirectSendCounts.Count;
 import org.keycloak.switchyard.common.DirectSendCounts.Origin;
 import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
+import org.keycloak.switchyard.common.IngestResponse;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -286,6 +289,65 @@ public final class Dispatcher {
         }
     }
 
+    /**
+     * Sends a batch of the common dispatch path and waits at most {@code timeoutMillis} for the whole exchange, as the guard holds its locks
+     * meanwhile; never throws. The deadline goes into {@code Switchyard-Apply-By} on the direct route and into {@code Switchyard-Accept-By} on
+     * the proxy route, whose answer names the outcome and the accepting queue (R-SPI-89, R-SPI-111). Staged: nothing in production calls it yet.
+     */
+    public GroupDispatch.Answer attempt(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis) {
+        boolean direct = route == CaptureRoute.DIRECT;
+        URI destination = destination(batch.realm(), direct);
+        if (destination == null) {
+            return GroupDispatch.Answer.unsent("the other cluster's peer-url is not configured");
+        }
+        byte[] body;
+        try {
+            body = MAPPER.writeValueAsBytes(batch);
+        } catch (IOException e) {
+            return GroupDispatch.Answer.unsent("the batch cannot be serialized: " + e.getMessage());
+        }
+        metrics.batchBytes(body.length);
+        Duration timeout = Duration.ofMillis(Math.max(1, timeoutMillis));
+        HttpRequest request = request(destination, body, timeout, direct ? WireHeaders.APPLY_BY : WireHeaders.ACCEPT_BY, deadline);
+        CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            reached(direct, true);
+            if (response.statusCode() / 100 != 2) {
+                String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+                return new GroupDispatch.Answer(response.statusCode(), null, null,
+                        destinationName(direct) + " responded " + response.statusCode() + refusal, true);
+            }
+            if (direct) {
+                return new GroupDispatch.Answer(response.statusCode(), DeliveryOutcome.APPLIED, null, null, true);
+            }
+            IngestResponse ingested;
+            try {
+                ingested = MAPPER.readValue(response.body(), IngestResponse.class);
+            } catch (IOException e) {
+                return GroupDispatch.Answer.none("the proxy's answer cannot be read: " + e.getMessage());
+            }
+            if (ingested.outcome() == null) {
+                return GroupDispatch.Answer.none("the proxy's answer names no outcome");
+            }
+            return new GroupDispatch.Answer(response.statusCode(), ingested.outcome(), ingested.queueId(),
+                    ingested.outcome() == DeliveryOutcome.FAILED ? "the proxy could not deliver the batch" : null, true);
+        } catch (TimeoutException e) {
+            exchange.cancel(true);
+            reached(direct, false);
+            return GroupDispatch.Answer.none("no answer within " + timeout);
+        } catch (ExecutionException e) {
+            reached(direct, false);
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            return GroupDispatch.Answer.none(cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()));
+        } catch (InterruptedException e) {
+            exchange.cancel(true);
+            Thread.currentThread().interrupt();
+            reached(direct, false);
+            return GroupDispatch.Answer.none("interrupted");
+        }
+    }
+
     /** Whether the proxy answered the last call of this node, a send, a relayed batch or a node report (R-SPI-80). */
     boolean proxyReachable() {
         return proxyReachable;
@@ -378,6 +440,10 @@ public final class Dispatcher {
 
     // R-TRC-1: the context of the current span, which is the dispatch span
     private HttpRequest request(URI destination, byte[] body, Duration timeout, Long applyBy) {
+        return request(destination, body, timeout, WireHeaders.APPLY_BY, applyBy);
+    }
+
+    private HttpRequest request(URI destination, byte[] body, Duration timeout, String deadlineHeader, Long deadline) {
         HttpRequest.Builder request = HttpRequest.newBuilder(destination)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
@@ -385,8 +451,8 @@ public final class Dispatcher {
                 .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
                 .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
-        if (applyBy != null) {
-            request.header(WireHeaders.APPLY_BY, applyBy.toString());
+        if (deadline != null) {
+            request.header(deadlineHeader, deadline.toString());
         }
         Tracing.inject(request);
         return request.build();

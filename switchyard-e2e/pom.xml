@@ -196,6 +196,7 @@
                         <exclude>**/WriterBoundaryIT.java</exclude>
                         <exclude>**/CloneBoundaryIT.java</exclude>
                         <exclude>**/DispatchClaimIT.java</exclude>
+                        <exclude>**/GuardedDispatchIT.java</exclude>
                         <exclude>**/OrderingPrototypeIT.java</exclude>
                         <exclude>**/ProxyHaIT.java</exclude>
                         <exclude>**/SchemaIT.java</exclude>
@@ -243,6 +244,7 @@
                                 <include>**/WriterBoundaryIT.java</include>
                                 <include>**/CloneBoundaryIT.java</include>
                                 <include>**/DispatchClaimIT.java</include>
+                                <include>**/GuardedDispatchIT.java</include>
                                 <include>**/OrderingPrototypeIT.java</include>
                                 <include>**/ProxyHaIT.java</include>
                                 <include>**/SchemaIT.java</include>

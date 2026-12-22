@@ -35,6 +35,7 @@ public final class DispatchStore {
     /** The lock timeout that makes Hibernate skip locked rows instead of waiting, {@code FOR NO KEY UPDATE SKIP LOCKED} on PostgreSQL. */
     private static final int SKIP_LOCKED = -2;
 
+    private static final int REASON_LENGTH = 64;
     private static final List<DispatchState> RECLAIMABLE = List.of(DispatchState.RESERVED, DispatchState.IN_FLIGHT);
 
     private DispatchStore() {
@@ -45,8 +46,20 @@ public final class DispatchStore {
             String sealedHeader) {
     }
 
-    /** A reserved attempt: its groups in stable ID order, the owners they touch and the absolute fence before which nobody reclaims them. */
-    public record Claim(String attemptId, List<String> groupIds, Set<String> owners, long fence) {
+    /**
+     * A reserved attempt: its groups in stable ID order, the owners they touch, the absolute fence before which nobody reclaims them, and what
+     * each group held before, which a cancellation restores.
+     */
+    public record Claim(String attemptId, List<String> groupIds, Set<String> owners, long fence, Map<String, Prior> priors) {
+    }
+
+    /** A group's attempt, due time and fence before a claim reserved it. */
+    public record Prior(String attemptId, Long dueAt, Long fence) {
+    }
+
+    /** One obligation of a claimed group, in recording order within its group. */
+    public record Member(String obligationId, String groupId, int position, String realmId, String kind, String ownerKey, String containerKey,
+            String sealedItem, String sealedHeader, long createdAt) {
     }
 
     /** Why a candidate was not claimed. */
@@ -164,7 +177,17 @@ public final class DispatchStore {
      */
     public static ClaimResult claim(EntityManager em, String candidate, ClusterName source, String epoch, long now, long fence, CaptureRoute route,
             String incarnation, int limit) {
-        List<SwitchyardDispatchEntity> locked = lockDue(em, List.of(candidate), now, 1);
+        return claim(em, candidate, source, epoch, now, fence, route, incarnation, limit, false);
+    }
+
+    /**
+     * Claims as {@link #claim(EntityManager, String, ClusterName, String, long, long, CaptureRoute, String, int)} does; with {@code live}, the
+     * candidate is also eligible before it is due if no attempt has started it, as the live dispatch after its commit is its first attempt
+     * (R-SPI-102). A queued group on a shared owner does not block a send through the same queue {@code incarnation} on the proxy route.
+     */
+    public static ClaimResult claim(EntityManager em, String candidate, ClusterName source, String epoch, long now, long fence, CaptureRoute route,
+            String incarnation, int limit, boolean live) {
+        List<SwitchyardDispatchEntity> locked = live ? lockFresh(em, candidate, now) : lockDue(em, List.of(candidate), now, 1);
         if (locked.isEmpty()) {
             SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, candidate);
             return ClaimResult.refused(row == null || isDue(row, now) ? Refusal.BUSY : Refusal.NOT_DUE);
@@ -174,7 +197,7 @@ public final class DispatchStore {
             return ClaimResult.refused(Refusal.NOT_DUE);
         }
         Map<String, Set<String>> owners = new TreeMap<>(ownersOf(em, List.of(candidate)));
-        Set<String> blocked = blockedOwners(em, source, epoch, union(owners.values()), Set.of(candidate), now);
+        Set<String> blocked = blockedOwners(em, source, epoch, union(owners.values()), Set.of(candidate), now, route, incarnation);
         if (!blocked.isEmpty()) {
             return ClaimResult.refused(Refusal.BLOCKED);
         }
@@ -188,7 +211,7 @@ public final class DispatchStore {
                 Map<String, Set<String>> extraOwners = ownersOf(em, extras.stream().map(SwitchyardDispatchEntity::getGroupId).toList());
                 Set<String> claimedIds = new TreeSet<>(extraOwners.keySet());
                 claimedIds.add(candidate);
-                Set<String> extraBlocked = blockedOwners(em, source, epoch, union(extraOwners.values()), claimedIds, now);
+                Set<String> extraBlocked = blockedOwners(em, source, epoch, union(extraOwners.values()), claimedIds, now, route, incarnation);
                 for (SwitchyardDispatchEntity extra : extras) {
                     Set<String> touched = extraOwners.getOrDefault(extra.getGroupId(), Set.of());
                     if (touched.stream().noneMatch(extraBlocked::contains)) {
@@ -200,7 +223,9 @@ public final class DispatchStore {
         }
         String attemptId = UUID.randomUUID().toString();
         claimed.sort(Comparator.comparing(SwitchyardDispatchEntity::getGroupId));
+        Map<String, Prior> priors = new TreeMap<>();
         for (SwitchyardDispatchEntity row : claimed) {
+            priors.put(row.getGroupId(), new Prior(row.getAttemptId(), row.getDueAt(), row.getRetryFence()));
             row.setState(DispatchState.RESERVED);
             row.setAttemptId(attemptId);
             row.setRoute(route);
@@ -210,7 +235,57 @@ public final class DispatchStore {
         }
         em.flush();
         return new ClaimResult(new Claim(attemptId, claimed.stream().map(SwitchyardDispatchEntity::getGroupId).toList(), union(owners.values()),
-                fence), null);
+                fence, priors), null);
+    }
+
+    /**
+     * The owners among {@code owners} that own an obligation of a group outside {@code claimed} that is not retired yet, sent or not: a send
+     * that depends on such an owner carries its current state, as that group may not have reached the destination (T-408).
+     */
+    public static Set<String> outstanding(EntityManager em, ClusterName source, String epoch, Set<String> owners, Collection<String> claimed) {
+        if (owners.isEmpty()) {
+            return Set.of();
+        }
+        return new TreeSet<>(em.createQuery("SELECT DISTINCT b.ownerKey FROM SwitchyardObligationEntity b, SwitchyardDispatchEntity d"
+                + " WHERE b.ownerKey IN :owners AND b.sourceCluster = :source AND b.epoch = :epoch AND d.groupId = b.groupId"
+                + " AND d.groupId NOT IN :claimed", String.class)
+                .setParameter("owners", owners)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("claimed", claimed)
+                .getResultList());
+    }
+
+    /**
+     * Rechecks a committed reservation under the guard before its I/O: {@link Refusal#BUSY} if a group no longer holds it, {@link Refusal#BLOCKED}
+     * if an attempt in flight or a queue acceptance on a shared owner now precedes it (R-SPI-76), else {@code null}.
+     */
+    public static Refusal recheck(EntityManager em, Claim claim, ClusterName source, String epoch, CaptureRoute route, String incarnation, long now) {
+        long held = em.createQuery("SELECT COUNT(d) FROM SwitchyardDispatchEntity d WHERE d.attemptId = :attempt AND d.state = :reserved"
+                + " AND d.groupId IN :groups", Long.class)
+                .setParameter("attempt", claim.attemptId())
+                .setParameter("reserved", DispatchState.RESERVED)
+                .setParameter("groups", claim.groupIds())
+                .getSingleResult();
+        if (held != claim.groupIds().size()) {
+            return Refusal.BUSY;
+        }
+        Set<String> blocked = blockedOwners(em, source, epoch, claim.owners(), new TreeSet<>(claim.groupIds()), now, route, incarnation);
+        return blocked.isEmpty() ? null : Refusal.BLOCKED;
+    }
+
+    /** The obligations of the groups, by group and recording position. */
+    public static List<Member> members(EntityManager em, Collection<String> groupIds) {
+        if (groupIds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("SELECT b FROM SwitchyardObligationEntity b WHERE b.groupId IN :groups ORDER BY b.groupId, b.groupPosition",
+                SwitchyardObligationEntity.class)
+                .setParameter("groups", groupIds)
+                .getResultList().stream()
+                .map(b -> new Member(b.getObligationId(), b.getGroupId(), b.getGroupPosition(), b.getRealmId(), b.getKind(), b.getOwnerKey(),
+                        b.getContainerKey(), b.getSealedItem(), b.getSealedHeader(), b.getCreatedAt()))
+                .toList();
     }
 
     /** Marks a committed reservation in flight before its I/O, only if every one of its groups still holds it. */
@@ -223,6 +298,137 @@ public final class DispatchStore {
                 .setParameter("groups", claim.groupIds())
                 .executeUpdate();
         return updated == claim.groupIds().size();
+    }
+
+    /**
+     * Marks a committed reservation in flight before its I/O, only if every one of its groups still holds it, with the attempt's actual fence,
+     * which is also when it is due again without an outcome (R-SPI-90).
+     */
+    public static boolean markInFlight(EntityManager em, Claim claim, long fence) {
+        int updated = em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :inFlight, d.retryFence = :fence, d.dueAt = :fence,"
+                + " d.version = d.version + 1 WHERE d.attemptId = :attempt AND d.state = :reserved AND d.groupId IN :groups")
+                .setParameter("inFlight", DispatchState.IN_FLIGHT)
+                .setParameter("fence", fence)
+                .setParameter("attempt", claim.attemptId())
+                .setParameter("reserved", DispatchState.RESERVED)
+                .setParameter("groups", claim.groupIds())
+                .executeUpdate();
+        return updated == claim.groupIds().size();
+    }
+
+    /**
+     * Returns an unsent reservation to what its groups held before, due no earlier than {@code dueAt}, without a fence of its own: a prior fence
+     * and a later prior due time stay (R-SPI-90). Groups that have moved on are left alone.
+     */
+    public static int cancel(EntityManager em, Claim claim, long dueAt) {
+        int cancelled = 0;
+        for (String groupId : claim.groupIds()) {
+            Prior prior = claim.priors().getOrDefault(groupId, new Prior(null, null, null));
+            long due = Math.max(dueAt, Math.max(prior.dueAt() == null ? dueAt : prior.dueAt(), prior.fence() == null ? dueAt : prior.fence()));
+            cancelled += em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.attemptId = :prior, d.retryFence = :fence,"
+                    + " d.dueAt = :due, d.version = d.version + 1 WHERE d.groupId = :group AND d.attemptId = :attempt AND d.state = :reserved")
+                    .setParameter("pending", DispatchState.PENDING)
+                    .setParameter("prior", prior.attemptId())
+                    .setParameter("fence", prior.fence())
+                    .setParameter("due", due)
+                    .setParameter("group", groupId)
+                    .setParameter("attempt", claim.attemptId())
+                    .setParameter("reserved", DispatchState.RESERVED)
+                    .executeUpdate();
+        }
+        return cancelled;
+    }
+
+    /**
+     * Records that the controller accepted the attempt into queue {@code incarnation}: no longer due, and no longer failing, until its outcome
+     * (R-SPI-109). Only groups that the attempt still holds in flight change.
+     */
+    public static int queued(EntityManager em, String attemptId, Collection<String> groupIds, String incarnation) {
+        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :queued, d.incarnation = :incarnation, d.dueAt = NULL,"
+                + " d.failedSince = NULL, d.reason = NULL, d.version = d.version + 1 WHERE d.attemptId = :attempt AND d.state = :inFlight"
+                + " AND d.groupId IN :groups")
+                .setParameter("queued", DispatchState.QUEUED)
+                .setParameter("incarnation", incarnation)
+                .setParameter("attempt", attemptId)
+                .setParameter("inFlight", DispatchState.IN_FLIGHT)
+                .setParameter("groups", groupIds)
+                .executeUpdate();
+    }
+
+    /**
+     * Records a failed attempt: pending again at {@code retryAt}, failing since its first failure, which a retry does not clear (R-SPI-109).
+     * The groups keep the attempt, so its late confirmation still settles them until another attempt claims them. An uncertain attempt keeps
+     * its fence, which holds back other attempts on its owners, as the destination may still apply it; a certain failure drops the fence. Only
+     * groups that the attempt still holds in flight change.
+     */
+    public static int failed(EntityManager em, String attemptId, Collection<String> groupIds, long retryAt, String reason, long now,
+            boolean uncertain) {
+        if (groupIds.isEmpty()) {
+            return 0;
+        }
+        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :retry, d.reason = :reason,"
+                + (uncertain ? "" : " d.retryFence = NULL,")
+                + " d.failedSince = COALESCE(d.failedSince, :now), d.version = d.version + 1 WHERE d.attemptId = :attempt AND d.state = :inFlight"
+                + " AND d.groupId IN :groups")
+                .setParameter("pending", DispatchState.PENDING)
+                .setParameter("retry", retryAt)
+                .setParameter("reason", code(reason))
+                .setParameter("now", now)
+                .setParameter("attempt", attemptId)
+                .setParameter("inFlight", DispatchState.IN_FLIGHT)
+                .setParameter("groups", groupIds)
+                .executeUpdate();
+    }
+
+    /** Makes the groups that the attempt holds, reserved or in flight, dead letters with the reason (R-SPI-113). */
+    public static int deadLettered(EntityManager em, String attemptId, Collection<String> groupIds, String reason, long now) {
+        if (groupIds.isEmpty()) {
+            return 0;
+        }
+        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :dead, d.dueAt = NULL, d.reason = :reason,"
+                + " d.failedSince = COALESCE(d.failedSince, :now), d.version = d.version + 1 WHERE d.attemptId = :attempt AND d.state IN :held"
+                + " AND d.groupId IN :groups")
+                .setParameter("dead", DispatchState.DEAD_LETTER)
+                .setParameter("reason", code(reason))
+                .setParameter("now", now)
+                .setParameter("attempt", attemptId)
+                .setParameter("held", RECLAIMABLE)
+                .setParameter("groups", groupIds)
+                .executeUpdate();
+    }
+
+    /** Retires the groups that the attempt still holds, in stable order; returns how many. */
+    public static int retired(EntityManager em, String attemptId, Collection<String> groupIds) {
+        int retired = 0;
+        for (String groupId : new TreeSet<>(groupIds)) {
+            if (retire(em, groupId, attemptId)) {
+                retired++;
+            }
+        }
+        return retired;
+    }
+
+    /** When a group's obligations were first created, from which its ready-time budget runs (R-SPI-81), and since when it has been failing. */
+    public record Progress(long createdAt, Long failedSince) {
+    }
+
+    // the column keeps a short reason code; a longer reason is cut rather than failing the outcome's transaction
+    private static String code(String reason) {
+        return reason == null || reason.length() <= REASON_LENGTH ? reason : reason.substring(0, REASON_LENGTH);
+    }
+
+    /** The progress of each group that still exists. */
+    public static Map<String, Progress> progress(EntityManager em, Collection<String> groupIds) {
+        Map<String, Progress> progress = new TreeMap<>();
+        if (groupIds.isEmpty()) {
+            return progress;
+        }
+        for (Object[] row : em.createQuery("SELECT d.groupId, MIN(b.createdAt), d.failedSince FROM SwitchyardDispatchEntity d,"
+                + " SwitchyardObligationEntity b WHERE d.groupId IN :groups AND b.groupId = d.groupId GROUP BY d.groupId, d.failedSince",
+                Object[].class).setParameter("groups", groupIds).getResultList()) {
+            progress.put((String) row[0], new Progress((Long) row[1], (Long) row[2]));
+        }
+        return progress;
     }
 
     /** Returns an unsent reservation to pending, due at {@code dueAt}, without a fence; groups that have moved on are left alone. */
@@ -421,6 +627,20 @@ public final class DispatchStore {
                 || RECLAIMABLE.contains(row.getState()) && row.getRetryFence() != null && row.getRetryFence() < now;
     }
 
+    /** The candidate if it is due, or pending without any attempt yet, locked without waiting. */
+    private static List<SwitchyardDispatchEntity> lockFresh(EntityManager em, String groupId, long now) {
+        return em.createQuery("SELECT d FROM SwitchyardDispatchEntity d WHERE d.groupId = :group AND ((d.state = :pending AND (d.dueAt <= :now"
+                + " OR (d.attemptId IS NULL AND d.failedSince IS NULL))) OR (d.state IN :reclaimable AND d.retryFence < :now))",
+                SwitchyardDispatchEntity.class)
+                .setParameter("group", groupId)
+                .setParameter("pending", DispatchState.PENDING)
+                .setParameter("reclaimable", RECLAIMABLE)
+                .setParameter("now", now)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .setHint(LOCK_TIMEOUT, SKIP_LOCKED)
+                .getResultList();
+    }
+
     private static List<SwitchyardDispatchEntity> lockDue(EntityManager em, Collection<String> groupIds, long now, int limit) {
         return em.createQuery("SELECT d FROM SwitchyardDispatchEntity d WHERE d.groupId IN :groups AND ((d.state = :pending AND d.dueAt <= :now)"
                 + " OR (d.state IN :reclaimable AND d.retryFence < :now)) ORDER BY d.groupId", SwitchyardDispatchEntity.class)
@@ -459,20 +679,35 @@ public final class DispatchStore {
                 .getResultList();
     }
 
-    /** The owners among {@code owners} with an attempt in flight before its fence, or accepted into a queue, outside {@code claimed}. */
-    private static Set<String> blockedOwners(EntityManager em, ClusterName source, String epoch, Set<String> owners, Set<String> claimed, long now) {
+    /**
+     * The owners among {@code owners} with outstanding work outside {@code claimed} that a send must not pass: an attempt in flight or unanswered
+     * before its fence, as the destination may still apply it, or an acceptance into a queue. A failed attempt that nothing of can apply later
+     * has no fence and does not block, as a later send carries the current state and the user of each session it carries (R-SPI-90). An
+     * acceptance into the same queue {@code incarnation} does not block a send through it on the proxy route, which a direct send never takes. A
+     * reservation that was never sent does not block, as the send re-reads the current state (T-408); a dead letter does not either (R-SPI-113).
+     */
+    private static Set<String> blockedOwners(EntityManager em, ClusterName source, String epoch, Set<String> owners, Set<String> claimed, long now,
+            CaptureRoute route, String incarnation) {
         if (owners.isEmpty()) {
             return Set.of();
         }
-        return new TreeSet<>(em.createQuery("SELECT DISTINCT o.ownerKey FROM SwitchyardOwnerEntity o, SwitchyardObligationEntity b,"
+        boolean sameQueue = route == CaptureRoute.PROXY && incarnation != null;
+        var query = em.createQuery("SELECT DISTINCT o.ownerKey FROM SwitchyardOwnerEntity o, SwitchyardObligationEntity b,"
                 + " SwitchyardDispatchEntity d WHERE o.ownerKey IN :owners AND b.obligationId = o.obligationId AND b.sourceCluster = :source"
-                + " AND b.epoch = :epoch AND d.groupId = b.groupId AND d.groupId NOT IN :claimed"
-                + " AND ((d.state = :inFlight AND d.retryFence >= :now) OR d.state = :queued)", String.class)
+                + " AND b.epoch = :epoch AND d.groupId = b.groupId AND d.groupId NOT IN :claimed AND ((d.state = :inFlight AND d.retryFence >= :now)"
+                + " OR (d.state = :pending AND d.attemptId IS NOT NULL AND d.retryFence >= :now)"
+                + (sameQueue ? " OR (d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :incarnation)))" : " OR d.state = :queued)"),
+                String.class);
+        if (sameQueue) {
+            query.setParameter("incarnation", incarnation);
+        }
+        return new TreeSet<>(query
                 .setParameter("owners", owners)
                 .setParameter("source", source)
                 .setParameter("epoch", epoch)
                 .setParameter("claimed", claimed)
                 .setParameter("inFlight", DispatchState.IN_FLIGHT)
+                .setParameter("pending", DispatchState.PENDING)
                 .setParameter("queued", DispatchState.QUEUED)
                 .setParameter("now", now)
                 .getResultList());

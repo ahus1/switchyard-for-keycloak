@@ -700,7 +700,7 @@ public final class CaptureContext {
     }
 
     // CA-9: the proxy orders by the key's hash, which does not reveal the key
-    private static List<String> singleUseKeys(List<SwitchyardPayload> items) {
+    static List<String> singleUseKeys(List<SwitchyardPayload> items) {
         List<String> hashes = items.stream()
                 .map(item -> switch (item) {
                     case SingleUsePut put -> SingleUseKeys.hash(put.key());
@@ -714,12 +714,12 @@ public final class CaptureContext {
         return hashes.isEmpty() ? null : hashes;
     }
 
-    private static List<String> userIds(List<SwitchyardPayload> items) {
+    static List<String> userIds(List<SwitchyardPayload> items) {
         return items.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
     }
 
     // C-8: the proxy orders batches that share a session as it does for a user
-    private static List<String> sessionIds(List<SwitchyardPayload> items) {
+    static List<String> sessionIds(List<SwitchyardPayload> items) {
         return items.stream()
                 .map(item -> switch (item) {
                     case SessionSync sync -> sync.sessionId();

@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.capture;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.spi.outbox.OutboxEntries;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
+import org.keycloak.switchyard.spi.store.DispatchStore;
+
+/**
+ * One attempt of the common dispatch path for a recorded group, live after its commit or by the relay: reserve the group with the due groups
+ * that share an owner, recheck and mark the attempt in flight under the race guard, read the snapshots, send, and record the outcome for this
+ * attempt only (R-SPI-76, R-SPI-77, R-SPI-89, R-SPI-90, R-SPI-102, R-SPI-109, R-SPI-110, R-SPI-111).
+ * Staged: nothing in production calls it yet (T-432).
+ */
+public final class GroupDispatch {
+
+    private static final Logger LOG = Logger.getLogger(GroupDispatch.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    static final long FIRST_BACKOFF_MILLIS = 100;
+    static final long MAX_BACKOFF_MILLIS = 60_000;
+    static final String UNREADABLE = "unreadable";
+    static final String NOT_SENT = "not sent";
+    static final String NO_ANSWER = "no answer";
+    static final String PROXY_FAILED = "proxy failed";
+    static final String EXHAUSTED = "ready time exhausted";
+
+    /** Who attempts: the live dispatch after the commit, or the relay. */
+    public enum Origin {
+        LIVE,
+        RELAY
+    }
+
+    /**
+     * How long an attempt may wait for the guard's lock and for the exchange: the live dispatch bounds each on its own, from the claim and
+     * from the mark; the relay bounds both together from the claim (R-SPI-80).
+     */
+    public record Budget(long lockMillis, long sendMillis, boolean shared) {
+
+        public static Budget live(Duration dispatchTimeout) {
+            return new Budget(dispatchTimeout.toMillis(), dispatchTimeout.toMillis(), false);
+        }
+
+        public static Budget relay(Duration outboxSendTimeout) {
+            return new Budget(outboxSendTimeout.toMillis(), outboxSendTimeout.toMillis(), true);
+        }
+    }
+
+    /** The fixed settings of a node. */
+    public record Settings(ClusterName source, String sourceVersion, long windowMillis, long skewMillis, int claimLimit, long maxRetryMillis,
+            Budget live, Budget relay) {
+    }
+
+    /** Runs work in a transaction of its own, committed before it returns, also from within the guard's transaction. */
+    public interface Transactions {
+        <T> T call(Function<EntityManager, T> work);
+    }
+
+    /** The current state under the guard's locks; an entity that is gone reads as its removal. */
+    public interface Snapshots {
+        String realmName();
+
+        /** A user's item, or a {@code USER_DELETE} if it is gone. */
+        SwitchyardPayload user(String userId);
+
+        /** A session's item, or a {@code SESSION_LOGOUT} if it is gone. */
+        SwitchyardPayload session(String sessionId, String userId, boolean offline);
+    }
+
+    /** The race guard of one realm. */
+    public interface Guarded {
+        /**
+         * Runs the work under the locks of the users and sessions; returns {@code false} if they were not taken by {@code deadlineMillis}, and
+         * {@code true} without running the work if the realm is gone.
+         */
+        boolean run(String realmId, Set<String> users, Set<String> sessions, long deadlineMillis, Consumer<Snapshots> work);
+    }
+
+    /**
+     * Sends a batch; {@code deadline} goes into {@code Switchyard-Apply-By} on the direct route and {@code Switchyard-Accept-By} on the proxy
+     * route; never throws.
+     */
+    public interface Sender {
+        Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis);
+    }
+
+    /**
+     * The destination's answer: its status and, from the proxy, the outcome and queue; {@code status} is {@code -1} without an answer, and
+     * {@code sent} is {@code false} if no byte left this node, as without a destination.
+     */
+    public record Answer(int status, DeliveryOutcome outcome, String queueId, String reason, boolean sent) {
+
+        public static Answer none(String reason) {
+            return new Answer(-1, null, null, reason, true);
+        }
+
+        public static Answer unsent(String reason) {
+            return new Answer(-1, null, null, reason, false);
+        }
+
+        boolean acknowledged() {
+            return status / 100 == 2;
+        }
+    }
+
+    /** Since when the route's destination has been ready without a break, or now if it is not; time before it is not charged (R-SPI-81). */
+    public interface Readiness {
+        long readySince(CaptureRoute route);
+    }
+
+    /** Points where a test stops the process; production passes a barrier that does nothing. */
+    public enum Point {
+        RESERVED,
+        MARKED,
+        ANSWERED
+    }
+
+    public interface Barrier {
+        void at(Point point);
+    }
+
+    /** What an attempt did. */
+    public enum Kind {
+        /** Not recording, so there was nothing to claim. */
+        IDLE,
+        /** The claim was refused. */
+        REFUSED,
+        /** Released before any I/O, keeping what the groups held before. */
+        CANCELLED,
+        /** Confirmed and retired. */
+        DELIVERED,
+        /** Accepted into the controller's queue. */
+        QUEUED,
+        /** Failed, due again later. */
+        FAILED,
+        /** Dead letters. */
+        DEAD_LETTERED
+    }
+
+    public record Result(Kind kind, DispatchStore.Refusal refusal, String attemptId, List<String> groupIds, String reason) {
+    }
+
+    private final Settings settings;
+    private final ItemCipher cipher;
+    private final Supplier<CaptureRecord> view;
+    private final Supplier<String> queue;
+    private final Readiness readiness;
+    private final Transactions transactions;
+    private final Guarded guarded;
+    private final Sender sender;
+    private final LongSupplier clock;
+    private final Barrier barrier;
+
+    public GroupDispatch(Settings settings, ItemCipher cipher, Supplier<CaptureRecord> view, Supplier<String> queue, Readiness readiness,
+            Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier) {
+        this.settings = settings;
+        this.cipher = cipher;
+        this.view = view;
+        this.queue = queue;
+        this.readiness = readiness;
+        this.transactions = transactions;
+        this.guarded = guarded;
+        this.sender = sender;
+        this.clock = clock;
+        this.barrier = barrier;
+    }
+
+    /** Attempts the group; a crash barrier's exception passes through, leaving what the store holds at that point. */
+    public Result attempt(String groupId, Origin origin) {
+        CaptureRecord record = view.get();
+        if (record == null || record.state() != CaptureState.RECORDING || record.recordingEpoch() == null) {
+            return new Result(Kind.IDLE, null, null, List.of(groupId), "not recording");
+        }
+        CaptureRoute route = record.route();
+        String epoch = record.recordingEpoch();
+        // R-SPI-76: a queue acceptance lets a send through the same queue pass, never a direct send
+        String incarnation = route == CaptureRoute.PROXY ? queue.get() : null;
+        Budget budget = origin == Origin.LIVE ? settings.live() : settings.relay();
+        long start = clock.getAsLong();
+        long lockDeadline = start + budget.lockMillis();
+        long sendBound = budget.shared() ? start + budget.sendMillis() : lockDeadline + budget.sendMillis();
+        // R-SPI-90: covers the latest mark the lock budget allows, so the reservation outlives any deadline the send can carry
+        long reservationFence = Math.max(lockDeadline + settings.windowMillis() + settings.skewMillis(), sendBound);
+        DispatchStore.ClaimResult claimed = transactions.call(em -> DispatchStore.claim(em, groupId, settings.source(), epoch, start,
+                reservationFence, route, incarnation, settings.claimLimit(), origin == Origin.LIVE));
+        if (claimed.refusal() != null) {
+            return new Result(Kind.REFUSED, claimed.refusal(), null, List.of(groupId), claimed.refusal().name());
+        }
+        barrier.at(Point.RESERVED);
+        return new Attempt(claimed.claim(), route, epoch, incarnation, budget, start, lockDeadline).run();
+    }
+
+    private enum Part {
+        USER,
+        SESSION,
+        SEALED
+    }
+
+    private record Parsed(DispatchStore.Member member, Part part, OutboxEntries.Snapshot snapshot, SwitchyardItem item,
+            WriterCapture.SealedHeader header, SwitchyardPayload payload) {
+    }
+
+    private final class Attempt {
+
+        private final DispatchStore.Claim reserved;
+        private final CaptureRoute route;
+        private final String epoch;
+        private final String incarnation;
+        private final Budget budget;
+        private final long start;
+        private final long lockDeadline;
+        private DispatchStore.Claim claim;
+        private boolean marked;
+        private long deadline;
+        private long sendDeadline;
+        private long fence;
+        private Set<String> dependencies = Set.of();
+        private List<Parsed> parsed = List.of();
+
+        private Attempt(DispatchStore.Claim reserved, CaptureRoute route, String epoch, String incarnation, Budget budget, long start,
+                long lockDeadline) {
+            this.reserved = reserved;
+            this.claim = reserved;
+            this.route = route;
+            this.epoch = epoch;
+            this.incarnation = incarnation;
+            this.budget = budget;
+            this.start = start;
+            this.lockDeadline = lockDeadline;
+        }
+
+        private Result run() {
+            List<DispatchStore.Member> members = transactions.call(em -> DispatchStore.members(em, reserved.groupIds()));
+            Map<String, String> unreadable = new TreeMap<>();
+            Map<String, List<Parsed>> byRealm = new TreeMap<>();
+            for (DispatchStore.Member member : members) {
+                try {
+                    byRealm.computeIfAbsent(member.realmId(), id -> new ArrayList<>()).add(parse(member));
+                } catch (IllegalArgumentException | ItemCipher.AuthenticationException | ItemCipher.UnknownTypeException e) {
+                    unreadable.putIfAbsent(member.groupId(), "obligation " + member.obligationId() + " cannot be read: " + e.getMessage());
+                }
+            }
+            if (!unreadable.isEmpty()) {
+                // R-SPI-113: a group that can never be sent does not hold the others back
+                long now = clock.getAsLong();
+                unreadable.forEach((group, reason) -> {
+                    transactions.call(em -> DispatchStore.deadLettered(em, reserved.attemptId(), List.of(group), UNREADABLE, now));
+                    LOG.errorf("The dispatch group %s is a dead letter: %s; fix the cause, then requeue or remove it", group, reason);
+                });
+                List<String> remaining = reserved.groupIds().stream().filter(group -> !unreadable.containsKey(group)).toList();
+                if (remaining.isEmpty()) {
+                    return result(Kind.DEAD_LETTERED, String.join("; ", unreadable.values()));
+                }
+                claim = new DispatchStore.Claim(reserved.attemptId(), remaining, reserved.owners(), reserved.fence(), reserved.priors());
+                byRealm.values().forEach(parts -> parts.removeIf(part -> unreadable.containsKey(part.member().groupId())));
+                byRealm.values().removeIf(List::isEmpty);
+            }
+            parsed = byRealm.values().stream().flatMap(List::stream).toList();
+            List<Answer> answers = new ArrayList<>();
+            for (Map.Entry<String, List<Parsed>> realm : byRealm.entrySet()) {
+                String[] cancelled = {null};
+                boolean[] ran = {false};
+                Answer[] answer = {null};
+                boolean locked = guarded.run(realm.getKey(), users(realm.getValue()), sessions(realm.getValue()), lockDeadline, snapshots -> {
+                    ran[0] = true;
+                    if (!marked) {
+                        cancelled[0] = mark();
+                        if (cancelled[0] != null) {
+                            return;
+                        }
+                    }
+                    SwitchyardBatch batch = batch(snapshots, realm.getValue());
+                    answer[0] = batch.items().isEmpty() ? null
+                            : sender.send(route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()));
+                    barrier.at(Point.ANSWERED);
+                });
+                if (cancelled[0] != null) {
+                    return cancel(cancelled[0]);
+                }
+                if (!locked) {
+                    if (!marked) {
+                        return cancel("the race guard's lock was not taken in time");
+                    }
+                    answers.add(Answer.unsent("the race guard's lock was not taken in time"));
+                    break;
+                }
+                // a realm that is gone has nothing left to send; neither has a batch whose items all left
+                if (ran[0] && answer[0] != null) {
+                    answers.add(answer[0]);
+                    if (!answer[0].acknowledged() || answer[0].outcome() == DeliveryOutcome.FAILED) {
+                        break;
+                    }
+                }
+            }
+            return outcome(answers);
+        }
+
+        // R-SPI-76, R-SPI-90: under the guard and before any I/O, so a later sender sees the attempt until it resolves or its fence expires
+        private String mark() {
+            long now = clock.getAsLong();
+            if (now > lockDeadline) {
+                return "the lock budget ran out";
+            }
+            CaptureRecord record = view.get();
+            if (record == null || record.state() != CaptureState.RECORDING || record.route() != route || !epoch.equals(record.recordingEpoch())) {
+                return "the route or the recording epoch changed";
+            }
+            long by = now + settings.windowMillis();
+            long until = budget.shared() ? start + budget.sendMillis() : now + budget.sendMillis();
+            long actual = Math.max(by + settings.skewMillis(), until);
+            Set<String> users = sessionUsers();
+            AtomicReference<Set<String>> outstanding = new AtomicReference<>(Set.of());
+            DispatchStore.Refusal refusal = transactions.call(em -> {
+                DispatchStore.Refusal found = DispatchStore.recheck(em, claim, settings.source(), epoch, route, incarnation, now);
+                if (found != null) {
+                    return found;
+                }
+                outstanding.set(DispatchStore.outstanding(em, settings.source(), epoch, users, claim.groupIds()));
+                return DispatchStore.markInFlight(em, claim, actual) ? null : DispatchStore.Refusal.BUSY;
+            });
+            if (refusal != null) {
+                return "the recheck refused it: " + refusal;
+            }
+            dependencies = outstanding.get();
+            marked = true;
+            deadline = by;
+            sendDeadline = until;
+            fence = actual;
+            barrier.at(Point.MARKED);
+            return null;
+        }
+
+        // the users of the claim's sessions, whose own groups outside the claim may not have reached the destination yet
+        private Set<String> sessionUsers() {
+            Set<String> keys = new TreeSet<>();
+            for (Parsed part : parsed) {
+                if (part.part() == Part.SESSION) {
+                    keys.add(OwnerKeys.user(part.snapshot().userId()));
+                }
+            }
+            return keys;
+        }
+
+        // R-SPI-90: without a fence of its own; a prior fence and a later prior due time stay
+        private Result cancel(String reason) {
+            long dueAt = clock.getAsLong() + FIRST_BACKOFF_MILLIS;
+            transactions.call(em -> DispatchStore.cancel(em, claim, dueAt));
+            return result(Kind.CANCELLED, reason);
+        }
+
+        private Result outcome(List<Answer> answers) {
+            long now = clock.getAsLong();
+            List<String> groups = claim.groupIds();
+            String attemptId = claim.attemptId();
+            boolean acknowledged = answers.stream().allMatch(a -> a.acknowledged() && a.outcome() != DeliveryOutcome.FAILED);
+            if (acknowledged) {
+                List<Answer> queued = answers.stream().filter(a -> route == CaptureRoute.PROXY && a.outcome() == DeliveryOutcome.QUEUED).toList();
+                if (queued.isEmpty()) {
+                    // R-SPI-103: a direct 2xx and an immediate applied confirm every obligation of the attempt
+                    transactions.call(em -> DispatchStore.retired(em, attemptId, groups));
+                    return result(Kind.DELIVERED, null);
+                }
+                // R-SPI-77: accepted is not confirmed; the outcome callback settles it
+                String accepting = queued.get(queued.size() - 1).queueId();
+                transactions.call(em -> DispatchStore.queued(em, attemptId, groups, accepting));
+                return result(Kind.QUEUED, null);
+            }
+            Answer failure = answers.get(answers.size() - 1);
+            if (failure.status() == 422) {
+                // D-372: the destination can never accept the batch; retrying it would only hold its owners back
+                transactions.call(em -> DispatchStore.deadLettered(em, attemptId, groups, code(failure), now));
+                LOG.errorf("The dispatch groups %s are dead letters: %s; fix the cause, then requeue or remove them", groups, failure.reason());
+                return result(Kind.DEAD_LETTERED, failure.reason());
+            }
+            Map<String, DispatchStore.Progress> progress = transactions.call(em -> DispatchStore.progress(em, groups));
+            long readySince = readiness.readySince(route);
+            List<String> expired = new ArrayList<>();
+            List<String> retry = new ArrayList<>();
+            long failingSince = now;
+            for (String group : groups) {
+                DispatchStore.Progress p = progress.get(group);
+                if (p == null) {
+                    continue;
+                }
+                if (now - Math.max(p.createdAt(), readySince) >= settings.maxRetryMillis()) {
+                    expired.add(group);
+                } else {
+                    retry.add(group);
+                    failingSince = Math.min(failingSince, p.failedSince() == null ? now : p.failedSince());
+                }
+            }
+            long retryAt = now + backoff(now - failingSince);
+            // R-SPI-90: the destination may still apply a batch it did not answer until its deadline
+            boolean uncertain = failure.sent() && failure.status() < 0;
+            long due = uncertain ? Math.max(retryAt, fence) : retryAt;
+            String reason = failure.reason() == null ? "the destination responded " + failure.status() : failure.reason();
+            String code = code(failure);
+            transactions.call(em -> DispatchStore.failed(em, attemptId, retry, due, code, now, uncertain)
+                    + DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now));
+            LOG.debugf("The dispatch attempt %s for groups %s failed: %s", attemptId, retry, reason);
+            if (!expired.isEmpty()) {
+                LOG.errorf("The dispatch groups %s are dead letters after %s of failures: %s; fix the cause, then requeue or remove them", expired,
+                        Duration.ofMillis(settings.maxRetryMillis()), reason);
+            }
+            return result(retry.isEmpty() && !expired.isEmpty() ? Kind.DEAD_LETTERED : Kind.FAILED, reason);
+        }
+
+        private Result result(Kind kind, String reason) {
+            return new Result(kind, null, claim.attemptId(), claim.groupIds(), reason);
+        }
+
+        // users first, which the terminal items of a user need, then the terminal items, then the sessions (R-SPI-73, R-SPI-78, R-SPI-79)
+        private SwitchyardBatch batch(Snapshots snapshots, List<Parsed> parts) {
+            String realmName = snapshots.realmName();
+            List<SwitchyardItem> items = new ArrayList<>();
+            List<SwitchyardPayload> payloads = new ArrayList<>();
+            Map<String, SwitchyardPayload> users = new HashMap<>();
+            Set<String> deleted = new HashSet<>();
+            Set<String> loggedOut = new HashSet<>();
+            for (Parsed part : parts) {
+                if (part.part() == Part.USER) {
+                    SwitchyardPayload user = users.computeIfAbsent(part.snapshot().userId(), snapshots::user);
+                    if (user instanceof UserDelete) {
+                        deleted.add(user.userId());
+                    }
+                    add(items, payloads, part, user, realmName);
+                } else if (part.part() == Part.SEALED) {
+                    switch (part.payload()) {
+                        case UserDelete delete -> deleted.add(delete.userId());
+                        case SessionLogout logout -> loggedOut.add(Resync.key(logout.sessionId(), Boolean.TRUE.equals(logout.offline())));
+                        default -> {
+                        }
+                    }
+                }
+            }
+            for (Parsed part : parts) {
+                // T-408: a session goes with the current state of its user while a group of that user is outstanding elsewhere, such as an unsent
+                // reservation, so the destination never sees the session before its user; the item has an obligation of its own
+                if (part.part() != Part.SESSION || users.containsKey(part.snapshot().userId())
+                        || !dependencies.contains(OwnerKeys.user(part.snapshot().userId()))) {
+                    continue;
+                }
+                SwitchyardPayload user = snapshots.user(part.snapshot().userId());
+                users.put(part.snapshot().userId(), user);
+                if (user instanceof UserDelete) {
+                    deleted.add(user.userId());
+                } else if (user != null) {
+                    items.add(cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realmName, settings.sourceVersion(), epoch, UUID.randomUUID().toString(),
+                            UUID.fromString(part.member().groupId()), user));
+                    payloads.add(user);
+                }
+            }
+            for (Parsed part : parts) {
+                if (part.part() != Part.SEALED || deleted.contains(part.payload().userId()) && OutboxRelay.needsUser(part.payload())) {
+                    continue;
+                }
+                WriterCapture.SealedHeader header = part.header();
+                boolean current = header.schemaVersion() == SwitchyardBatch.SCHEMA_VERSION && Objects.equals(header.realm(), realmName)
+                        && Objects.equals(header.sourceVersion(), settings.sourceVersion()) && Objects.equals(header.keyId(), cipher.keyId());
+                // the item goes as it was sealed; one sealed under an older header is sealed again with its IDs, as the batch's header binds it
+                items.add(current ? part.item() : seal(part, part.payload(), realmName));
+                payloads.add(part.payload());
+            }
+            for (Parsed part : parts) {
+                if (part.part() != Part.SESSION) {
+                    continue;
+                }
+                OutboxEntries.Snapshot snapshot = part.snapshot();
+                boolean offline = Boolean.TRUE.equals(snapshot.offline());
+                if (loggedOut.contains(Resync.key(snapshot.sessionId(), offline))) {
+                    continue;
+                }
+                add(items, payloads, part, snapshots.session(snapshot.sessionId(), snapshot.userId(), offline), realmName);
+            }
+            return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), settings.source(), settings.sourceVersion(), cipher.keyId(),
+                    realmName, clock.getAsLong(), CaptureContext.userIds(payloads), CaptureContext.sessionIds(payloads),
+                    CaptureContext.singleUseKeys(payloads), items, null, null, epoch, UUID.fromString(claim.attemptId()));
+        }
+
+        private void add(List<SwitchyardItem> items, List<SwitchyardPayload> payloads, Parsed part, SwitchyardPayload payload, String realmName) {
+            items.add(seal(part, payload, realmName));
+            payloads.add(payload);
+        }
+
+        private SwitchyardItem seal(Parsed part, SwitchyardPayload payload, String realmName) {
+            return cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realmName, settings.sourceVersion(), epoch, part.member().obligationId(),
+                    UUID.fromString(part.member().groupId()), payload);
+        }
+
+        private Parsed parse(DispatchStore.Member member) throws ItemCipher.AuthenticationException, ItemCipher.UnknownTypeException {
+            String kind = member.kind();
+            if (UserUpsert.TYPE.equals(kind) || FederatedUserUpsert.TYPE.equals(kind) || SessionSync.TYPE.equals(kind)) {
+                OutboxEntries.Snapshot snapshot = OutboxEntries.snapshot(member.sealedItem());
+                boolean session = SessionSync.TYPE.equals(kind);
+                if (snapshot.userId() == null || session == (snapshot.sessionId() == null)) {
+                    throw new IllegalArgumentException("the snapshot does not name its " + (session ? "session" : "user"));
+                }
+                return new Parsed(member, session ? Part.SESSION : Part.USER, snapshot, null, null, null);
+            }
+            SwitchyardItem item = read(member.sealedItem(), SwitchyardItem.class);
+            WriterCapture.SealedHeader header = read(member.sealedHeader(), WriterCapture.SealedHeader.class);
+            if (!member.obligationId().equals(item.obligationId()) || item.groupId() == null || !member.groupId().equals(item.groupId().toString())) {
+                throw new IllegalArgumentException("the item is bound to another obligation or group");
+            }
+            SwitchyardPayload payload = cipher.open(header.schemaVersion(), header.keyId(), header.realm(), header.sourceVersion(), epoch, item);
+            return new Parsed(member, Part.SEALED, null, item, header, payload);
+        }
+
+        private static Set<String> users(List<Parsed> parts) {
+            Set<String> users = new LinkedHashSet<>();
+            for (Parsed part : parts) {
+                String userId = part.snapshot() != null ? part.snapshot().userId() : part.payload().userId();
+                if (userId != null) {
+                    users.add(userId);
+                }
+            }
+            return users;
+        }
+
+        private static Set<String> sessions(List<Parsed> parts) {
+            Set<String> sessions = new LinkedHashSet<>();
+            for (Parsed part : parts) {
+                if (part.part() == Part.SESSION) {
+                    sessions.add(part.snapshot().sessionId());
+                } else if (part.payload() instanceof SessionLogout logout) {
+                    sessions.add(logout.sessionId());
+                }
+            }
+            return sessions;
+        }
+    }
+
+    /** The short reason code that the dispatch row keeps; the log line has the details. */
+    static String code(Answer answer) {
+        if (!answer.sent()) {
+            return NOT_SENT;
+        }
+        if (answer.status() < 0) {
+            return NO_ANSWER;
+        }
+        return answer.outcome() == DeliveryOutcome.FAILED ? PROXY_FAILED : "rejected " + answer.status();
+    }
+
+    /** The wait before a retry, doubling with the time the group has been failing, from 100 ms up to a minute. */
+    static long backoff(long failingMillis) {
+        return Math.min(MAX_BACKOFF_MILLIS, Math.max(FIRST_BACKOFF_MILLIS, failingMillis));
+    }
+
+    private static <T> T read(String json, Class<T> type) {
+        if (json == null) {
+            throw new IllegalArgumentException("no " + type.getSimpleName());
+        }
+        try {
+            return MAPPER.readValue(json, type);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("not a " + type.getSimpleName() + ": " + e.getOriginalMessage(), e);
+        }
+    }
+}
