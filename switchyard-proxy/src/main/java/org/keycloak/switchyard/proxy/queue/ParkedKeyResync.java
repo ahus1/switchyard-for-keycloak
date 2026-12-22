@@ -199,7 +199,7 @@ public class ParkedKeyResync {
                 if (!ready || now - head.notBefore < 0) {
                     return;
                 }
-                Answer answer = post(new Request(head.realm, outboxBody(head), List.of()));
+                Answer answer = post(new Request(head.realm, outboxBody(head), List.of(), List.of()));
                 if (answer.accepted) {
                     counts.get(Outcome.ACCEPTED).incrementAndGet();
                     outbox.poll();
@@ -324,6 +324,8 @@ public class ParkedKeyResync {
                 if (request == null) {
                     return;
                 }
+                // R-DLV-30: the parked obligations of the keys go with the resync batch that the extension sends before it answers
+                store.expectResync(cluster, request.keys);
                 Answer answer = post(request);
                 if (answer.accepted) {
                     complete(request, Outcome.ACCEPTED);
@@ -375,6 +377,7 @@ public class ParkedKeyResync {
             }
             // the duplicates that the request skipped count as answered with it
             store.answeredParkedKeys(cluster, generation, request.indices.size());
+            store.resyncAnswered(cluster, request.keys);
         }
 
         /** The first realm's keys in the buffer, in order, at most {@code size} different ones; the duplicates are consumed with the request. */
@@ -411,7 +414,7 @@ public class ParkedKeyResync {
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
-            return new Request(realm, body, indices);
+            return new Request(realm, body, indices, List.copyOf(distinct));
         }
 
         private Answer post(Request request) throws InterruptedException {
@@ -475,7 +478,7 @@ public class ParkedKeyResync {
         }
     }
 
-    private record Request(String realm, String body, List<Integer> indices) {
+    private record Request(String realm, String body, List<Integer> indices, List<ParkedKey> keys) {
     }
 
     private record Answer(boolean accepted, int maxEntries, String kind, String error) {
