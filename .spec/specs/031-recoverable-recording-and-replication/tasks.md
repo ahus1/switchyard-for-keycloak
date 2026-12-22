@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-426, decisions committed before publication; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
+Next: T-427, the authoritative route recovered; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -194,11 +194,12 @@ Default `verify` includes the module tests and the shared-environment continuati
 
 ## Phase D: routing and integration
 
-- [ ] **T-426 Commit decisions before publication.**
+- [x] **T-426 Commit decisions before publication.**
   Stage the freeze separately, persist proposals, commit at the destination, publish confirmed generations and copy best-effort (`D-360`, `R-CAP-7`, `R-CAP-8`, `R-CAP-25`, `R-PRX-157`, `R-PRX-161`).
   Exercise the retained pre-upgrade controller file against the staged decision writer and prepare its upgrade instructions for T-432.
   Done when: first installation and sleeping upgrade persist the correct initial route once, failed wake restores the freeze policy, uncertainty retains it and cancellation outranks an unreachable destination's attempt (`R-TST-39`, `R-TST-41`).
   Prerequisites: T-425.
+  Outcome: the staged `DecisionWriter` persists proposals above every committed and attempted generation, commits before it publishes and copies afterwards, never copies a wake, restores the freeze only after a definite abort, blocks on uncertainty until a fresh read or a higher cancellation settles it, and initializes once from the retained file or proven first use; the extension's staged decision route commits, copies and reads; T-432 wires the HTTP committer and the transitions, T-427 the recovery.
 
 - [ ] **T-427 Recover the authoritative route.**
   Restore settled and proposed state, reconcile fresh reports and conditionally sleep obsolete peers (`A-98`, `R-CAP-32`, `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-158`, `R-PRX-160`).

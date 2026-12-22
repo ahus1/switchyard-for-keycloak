@@ -567,6 +567,30 @@ That the recovery repeats no effect at the target end to end needs the receipts 
 
 Results: the tests, the module verify (3:23 min), `dev/ci.sh lint docs` and CheckIds pass.
 
+### Decisions committed before publication (T-426)
+
+The staged `DecisionWriter` persists each proposal with a generation above every committed and attempted one in the controller's state file, commits it at its site, persists the settled decision, publishes it and only then copies it best-effort to the other cluster (`D-360`, `R-PRX-157`).
+A wake stages the freeze and waits for its acknowledgements before it commits recording with a fresh epoch on the serving cluster, is never copied to the standby, restores the freeze policy after a definite abort and retains it while uncertain (`R-CAP-7`, `R-CAP-8`, `R-CAP-25`).
+An uncertain commit blocks every later transition but a cancellation until a fresh read of its site settles it, a cancellation commits above even the uncertain generation on the return cluster, and an answer of a replaced proposal changes nothing (`R-PRX-161`, `R-TST-39`).
+The first publication commits the route of a controller file from before decisions, or the configured destination only when both clusters answer that they store none, and a repeated one uses no generation (`R-TST-41`).
+The extension serves `POST decision?site=commit|copy` and `GET decision` on the staged path only, answering `DecisionAnswer` from common.
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest='DecisionResourceTest,StateStoreTest,ApplyResourceTest'
+./mvnw -B -o test -pl switchyard-proxy -Dtest='DecisionWriterTest,FileStateStoreTest'
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+```
+
+- `DecisionWriterTest`: first installation after both clusters prove first use, once; a held or unknown decision is no first use; the sleeping upgrade restores the old file's route without probing; a file that records or drains restores none; a refused wake restores the freeze, an uncertain one retains it, blocks a sleep and resolves by a fresh read into one publication without a copy; an unacknowledged freeze proposes nothing; a cancellation outranks the unreachable target's attempt, whose late answer is superseded; a higher generation at the site refuses an uncertain proposal; a sleep names its ended epoch and is copied to the peer.
+- `FileStateStoreTest`: decisions survive a restart and every other write in format version 4, a file without them keeps version 3, the retained version 3 controller file reads without decisions and restores its route, and malformed decisions refuse the start.
+- `DecisionResourceTest`: a stored decision answers 200, a refused one 409 with the held state, and an unknown site, malformed body or invalid decision 400.
+
+Deviations: the decisions are a top-level part of the state file beside `controller`, persisted with their own compare-and-set, so no membership or barrier transition can drop them; a file is written as version 4 only once it holds decisions, so the release before them still reads it.
+The HTTP committer, the call of `initialize` at startup and the wiring of wake, drain, cancel and sleep into `CaptureOperations` and `CutoverRun` move to T-432, with the upgrade instruction that the controller is upgraded while Switchyard sleeps and no drain runs; `SchemaIT`'s initial publication against Keycloak follows with that wiring.
+Restart recovery of a proposal and of a decision that a cluster holds but the controller does not know (`HELD`) stays with T-427.
+
+Results: the targeted tests and the module verify (3:19 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

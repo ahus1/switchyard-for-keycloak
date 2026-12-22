@@ -30,7 +30,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.RoutingDecision;
 import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.routing.DecisionWriter;
 
 class FileStateStoreTest {
 
@@ -369,7 +371,7 @@ class FileStateStoreTest {
 
     @Test
     void refusesAnUnknownFormatVersion() throws IOException {
-        Files.writeString(file(), "{\"formatVersion\":4,\"mode\":\"BLUE\"}");
+        Files.writeString(file(), "{\"formatVersion\":5,\"mode\":\"BLUE\"}");
         var e = assertThrows(IllegalStateException.class, () -> FileStateStore.open(dir, Mode.BLUE, CLOCK));
         assertTrue(e.getMessage().contains(file().toString()) && e.getMessage().contains("format version"), e.getMessage());
     }
@@ -558,5 +560,54 @@ class FileStateStoreTest {
         assertEquals(next, store.current().controller());
         assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
         assertEquals(next, store.current().controller());
+    }
+
+    // R-PRX-157, R-PRX-30
+    @Test
+    void decisionsSurviveARestartAndAFileWithoutThemKeepsTheFormatOfTheReleaseBeforeThem() throws IOException {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        store.compareAndSet(Mode.BLUE, Mode.GREEN, "operator");
+        assertEquals(3, new ObjectMapper().readTree(file().toFile()).get("formatVersion").asInt());
+
+        var committed = new RoutingDecision(4, ClusterName.GREEN, CaptureState.RECORDING, CaptureRoute.DIRECT, "epoch", "DRAINING", ClusterName.BLUE, 99L);
+        var proposed = new RoutingDecision(6, ClusterName.GREEN, CaptureState.SLEEPING, CaptureRoute.DIRECT, null, null, null, null, "epoch");
+        var decisions = new DecisionRecord(committed, ClusterName.GREEN, 6,
+                new DecisionRecord.Proposal("op", DecisionRecord.Kind.SLEEP, proposed, ClusterName.GREEN));
+        assertTrue(store.compareAndSetDecisions(DecisionRecord.EMPTY, decisions));
+        assertFalse(store.compareAndSetDecisions(DecisionRecord.EMPTY, DecisionRecord.EMPTY));
+
+        var reopened = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertEquals(decisions, reopened.decisions());
+        assertEquals(Mode.GREEN, reopened.current().mode());
+        reopened.setCapture(CaptureState.SLEEPING, "operator");
+        assertEquals(4, new ObjectMapper().readTree(file().toFile()).get("formatVersion").asInt());
+        assertEquals(decisions, FileStateStore.open(dir, Mode.BLUE, CLOCK).decisions(), "every other write keeps the decisions");
+    }
+
+    // R-TST-41: the controller file that the release before decisions retains
+    @Test
+    void aControllerFileFromBeforeDecisionsReadsWithoutThem() throws IOException {
+        Files.writeString(file(), "{\"formatVersion\":3,\"mode\":\"GREEN\",\"capture\":\"SLEEPING\",\"changedAt\":\"2026-01-02T03:04:05Z\","
+                + "\"changedBy\":\"operator\",\"captureChangedAt\":\"2026-01-02T03:04:05Z\",\"drainDeadline\":null,\"running\":false,"
+                + "\"route\":\"direct\",\"timeline\":{\"entries\":[],\"dropped\":0},\"controller\":{\"desiredVersion\":7,\"counterHighWater\":2,"
+                + "\"sessionHighWater\":3,\"members\":[]}}");
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertEquals(DecisionRecord.EMPTY, store.decisions());
+        assertEquals(new RoutingDecision(0, ClusterName.GREEN, CaptureState.SLEEPING, CaptureRoute.DIRECT, null, null, null, null),
+                DecisionWriter.restored(store.current()));
+    }
+
+    // R-PRX-30
+    @Test
+    void malformedDecisionsRefuseTheStart() throws IOException {
+        String prefix = "{\"formatVersion\":4,\"mode\":\"GREEN\",\"controller\":{\"desiredVersion\":0,\"counterHighWater\":0,\"sessionHighWater\":0,"
+                + "\"members\":[]}";
+        for (String decisions : List.of("", ",\"decisions\":[]", ",\"decisions\":{}", ",\"decisions\":{\"attempted\":-1}",
+                ",\"decisions\":{\"attempted\":1,\"committed\":{\"generation\":2,\"destination\":\"BLUE\",\"captureState\":\"SLEEPING\"},"
+                        + "\"committedAt\":\"BLUE\"}",
+                ",\"decisions\":{\"attempted\":1,\"proposal\":{\"operationId\":\"op\",\"kind\":\"WAKE\",\"site\":\"BLUE\"}}")) {
+            Files.writeString(file(), prefix + decisions + "}");
+            assertThrows(IllegalStateException.class, () -> FileStateStore.open(dir, Mode.BLUE, CLOCK), decisions);
+        }
     }
 }

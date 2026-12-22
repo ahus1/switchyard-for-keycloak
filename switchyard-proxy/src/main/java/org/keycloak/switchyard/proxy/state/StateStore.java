@@ -366,6 +366,17 @@ public interface StateStore {
      */
     boolean compareAndSetController(ControllerState expected, ControllerState next);
 
+    /** The persisted routing decisions; {@link DecisionRecord#EMPTY} until the first proposal (R-PRX-157). Staged until T-432. */
+    DecisionRecord decisions();
+
+    /**
+     * Persists {@code next} as the routing decisions if they are still {@code expected}, before any commit or publication depends on them (R-PRX-157).
+     *
+     * @return whether they were replaced
+     * @throws StateWriteException if they could not be persisted; the previous decisions then remain (R-PRX-32)
+     */
+    boolean compareAndSetDecisions(DecisionRecord expected, DecisionRecord next);
+
     /**
      * Replaces the timeline by one entry that records the clearing by {@code by} (R-STA-17).
      *

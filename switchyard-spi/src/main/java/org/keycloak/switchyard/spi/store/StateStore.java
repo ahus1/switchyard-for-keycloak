@@ -10,6 +10,7 @@ import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.RoutingDecision;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
@@ -30,17 +31,6 @@ public final class StateStore {
         COMMIT,
         /** The other recording cluster, best-effort after the commit; it never adopts an epoch from the copy (R-CAP-27). */
         COPY
-    }
-
-    public enum Outcome {
-        /** The decision is stored now. */
-        COMMITTED,
-        /** The same decision was stored before, so a retry succeeds without a write. */
-        IDENTICAL,
-        /** A higher generation is stored, or the decision is a sleep for a cycle that has already ended; the decision is not stored. */
-        STALE,
-        /** The stored state has the same generation with other content, or a running epoch that only a sleep naming it can end. */
-        CONFLICT
     }
 
     /** The outcome and the state stored afterwards. */

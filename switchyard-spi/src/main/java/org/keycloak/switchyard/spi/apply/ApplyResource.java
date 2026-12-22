@@ -29,6 +29,7 @@ import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -43,6 +44,7 @@ import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
@@ -65,6 +67,7 @@ import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.StateStore;
 
 /**
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in a transaction of its own per attempt (R-APL-1, D-265);
@@ -206,6 +209,42 @@ final class ApplyResource implements RealmResourceProvider {
             return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING, and optionally the route, proxy or direct");
         }
         return captureReport(dispatcher.get().capture().store(session, state, route));
+    }
+
+    /** Commits or copies a routing decision; served only where the staged admission runs, until T-432 (R-PRX-157). */
+    @POST
+    @Path("decision")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response decision(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("site") String site, byte[] body) {
+        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized("decision", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        ClusterName local = config.orElseThrow().cluster();
+        DecisionResource.Answer answer = DecisionResource.commit(site, body,
+                (decision, at) -> KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
+                        job -> StateStore.commit(job.getProvider(JpaConnectionProvider.class).getEntityManager(), decision, at, local,
+                                Time.currentTimeMillis())));
+        return versioned(answer.error() == null ? json(answer.status(), answer.answer()) : error(answer.status(), answer.error(), null, answer.reason()));
+    }
+
+    /** Reads the stored decision fresh, so the controller can resolve an uncertain commit (R-PRX-161); 404 without one. */
+    @GET
+    @Path("decision")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response decision(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized("decision", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        Optional<CaptureRecord> stored = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
+                job -> StateStore.read(job.getProvider(JpaConnectionProvider.class).getEntityManager()));
+        return versioned(stored.map(state -> json(200, state)).orElseGet(() -> error(404, "no_decision", null, "this cluster stores no decision")));
     }
 
     private Response captureReport(CaptureReport report) {
