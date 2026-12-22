@@ -591,6 +591,28 @@ Restart recovery of a proposal and of a decision that a cluster holds but the co
 
 Results: the targeted tests and the module verify (3:19 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Authoritative route recovered (T-427)
+
+The staged `RouteRecovery` decides at the controller's start which route stands, from the state file and fresh reads of the clusters' stored decisions, never from the configured colour or a queue (`R-PRX-28`, `R-PRX-29`, `R-PRX-158`, `R-PRX-160`).
+An intact file restores its settled decision, resolves its proposal by a fresh read of its site, or initializes the route of a file from before decisions; without a file the highest committed generation stands, a sleeping cluster that names itself carries the route alone, and the original source's own wake before cloning stands alone.
+Only the original source's empty database proves first use (`A-98`); an equal generation with different routing, or a cloned original without its peer, keeps new proxies unready while established ones keep their last route (`R-PRX-100`).
+A committed drain resumes at its original deadline and is flagged once expired; a merely proposed one never resumes, as `DecisionWriter.resolve` now settles only a proposal that its site stores and otherwise abandons it without committing it again.
+A returning cluster that still records an ended epoch gets a conditional sleep at the authoritative generation that names that epoch, and none while a drain runs (`R-CAP-32`).
+
+```shell
+./mvnw -B -o test -pl switchyard-proxy -Dtest='RouteRecoveryTest,DecisionWriterTest,ArchitectureTest'
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+```
+
+- `RouteRecoveryTest`: an intact file restores its decision; a proposal is resolved before any new proxy serves; a file from before decisions initializes only while sleeping; first use needs the original source; a missing file before cloning adopts the original's wake and after cloning waits for both clusters; a committed drain resumes at its deadline and an expired one is flagged; after a rollback the highest generation wins; while both sleep either cluster carries the route; an equal-generation conflict keeps new proxies unready and established ones serving; a copy that left the standby sleeping is no conflict; an obsolete peer is put to sleep conditionally.
+- `DecisionWriterTest`: resolution settles from the read without another commit; a proposal that its site does not store is abandoned and its generation never reused; an unreachable peer does not prevent first use, an unreachable original source does.
+
+Deviations: the task names `ControllerStateTest`, but `ArchitectureTest` places a test beside the class it is named after and `state.ControllerState` already exists, so the tests are `RouteRecoveryTest`; uncertain cancellation stays covered by `DecisionWriterTest`.
+First use now needs only the original source, not both clusters, as T-426 had it, because the replacement may not be installed yet (`R-PRX-29`).
+Running the recovery at startup, executing its verdict through `DecisionWriter` and sending the conditional sleeps move to T-432 with the rest of the wiring; `RecoveryIT` follows with the end-to-end tests.
+
+Results: the targeted tests and the module verify (3:18 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1062,7 +1084,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeLedgerTest`, `ParkedKeyResyncTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
-| `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `ControllerStateTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
+| `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `RouteRecoveryTest`, `DecisionWriterTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
 | `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
 | `R-STA-41`, `R-STA-42`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |

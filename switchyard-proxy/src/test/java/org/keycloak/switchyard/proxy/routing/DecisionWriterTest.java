@@ -134,7 +134,18 @@ class DecisionWriterTest {
         assertTrue(clusters.sent.isEmpty());
     }
 
-    // R-PRX-157: a cluster that holds a decision, or one that does not answer, is no proof of first use
+    // R-PRX-29: the original source proves first use; the peer may not be installed yet
+    @Test
+    void anUnreachablePeerDoesNotPreventFirstUse() {
+        var first = writer.initialize(null, BLUE, CaptureRoute.PROXY).toCompletableFuture();
+        clusters.reads.get(GREEN).completeExceptionally(new RuntimeException("not installed yet"));
+        clusters.reads.get(BLUE).complete(Optional.empty());
+        var commit = clusters.next();
+        commit.answer().complete(stored(commit.decision()));
+        assertEquals(Status.COMMITTED, first.join().status());
+    }
+
+    // R-PRX-157: a cluster that holds a decision, or an original source that does not answer, is no proof of first use
     @Test
     void aHeldOrUnknownDecisionIsNoFirstUse() {
         var held = writer.initialize(null, BLUE, CaptureRoute.PROXY).toCompletableFuture();
@@ -147,7 +158,7 @@ class DecisionWriterTest {
         var unknown = writer.initialize(null, BLUE, CaptureRoute.PROXY).toCompletableFuture();
         clusters.reads.get(BLUE).completeExceptionally(new RuntimeException("timeout"));
         clusters.reads.get(GREEN).complete(Optional.empty());
-        assertEquals(Status.UNCERTAIN, unknown.join().status());
+        assertEquals(Status.UNCERTAIN, unknown.join().status(), "without the original source there is no proof of first use");
         assertTrue(clusters.sent.isEmpty());
         assertEquals(DecisionRecord.EMPTY, store.decisions());
     }
@@ -219,10 +230,7 @@ class DecisionWriterTest {
 
         var resolved = writer.resolve().toCompletableFuture();
         clusters.reads.get(BLUE).complete(Optional.of(held(retry.decision())));
-        var again = clusters.next();
-        assertEquals(retry.decision(), again.decision(), "resolution commits the identical proposal");
-        again.answer().complete(new DecisionAnswer(Outcome.IDENTICAL, held(retry.decision())));
-        assertEquals(Status.COMMITTED, resolved.join().status());
+        assertEquals(Status.COMMITTED, resolved.join().status(), "the site stores it, so a fresh read settles it without another commit");
         assertEquals(retry.decision(), published.getLast());
         assertTrue(clusters.sent.isEmpty(), "a wake is never copied to the standby");
     }
@@ -289,6 +297,27 @@ class DecisionWriterTest {
         assertNull(store.decisions().proposal());
         assertEquals(1, store.decisions().committed().generation());
         assertTrue(clusters.sent.isEmpty());
+    }
+
+    // R-PRX-158: a restart never resumes a merely proposed drain entry
+    @Test
+    void aProposalThatItsSiteDoesNotStoreIsAbandonedAndItsGenerationNeverReused() {
+        assertEquals(Status.COMMITTED, initializeFresh());
+        clusters.sent.clear();
+        var drain = writer.drain(GREEN, generation -> drainTo(generation, GREEN)).toCompletableFuture();
+        clusters.next().answer().completeExceptionally(new RuntimeException("timeout"));
+        assertEquals(Status.UNCERTAIN, drain.join().status());
+
+        var resolved = writer.resolve().toCompletableFuture();
+        clusters.reads.get(GREEN).complete(Optional.of(held(new RoutingDecision(1, BLUE, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null,
+                null))));
+        assertEquals(Status.REFUSED, resolved.join().status());
+        assertTrue(clusters.sent.isEmpty(), "the proposal is not committed again");
+        assertNull(store.decisions().proposal());
+        assertEquals(2, store.decisions().attempted());
+
+        writer.sleep(BLUE, CaptureRoute.PROXY, "epoch");
+        assertEquals(3, clusters.next().decision().generation());
     }
 
     @Test
