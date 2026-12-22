@@ -61,6 +61,13 @@ public class SwitchyardStateEntity {
     @Column(name = "CLONE_VERIFIED")
     private Boolean cloneVerified;
 
+    /** The database's transaction ID that the clone barrier of this epoch waits past, sampled once (R-CAP-26, A-102). */
+    @Column(name = "CLONE_BARRIER_SAMPLE", length = 32)
+    private String cloneBarrierSample;
+
+    @Column(name = "CLONE_BARRIER_AT")
+    private Long cloneBarrierAt;
+
     @Column(name = "DRAIN_PHASE", length = 32)
     private String drainPhase;
 
@@ -152,6 +159,22 @@ public class SwitchyardStateEntity {
 
     public void setCloneMarkedAt(Long cloneMarkedAt) {
         this.cloneMarkedAt = cloneMarkedAt;
+    }
+
+    public String getCloneBarrierSample() {
+        return cloneBarrierSample;
+    }
+
+    public void setCloneBarrierSample(String cloneBarrierSample) {
+        this.cloneBarrierSample = cloneBarrierSample;
+    }
+
+    public Long getCloneBarrierAt() {
+        return cloneBarrierAt;
+    }
+
+    public void setCloneBarrierAt(Long cloneBarrierAt) {
+        this.cloneBarrierAt = cloneBarrierAt;
     }
 
     public Boolean getCloneVerified() {

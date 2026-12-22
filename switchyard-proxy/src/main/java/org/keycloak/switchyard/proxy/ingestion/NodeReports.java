@@ -303,7 +303,11 @@ public class NodeReports {
      * the summary leaves them out and the next report of a node of the cluster removes their reports.
      */
     public List<CacheClusterSummary> summary(ClusterName cluster) {
-        List<Entry> entries = reports(cluster);
+        return summary(reports(cluster));
+    }
+
+    /** The summary of the given reports of one cluster. */
+    static List<CacheClusterSummary> summary(List<Entry> entries) {
         var live = entries.stream().filter(e -> !e.silent()).map(Entry::report).toList();
 
         var summaries = new ArrayList<CacheClusterSummary>();
@@ -328,6 +332,11 @@ public class NodeReports {
 
         summaries.sort(Comparator.comparing(CacheClusterSummary::name, Comparator.nullsLast(Comparator.naturalOrder())));
         return summaries;
+    }
+
+    /** The reports that the status counts as members of the cluster, without those that {@link #put} removes. */
+    static List<Entry> members(List<Entry> entries) {
+        return plan(entries).groups().stream().flatMap(List::stream).toList();
     }
 
     private static List<String> members(NodeReport report) {

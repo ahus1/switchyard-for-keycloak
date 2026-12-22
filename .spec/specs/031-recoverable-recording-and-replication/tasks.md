@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-428, clone readiness published only after durable confirmation; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs.
+Next: T-429, fixed source cuts; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs, and calls the controller's `CloneBarrier.step` from the capture loop with an HTTP client for the `clone-barrier` and `clone-marker` routes, adopts a stored marker at startup, shows the readiness of `R-STA-42`, checks `CloneEvidence.peerEligible` on both routes and explains the wait before cloning, its age in the status and the check on other databases in the operator checklist.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -207,12 +207,13 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-426.
   Outcome: the staged `RouteRecovery` restores, resolves, initializes or adopts the authoritative route from the file and fresh reads, proves first use only by the original source, keeps new proxies unready on conflicts or missing evidence, resumes committed drains at their deadline and lists conditional sleeps for obsolete peers; `RouteRecoveryTest` replaces the named `ControllerStateTest`; T-432 runs it at startup.
 
-- [ ] **T-428 Publish clone readiness only after durable confirmation.**
+- [x] **T-428 Publish clone readiness only after durable confirmation.**
   Implement the member, view, drain and PostgreSQL snapshot barrier in `CaptureMonitor` and `NodeReports`, conditional marker persistence and peer eligibility on both routes (`R-CAP-18`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`).
   Explain the wait before cloning, its age in the status and the check for databases other than PostgreSQL in the operator checklist.
   Hold a transaction that decided not to record across wake on one node and a delayed commit across the barrier, and verify the marker waits for both.
   Done when: tests cover the drain, the barrier's restart, mixed membership, late joins, stale evidence, repeated reports, the unverified flag and failed persistence; early copies cannot qualify, but a fresh pre-service rebuild can (`R-TST-30`).
   Prerequisites: T-427.
+  Outcome: the staged `CloneBarrier` of the controller confirms members, waits for the database and revalidates before the conditional marker, which the extension's `CloneBarrier` writes only while the PostgreSQL barrier is open and only on the epoch's original source; `CloneMarkerIT` proves the delayed commit on PostgreSQL; the wiring, the status fields and the checklist text move to T-432.
 
 - [ ] **T-429 Take fixed source cuts.**
   Implement snapshot membership, scoped blocker queries, bounded paging, invalidation on removal and cleanup of abandoned cuts (`D-359`, `R-SPI-93`, `R-PRX-156`, `R-PRX-159`).
