@@ -398,7 +398,7 @@ class GuardedDispatchIT {
         private final Set<String> removed = new HashSet<>();
         private final List<String> violations = new ArrayList<>();
 
-        GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis) {
+        GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue) {
             ThreadLocalRandom random = ThreadLocalRandom.current();
             int roll = faults.get() ? random.nextInt(100) : 99;
             if (batch.items().size() > 1 && batch.items().stream().anyMatch(item -> UserUpsert.TYPE.equals(item.type()))
