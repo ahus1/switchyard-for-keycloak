@@ -436,9 +436,9 @@ Results: the three suites and the module verify (3:27 min) pass.
 
 ### Original identity (T-421)
 
-`OutcomeLedger` follows each item of a protected attempt, one whose batch has an attempt ID and whose items have obligation and group IDs, by source, realm, recording epoch, group and attempt (`R-DLV-26`, `R-DLV-27`).
-The store resolves each item when it ends: applied, superseded by a logout or deletion, failed or expired as failed; a purge abandons the purged target's groups without an outcome, as the source sends that work again under the new queue ID.
-A group's outcome comes with each failure, naming the failed items and the resolved siblings, and when it settles; only a settled group without a failure is confirmed, so an empty delivery list never confirms pending work (`R-PRX-84`).
+`OutcomeLedger` follows each item of a protected attempt, one whose batch has an attempt ID and whose items have obligation and group IDs, by source, realm, recording epoch and attempt, with each item's group (`R-DLV-26`, `R-DLV-27`, `D-376`).
+The store resolves each item when it ends: applied, superseded by a logout or deletion, failed or expired as failed; a purge abandons the purged target's attempts without an outcome, as the source sends that work again under the new queue ID.
+An attempt's outcome comes once no item is left unresolved and lists only the failed items, with their group and a short reason such as `expired` or `no resync`; an attempt without a failure is confirmed, so an empty delivery list never confirms pending work (`R-PRX-84`).
 The store calls the ledger only once T-432 attaches it, so production behaviour stays the same until then; T-423 drains it into the bounded callbacks.
 
 - Spill read-back keeps the identity, as the spilled batch JSON carries the attempt ID, the epoch and each item's obligation and group IDs.
@@ -454,10 +454,10 @@ The store calls the ledger only once T-432 attaches it, so production behaviour 
 ./mvnw -B test -pl switchyard-proxy -Dtest='OutcomeLedgerTest,ParkedKeyResyncTest,InMemoryEventStoreTest,BehindSpillTest,SpillTest,IngestionTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-- `OutcomeLedgerTest` confirms a group whose items were applied or superseded, also one superseded entirely without delivery, and keeps a fully parked group pending.
-  A parked item withholds its group while the logout forwarded with it is applied and its echo is delivered, until the resync batch for its key is applied; a failed resync fails only its key's obligation, leaves the group unconfirmed and another group's parked key pending.
-  Spilled batches come back with their source, group and attempt, a failed delivery is negative, a purge gives no outcome, and an unprotected batch is not tracked.
-- `ParkedKeyResyncTest` shows the resync batch stored during the request carrying its key's obligation to `APPLIED`, and the key the answer left out failing at once.
+- `OutcomeLedgerTest` confirms an attempt whose items were applied or superseded, also one superseded entirely without delivery, and keeps a fully parked attempt pending.
+  A parked item withholds its attempt while the logout forwarded with it is applied and its echo is delivered, until the resync batch for its key is applied; a failed resync fails only its key's obligation, leaves the attempt unconfirmed and another attempt's parked key pending.
+  Spilled batches come back with their source, realm, epoch and attempt, a failed delivery is negative, a purge gives no outcome, and an unprotected batch is not tracked.
+- `ParkedKeyResyncTest` shows the resync batch stored during the request carrying its key's obligation to `APPLIED`, and the key the answer left out failing, as the attempt's only failure once that batch is delivered.
 - The existing queue, spill, resync and ingestion suites pass unchanged, so chains, holds and readiness still govern delivery.
 
 Results: the suites and the module verify (3:18 min) pass.

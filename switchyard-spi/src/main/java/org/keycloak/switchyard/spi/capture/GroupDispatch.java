@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -290,7 +291,8 @@ public final class GroupDispatch {
                 byRealm.values().removeIf(List::isEmpty);
             }
             parsed = byRealm.values().stream().flatMap(List::stream).toList();
-            List<Answer> answers = new ArrayList<>();
+            // a realm maps to null when it had nothing left to send, and is missing when the attempt stopped before it
+            Map<String, Answer> answers = new HashMap<>();
             for (Map.Entry<String, List<Parsed>> realm : byRealm.entrySet()) {
                 String[] cancelled = {null};
                 boolean[] ran = {false};
@@ -315,18 +317,20 @@ public final class GroupDispatch {
                     if (!marked) {
                         return cancel("the race guard's lock was not taken in time");
                     }
-                    answers.add(Answer.unsent("the race guard's lock was not taken in time"));
+                    answers.put(realm.getKey(), Answer.unsent("the race guard's lock was not taken in time"));
                     break;
                 }
                 // a realm that is gone has nothing left to send; neither has a batch whose items all left
-                if (ran[0] && answer[0] != null) {
-                    answers.add(answer[0]);
-                    if (!answer[0].acknowledged() || answer[0].outcome() == DeliveryOutcome.FAILED) {
-                        break;
-                    }
+                answers.put(realm.getKey(), ran[0] ? answer[0] : null);
+                if (answer[0] != null && !delivered(answer[0])) {
+                    break;
                 }
             }
-            return outcome(answers);
+            Map<String, Set<String>> realmsOf = new HashMap<>();
+            for (Parsed part : parsed) {
+                realmsOf.computeIfAbsent(part.member().groupId(), k -> new TreeSet<>()).add(part.member().realmId());
+            }
+            return outcome(answers, realmsOf);
         }
 
         // R-SPI-76, R-SPI-90: under the guard and before any I/O, so a later sender sees the attempt until it resolves or its fence expires
@@ -382,61 +386,104 @@ public final class GroupDispatch {
             return result(Kind.CANCELLED, reason);
         }
 
-        private Result outcome(List<Answer> answers) {
+        // D-376: each realm's batch settles its own groups; a group spanning realms takes the worst of their answers
+        private Result outcome(Map<String, Answer> answers, Map<String, Set<String>> realmsOf) {
             long now = clock.getAsLong();
-            List<String> groups = claim.groupIds();
             String attemptId = claim.attemptId();
-            boolean acknowledged = answers.stream().allMatch(a -> a.acknowledged() && a.outcome() != DeliveryOutcome.FAILED);
-            if (acknowledged) {
-                List<Answer> queued = answers.stream().filter(a -> route == CaptureRoute.PROXY && a.outcome() == DeliveryOutcome.QUEUED).toList();
-                if (queued.isEmpty()) {
-                    // R-SPI-103: a direct 2xx and an immediate applied confirm every obligation of the attempt
-                    transactions.call(em -> DispatchStore.retired(em, attemptId, groups));
-                    return result(Kind.DELIVERED, null);
+            Answer notReached = Answer.unsent("an earlier realm's batch of the attempt was not delivered");
+            List<String> applied = new ArrayList<>();
+            Map<String, List<String>> queued = new LinkedHashMap<>();
+            Map<Answer, List<String>> failed = new LinkedHashMap<>();
+            for (String group : claim.groupIds()) {
+                Answer worst = null;
+                for (String realm : realmsOf.getOrDefault(group, Set.of())) {
+                    Answer answer = answers.containsKey(realm) ? answers.get(realm) : notReached;
+                    if (rank(answer) > rank(worst)) {
+                        worst = answer;
+                    }
                 }
-                // R-SPI-77: accepted is not confirmed; the outcome callback settles it
-                String accepting = queued.get(queued.size() - 1).queueId();
-                transactions.call(em -> DispatchStore.queued(em, attemptId, groups, accepting));
-                return result(Kind.QUEUED, null);
-            }
-            Answer failure = answers.get(answers.size() - 1);
-            if (failure.status() == 422) {
-                // D-372: the destination can never accept the batch; retrying it would only hold its owners back
-                transactions.call(em -> DispatchStore.deadLettered(em, attemptId, groups, code(failure), now));
-                LOG.errorf("The dispatch groups %s are dead letters: %s; fix the cause, then requeue or remove them", groups, failure.reason());
-                return result(Kind.DEAD_LETTERED, failure.reason());
-            }
-            Map<String, DispatchStore.Progress> progress = transactions.call(em -> DispatchStore.progress(em, groups));
-            long readySince = readiness.readySince(route);
-            List<String> expired = new ArrayList<>();
-            List<String> retry = new ArrayList<>();
-            long failingSince = now;
-            for (String group : groups) {
-                DispatchStore.Progress p = progress.get(group);
-                if (p == null) {
-                    continue;
-                }
-                if (now - Math.max(p.createdAt(), readySince) >= settings.maxRetryMillis()) {
-                    expired.add(group);
+                if (worst == null || rank(worst) == 1) {
+                    // R-SPI-103: a direct 2xx and an immediate applied confirm every obligation of the realm's batch
+                    applied.add(group);
+                } else if (rank(worst) == 2) {
+                    // R-SPI-77: accepted is not confirmed; the outcome callback settles it
+                    queued.computeIfAbsent(worst.queueId(), k -> new ArrayList<>()).add(group);
                 } else {
-                    retry.add(group);
-                    failingSince = Math.min(failingSince, p.failedSince() == null ? now : p.failedSince());
+                    failed.computeIfAbsent(worst, k -> new ArrayList<>()).add(group);
                 }
             }
-            long retryAt = now + backoff(now - failingSince);
-            // R-SPI-90: the destination may still apply a batch it did not answer until its deadline
-            boolean uncertain = failure.sent() && failure.status() < 0;
-            long due = uncertain ? Math.max(retryAt, fence) : retryAt;
-            String reason = failure.reason() == null ? "the destination responded " + failure.status() : failure.reason();
-            String code = code(failure);
-            transactions.call(em -> DispatchStore.failed(em, attemptId, retry, due, code, now, uncertain)
-                    + DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now));
-            LOG.debugf("The dispatch attempt %s for groups %s failed: %s", attemptId, retry, reason);
+            List<String> rejected = new ArrayList<>();
+            List<String> expired = new ArrayList<>();
+            Map<Answer, List<String>> retry = new LinkedHashMap<>();
+            Map<Answer, Long> due = new HashMap<>();
+            if (!failed.isEmpty()) {
+                List<String> failing = failed.values().stream().flatMap(List::stream).toList();
+                Map<String, DispatchStore.Progress> progress = transactions.call(em -> DispatchStore.progress(em, failing));
+                long readySince = readiness.readySince(route);
+                failed.forEach((failure, groups) -> {
+                    if (failure.status() == 422) {
+                        // D-372: the destination can never accept the batch; retrying it would only hold its owners back
+                        rejected.addAll(groups);
+                        LOG.errorf("The dispatch groups %s are dead letters: %s; fix the cause, then requeue or remove them", groups, failure.reason());
+                        return;
+                    }
+                    long failingSince = now;
+                    for (String group : groups) {
+                        DispatchStore.Progress p = progress.get(group);
+                        if (p == null) {
+                            continue;
+                        }
+                        if (now - Math.max(p.createdAt(), readySince) >= settings.maxRetryMillis()) {
+                            expired.add(group);
+                        } else {
+                            retry.computeIfAbsent(failure, k -> new ArrayList<>()).add(group);
+                            failingSince = Math.min(failingSince, p.failedSince() == null ? now : p.failedSince());
+                        }
+                    }
+                    long retryAt = now + backoff(now - failingSince);
+                    // R-SPI-90: the destination may still apply a batch it did not answer until its deadline
+                    due.put(failure, uncertain(failure) ? Math.max(retryAt, fence) : retryAt);
+                });
+            }
+            transactions.call(em -> {
+                int changed = applied.isEmpty() ? 0 : DispatchStore.retired(em, attemptId, applied);
+                for (Map.Entry<String, List<String>> accepted : queued.entrySet()) {
+                    changed += DispatchStore.queued(em, attemptId, accepted.getValue(), accepted.getKey());
+                }
+                for (Map.Entry<Answer, List<String>> failing : failed.entrySet()) {
+                    List<String> rejectedHere = failing.getValue().stream().filter(rejected::contains).toList();
+                    if (!rejectedHere.isEmpty()) {
+                        changed += DispatchStore.deadLettered(em, attemptId, rejectedHere, code(failing.getKey()), now);
+                    }
+                }
+                for (Map.Entry<Answer, List<String>> retrying : retry.entrySet()) {
+                    changed += DispatchStore.failed(em, attemptId, retrying.getValue(), due.get(retrying.getKey()), code(retrying.getKey()), now,
+                            uncertain(retrying.getKey()));
+                }
+                return changed + (expired.isEmpty() ? 0 : DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now));
+            });
+            if (failed.isEmpty()) {
+                return result(queued.isEmpty() ? Kind.DELIVERED : Kind.QUEUED, null);
+            }
+            Answer failure = failed.keySet().iterator().next();
+            String reason = reason(failure);
+            retry.forEach((answer, groups) -> LOG.debugf("The dispatch attempt %s for groups %s failed: %s", attemptId, groups, reason(answer)));
             if (!expired.isEmpty()) {
                 LOG.errorf("The dispatch groups %s are dead letters after %s of failures: %s; fix the cause, then requeue or remove them", expired,
                         Duration.ofMillis(settings.maxRetryMillis()), reason);
             }
-            return result(retry.isEmpty() && !expired.isEmpty() ? Kind.DEAD_LETTERED : Kind.FAILED, reason);
+            return result(retry.isEmpty() ? Kind.DEAD_LETTERED : Kind.FAILED, reason);
+        }
+
+        // nothing to send or applied, accepted into the queue, failed, rejected for good
+        private int rank(Answer answer) {
+            if (answer == null) {
+                return 0;
+            }
+            if (delivered(answer)) {
+                return route == CaptureRoute.PROXY && answer.outcome() == DeliveryOutcome.QUEUED ? 2 : 1;
+            }
+            return answer.status() == 422 ? 4 : 3;
         }
 
         private Result result(Kind kind, String reason) {
@@ -565,6 +612,18 @@ public final class GroupDispatch {
     }
 
     /** The short reason code that the dispatch row keeps; the log line has the details. */
+    private static boolean delivered(Answer answer) {
+        return answer.acknowledged() && answer.outcome() != DeliveryOutcome.FAILED;
+    }
+
+    private static boolean uncertain(Answer answer) {
+        return answer.sent() && answer.status() < 0;
+    }
+
+    private static String reason(Answer answer) {
+        return answer.reason() == null ? "the destination responded " + answer.status() : answer.reason();
+    }
+
     static String code(Answer answer) {
         if (!answer.sent()) {
             return NOT_SENT;

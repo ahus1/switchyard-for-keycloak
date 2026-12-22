@@ -7,11 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.persistence.EntityManager;
+import liquibase.Liquibase;
+import liquibase.database.DatabaseFactory;
+import liquibase.database.jvm.JdbcConnection;
+import liquibase.resource.ClassLoaderResourceAccessor;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
@@ -26,6 +33,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
 
 /** Collects a writer's obligations only while recording and outside an inbound apply, and holds the drain until it completes (R-CAP-31, R-SPI-119). */
 class WriterCaptureTest {
@@ -113,6 +121,38 @@ class WriterCaptureTest {
     @Test
     void acceptsOnlySingleUseWritesAsSingleUse() {
         assertThrows(IllegalArgumentException.class, () -> capture.singleUse(session(false, new AtomicBoolean()), "realm", new UserDelete("user")));
+    }
+
+    /** D-376: a transaction that writes to two realms records a group for each, as the target applies each realm's batch on its own. */
+    @Test
+    void aTransactionWritingTwoRealmsRecordsAGroupForEach() throws Exception {
+        String url = "jdbc:h2:mem:writer-groups-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (Connection keepAlive = DriverManager.getConnection(url)) {
+            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(keepAlive));
+            database.setDatabaseChangeLogTableName("DATABASECHANGELOG_SWITCHYARD");
+            database.setDatabaseChangeLogLockTableName("DATABASECHANGELOGLOCK_SWITCHYARD");
+            new Liquibase(SwitchyardJpaEntityProviderFactory.CHANGELOG, new ClassLoaderResourceAccessor(), database).update("");
+            Configuration configuration = new Configuration().setProperty("hibernate.connection.url", url);
+            SwitchyardJpaEntityProviderFactory.ENTITIES.forEach(configuration::addAnnotatedClass);
+            try (SessionFactory schema = configuration.buildSessionFactory()) {
+                view.set(RECORDING);
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    capture.sessionRow(source(em), "realm-a", "u1", "s1", false);
+                    capture.sessionRow(source(em), "realm-b", "u2", "s2", false);
+                    capture.sessionRow(source(em), "realm-a", "u1", "s3", false);
+                    em.getTransaction().commit();
+                }
+                try (EntityManager em = schema.createEntityManager()) {
+                    List<Object[]> groups = em.createQuery("SELECT o.realmId, o.groupId, COUNT(o) FROM SwitchyardObligationEntity o"
+                            + " GROUP BY o.realmId, o.groupId ORDER BY o.realmId", Object[].class).getResultList();
+                    assertEquals(List.of("realm-a", "realm-b"), groups.stream().map(g -> g[0]).toList(), "one group per realm");
+                    assertEquals(List.of(2L, 1L), groups.stream().map(g -> g[2]).toList());
+                    assertEquals(2L, em.createQuery("SELECT COUNT(d) FROM SwitchyardDispatchEntity d", Long.class).getSingleResult(),
+                            "each group is scheduled on its own");
+                }
+            }
+        }
     }
 
     private static SharedSessionContractImplementor source(EntityManager em) {

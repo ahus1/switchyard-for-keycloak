@@ -39,8 +39,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
-import org.keycloak.switchyard.common.ObligationOutcomes.Entry;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.proxy.FakeCluster;
@@ -50,7 +48,7 @@ import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
-import org.keycloak.switchyard.proxy.queue.OutcomeLedger.GroupOutcome;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptOutcome;
 import org.keycloak.switchyard.proxy.queue.ParkedKeyResync.Outcome;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 
@@ -330,10 +328,7 @@ class ParkedKeyResyncTest {
         startResync("5s");
         catchUp();
         await("the resync answered", () -> resync.resyncs(GREEN, Outcome.ACCEPTED) == 1);
-        List<GroupOutcome> answered = ledger.drain();
-        assertEquals(1, answered.size());
-        assertFalse(answered.getFirst().settled(), "u1 waits for its resync batch");
-        assertEquals(List.of(new Entry("o2", Disposition.FAILED)), answered.getFirst().outcomes(), "the key the answer left out fails at once");
+        assertEquals(List.of(), ledger.drain(), "u1 waits for its resync batch");
 
         await("the resync batch delivered to BLUE", () -> {
             for (QueuedBatch claimed : store.claimNext(ClusterName.BLUE, 10)) {
@@ -341,9 +336,8 @@ class ParkedKeyResyncTest {
             }
             return store.stats(ClusterName.BLUE).pending() == 0;
         });
-        GroupOutcome settled = ledger.drain().getFirst();
-        assertFalse(settled.confirmed());
-        assertEquals(List.of(new Entry("o2", Disposition.FAILED), new Entry("o1", Disposition.APPLIED)), settled.outcomes());
+        AttemptOutcome settled = ledger.drain().getFirst();
+        assertEquals(List.of(OutcomeLedgerTest.failure("o2", group, "no resync")), settled.failures(), "the key the answer left out fails, and only it");
     }
 
     @Test

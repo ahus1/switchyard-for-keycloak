@@ -48,7 +48,6 @@ import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.ItemKind;
 import org.keycloak.switchyard.common.LogValues;
-import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -62,6 +61,7 @@ import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.Sequencer;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.Disposition;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger.Ref;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.BehindAction;
 
@@ -644,7 +644,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (seqId == 0) {
                     ledger.resolve(ledger.takeExpected(batch.sourceCluster(), key), Disposition.SUPERSEDED);
                 } else {
-                    ledger.resolveLinked(seqId, key, Disposition.SUPERSEDED);
+                    ledger.supersedeLinked(seqId, key);
                 }
             }
         }
@@ -824,7 +824,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (kept) {
                     ledger.park(batch.sourceCluster(), key, refs);
                 } else {
-                    ledger.resolve(refs, Disposition.FAILED);
+                    ledger.fail(refs, "parking refused");
                 }
             }
         }
@@ -1112,13 +1112,18 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             queue.delivered++;
         }
         if (ledger != null && how != End.PURGED) {
-            Disposition disposition = switch (how) {
-                case APPLIED -> Disposition.APPLIED;
-                case SUPERSEDED -> Disposition.SUPERSEDED;
-                default -> Disposition.FAILED;
+            List<Ref> refs = OutcomeLedger.refs(entry.batch, entry.batch.items());
+            String reason = switch (how) {
+                case APPLIED, SUPERSEDED -> null;
+                case EXPIRED -> "expired";
+                default -> "delivery failed";
             };
-            ledger.resolve(OutcomeLedger.refs(entry.batch, entry.batch.items()), disposition);
-            ledger.ended(entry.seqId, disposition);
+            if (reason == null) {
+                ledger.resolve(refs, how == End.APPLIED ? Disposition.APPLIED : Disposition.SUPERSEDED);
+            } else {
+                ledger.fail(refs, reason);
+            }
+            ledger.ended(entry.seqId, reason);
         }
     }
 
@@ -1621,8 +1626,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         queue.fail(failed);
         queue.lastError = reason;
         if (ledger != null) {
-            ledger.resolve(OutcomeLedger.refs(work.batch(), work.batch().items()), Disposition.FAILED);
-            ledger.ended(work.seqId(), Disposition.FAILED);
+            ledger.fail(OutcomeLedger.refs(work.batch(), work.batch().items()), "spill write failed");
+            ledger.ended(work.seqId(), "spill write failed");
         }
         endIfDrained(spill);
         return failed;

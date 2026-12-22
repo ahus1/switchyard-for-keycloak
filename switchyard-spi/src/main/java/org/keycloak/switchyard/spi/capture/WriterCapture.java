@@ -247,7 +247,7 @@ public final class WriterCapture {
         if (obligations.isEmpty()) {
             return;
         }
-        DispatchStore.record(em, this.source, collector.epoch, collector.groupId.toString(), obligations, now, dueAt(collector, now));
+        record(em, collector, obligations, now);
         em.flush();
         collector.recorded = true;
     }
@@ -268,14 +268,22 @@ public final class WriterCapture {
                 long now = clock.getAsLong();
                 Collector survivors = collector.survivors();
                 List<DispatchStore.NewObligation> obligations = survivors.obligations(em, true, now);
-                if (!obligations.isEmpty()) {
-                    DispatchStore.record(em, this.source, survivors.epoch, survivors.groupId.toString(), obligations, now, dueAt(survivors, now));
-                }
+                record(em, survivors, obligations, now);
             });
             signal(collector);
         } catch (RuntimeException e) {
             LOG.errorf("Cannot record the single-use writes of a rolled-back transaction: %s; resync the affected keys", e.toString());
         }
+    }
+
+    // D-376: one group per realm, as the target applies each realm's batch in a transaction of its own
+    private void record(EntityManager em, Collector collector, List<DispatchStore.NewObligation> obligations, long now) {
+        Map<String, List<DispatchStore.NewObligation>> byRealm = new LinkedHashMap<>();
+        for (DispatchStore.NewObligation obligation : obligations) {
+            byRealm.computeIfAbsent(obligation.realmId(), k -> new ArrayList<>()).add(obligation);
+        }
+        byRealm.forEach((realmId, members) -> DispatchStore.record(em, this.source, collector.epoch, collector.groupOf(realmId).toString(), members, now,
+                dueAt(collector, now)));
     }
 
     private void signal(Collector collector) {
@@ -305,7 +313,7 @@ public final class WriterCapture {
         private final RecordingDrain.Ticket ticket;
         private final String epoch;
         private final CaptureRoute route;
-        private final UUID groupId = UUID.randomUUID();
+        private final Map<String, UUID> groups = new HashMap<>();
         private final Map<String, Snapshot> snapshots = new LinkedHashMap<>();
         private final List<Sealed> sealed = new ArrayList<>();
         private final Set<String> removed = new LinkedHashSet<>();
@@ -322,8 +330,8 @@ public final class WriterCapture {
             return epoch;
         }
 
-        UUID groupId() {
-            return groupId;
+        private UUID groupOf(String realmId) {
+            return groups.computeIfAbsent(realmId, k -> UUID.randomUUID());
         }
 
         private void snapshot(String kind, String realmId, String userId, String sessionId, Boolean offline) {
@@ -387,7 +395,7 @@ public final class WriterCapture {
             for (Sealed item : sealed) {
                 String obligationId = UUID.randomUUID().toString();
                 String realmName = realmNames.computeIfAbsent(item.realmId(), id -> realmName(em, id));
-                SwitchyardItem sealedItem = sealer.seal(realmName, epoch, obligationId, groupId, item.payload());
+                SwitchyardItem sealedItem = sealer.seal(realmName, epoch, obligationId, groupOf(item.realmId()), item.payload());
                 OutboxEntries.Owner owner = OutboxEntries.owner(item.payload());
                 all.add(new DispatchStore.NewObligation(obligationId, item.realmId(), sealedItem.type(), owner.key(), owner.container(), json(sealedItem),
                         json(new SealedHeader(SwitchyardBatch.SCHEMA_VERSION, realmName, Version.VERSION, keyId, now))));

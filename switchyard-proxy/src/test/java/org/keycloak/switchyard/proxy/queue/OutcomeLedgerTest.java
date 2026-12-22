@@ -24,20 +24,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
-import org.keycloak.switchyard.common.ObligationOutcomes.Entry;
+import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
-import org.keycloak.switchyard.proxy.queue.OutcomeLedger.GroupKey;
-import org.keycloak.switchyard.proxy.queue.OutcomeLedger.GroupOutcome;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptKey;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptOutcome;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
 
 /**
- * The original items of a group through queueing, suppression, spill, parking, echo and the separate resync of parked keys (R-DLV-26, R-DLV-27, R-DLV-30,
+ * The original items of an attempt through queueing, suppression, spill, parking, echo and the separate resync of parked keys (R-DLV-26, R-DLV-27, R-DLV-30,
  * R-PRX-84, R-TST-32, R-TST-36).
  */
 class OutcomeLedgerTest {
@@ -81,8 +80,8 @@ class OutcomeLedgerTest {
                 b.sessionIds(), b.singleUseKeys(), b.items(), Boolean.TRUE, b.unguarded(), "epoch-1", null);
     }
 
-    static GroupKey key(SwitchyardBatch attempt, UUID group) {
-        return new GroupKey(attempt.sourceCluster(), attempt.realm(), attempt.recordingEpoch(), group, attempt.attemptId());
+    static AttemptKey key(SwitchyardBatch attempt) {
+        return new AttemptKey(attempt.sourceCluster(), attempt.realm(), attempt.recordingEpoch(), attempt.attemptId());
     }
 
     private long store(SwitchyardBatch batch) {
@@ -111,58 +110,57 @@ class OutcomeLedgerTest {
         assertTrue(store.behindSpill(GREEN));
     }
 
-    private static Entry entry(String obligation, Disposition disposition) {
-        return new Entry(obligation, disposition);
+    static Failure failure(String obligation, UUID group, String reason) {
+        return new Failure(obligation, group, false, reason);
     }
 
     @Test
-    void aGroupIsConfirmedAsAWholeOnceEveryItemIsAppliedOrSuperseded() {
+    void anAttemptIsConfirmedAsAWholeOnceEveryItemIsAppliedOrSuperseded() {
         UUID g = UUID.randomUUID();
         SwitchyardBatch mixed = attempt(itemBatch(GREEN, upsert("u1"), sync("s1", "u1", false)), g, "o1", "o2");
         store(mixed);
         store(itemBatch(BLUE, new SessionLogout("s1", "u1")));
 
-        assertEquals(Set.of("o1"), ledger.unresolved(key(mixed, g)), "BLUE's logout superseded the snapshot queued for it");
+        assertEquals(Set.of("o1"), ledger.unresolved(key(mixed)), "BLUE's logout superseded the snapshot queued for it");
         assertEquals(List.of(), ledger.drain(), "no confirmation while an item is pending");
         deliver(BLUE);
 
-        List<GroupOutcome> outcomes = ledger.drain();
+        List<AttemptOutcome> outcomes = ledger.drain();
         assertEquals(1, outcomes.size());
         assertTrue(outcomes.getFirst().confirmed());
-        assertEquals(List.of(entry("o2", Disposition.SUPERSEDED), entry("o1", Disposition.APPLIED)), outcomes.getFirst().outcomes());
+        assertEquals(key(mixed), outcomes.getFirst().attempt());
     }
 
     @Test
-    void aFullySupersededGroupSettlesWithoutDeliveryWhileAFullyParkedOneStaysPending() {
+    void aFullySupersededAttemptSettlesWithoutDeliveryWhileAFullyParkedOneStaysPending() {
         store(itemBatch(GREEN, new SessionLogout("s1", "u1")));
         UUID g = UUID.randomUUID();
         SwitchyardBatch superseded = attempt(itemBatch(BLUE, sync("s1", "u1", false)), g, "o1");
         assertTrue(store.store(superseded, 10, Limits.inMemory(Long.MAX_VALUE), false).parked(), "nothing left to deliver");
 
-        GroupOutcome outcome = ledger.drain().getFirst();
-        assertTrue(outcome.confirmed(), "R-PRX-84: a fully superseded group is confirmed");
-        assertEquals(List.of(entry("o1", Disposition.SUPERSEDED)), outcome.outcomes());
+        AttemptOutcome outcome = ledger.drain().getFirst();
+        assertTrue(outcome.confirmed(), "R-PRX-84: a fully superseded attempt is confirmed");
 
         spillGreen();
         UUID p = UUID.randomUUID();
         SwitchyardBatch parked = attempt(itemBatch(GREEN, upsert("u2")), p, "o2");
         assertTrue(store.store(parked, 1, FROM_BEHIND, false).parked(), "nothing left to deliver either");
         assertEquals(List.of(), ledger.drain(), "R-PRX-84: an empty delivery list alone never confirms pending work");
-        assertEquals(Set.of("o2"), ledger.unresolved(key(parked, p)));
+        assertEquals(Set.of("o2"), ledger.unresolved(key(parked)));
     }
 
     @Test
-    void aParkedItemWithholdsTheGroupUntilItsSeparateResyncIsApplied() {
+    void aParkedItemWithholdsTheAttemptUntilItsSeparateResyncIsApplied() {
         spillGreen();
         UUID g = UUID.randomUUID();
         SwitchyardBatch split = attempt(itemBatch(GREEN, upsert("u1"), new SessionLogout("s2", "u2")), g, "o1", "o2");
         store.store(split, 1, FROM_BEHIND, false).seqIdOrThrow();
 
         catchUpGreen();
-        assertEquals(Set.of("o1", "o2"), ledger.unresolved(key(split, g)), "the echo of the logout to GREEN is not the original");
+        assertEquals(Set.of("o1", "o2"), ledger.unresolved(key(split)), "the echo of the logout to GREEN is not the original");
         deliver(BLUE);
-        assertEquals(Set.of("o1"), ledger.unresolved(key(split, g)), "the forwarded logout is applied");
-        assertEquals(List.of(), ledger.drain(), "the parked snapshot withholds the group");
+        assertEquals(Set.of("o1"), ledger.unresolved(key(split)), "the forwarded logout is applied");
+        assertEquals(List.of(), ledger.drain(), "the parked snapshot withholds the attempt");
 
         List<ParkedKey> keys = List.of(new ParkedKey("realm", "u1", null));
         store.expectResync(GREEN, keys);
@@ -172,13 +170,11 @@ class OutcomeLedgerTest {
         assertTrue(store.claim(BLUE, resync).isPresent());
         store.complete(resync, DeliveryOutcome.APPLIED, null);
 
-        GroupOutcome outcome = ledger.drain().getFirst();
-        assertTrue(outcome.confirmed());
-        assertEquals(List.of(entry("o2", Disposition.APPLIED), entry("o1", Disposition.APPLIED)), outcome.outcomes());
+        assertTrue(ledger.drain().getFirst().confirmed());
     }
 
     @Test
-    void aFailedParkedResyncFailsOnlyItsObligationsAndLeavesTheGroupUnconfirmed() {
+    void aFailedParkedResyncFailsOnlyItsObligationsAndLeavesTheAttemptUnconfirmed() {
         spillGreen();
         UUID g = UUID.randomUUID();
         UUID h = UUID.randomUUID();
@@ -193,12 +189,10 @@ class OutcomeLedgerTest {
         store.expectResync(GREEN, keys);
         store.resyncAnswered(GREEN, keys);
 
-        GroupOutcome outcome = ledger.drain().getFirst();
-        assertTrue(outcome.settled());
-        assertFalse(outcome.confirmed(), "R-TST-36: the original group stays unconfirmed");
-        assertEquals(List.of(entry("o2", Disposition.APPLIED), entry("o1", Disposition.FAILED)), outcome.outcomes(),
-                "the failed resync's obligation, with its delivered sibling");
-        assertEquals(Set.of("o3"), ledger.unresolved(key(other, h)), "another parked key is unaffected");
+        AttemptOutcome outcome = ledger.drain().getFirst();
+        assertFalse(outcome.confirmed(), "R-TST-36: the original attempt stays unconfirmed");
+        assertEquals(List.of(failure("o1", g, "no resync")), outcome.failures(), "only the failed resync's obligation, with its group and reason");
+        assertEquals(Set.of("o3"), ledger.unresolved(key(other)), "another parked key is unaffected");
 
         List<ParkedKey> session = List.of(new ParkedKey("realm", "u3", "s3"));
         store.expectResync(GREEN, session);
@@ -221,14 +215,13 @@ class OutcomeLedgerTest {
 
         catchUpGreen();
 
-        List<GroupOutcome> outcomes = ledger.drain();
+        List<AttemptOutcome> outcomes = ledger.drain();
         assertEquals(5, outcomes.size());
         for (int i = 0; i < 5; i++) {
             SwitchyardBatch b = attempts.get(i);
-            GroupOutcome outcome = outcomes.get(i);
-            assertEquals(key(b, b.items().getFirst().groupId()), outcome.group(), "the read-back keeps source, group and attempt");
+            AttemptOutcome outcome = outcomes.get(i);
+            assertEquals(key(b), outcome.attempt(), "the read-back keeps source, realm, epoch and attempt");
             assertTrue(outcome.confirmed());
-            assertEquals(List.of(entry("o" + i, Disposition.APPLIED)), outcome.outcomes());
         }
     }
 
@@ -239,9 +232,8 @@ class OutcomeLedgerTest {
         long seqId = store(failing);
         assertTrue(store.claim(GREEN, seqId).isPresent());
         store.complete(seqId, DeliveryOutcome.FAILED, "HTTP 500");
-        GroupOutcome failed = ledger.drain().getFirst();
-        assertFalse(failed.confirmed());
-        assertEquals(List.of(entry("o1", Disposition.FAILED)), failed.outcomes());
+        AttemptOutcome failed = ledger.drain().getFirst();
+        assertEquals(List.of(failure("o1", f, "delivery failed")), failed.failures());
 
         UUID p = UUID.randomUUID();
         SwitchyardBatch purged = attempt(itemBatch(BLUE, upsert("u2")), p, "o2");
@@ -249,7 +241,7 @@ class OutcomeLedgerTest {
         store.purge(GREEN);
 
         assertEquals(List.of(), ledger.drain(), "purge is not supersession");
-        assertEquals(Set.of(), ledger.unresolved(key(purged, p)), "the source sends the purged work again");
+        assertEquals(Set.of(), ledger.unresolved(key(purged)), "the source sends the purged work again");
     }
 
     @Test
