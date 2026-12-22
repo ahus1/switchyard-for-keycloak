@@ -11,7 +11,13 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -225,6 +231,39 @@ class OutboxIT {
 
     private static String query(List<String> ids) {
         return String.join("&", ids.stream().map(id -> "id=" + id).toList());
+    }
+
+    // R-APL-37, R-TST-34: only the controller's secret settles outcomes, and an outcome of an attempt the store no longer holds changes nothing
+    @Test
+    void outcomesNeedTheSecretAndAStaleOneIsAcknowledged() {
+        KeycloakNode blueNode = environment.blueNode();
+        String secret = environment.secrets().switchyardSecret();
+        String stale = "{\"source\":\"BLUE\",\"realm\":\"" + SwitchyardEnvironment.REALM + "\",\"recordingEpoch\":\"" + UUID.randomUUID()
+                + "\",\"attempts\":[{\"attemptId\":\"" + UUID.randomUUID() + "\",\"failures\":[]}]}";
+
+        assertEquals(401, outcomes(blueNode, "wrong-secret", stale).statusCode());
+        HttpResponse<String> answer = outcomes(blueNode, secret, stale);
+        assertEquals(204, answer.statusCode(), answer.body());
+        HttpResponse<String> repeated = outcomes(blueNode, secret, stale);
+        assertEquals(204, repeated.statusCode(), repeated.body());
+        HttpResponse<String> otherSource = outcomes(blueNode, secret, stale.replace("\"BLUE\"", "\"GREEN\""));
+        assertEquals(400, otherSource.statusCode(), otherSource.body());
+    }
+
+    private static HttpResponse<String> outcomes(KeycloakNode node, String secret, String body) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/outcomes"))
+                .header("Authorization", "Bearer " + secret)
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void awaitNoEntries(KeycloakNode node, String entity) {

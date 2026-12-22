@@ -79,7 +79,7 @@ class KeycloakPathTest {
 
     @Test
     void extensionPathsMatchEveryForm() throws Exception {
-        for (String path : List.of("/realms/master/switchyard/apply", "/realms/master/switchyard/", "/realms/master/switchyard",
+        for (String path : List.of("/realms/master/switchyard/apply", "/realms/r/switchyard/outcomes", "/realms/master/switchyard/", "/realms/master/switchyard",
                 "/admin/realms/r/switchyard/resync", "/admin/realms/r/switchyard", "/realms/r/%73witchyard/apply",
                 "/realms/a%2Db/switchyard/apply", "/realms/master/./switchyard/apply", "/realms/r/x/../switchyard/apply",
                 "/realms/r/x/%2e%2e/switchyard/apply", "/realms/r/x%2F..%2Fswitchyard/apply", "/realms/r%2Fswitchyard/apply",

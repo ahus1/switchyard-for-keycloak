@@ -462,6 +462,30 @@ The store calls the ledger only once T-432 attaches it, so production behaviour 
 
 Results: the suites and the module verify (3:18 min) pass.
 
+### Authenticated outcomes (T-422)
+
+`POST /realms/{realm}/switchyard/outcomes` on any source node takes the controller's `ObligationOutcomes` with the shared secret as a bearer token, and settles every attempt of the body in one transaction of its own that commits before the answer (`R-APL-37`, `D-376`).
+`DispatchStore.settle` acts on the groups of the attempt in the realm, source and epoch: a group that a failure names becomes a dead letter, or pending again without a fence when every failure of it may still apply, and every other group retires without counting its members.
+A dead letter stays one until the administrator acts, so a late confirmation of the attempt that dead-lettered it changes nothing (`R-SPI-113`).
+A group that a requeue or a newer attempt holds has another attempt ID, so a stale or repeated outcome changes nothing and is still acknowledged with `204`; an outcome that arrives before the sender recorded `queued` settles the group, and the sender's later update finds nothing.
+The path lies under `/realms/{realm}/switchyard/`, which `ExtensionPaths` already refuses on the public listener in every form.
+A retryable failure is due after 100 ms; the controller reports none before T-424.
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='OutcomeResourceTest,DispatchStoreTest,GroupDispatchTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B test -pl switchyard-proxy -Dtest='KeycloakPathTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false '-Dit.test=OutboxIT#outcomesNeedTheSecretAndAStaleOneIsAcknowledged,PublicBlockIT' -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `OutcomeResourceTest` settles a confirmation and the failures of each group together, a dead letter over a retry; answers `503` when the commit fails, so the controller keeps the outcome; and refuses another source or realm, a missing epoch, attempt or group, and malformed JSON with `400`, storing nothing.
+- `DispatchStoreTest` retires every group of the attempt in its realm before `queued`, after which the sender's `queued` finds nothing; leaves the groups alone for another attempt, realm, epoch or source and for a repeated confirmation; settles a failure only for its group while the others of the batch retire; keeps a dead letter for a late confirmation; and makes an old attempt's outcome stale once the administrator requeued its group.
+- `OutboxIT` refuses a wrong secret with `401` on a real node, acknowledges a stale outcome twice with `204`, and refuses one for the other cluster's changes with `400`.
+- `PublicBlockIT` and `KeycloakPathTest` refuse the outcomes path through the public proxy.
+
+Deviation: duplicate delivery to another node is covered at the store, where each node settles under the row locks of the shared database and a repeated outcome is a no-op, as at T-412; the production outbox that `OutboxIT` covers records no groups before T-432.
+
+Results: the tests and the module verify (3:07 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -925,7 +949,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
 | `R-APL-38`, `R-TST-40` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
 | `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
-| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
+| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutcomeResourceTest`, `DispatchStoreTest`, `OutboxIT`, `PublicBlockIT`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |
 | `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `GroupDispatchTest`, `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeLedgerTest`, `ParkedKeyResyncTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |

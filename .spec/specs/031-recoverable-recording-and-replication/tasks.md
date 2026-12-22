@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-422, the authenticated outcome resource on the extension; T-421 tracks each original item in `OutcomeLedger` through the store, spill and parked resync, which T-423 drains into the callbacks and T-432 attaches.
+Next: T-423, the bounded callbacks that drain `OutcomeLedger` into `POST /realms/{realm}/switchyard/outcomes`, which T-422 added on the extension; T-432 attaches the ledger to the store.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -168,10 +168,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-420.
   Outcome: `OutcomeLedger` resolves each original item as it ends in the store, links parked obligations to the resync batch of their key and fails only the keys a resync left out; the store calls it once T-432 attaches it, and T-423 drains it.
 
-- [ ] **T-422 Commit authenticated outcomes on any source node.**
+- [x] **T-422 Commit authenticated outcomes on any source node.**
   Add the shared-secret outcome resource and exclude it from public proxy routing (`R-APL-37`, `R-SPI-113`).
   Done when: `OutcomeResourceTest` and `OutboxIT` cover authentication, public refusal, failed commit, callback before `queued`, duplicate delivery to another node, requeue and stale attempts (`R-TST-34`, `R-TST-42`).
   Prerequisites: T-421.
+  Outcome: `POST /realms/{realm}/switchyard/outcomes` settles each attempt's groups in the realm in one commit before it answers, retiring confirmed groups and retrying or dead-lettering failed ones; stale, repeated and early outcomes are no-ops or settle once, and the public listener refuses the path.
 
 - [ ] **T-423 Bound positive and negative callback delivery.**
   Reserve per-direction capacity before effects, group waiting outcomes and retry callbacks with backoff, not reapplication (`D-361`, `R-DLV-5`, `R-DLV-16`, `R-DLV-25`, `R-DLV-28`, `R-DLV-31`, `R-DLV-32`).

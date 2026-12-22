@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
+import jakarta.persistence.EntityManager;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
@@ -40,10 +41,12 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -61,12 +64,14 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
+import org.keycloak.switchyard.spi.store.DispatchStore;
 
 /**
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in a transaction of its own per attempt (R-APL-1, D-265);
  * {@code GET} and {@code POST /realms/master/switchyard/capture}: reports and stores the cluster's capture state (R-CAP-1, R-CAP-5, D-73);
  * {@code GET /realms/master/switchyard/preflight}: reports the facts that the cluster's database holds (R-PRE-8, D-172);
- * {@code POST /realms/{realm}/switchyard/resync}: the proxy's resync of parked keys (R-RSY-8).
+ * {@code POST /realms/{realm}/switchyard/resync}: the proxy's resync of parked keys (R-RSY-8);
+ * {@code POST /realms/{realm}/switchyard/outcomes}: the controller's outcomes of delivered batches (R-APL-37, R-SPI-113).
  */
 final class ApplyResource implements RealmResourceProvider {
 
@@ -139,6 +144,29 @@ final class ApplyResource implements RealmResourceProvider {
         }
         int maxEntries = config.map(SwitchyardConfig::resyncMaxEntries).orElse(SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES);
         return versioned(ResyncResource.handle(session, session.getContext().getRealm(), dispatcher, maxEntries, body, true));
+    }
+
+    /** The controller's outcomes of the batches this cluster delivered, stored before the answer (R-APL-37, D-376). */
+    @POST
+    @Path("outcomes")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response outcomes(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
+        if (!authorized("outcomes", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        RealmModel realm = session.getContext().getRealm();
+        ClusterName local = config.orElseThrow().cluster();
+        OutcomeResource.Answer answer = OutcomeResource.handle(local, realm.getName(), body, Time.currentTimeMillis(),
+                (epoch, settlements, now) -> KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
+                    EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
+                    int settled = 0;
+                    for (OutcomeResource.Settlement settlement : settlements) {
+                        settled += DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now);
+                    }
+                    return settled;
+                }));
+        return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));
     }
 
     @GET

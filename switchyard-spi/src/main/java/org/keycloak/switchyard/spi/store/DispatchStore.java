@@ -72,20 +72,14 @@ public final class DispatchStore {
         BLOCKED
     }
 
-    /** What became of one obligation of an attempt, as the controller or a direct send reports it. */
+    /** How a failed group of a delivered batch settles, as the controller reports it. */
     public record Disposition(Kind kind, long dueAt, String reason) {
 
         public enum Kind {
-            /** Applied, or settled without an apply such as a suppressed logout. */
-            RESOLVED,
             /** Failed for now: the group is pending again at {@code dueAt}. */
             RETRY,
             /** Failed permanently: the group is kept for the administrator with the reason (R-SPI-113). */
             DEAD_LETTER
-        }
-
-        public static Disposition resolved() {
-            return new Disposition(Kind.RESOLVED, 0, null);
         }
 
         public static Disposition retry(long dueAt, String reason) {
@@ -488,34 +482,45 @@ public final class DispatchStore {
     }
 
     /**
-     * Settles the groups of {@code attemptId} that the dispositions name, each as a whole by its worst disposition: a dead letter if any
-     * obligation failed permanently, else pending again at the latest retry time if any failed for now, else retired once every obligation is
-     * resolved. A group that a newer attempt or a requeue holds is left alone. Returns the number of groups changed.
+     * Settles the outcome of one delivered batch, the groups of {@code attemptId} in the realm (D-376): a group that {@code failures} names becomes
+     * a dead letter or pending again at its due time, and every other group of the attempt in the realm retires. Members are never counted, as an
+     * attempt leaves out what a logout or deletion in the same batch removed. A group that a requeue or a newer attempt holds is left alone, so a
+     * stale or repeated outcome changes nothing; so is a dead letter, which waits for the administrator, also when the attempt dead-lettered it
+     * without sending it. An outcome that arrives before the sender recorded the queue's acceptance settles the group all the same, and the
+     * sender's later update then finds nothing. Returns the number of groups changed.
      */
-    public static int settle(EntityManager em, String attemptId, Map<String, Disposition> dispositions, long now) {
+    public static int settle(EntityManager em, ClusterName source, String epoch, String realmId, String attemptId, Map<String, Disposition> failures,
+            long now) {
+        List<String> groups = em.createQuery("SELECT d.groupId FROM SwitchyardDispatchEntity d WHERE d.attemptId = :attempt AND d.sourceCluster = :source"
+                + " AND d.epoch = :epoch AND d.state <> :dead AND EXISTS (SELECT b.obligationId FROM SwitchyardObligationEntity b"
+                + " WHERE b.groupId = d.groupId AND b.realmId = :realm) ORDER BY d.groupId", String.class)
+                .setParameter("attempt", attemptId)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("dead", DispatchState.DEAD_LETTER)
+                .setParameter("realm", realmId)
+                .getResultList();
         int settled = 0;
-        for (Map.Entry<String, List<String>> group : groupsOf(em, dispositions.keySet()).entrySet()) {
-            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group.getKey(), LockModeType.PESSIMISTIC_WRITE);
-            if (row == null || !attemptId.equals(row.getAttemptId())) {
+        for (String groupId : groups) {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
+            if (row == null || !attemptId.equals(row.getAttemptId()) || row.getState() == DispatchState.DEAD_LETTER) {
                 continue;
             }
-            List<Disposition> reported = group.getValue().stream().map(dispositions::get).toList();
-            Disposition dead = reported.stream().filter(d -> d.kind() == Disposition.Kind.DEAD_LETTER).findFirst().orElse(null);
-            List<Disposition> retries = reported.stream().filter(d -> d.kind() == Disposition.Kind.RETRY).toList();
-            if (dead != null) {
+            Disposition failure = failures.get(groupId);
+            if (failure == null) {
+                delete(em, row);
+            } else if (failure.kind() == Disposition.Kind.DEAD_LETTER) {
                 row.setState(DispatchState.DEAD_LETTER);
                 row.setDueAt(null);
-                row.setReason(dead.reason());
+                row.setReason(code(failure.reason()));
                 failing(row, now);
-            } else if (!retries.isEmpty()) {
-                row.setState(DispatchState.PENDING);
-                row.setDueAt(retries.stream().mapToLong(Disposition::dueAt).max().orElseThrow());
-                row.setReason(retries.get(0).reason());
-                failing(row, now);
-            } else if (group.getValue().size() == size(em, row.getGroupId())) {
-                delete(em, row);
             } else {
-                continue;
+                // the controller settled the batch, so nothing of it can still apply: no fence holds its owners back
+                row.setState(DispatchState.PENDING);
+                row.setDueAt(failure.dueAt());
+                row.setRetryFence(null);
+                row.setReason(code(failure.reason()));
+                failing(row, now);
             }
             settled++;
         }
@@ -588,19 +593,6 @@ public final class DispatchStore {
         return em.createQuery("SELECT COUNT(b) FROM SwitchyardObligationEntity b WHERE b.groupId = :group", Long.class)
                 .setParameter("group", groupId)
                 .getSingleResult();
-    }
-
-    /** The groups of the obligations, in stable ID order so concurrent settlements lock them in the same order. */
-    private static Map<String, List<String>> groupsOf(EntityManager em, Collection<String> obligationIds) {
-        Map<String, List<String>> groups = new TreeMap<>();
-        if (obligationIds.isEmpty()) {
-            return groups;
-        }
-        for (Object[] row : em.createQuery("SELECT b.groupId, b.obligationId FROM SwitchyardObligationEntity b WHERE b.obligationId IN :ids",
-                Object[].class).setParameter("ids", obligationIds).getResultList()) {
-            groups.computeIfAbsent((String) row[0], g -> new ArrayList<>()).add((String) row[1]);
-        }
-        return groups;
     }
 
     private static List<String> selected(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds) {
