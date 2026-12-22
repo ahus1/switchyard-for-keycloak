@@ -380,6 +380,37 @@ Only an attempt in flight or unanswered before its fence, and an acceptance into
 
 Results: the five unit suites (113 tests), `GuardedDispatchIT` and the module verify (3:21 min) pass.
 
+### Direct delivery (T-419)
+
+`DirectDelivery` schedules the staged `GroupDispatch` attempts of the direct route on parallel workers, staged with it until T-432 replaces the relay's direct sends (`D-362`, `D-375`).
+A commit that recorded direct work signals it after commit; the signal is coalesced into one scan 250 ms later, and a 1 s periodic scan recovers lost signals and restarts.
+A scan reads pages of due groups with their buckets and owner keys from a rotating bucket cursor, reserves a slot and every owner of a group locally, skips busy groups and submits each group to a worker that attempts it in job transactions of its own.
+Direct work is due at its commit, so its first attempt waits for no grace.
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='DirectDeliveryTest,DispatchStoreTest,WriterCaptureTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=DirectDeliveryIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- The task named `OutboxRelayTest` and `DirectRouteIT`; as the scheduler is staged, `DirectDeliveryTest` and `DirectDeliveryIT` carry its evidence instead, and T-432 moves it to the production relay.
+- `DirectDeliveryTest` drives a manual timer, manual workers and a virtual clock.
+  It shows a coalesced wake, a lost signal recovered by the periodic scan, saturation bounded at the slots, a freed slot refilled while another attempt is still held, a busy owner's backlog that hides no unrelated work, a refused group deferred instead of retried hot, a failed attempt that releases its slot and owners, a held peer that blocks neither the signalling request nor a handover's pause, and a shutdown with every slot busy that returns after its bound.
+- `DirectDeliveryIT` runs the probe's capture on the direct route and the scheduler in one Keycloak 26.6.4 node on PostgreSQL, sending to a receiver in the same node that the test holds and releases.
+  - With the periodic scan off and the receiver holding, a write returns in 33 ms and its send starts on the commit's signal; a second write of the same user returns in 30 ms and waits in the database behind its owner's send.
+  - Seven independent users hold four sends at once, never two for one user; releasing the second frees its slot, which refills while the first stays held.
+  - Work written without a running scheduler is delivered by the periodic scan of a new one.
+  - Closing with every slot held returns after the 5 s bound, keeps every group, and a new scheduler delivers them once their fences pass.
+- `D-362`'s comparison sends 200 writes at 20 per second over 40 users to a receiver taking 100 ms per send:
+
+  | Slots | Write p50 / p95 | Largest backlog | Backlog at the end | Drain | Peak sends |
+  |---|---|---|---|---|---|
+  | 1 | 9 / 11 ms | 60 groups | 54 groups | 3.7 s | 1 |
+  | 2 | 7 / 9 ms | 24 groups | 21 groups | 1.2 s | 2 |
+  | 4 | 7 / 8 ms | 6 groups | 3 groups | 0.1 s | 4 |
+
+  One slot cannot keep up with 20 writes per second at 100 ms per send, two barely do, and four keep the backlog small; write latency does not depend on the slots, so four stays the default.
+  The test measures neither database pool waits nor sends across several nodes; T-432 revisits these with the production relay.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -816,6 +847,11 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
 - **D-374** Send a multi-realm attempt per realm in order and mark it once, retire the groups of a realm that is gone, reseal a sealed item only when its header differs from the batch's, and run each step of the attempt in a job transaction of its own, which suspends a surrounding JTA transaction.
   Rejected: one batch across realms, which the wire binds to one realm, and running inside the request's transaction, whose locks and rollback would leak into the send.
   Revisit if Keycloak's job transaction stops suspending the outer one.
+- **D-375** Schedule direct attempts from the database: coalesce commit signals into one scan after 250 ms, scan every second for lost signals, refill a freed slot at once, and defer a refused, cancelled or failed group for 250 ms.
+  A scan moves its bucket cursor past the last group it examined, and only deferred work that held back admission triggers a back-off scan; a busy owner's work waits for the refill of its owner's slot.
+  The pool has a fixed number of threads, and admission bounds its queue to the slots; closing waits a bounded time, then interrupts, and the fences of the interrupted attempts protect their groups.
+  Rejected: a queue of preclaimed work, which a restart loses and a busy owner blocks, and retrying a refused group at once, which loops hot against a held peer.
+  Revisit when T-432 adds route and outage accounting, or if a node's scans contend on the dispatch index.
 
 ## Requirement → verification mapping
 
@@ -825,7 +861,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 
 | Requirements | Verification |
 |---|---|
-| `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
+| `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `DirectDeliveryTest` and `DirectDeliveryIT` for the staged scheduler (T-419), then `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
 | `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CaptureMonitorTest`, `NodeReportsTest`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
 | `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |

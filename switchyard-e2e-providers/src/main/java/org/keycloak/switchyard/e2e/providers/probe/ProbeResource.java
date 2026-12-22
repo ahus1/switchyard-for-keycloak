@@ -99,6 +99,57 @@ public final class ProbeResource {
         ProbeCapture.failSealing(Boolean.TRUE.equals(body.get("fail")));
     }
 
+    /**
+     * Starts the staged direct delivery (T-419) on the capture, sending to {@code peerUrl}; the body may have {@code slots}, {@code tickMillis}
+     * and {@code sendMillis}.
+     */
+    @POST
+    @Path("delivery")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public void deliver(Map<String, Object> body) {
+        ProbeDelivery.start(session.getKeycloakSessionFactory(), (String) body.get("peerUrl"), number(body, "slots", 4), number(body, "tickMillis", 1_000),
+                number(body, "sendMillis", 30_000));
+    }
+
+    @GET
+    @Path("delivery")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Map<String, Integer> delivery() {
+        return ProbeDelivery.counters();
+    }
+
+    /** Holds the probe's peer while {@code hold} is set, releasing what it held when cleared, and delays each request by {@code delayMillis}. */
+    @POST
+    @Path("peer")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public void peer(Map<String, Object> body) {
+        ProbePeer.configure(Boolean.TRUE.equals(body.get("hold")), number(body, "delayMillis", 0));
+    }
+
+    @POST
+    @Path("peer/release/{user}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Map<String, Boolean> releasePeer(@PathParam("user") String user) {
+        return Map.of("released", ProbePeer.release(user));
+    }
+
+    @GET
+    @Path("peer")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Map<String, Object> peerState() {
+        return ProbePeer.state();
+    }
+
+    @DELETE
+    @Path("delivery")
+    public void stopDelivery() {
+        ProbeDelivery.stop();
+    }
+
+    private static int number(Map<String, Object> body, String key, int fallback) {
+        return body.get(key) == null ? fallback : ((Number) body.get(key)).intValue();
+    }
+
     @DELETE
     @Path("capture")
     public void sleep() {

@@ -79,6 +79,8 @@ public final class WriterCapture {
     private final LongSupplier clock;
     private final long proxyGraceMillis;
     private final Map<SharedSessionContractImplementor, Collector> collectors = Collections.synchronizedMap(new IdentityHashMap<>());
+    private volatile Runnable committed = () -> {
+    };
 
     public WriterCapture(ClusterName source, ItemCipher cipher, Supplier<CaptureRecord> view, RecordingDrain drain, LongSupplier clock,
             long proxyGraceMillis) {
@@ -99,6 +101,14 @@ public final class WriterCapture {
         this.drain = drain;
         this.clock = clock;
         this.proxyGraceMillis = proxyGraceMillis;
+    }
+
+    /**
+     * Signals {@code committed} after a transaction on the direct route commits recorded work, on the writer's thread; it must return at once
+     * and never wait for a lock, a worker or a peer (R-SPI-118).
+     */
+    public void onCommitted(Runnable committed) {
+        this.committed = committed;
     }
 
     /** A user whose rows the transaction wrote; the realm is looked up when unknown. */
@@ -239,11 +249,15 @@ public final class WriterCapture {
         }
         DispatchStore.record(em, this.source, collector.epoch, collector.groupId.toString(), obligations, now, dueAt(collector, now));
         em.flush();
+        collector.recorded = true;
     }
 
     private void afterCompletion(boolean success, SharedSessionContractImplementor source, Collector collector) {
         collectors.remove(source);
         collector.ticket.close();
+        if (success && collector.recorded) {
+            signal(collector);
+        }
         if (success || collector.epoch == null || collector.factory == null || !collector.hasSingleUse()) {
             return;
         }
@@ -258,8 +272,21 @@ public final class WriterCapture {
                     DispatchStore.record(em, this.source, survivors.epoch, survivors.groupId.toString(), obligations, now, dueAt(survivors, now));
                 }
             });
+            signal(collector);
         } catch (RuntimeException e) {
             LOG.errorf("Cannot record the single-use writes of a rolled-back transaction: %s; resync the affected keys", e.toString());
+        }
+    }
+
+    private void signal(Collector collector) {
+        if (collector.route != CaptureRoute.DIRECT) {
+            return;
+        }
+        try {
+            committed.run();
+        } catch (RuntimeException e) {
+            // the periodic scan finds the work without the signal
+            LOG.warnf("Cannot signal the direct delivery: %s", e.toString());
         }
     }
 
@@ -283,6 +310,7 @@ public final class WriterCapture {
         private final List<Sealed> sealed = new ArrayList<>();
         private final Set<String> removed = new LinkedHashSet<>();
         private volatile KeycloakSessionFactory factory;
+        private boolean recorded;
 
         private Collector(RecordingDrain.Ticket ticket, String epoch, CaptureRoute route) {
             this.ticket = ticket;

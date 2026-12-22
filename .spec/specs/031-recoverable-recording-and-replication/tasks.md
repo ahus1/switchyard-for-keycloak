@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-419, dispatching direct work in bounded parallelism; T-418 attempts a group through the staged `GroupDispatch`, whose steps `KeycloakDispatch` runs in job transactions of their own and whose batch `Dispatcher.attempt` sends, so T-419 schedules these attempts on parallel workers (`D-371` to `D-374`).
+Next: T-420, fencing controller admission and purge; T-419 schedules the staged direct attempts on parallel workers with `DirectDelivery`, which T-432 puts in place of the relay's direct sends (`D-375`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -150,10 +150,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-417.
   Outcome: `GroupDispatch` holds the staged attempt and `GuardedDispatchIT` the PostgreSQL race; the race found that a session could overtake its user held in another group's failed attempt and that holding back on every failed attempt stalled a hot user, so only an attempt in flight or unanswered before its fence holds back, and a session carries its user's current state (`D-371` to `D-374`).
 
-- [ ] **T-419 Dispatch direct work in bounded parallelism.**
+- [x] **T-419 Dispatch direct work in bounded parallelism.**
   Coalesce notifications, retain periodic recovery and run independent groups in separate guarded worker transactions (`D-362`, `R-SPI-104`, `R-SPI-118`).
   Done when: `OutboxRelayTest` and `DirectRouteIT` demonstrate a held peer cannot block the initiating request, first attempts do not wait for grace, saturation remains bounded, freed slots refill promptly and shutdown accounts for all workers (`R-TST-49`).
   Prerequisites: T-418.
+  Outcome: the staged `DirectDelivery` schedules direct attempts on four workers from commit signals and a periodic scan; `DirectDeliveryTest` and `DirectDeliveryIT` stand in for the named tests until T-432 (`D-375`).
 
 - [ ] **T-420 Fence controller admission and purge.**
   Check epoch, admission deadline and expected incarnation atomically before sequencing or mutating chains in `Ingestion` and `InMemoryEventStore` (`R-ING-6`, `R-ING-7`, `R-ING-8`, `R-ING-9`, `R-ING-10`, `R-DLV-29`, `R-PRX-37`).
