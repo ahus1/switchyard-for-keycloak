@@ -155,19 +155,34 @@ public final class DispatchStore {
      * rotating the start visits every bucket under sustained writes. Candidates are hints: only a claim checks them under lock.
      */
     public static List<String> due(EntityManager em, ClusterName source, String epoch, int startBucket, long now, int limit) {
-        List<String> candidates = new ArrayList<>();
-        for (int i = 0; i < Buckets.COUNT && candidates.size() < limit; i++) {
+        return dueRows(em, source, epoch, startBucket, now, limit).stream().map(row -> (String) row[0]).toList();
+    }
+
+    /** A due group with its bucket and the owners its obligations touch, for a scheduler that keeps work on one owner off parallel workers. */
+    public record Candidate(String groupId, short bucket, Set<String> owners) {
+    }
+
+    /** As {@link #due}, with each candidate's bucket and owners. */
+    public static List<Candidate> candidates(EntityManager em, ClusterName source, String epoch, int startBucket, long now, int limit) {
+        List<Object[]> rows = dueRows(em, source, epoch, startBucket, now, limit);
+        Map<String, Set<String>> owners = ownersOf(em, rows.stream().map(row -> (String) row[0]).toList());
+        return rows.stream().map(row -> new Candidate((String) row[0], (Short) row[1], owners.getOrDefault((String) row[0], Set.of()))).toList();
+    }
+
+    private static List<Object[]> dueRows(EntityManager em, ClusterName source, String epoch, int startBucket, long now, int limit) {
+        List<Object[]> rows = new ArrayList<>();
+        for (int i = 0; i < Buckets.COUNT && rows.size() < limit; i++) {
             short bucket = (short) Math.floorMod(startBucket + i, Buckets.COUNT);
-            candidates.addAll(em.createQuery("SELECT d.groupId FROM SwitchyardDispatchEntity d WHERE d.sourceCluster = :source AND d.epoch = :epoch"
-                    + " AND d.bucket = :bucket AND d.dueAt <= :now ORDER BY d.dueAt, d.groupId", String.class)
+            rows.addAll(em.createQuery("SELECT d.groupId, d.bucket FROM SwitchyardDispatchEntity d WHERE d.sourceCluster = :source"
+                    + " AND d.epoch = :epoch AND d.bucket = :bucket AND d.dueAt <= :now ORDER BY d.dueAt, d.groupId", Object[].class)
                     .setParameter("source", source)
                     .setParameter("epoch", epoch)
                     .setParameter("bucket", bucket)
                     .setParameter("now", now)
-                    .setMaxResults(limit - candidates.size())
+                    .setMaxResults(limit - rows.size())
                     .getResultList());
         }
-        return candidates;
+        return rows;
     }
 
     /**

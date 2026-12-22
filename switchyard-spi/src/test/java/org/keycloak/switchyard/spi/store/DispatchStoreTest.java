@@ -109,6 +109,16 @@ class DispatchStoreTest {
     }
 
     @Test
+    void candidatesCarryTheirBucketAndEveryOwnerTheirObligationsTouch() {
+        String session = group(List.of(obligation("session:s1", "user:u1"), obligation("user:u2", null)), NOW);
+        group(List.of(obligation("user:u3", null)), NOW + 1);
+
+        List<DispatchStore.Candidate> candidates = inTransaction(em -> DispatchStore.candidates(em, SOURCE, EPOCH, 0, NOW, 10));
+
+        assertEquals(List.of(new DispatchStore.Candidate(session, Buckets.of(session), Set.of("session:s1", "user:u1", "user:u2"))), candidates);
+    }
+
+    @Test
     void claimTakesDueGroupsSharingAnOwnerAndReservesThemDurably() {
         String user = group(List.of(obligation("user:u1", null)), NOW);
         String session = group(List.of(obligation("session:s1", "user:u1")), NOW);

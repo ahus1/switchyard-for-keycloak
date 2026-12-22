@@ -108,6 +108,10 @@ final class ProbeCapture {
         return Arrays.stream(args).filter(type::isInstance).map(type::cast).findFirst();
     }
 
+    static CaptureRecord view() {
+        return VIEW.get();
+    }
+
     static void record(String epoch, CaptureRoute route) {
         VIEW.set(new CaptureRecord(CaptureState.RECORDING, System.currentTimeMillis(), route, 2L, ClusterName.BLUE, epoch, null));
     }
