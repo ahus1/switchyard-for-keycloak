@@ -28,6 +28,8 @@
             <column name="CLONE_MARKER" type="VARCHAR(36)"/>
             <column name="CLONE_MARKED_AT" type="BIGINT"/>
             <column name="CLONE_VERIFIED" type="BOOLEAN"/>
+            <column name="CLONE_BARRIER_SAMPLE" type="VARCHAR(32)"/>
+            <column name="CLONE_BARRIER_AT" type="BIGINT"/>
             <column name="DRAIN_PHASE" type="VARCHAR(32)"/>
             <column name="DRAIN_DIRECTION" type="VARCHAR(32)"/>
             <column name="DRAIN_DEADLINE" type="BIGINT"/>

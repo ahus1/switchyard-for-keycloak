@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -48,6 +49,7 @@ import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -66,6 +68,7 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
+import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.StateStore;
 
@@ -245,6 +248,63 @@ final class ApplyResource implements RealmResourceProvider {
         Optional<CaptureRecord> stored = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
                 job -> StateStore.read(job.getProvider(JpaConnectionProvider.class).getEntityManager()));
         return versioned(stored.map(state -> json(200, state)).orElseGet(() -> error(404, "no_decision", null, "this cluster stores no decision")));
+    }
+
+    /**
+     * Polls the clone barrier of the epoch: samples it once in a transaction of its own, then checks it in another, so the sample's own
+     * transaction has ended (R-CAP-26). Served only where the staged admission runs, until T-432.
+     */
+    @POST
+    @Path("clone-barrier")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response cloneBarrier(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch) {
+        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized("clone-barrier", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        if (epoch == null || epoch.isBlank()) {
+            return versioned(error(400, "invalid_request", null, "the epoch is missing"));
+        }
+        ClusterName local = config.orElseThrow().cluster();
+        CloneBarrierAnswer sampled = inOwnTransaction(em -> CloneBarrier.sample(em, CloneBarrier.database(em), epoch, local, Time.currentTimeMillis()));
+        CloneBarrierAnswer answer = sampled.phase() != CloneBarrierAnswer.Phase.WAITING ? sampled
+                : inOwnTransaction(em -> CloneBarrier.check(em, CloneBarrier.database(em), epoch, local));
+        return versioned(json(answer.phase() == CloneBarrierAnswer.Phase.REFUSED ? 409 : 200, answer));
+    }
+
+    /**
+     * Stores the clone-ready marker of the epoch once the barrier is open; a barrier that still waits writes nothing (R-CAP-26). Served only
+     * where the staged admission runs, until T-432.
+     */
+    @POST
+    @Path("clone-marker")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response cloneMarker(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch,
+            @QueryParam("marker") String marker) {
+        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized("clone-marker", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        if (epoch == null || epoch.isBlank()) {
+            return versioned(error(400, "invalid_request", null, "the epoch is missing"));
+        }
+        ClusterName local = config.orElseThrow().cluster();
+        CloneBarrierAnswer answer;
+        try {
+            answer = inOwnTransaction(em -> CloneBarrier.mark(em, CloneBarrier.database(em), epoch, marker, local, Time.currentTimeMillis()));
+        } catch (IllegalArgumentException e) {
+            return versioned(error(400, "invalid_request", null, e.getMessage()));
+        }
+        return versioned(json(answer.phase() == CloneBarrierAnswer.Phase.REFUSED ? 409 : 200, answer));
+    }
+
+    private <T> T inOwnTransaction(Function<EntityManager, T> work) {
+        return KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
+                job -> work.apply(job.getProvider(JpaConnectionProvider.class).getEntityManager()));
     }
 
     private Response captureReport(CaptureReport report) {

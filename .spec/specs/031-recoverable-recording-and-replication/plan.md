@@ -613,6 +613,33 @@ Running the recovery at startup, executing its verdict through `DecisionWriter` 
 
 Results: the targeted tests and the module verify (3:18 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Clone readiness after durable confirmation (T-428)
+
+The staged controller `CloneBarrier` publishes clone readiness for an epoch only after every known member confirmed it after bootstrap and its local drain, the database barrier opened and a revalidation of the confirmations still holds; elapsed time replaces no missing, stale or conflicting report, and only the no-view fallback waits one capture refresh interval from wake (`R-CAP-18`, `R-CAP-26`, `R-CAP-31`).
+Late joiners must confirm, departures recompute the members, a new epoch resets the barrier, and the marker is one UUID per epoch that every retry reuses.
+The extension's staged routes `clone-barrier` and `clone-marker` sample `pg_current_xact_id()` once per epoch in a transaction of their own, store it in `SWITCHYARD_STATE` so a restart or another node resumes it, open once `pg_snapshot_xmin(pg_current_snapshot())` exceeds it, and report the age of the oldest older transaction from `pg_stat_activity`.
+The marker is written under the row lock only while the barrier is open, as verified on PostgreSQL and unverified elsewhere, and only by the epoch's original active source, so a standby or a clone never creates one (`R-CAP-27`); `CloneEvidence.peerEligible` requires both clusters to record the same epoch with the same marker (`R-CAP-29`).
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest='CloneBarrierTest,StateStoreTest,DecisionResourceTest'
+./mvnw -B -o test -pl switchyard-proxy -Dtest='CloneBarrierTest,NodeReportsTest,ArchitectureTest'
+./mvnw -B -o test -pl switchyard-common -Dtest='CloneEvidenceTest'
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='CloneMarkerIT,DispatchClaimIT,GuardedDispatchIT' -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `CloneBarrierTest` (extension): one sample per epoch that a later poll keeps; the marker waits for the barrier, is stored as verified once, answers a retry with the same marker as stored and refuses another; a mark before any sample writes nothing; other databases store it unverified; only the epoch's active source stores one, never a clone, another epoch or a cluster without state, and a blank marker is rejected; a routing decision keeps the marker and sleep clears it.
+- `CloneBarrierTest` (controller): complete views pass the barrier to ready; a drain, a node not bootstrapped, recording another epoch or not at all, a missing cache cluster, conflicting views, a missing or stale known member block, stale ones forever; late joiners must confirm, departures recompute and the membership is unknown without reports; the no-view fallback waits one refresh interval from wake or from the controller's restart, and a sleeping node blocks it; repeated reports keep the first confirmation; the database wait shows its time and the oldest transaction; the evidence is revalidated before the write, a waiting mark returns to the database wait, a failed write retries the same marker, a refusal is not retried; a stored marker is adopted; nothing is ready before the mark is stored; a new epoch resets the marker.
+- `CloneEvidenceTest`: only a clone taken after the marker of the same epoch qualifies; a copy from before the marker, a standby of an earlier epoch, another marker, a sleeping or unknown peer do not.
+- `CloneMarkerIT` on PostgreSQL: a transaction that wrote before the sample and commits later holds the barrier, and its age shows (93 ms in the run); a transaction that took its ID after the sample does not; a second node resumes the stored sample; after the delayed commit the marker is stored as verified.
+
+Deviations: the task names `CaptureMonitor` and `NodeReports` and the mapping `CaptureMonitorTest` and `NodeReportsTest`; the confirmations, barrier and marker are the new `CloneBarrier` in the controller's ingestion package and in the extension's store, each with its `CloneBarrierTest`, and `NodeReports` only exposes its summary and members for it.
+Calling `CloneBarrier.step` from the capture loop with an HTTP client for the routes, adopting a stored marker at startup, the status fields of `R-STA-42`, checking `peerEligible` on both routes and the operator checklist's text on the wait before cloning, its age in the status and the check on other databases move to T-432, which makes them visible; until then the checklist would describe a wait that operators cannot see.
+The pre-wake transaction that decided not to record is drained by each node before it confirms (`RecordingDrain`), so `CloneMarkerIT` holds a writing transaction across the sample; the real Keycloak transaction across wake stays with `CloneBoundaryIT` and the end-to-end cases of T-437.
+Fixing the compilation of the end-to-end tests after T-425 is a separate commit.
+
+Results: the targeted tests, the module verify (3:22 min) and the three end-to-end tests pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1070,7 +1097,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | Requirements | Verification |
 |---|---|
 | `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `DirectDeliveryTest` and `DirectDeliveryIT` for the staged scheduler (T-419), then `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
-| `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CaptureMonitorTest`, `NodeReportsTest`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
+| `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CloneBarrierTest` (extension and controller), `CloneEvidenceTest`, `CloneMarkerIT`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
 | `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`, `PurgeTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
 | `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-SPI-119`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |

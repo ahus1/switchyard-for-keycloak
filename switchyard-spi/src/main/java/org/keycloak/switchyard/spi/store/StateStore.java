@@ -17,7 +17,7 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
 /**
  * Reads and conditionally commits the cluster's routing and capture decision in {@code SWITCHYARD_STATE} (R-CAP-1, R-CAP-27, R-CAP-30, R-PRX-157).
- * A decision never sets the clone-ready marker; only the marker barrier on the active source does (R-CAP-26).
+ * A decision never sets the clone-ready marker; only the marker barrier on the active source does, through {@link CloneBarrier} (R-CAP-26).
  * Every method runs in the caller's transaction. Staged next to {@code CaptureSwitch}'s capture record until T-432 wires it into production.
  */
 public final class StateStore {
@@ -102,14 +102,14 @@ public final class StateStore {
                 return null;
             }
             return new Fields(decision.generation(), decision.destination(), CaptureState.SLEEPING, decision.route(), null, null, null, null, null, null,
-                    null, null);
+                    null, null, null, null);
         }
         String storedEpoch = stored == null ? null : stored.epoch();
         boolean sameEpoch = decision.recordingEpoch().equals(storedEpoch);
         if (site == Site.COPY && !sameEpoch) {
             return stored == null
                     ? new Fields(decision.generation(), decision.destination(), CaptureState.SLEEPING, decision.route(), null, null, null, null, null,
-                            decision.drainPhase(), drainFrom, decision.drainDeadline())
+                            null, null, decision.drainPhase(), drainFrom, decision.drainDeadline())
                     : stored.decided(decision, drainFrom);
         }
         if (sameEpoch) {
@@ -119,7 +119,7 @@ public final class StateStore {
             return null;
         }
         return new Fields(decision.generation(), decision.destination(), CaptureState.RECORDING, decision.route(), self, decision.recordingEpoch(), null,
-                null, null, decision.drainPhase(), drainFrom, decision.drainDeadline());
+                null, null, null, null, decision.drainPhase(), drainFrom, decision.drainDeadline());
     }
 
     private static void validate(RoutingDecision decision) {
@@ -149,25 +149,26 @@ public final class StateStore {
                 .getResultList();
     }
 
-    private static CaptureRecord toRecord(SwitchyardStateEntity entity) {
+    static CaptureRecord toRecord(SwitchyardStateEntity entity) {
         return new CaptureRecord(entity.getCaptureMode(), entity.getDecidedAt(), entity.getRoute(), entity.getGeneration(), entity.getDestination(),
                 entity.getEpoch(), entity.getCloneMarker(), entity.getCloneVerified(), entity.getActiveSource(), entity.getDrainPhase(),
                 entity.getDrainDirection() == null ? null : ClusterName.valueOf(entity.getDrainDirection()), entity.getDrainDeadline());
     }
 
     private record Fields(long generation, ClusterName destination, CaptureState mode, CaptureRoute route, ClusterName activeSource, String epoch,
-            String cloneMarker, Long cloneMarkedAt, Boolean cloneVerified, String drainPhase, String drainFrom, Long drainDeadline) {
+            String cloneMarker, Long cloneMarkedAt, Boolean cloneVerified, String barrierSample, Long barrierAt, String drainPhase, String drainFrom,
+            Long drainDeadline) {
 
         static Fields of(SwitchyardStateEntity entity) {
             return new Fields(entity.getGeneration(), entity.getDestination(), entity.getCaptureMode(), entity.getRoute(), entity.getActiveSource(),
-                    entity.getEpoch(), entity.getCloneMarker(), entity.getCloneMarkedAt(), entity.getCloneVerified(), entity.getDrainPhase(),
-                    entity.getDrainDirection(), entity.getDrainDeadline());
+                    entity.getEpoch(), entity.getCloneMarker(), entity.getCloneMarkedAt(), entity.getCloneVerified(), entity.getCloneBarrierSample(),
+                    entity.getCloneBarrierAt(), entity.getDrainPhase(), entity.getDrainDirection(), entity.getDrainDeadline());
         }
 
         // the decision's routing with this state's capture mode, cycle and clone readiness
         Fields decided(RoutingDecision decision, String drainFrom) {
             return new Fields(decision.generation(), decision.destination(), mode, decision.route(), activeSource, epoch, cloneMarker, cloneMarkedAt,
-                    cloneVerified, decision.drainPhase(), drainFrom, decision.drainDeadline());
+                    cloneVerified, barrierSample, barrierAt, decision.drainPhase(), drainFrom, decision.drainDeadline());
         }
 
         void applyTo(SwitchyardStateEntity entity, long now) {
@@ -181,6 +182,8 @@ public final class StateStore {
             entity.setCloneMarker(cloneMarker);
             entity.setCloneMarkedAt(cloneMarkedAt);
             entity.setCloneVerified(cloneVerified);
+            entity.setCloneBarrierSample(barrierSample);
+            entity.setCloneBarrierAt(barrierAt);
             entity.setDrainPhase(drainPhase);
             entity.setDrainDirection(drainFrom);
             entity.setDrainDeadline(drainDeadline);
