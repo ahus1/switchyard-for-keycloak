@@ -41,12 +41,18 @@ public final class CutoverCheck {
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes) {
-        return refusals(current, requested, ready, captures, nodes, c -> false);
+        return refusals(current, requested, ready, captures, nodes, c -> null);
     }
 
-    /** Whether the target has spilled batches, parked keys or a resync of them in progress, which a cutover into draining waits for (R-PRX-12). */
-    public static boolean backlogSpilled(TargetStats stats, boolean resyncRunning) {
-        return stats.spilledBatches() > 0 || stats.parkedKeys() > 0 || resyncRunning;
+    /**
+     * Why the target's spill refuses a cutover into draining, or null: a spill fault, which only a restart of the controller clears (R-PRX-80), or spilled batches,
+     * parked keys or a resync of them in progress, which the cutover waits for (R-PRX-12).
+     */
+    public static StatusCode spillRefusal(TargetStats stats, boolean resyncRunning) {
+        if (stats.spillFault() != null) {
+            return StatusCode.SPILL_FAULT;
+        }
+        return stats.spilledBatches() > 0 || stats.parkedKeys() > 0 || resyncRunning ? StatusCode.BACKLOG_SPILLED : null;
     }
 
     /** Whether the cluster's capture record names the proxy route; a cluster that does not report one is refused as not ready or not recording (R-PRX-111). */
@@ -63,7 +69,7 @@ public final class CutoverCheck {
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
-            Function<ClusterName, List<CacheClusterSummary>> nodes, Predicate<ClusterName> backlogSpilled) {
+            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal) {
         var refusals = new ArrayList<Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
             return List.of(new Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
@@ -71,8 +77,9 @@ public final class CutoverCheck {
         boolean starts = !current.draining();
         if (starts) {
             for (ClusterName cluster : ClusterName.values()) {
-                if (backlogSpilled.test(cluster)) {
-                    refusals.add(new Blocker(StatusCode.BACKLOG_SPILLED, cluster));
+                StatusCode spill = spillRefusal.apply(cluster);
+                if (spill != null) {
+                    refusals.add(new Blocker(spill, cluster));
                 }
             }
             for (ClusterName cluster : ClusterName.values()) {

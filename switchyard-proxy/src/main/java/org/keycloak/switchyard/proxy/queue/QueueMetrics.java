@@ -49,7 +49,7 @@ public class QueueMetrics {
     static final String SPILL_DISK = "switchyard.spill.disk";
     static final String SPILL_UNREAD = "switchyard.spill.unread";
     static final String SPILL_WRITE = "switchyard.spill.write";
-    static final String SPILL_LOST_BATCHES = "switchyard.spill.lost.batches";
+    static final String SPILL_FAULT = "switchyard.spill.fault";
     static final String BEHIND_SPILL_ITEMS = "switchyard.behind.spill.items";
     static final String PARKED_KEYS = "switchyard.parked.keys";
     static final String PARKED_RESYNC = "switchyard.parked.resync";
@@ -164,8 +164,8 @@ public class QueueMetrics {
                     .description("The bytes in the target's spill not yet read back").register(registry);
             spillWrites.put(cluster, Timer.builder(SPILL_WRITE).tag("target", tag)
                     .description("The time each write of a batch to the target's spill took").register(registry));
-            FunctionCounter.builder(SPILL_LOST_BATCHES, store, s -> s.stats(cluster).lostBatches()).tag("target", tag)
-                    .description("Batches lost to a spill that could not be read").register(registry);
+            Gauge.builder(SPILL_FAULT, () -> store.stats(cluster).spillFault() == null ? 0 : 1).tag("target", tag)
+                    .description("1 while the target's spill has a record that could not be read, which stops its delivery until the controller restarts").register(registry);
             Gauge.builder(PARKED_KEYS, () -> store.stats(cluster).parkedKeys()).tag("source", tag)
                     .description("The keys parked while the cluster was behind its spill and not yet answered").register(registry);
             FunctionCounter.builder(PARKED_KEYS_LOST, store, s -> s.stats(cluster).lostKeys()).tag("source", tag)

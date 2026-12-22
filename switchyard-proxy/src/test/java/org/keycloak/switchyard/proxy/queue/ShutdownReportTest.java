@@ -134,4 +134,30 @@ class ShutdownReportTest {
         assertFalse(lines.getFirst().contains(id.toString()), lines.getFirst());
         assertFalse(lines.getFirst().contains("to resync, send"), lines.getFirst());
     }
+
+    // R-DLV-9: a batch with an attempt is not lost, as its source keeps its obligations and sends them again to the next controller
+    @Test
+    void separatesTheBatchesWhoseSourcesSendThemAgainFromTheLostOnes(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
+        try {
+            var report = new ShutdownReport(store, states());
+            var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
+            for (int i = 0; i < 4; i++) {
+                store.store(OutcomeLedgerTest.attempt(InMemoryEventStoreTest.itemBatch(ClusterName.BLUE, InMemoryEventStoreTest.upsert("u" + i)), UUID.randomUUID(), "o" + i),
+                        100, limits, false);
+            }
+            assertEquals(List.of(true), report.discards().stream().map(ShutdownReport.Discard::recoverable).toList());
+            assertTrue(report.discardLines().getFirst().endsWith("; all of them carry an attempt, so their sources send them again to the next controller"),
+                    report.discardLines().getFirst());
+
+            store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "plain"), 100, limits, false);
+
+            var mixed = report.discards().getFirst();
+            assertFalse(mixed.recoverable());
+            assertTrue(mixed.text().endsWith("; 4 of them carry an attempt, so their sources send them again to the next controller, but the other 1 batches and the parked keys "
+                    + "are lost, so clone the database of BLUE again or resync the users who changed since then"), mixed.text());
+        } finally {
+            store.close();
+        }
+    }
 }

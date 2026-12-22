@@ -423,7 +423,10 @@ class OutcomeLedgerTest {
                 "the failures held count as the writer's hand-offs");
         assertEquals(2, small.negativePending(GREEN));
 
-        small.acknowledged(keys(small.take(GREEN, 10)));
+        List<AttemptOutcome> failed = small.take(GREEN, 10);
+        assertTrue(failed.stream().flatMap(outcome -> outcome.failures().stream()).allMatch(f -> f.retry() && f.reason().equals("spill write failed")),
+                "the source sends a failed write again (R-SPI-113): " + failed);
+        small.acknowledged(keys(failed));
         assertEquals(0, small.spillFailuresHeld(GREEN));
         assertEquals(1, small.slotsHeld(GREEN), "the reserve held no slot");
     }

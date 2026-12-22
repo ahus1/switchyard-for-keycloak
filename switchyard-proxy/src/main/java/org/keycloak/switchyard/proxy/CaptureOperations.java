@@ -10,7 +10,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
@@ -58,9 +57,6 @@ public class CaptureOperations {
             synchronized (this) {
                 if (change == null) {
                     change = new CaptureChange<>(cutoverRun.stateChange(), modes, barrier, this::refuse, () -> {
-                        for (ClusterName cluster : ClusterName.values()) {
-                            store.clearLostSpill(cluster);
-                        }
                     });
                 }
                 current = change;

@@ -329,7 +329,7 @@ public class ManagementRoutes {
                             .toList(),
                     nodeReports.summary(cluster),
                     new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
-                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.lostBatches(), stats.spillLost()),
+                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.spillFault()),
                     directSends(cluster)));
         }
         try {
@@ -685,7 +685,7 @@ public class ManagementRoutes {
         }
         Preflight.Result preflightResult = checksCutover ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
-                c -> CutoverCheck.backlogSpilled(store.stats(c), parkedKeyResync.running(c)));
+                c -> CutoverCheck.spillRefusal(store.stats(c), parkedKeyResync.running(c)));
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
@@ -702,6 +702,8 @@ public class ManagementRoutes {
                 case CLUSTER_NOT_RECORDING -> refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state "
                         + captures.observed(cluster).report().record().state() + ", not RECORDING",
                         "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
+                case SPILL_FAULT -> refusal.conflict(StatusCode.SPILL_FAULT, "the spill of cluster " + cluster + " cannot be read: " + store.stats(cluster).spillFault().cause(),
+                        "inspect the controller's log, correct the cause, then restart the controller and follow its shutdown line, then request again");
                 case BACKLOG_SPILLED -> {
                     TargetStats spilled = store.stats(cluster);
                     refusal.conflict(StatusCode.BACKLOG_SPILLED, "cluster " + cluster + " has " + spilled.spilledBatches() + " spilled batches and " + spilled.parkedKeys()

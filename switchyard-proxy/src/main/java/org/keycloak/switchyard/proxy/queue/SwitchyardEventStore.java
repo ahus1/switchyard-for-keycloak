@@ -233,13 +233,11 @@ public interface SwitchyardEventStore {
 
     /**
      * The batches of a target that a shutdown discards: all open ones in memory, of which {@code inDelivery} are claimed, and the spilled ones; {@code bytes} counts the batches in memory and the spilled ones,
-     * and the range of {@code seqId}s and the time the oldest was queued cover all of them (null without any batch).
+     * and the range of {@code seqId}s and the time the oldest was queued cover all of them (null without any batch);
+     * {@code protectedBatches} of them carry an attempt, so their source keeps their obligations and sends them again to the next controller (R-DLV-9).
      */
-    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys) {
-    }
-
-    /** The cluster's lost spill is cleared, by a purge or a sleep, so the cluster is no longer behind it once its queue has caught up (R-PRX-80). */
-    default void clearLostSpill(ClusterName cluster) {
+    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys,
+            long protectedBatches) {
     }
 
     /** Called with the target after the spill's reader has added a batch to its memory, so its delivery picks the batch up; not under the queue's lock. */

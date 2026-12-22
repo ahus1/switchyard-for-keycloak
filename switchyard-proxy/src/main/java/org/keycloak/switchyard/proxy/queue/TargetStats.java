@@ -25,10 +25,9 @@ import java.util.OptionalLong;
  * @param diskBytes         the bytes the target's spill segments take on disk, from counters (R-MET-23)
  * @param unreadBytes      the bytes of complete records in the spill not yet read back, from counters (R-MET-23)
  * @param spilledBatches    their number; the pending count includes them
- * @param lostBatches       the batches lost to a spill that could not be read (R-PRX-80)
  * @param behindSpill       whether the cluster is behind its spill (D-226)
  * @param spilling          whether the target's queue spills now (R-STA-23)
- * @param spillLost         whether the spill was lost and not yet cleared by a purge or a sleep, so the cluster needs a new clone (R-PRX-80)
+ * @param spillFault        the fault of a spill with a record that could not be read, which stops the queue's delivery until the controller restarts, or null (R-PRX-80)
  * @param parkedKeys        the keys of state snapshots that the cluster wrote while behind its spill and that are not yet answered, in its key file or on their way to it (R-PRX-85)
  * @param lostKeys          the keys that could not be written (R-PRX-85)
  * @param keyBytes          the bytes of the key file the writer has written, which count towards the queue's maximum
@@ -53,15 +52,24 @@ public record TargetStats(
         long diskBytes,
         long unreadBytes,
         long spilledBatches,
-        long lostBatches,
         boolean behindSpill,
         boolean spilling,
-        boolean spillLost,
+        SpillFault spillFault,
         long parkedKeys,
         long lostKeys,
         long keyBytes,
         Map<ItemAction, Long> behindSpillItems,
         String lastError) {
+
+    /**
+     * The fault of a spill (R-PRX-80).
+     *
+     * @param cause         why the record could not be read
+     * @param since         when the reader found it
+     * @param unreadBatches the batches the spill held then
+     */
+    public record SpillFault(String cause, Instant since, long unreadBatches) {
+    }
 
     /** The tags of the counter of the items of a cluster behind its spill. */
     public record ItemAction(String type, SwitchyardEventStore.BehindAction action) {

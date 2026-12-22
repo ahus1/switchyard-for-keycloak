@@ -138,8 +138,7 @@ class StatusTest {
             assertTrue(spill.get("behindSpill").asBoolean());
             assertEquals(1, spill.get("parkedKeys").asLong());
             assertFalse(spill.get("resyncRunning").asBoolean());
-            assertEquals(0, spill.get("lostBatches").asLong());
-            assertFalse(spill.get("needsClone").asBoolean());
+            assertFalse(spill.has("fault"), spill.toString());
             assertEquals(4, status().get("targets").get("GREEN").get("pending").asLong(), "a spilled batch counts as pending");
             JsonNode blue = status().get("targets").get("BLUE").get("spill");
             assertFalse(blue.get("spilling").asBoolean());

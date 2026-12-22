@@ -210,15 +210,20 @@ public final class OutcomeLedger {
         if (disposition == Disposition.FAILED) {
             throw new IllegalArgumentException("a failure needs its reason");
         }
-        settle(refs, null);
+        settle(refs, null, false);
+    }
+
+    /** Resolves the obligations as failed for good for the reason, a short code such as {@code expired}: the source makes their groups dead letters (R-SPI-113). */
+    public synchronized void fail(Collection<Ref> refs, String reason) {
+        settle(refs, Objects.requireNonNull(reason), false);
     }
 
     /**
-     * Resolves the obligations as failed for the reason, a short code such as {@code expired}; the source sends their groups again only once T-424 decides
-     * which failures a retry can pass.
+     * Resolves the obligations as failed for a reason of the controller's own, such as a failed write: the source sends their groups again, as nothing in the
+     * changes stops them from applying (R-SPI-113).
      */
-    public synchronized void fail(Collection<Ref> refs, String reason) {
-        settle(refs, Objects.requireNonNull(reason));
+    public synchronized void failRetryable(Collection<Ref> refs, String reason) {
+        settle(refs, Objects.requireNonNull(reason), true);
     }
 
     /**
@@ -232,16 +237,16 @@ public final class OutcomeLedger {
                 tracked.spillFailed = true;
             }
         }
-        settle(refs, "spill write failed");
+        settle(refs, "spill write failed", true);
     }
 
-    private void settle(Collection<Ref> refs, String reason) {
+    private void settle(Collection<Ref> refs, String reason, boolean retry) {
         Set<AttemptKey> touched = new LinkedHashSet<>();
         for (Ref ref : refs) {
             Tracked tracked = attempts.get(ref.attempt());
             if (tracked != null && tracked.unresolved.remove(ref.obligationId())) {
                 if (reason != null) {
-                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), false, reason));
+                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason));
                 }
                 touched.add(ref.attempt());
             }
@@ -334,18 +339,18 @@ public final class OutcomeLedger {
         Map<ParkedKey, List<Ref>> keys = linked.get(seqId);
         List<Ref> refs = keys == null ? null : keys.remove(normalized(key));
         if (refs != null) {
-            settle(refs, null);
+            settle(refs, null, false);
         }
         if (keys != null && keys.isEmpty()) {
             linked.remove(seqId);
         }
     }
 
-    /** The delivery of the queued batch ended: the parked obligations it carried take its outcome, failed for the reason unless it is null. */
-    public synchronized void ended(long seqId, String reason) {
+    /** The delivery of the queued batch ended: the parked obligations it carried take its outcome, failed for the reason unless it is null, and retryable as it is. */
+    public synchronized void ended(long seqId, String reason, boolean retry) {
         Map<ParkedKey, List<Ref>> keys = linked.remove(seqId);
         if (keys != null) {
-            settle(keys.values().stream().flatMap(List::stream).toList(), reason);
+            settle(keys.values().stream().flatMap(List::stream).toList(), reason, retry);
         }
     }
 
@@ -361,14 +366,14 @@ public final class OutcomeLedger {
                 failed.addAll(refs);
             }
         }
-        settle(failed, "no resync");
+        settle(failed, "no resync", false);
     }
 
     /** The parked key was lost before a resync could ask for it. */
     public synchronized void lostKey(ClusterName cluster, ParkedKey key) {
         List<Ref> refs = parked.get(cluster).remove(normalized(key));
         if (refs != null) {
-            settle(refs, "parked key lost");
+            settle(refs, "parked key lost", true);
         }
     }
 
@@ -379,7 +384,7 @@ public final class OutcomeLedger {
         expected.get(cluster).values().forEach(refs::addAll);
         parked.get(cluster).clear();
         expected.get(cluster).clear();
-        settle(refs, "parked key lost");
+        settle(refs, "parked key lost", true);
     }
 
     /** The target's queue was purged: its attempts are forgotten without an outcome, as purge is not supersession (R-DLV-30). */

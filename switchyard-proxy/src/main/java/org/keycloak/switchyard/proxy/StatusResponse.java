@@ -130,10 +130,11 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
 
     /**
      * The queue's spill of one target and its parked keys (R-STA-23, R-PRX-80): whether it spills, its spilled batches and their bytes, the bytes in memory, whether the cluster is behind its spill,
-     * its parked keys, whether a resync of them runs, the keys lost, the batches lost to a spill that could not be read, and whether that loss still needs a new clone of the cluster.
+     * its parked keys, whether a resync of them runs, the keys lost, and the fault of a spill with a record that could not be read, which stops the delivery until the controller
+     * restarts, omitted without one.
      */
     public record Spill(boolean spilling, long spilledBatches, long spilledBytes, long diskBytes, long memoryBytes, boolean behindSpill, long parkedKeys, boolean resyncRunning,
-            long lostKeys, long lostBatches, boolean needsClone) {
+            long lostKeys, @JsonInclude(JsonInclude.Include.NON_NULL) org.keycloak.switchyard.proxy.queue.TargetStats.SpillFault fault) {
     }
 
     /**

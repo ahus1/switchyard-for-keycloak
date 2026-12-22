@@ -37,13 +37,13 @@ groups:
           summary: "The controller gave up delivering a batch to {{ $labels.target }}"
           description: "A batch failed for good, so the clusters may differ. Check the controller's status and log for the batch, and the target cluster's log."
 
-      - alert: SwitchyardSpillBatchLost
-        expr: increase(switchyard_spill_lost_batches_total[5m]) > 0
+      - alert: SwitchyardSpillFault
+        expr: switchyard_spill_fault > 0
         labels:
           severity: page
         annotations:
-          summary: "The controller lost batches for {{ $labels.target }} to an unreadable spill"
-          description: "A record of the spill for {{ $labels.target }} could not be read, so the clusters differ and {{ $labels.target }} needs a new clone. Check the controller's log for the record and the disk of the spill directory."
+          summary: "The controller cannot read the spill for {{ $labels.target }}"
+          description: "A record of the spill for {{ $labels.target }} could not be read, so the controller delivers nothing to {{ $labels.target }} until it restarts. Check the controller's log and the disk of the spill directory, correct the cause, then restart the controller and follow its shutdown line."
 
       - alert: SwitchyardParkedResyncFailed
         expr: increase(switchyard_parked_resync_total{outcome="failed"}[5m]) > 0
