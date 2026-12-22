@@ -127,6 +127,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private static final class Queue {
+        final ClusterName target;
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
         /** The entries of each hold key in {@code seqId} order; an entry is ready when it heads the chain of each of its ordering keys (D-256). */
         final Map<String, TreeSet<Entry>> chains = new HashMap<>();
@@ -178,6 +179,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         String lastError;
         Instant lastCheck;
         boolean lastReady;
+
+        Queue(ClusterName target) {
+            this.target = target;
+        }
     }
 
     private static final Logger LOG = Logger.getLogger(InMemoryEventStore.class);
@@ -187,6 +192,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     static final int MAX_HANDOFFS = 10_000;
     /** The bound of each target's list of failed batches (R-STA-25). */
     static final int MAX_FAILED = 100;
+    /** The bytes an outcome waiting for a slot counts against its queue: its identifiers and the failures of a negative one, as an estimate (R-DLV-31). */
+    static final int UNSLOTTED_BYTES = 256;
 
     /** What a target's writer takes in order: the spilled batches of the target, and the keys that the cluster parks while it is behind its spill (D-226). */
     private sealed interface Work permits BatchWork, KeyWork {
@@ -286,7 +293,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         this.mapper = mapper;
         this.droppedPutLog = new RateLimitedLog(LOG, clock, Duration.ofSeconds(20));
         for (ClusterName name : ClusterName.values()) {
-            queues.put(name, new Queue());
+            queues.put(name, new Queue(name));
             queueIds.put(name, UUID.randomUUID().toString());
         }
     }
@@ -341,6 +348,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
+    public void answeredDirectly(SwitchyardBatch batch) {
+        synchronized (lock) {
+            if (ledger != null) {
+                ledger.answeredDirectly(batch);
+            }
+        }
+    }
+
+    @Override
     public void resyncAnswered(ClusterName cluster, Collection<ParkedKey> keys) {
         synchronized (lock) {
             if (ledger != null) {
@@ -378,10 +394,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         // R-PRX-82: the check and the split are one step with the store, so the state cannot change between them
         BehindSplit split = limits.sourceUnserved() && behindSpill(origin) ? split(batch) : null;
         SwitchyardBatch incoming = split == null ? batch : split.rest();
+        boolean parking = split != null && !split.parkedItems().isEmpty();
         if (split != null && split.changed() && incoming.items().isEmpty()) {
-            accepted(batch);
+            if (!accepted(batch, parking)) {
+                queue.rejected++;
+                return Stored.rejected(Rejection.OUTCOMES_FULL);
+            }
             applySplit(origin, batch, split, logged);
-            return Stored.parkedAll();
+            return Stored.parkedAll().withheld(withheld(batch, parking));
         }
         // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
         // while the target may spill, one batch of the largest size stays free, so the read-back has room (R-PRX-105, D-273)
@@ -391,7 +411,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
         // routing: a target that spills keeps spilling until the spill is read back, whatever the limits say now, so no batch passes another
         boolean toSpill = spill.episode != null || maySpill && queue.memoryBytes + size > limits.memorySize();
-        if (toSpill && spill.handoffs.size() >= maxHandoffs) {
+        if (toSpill && spill.handoffs.size() + (ledger == null ? 0 : ledger.spillFailuresHeld(batch.sourceCluster())) >= maxHandoffs) {
             queue.rejected++;
             return Stored.rejected(Rejection.WRITER_BEHIND);
         }
@@ -401,7 +421,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             queue.rejected++;
             return Stored.rejected(Rejection.WRITER_BEHIND);
         }
-        accepted(batch);
+        if (!accepted(batch, parking)) {
+            queue.rejected++;
+            return Stored.rejected(Rejection.OUTCOMES_FULL);
+        }
         List<SwitchyardItem> logouts = incoming.items().stream().filter(InMemoryEventStore::supersedes).toList();
         if (!logouts.isEmpty()) {
             supersede(origin, logouts);
@@ -413,7 +436,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (split != null) {
                 applySplit(origin, batch, split, logged);
             }
-            return Stored.parkedAll();
+            return Stored.parkedAll().withheld(withheld(batch, parking));
         }
         long seqId = sequencer.next();
         if (ledger != null && Boolean.TRUE.equals(stored.resync())) {
@@ -448,17 +471,27 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         } else if (draining) {
             echo(origin, stored, InMemoryEventStore::isLogout);
         }
-        return Stored.accepted(seqId);
+        return Stored.accepted(seqId).withheld(withheld(batch, parking));
+    }
+
+    /** Whether the source learns of the batch's outcome only by the callback: its attempt holds a slot, or it parks items when nothing tracks outcomes. */
+    private boolean withheld(SwitchyardBatch batch, boolean parking) {
+        return ledger != null ? ledger.holdsSlot(batch) : parking && batch.attemptId() != null;
     }
 
     /**
      * The bytes that count against the queue's limit (R-DLV-10), so memory and disk together stay within it: the batches in memory; each spilled batch as
      * its record, with the bytes the record adds, written yet or not; the records already read back from segments not yet deleted, which counts a batch
-     * read back into memory twice until the reader deletes its segment; the files of ended episodes not yet deleted; and the key file.
+     * read back into memory twice until the reader deletes its segment; the files of ended episodes not yet deleted; and the key file;
+     * and the outcomes waiting for a slot.
      */
-    private static long countedBytes(Queue queue) {
+    private long countedBytes(Queue queue) {
         Spill spill = queue.spill;
         long bytes = queue.memoryBytes + spill.spilledBytes + spill.spilledCount * (long) SpillCipher.OVERHEAD + spill.keyBytes;
+        if (ledger != null) {
+            // R-DLV-31: an outcome that settled without a slot waits in memory for one, so it counts as part of its queue
+            bytes += ledger.unslotted(queue.target.peer()) * (long) UNSLOTTED_BYTES;
+        }
         if (spill.episode != null) {
             SegmentFiles files = spill.episode.files();
             bytes += Math.max(0, files.diskBytes() - files.unreadBytes());
@@ -621,11 +654,21 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return new ParkedKey(batch.realm(), item.userId(), session ? clear(item).sessionId() : null);
     }
 
-    /** The queue accepted the batch: its original items are tracked until their outcome is known. */
-    private void accepted(SwitchyardBatch batch) {
-        if (ledger != null) {
-            ledger.accepted(batch);
+    /**
+     * The queue accepts the batch: its original items are tracked until their outcome is known; one that parks items takes its outcome slot now, and is
+     * refused when none is free (R-DLV-31).
+     *
+     * @return whether the batch was accepted
+     */
+    private boolean accepted(SwitchyardBatch batch, boolean parking) {
+        if (ledger == null) {
+            return true;
         }
+        if (parking) {
+            return ledger.acceptParking(batch);
+        }
+        ledger.accepted(batch);
+        return true;
     }
 
     /**
@@ -1133,8 +1176,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         synchronized (lock) {
             Queue queue = queues.get(target);
             promoteDue(queue, clock.instant());
-            while (claimed.size() < limit && !queue.ready.isEmpty()) {
-                Entry entry = queue.ready.pollFirst();
+            // R-DLV-31: an attempt that finds no outcome slot stays ready; the entries behind it share no key with it, so they may pass
+            for (Iterator<Entry> it = queue.ready.iterator(); claimed.size() < limit && it.hasNext();) {
+                Entry entry = it.next();
+                if (ledger != null && !ledger.holdSlot(entry.batch)) {
+                    continue;
+                }
+                it.remove();
                 claimed(queue, entry);
                 claimed.add(entry.view());
             }
@@ -1148,9 +1196,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queues.get(target);
             promoteDue(queue, clock.instant());
             Entry wanted = queue.open.get(seqId);
-            if (wanted == null || !queue.ready.remove(wanted)) {
+            if (wanted == null || !queue.ready.contains(wanted) || ledger != null && !ledger.holdSlot(wanted.batch)) {
                 return Optional.empty();
             }
+            queue.ready.remove(wanted);
             claimed(queue, wanted);
             return Optional.of(wanted.view());
         }
@@ -1626,7 +1675,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         queue.fail(failed);
         queue.lastError = reason;
         if (ledger != null) {
-            ledger.fail(OutcomeLedger.refs(work.batch(), work.batch().items()), "spill write failed");
+            ledger.spillWriteFailed(OutcomeLedger.refs(work.batch(), work.batch().items()));
             ledger.ended(work.seqId(), "spill write failed");
         }
         endIfDrained(spill);
