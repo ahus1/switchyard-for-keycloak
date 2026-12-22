@@ -355,6 +355,31 @@ The tests seed `SWITCHYARD_STATE` directly until the marker barrier of T-428 com
 
 Results: `ReceiptGateTest` (5 tests) and `WriterBoundaryIT` on 26.6.4 (29 tests), 26.7.5 (29 tests, one skipped as before) and 26.8.3 (29 tests, one skipped as before) and the module verify (3:09 min) pass.
 
+### Guarded dispatch (T-418)
+
+`GroupDispatch` is the common attempt of the live dispatch and the relay, staged until T-432 selects it; `KeycloakDispatch` binds it to Keycloak's race guard and model and runs each of its steps in a job transaction of its own, which suspends a surrounding JTA transaction, and `Dispatcher.attempt` sends its batch (`D-374`).
+An attempt claims and reserves its groups with a fence, marks them in flight under the guard after rechecking the claim, reads the current state, seals the batch per realm and sends it with its deadline before the guard ends (`D-371`).
+The outcome retires, queues, reschedules or dead-letters the whole attempt (`D-372`).
+Only an attempt in flight or unanswered before its fence, and an acceptance into another queue, hold back later work on a shared owner; a session goes with its user's current state while a group of that user is outstanding elsewhere (`D-373`).
+
+```shell
+./mvnw -B test -pl switchyard-spi -Dtest='GroupDispatchTest,DispatchStoreTest,OutboxRelayTest,CaptureContextTest,DispatcherTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B verify -Pextended -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=GuardedDispatchIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `GroupDispatchTest` uses a fake clock and crash barriers at the reservation, the mark and the answer.
+  It distinguishes a missing outcome from a failed one, keeps the prior attempt and fence on a cancellation before I/O, honours a non-default grace and a prior fence, charges only ready time to the retry budget and dead-letters only the groups that failed for all of it, and bounds the live lock and send apart from the relay's shared budget.
+- A crash after the mark leaves the fence, and a later attempt on a shared owner is cancelled as blocked until it expires; a rejection drops the fence and holds back nothing, and the next session of its user carries the user's current state.
+- `GuardedDispatchIT` repeats T-408's races on PostgreSQL with actual reservations.
+  Six writers on two nodes record about 5,000 groups in 10 s over 30 users, their sessions, logouts and deletions, and dispatch 75 % of them live; four relays retry the rest.
+  Row locks in user-then-session order stand in for the guard, and a controlled destination applies a batch only by its deadline.
+  It rejects 6 % of the sends, fails 4 % before sending, leaves 10 % unanswered and applies them late at random, and loses 5 % of the answers; each barrier crashes 1 % of the attempts.
+  After the writers stop, the faults stop and every group drains within the longest backoff.
+- Three consecutive runs drain every group, end with the destination equal to the database's current state, and record no regression, no resurrection and no session before its user, with about 75 crashes, 240 unanswered sends of which about 120 applied late, 140 rejections and 500 sessions sent with their user in each.
+- The first runs found two gaps, both fixed before the evidence: a session could overtake its user held in another group's failed attempt, and holding back every owner of a failed attempt until its retry let a hot user's groups, split by the claim limit, hold each other back for the longest backoff.
+
+Results: the five unit suites (113 tests), `GuardedDispatchIT` and the module verify (3:21 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -498,8 +523,9 @@ Use a common claim operation for live proxy dispatch and relay:
    If a dialect requires waiting on a dispatch lock or ordinary contention causes request failures, reopen the design rather than add an unbounded wait or drop an obligation.
    Never infer commit order from timestamps, UUID sort or a database sequence.
 2. Exclude the group's own entries and resolve dependencies for every touched owner including each session's user.
-   A predecessor still outstanding blocks the batch unless accepted into the very same current queue and the send goes through it.
+   A predecessor in flight, or unanswered before its fence, blocks the batch, and so does one accepted into a queue unless it is the very same current queue and the send goes through it (`D-373`).
    A direct send never takes that shortcut.
+   A session whose user has another outstanding group goes with the user's current state instead of waiting for it.
    Claim eligible predecessors together in dependency order where the existing relay combines work; keep distinct obligation IDs and original group associations.
    A timed-out lock leaves work behind rather than sending unguarded.
 3. Durably reserve a fresh attempt UUID, expected queue identity and absolute retry fence **before** network I/O.
@@ -774,6 +800,23 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   Rejected: waiting on the stripe lock, which holds a database connection for as long as a sleep takes, and an optional deadline, which would leave an apply without a bound on its retries.
   Revisit if contention on the stripes shows in the apply latency, or a supported database reads a stale state row under its stripe lock, as MySQL's repeatable read might.
 
+- **D-371** Fence an attempt from its reservation and narrow it at the mark: the reservation fence is the later of the lock deadline plus window and skew and the send bound, the mark's the later of the mark plus window and skew and the send deadline.
+  A cancellation before I/O restores the prior attempt and fence, and a failure keeps the attempt ID, so a late confirmation still retires the groups; an unanswered failure keeps its fence and retries no earlier, a certain one drops it.
+  The live dispatch claims due groups and unattempted ones before their grace; the relay claims only due ones, so later work waits for its own grace.
+  Rejected: a new fence at the cancellation, which would shorten one an earlier send still needs, and clearing the attempt on failure, which would let a late confirmation of a delivered batch go unmatched.
+  Revisit if the skew between nodes outgrows the configured bound.
+- **D-372** Settle an attempt as a whole: 2xx retires it, `queued` records the queue, 422 dead-letters it as the destination can never accept it, and any other answer, an unsent batch or no answer reschedules it.
+  The backoff equals the time the group has been failing, from 100 ms to one minute; the retry budget counts only the time the destination was ready, and its end dead-letters only the groups that failed for all of it; the reason column keeps a short code, such as `rejected 503` or `no answer`, with the detail in the log.
+  Rejected: dead-lettering single items of a batch the destination applies in one transaction (`D-364`), and a free-text reason that overflows the column.
+  Revisit if the destination answers 422 for a condition that can pass.
+- **D-373** Hold back later work on a shared owner only while an attempt is in flight or unanswered before its fence, or accepted into another queue, and let a session carry its user's current state, under a fresh obligation ID, while a group of that user is outstanding outside the claim.
+  A rejected or unsent attempt cannot apply later, and a later send carries the current state, so it need not hold anything back; holding back on it let a hot user's groups, split by the claim limit, wait on each other for the longest backoff.
+  Rejected: blocking a session behind its user's outstanding group, which deadlocks with overlapping reservations as T-408 showed, and holding back on any failed attempt until its retry.
+  Revisit if an item other than a snapshot or a terminal one needs its predecessor applied first.
+- **D-374** Send a multi-realm attempt per realm in order and mark it once, retire the groups of a realm that is gone, reseal a sealed item only when its header differs from the batch's, and run each step of the attempt in a job transaction of its own, which suspends a surrounding JTA transaction.
+  Rejected: one batch across realms, which the wire binds to one realm, and running inside the request's transaction, whose locks and rollback would leak into the send.
+  Revisit if Keycloak's job transaction stops suspending the outer one.
+
 ## Requirement → verification mapping
 
 Names below designate existing suites to extend or new focused suites.
@@ -790,10 +833,10 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |
 | `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
 | `R-APL-38`, `R-TST-40` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
-| `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
+| `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
 | `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |
-| `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
+| `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `GroupDispatchTest`, `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |

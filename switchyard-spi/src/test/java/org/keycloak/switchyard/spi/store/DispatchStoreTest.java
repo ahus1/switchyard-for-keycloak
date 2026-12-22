@@ -428,6 +428,113 @@ class DispatchStoreTest {
         assertStoreEmpty();
     }
 
+    @Test
+    void aLiveClaimTakesUnattemptedWorkBeforeItsGraceWhichTheRelayWaitsFor() {
+        long grace = 2_000;
+        String fresh = group(List.of(obligation("user:u1", null)), NOW + grace);
+
+        assertEquals(Refusal.NOT_DUE, claim(fresh, NOW + grace - 1).refusal(), "the relay waits for the grace that the group was recorded with");
+        Claim live = liveClaim(fresh, NOW).claim();
+        assertEquals(List.of(fresh), live.groupIds());
+        assertEquals(new DispatchStore.Prior(null, NOW + grace, null), live.priors().get(fresh));
+        assertEquals(1, count(em -> DispatchStore.cancel(em, live, NOW)));
+        assertEquals(Long.valueOf(NOW + grace), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, fresh).getDueAt()), "a cancellation keeps the grace");
+
+        Claim relay = claim(fresh, NOW + grace).claim();
+        assertTrue(test(em -> DispatchStore.markInFlight(em, relay, NOW + grace + 7_000)));
+        assertEquals(1, count(em -> DispatchStore.failed(em, relay.attemptId(), relay.groupIds(), NOW + grace + 8_000, "refused", NOW + grace, false)));
+        assertEquals(Refusal.NOT_DUE, liveClaim(fresh, NOW + grace + 1).refusal(), "a failed group is no longer a live dispatch's first attempt");
+    }
+
+    @Test
+    void aMarkCarriesTheActualFenceAndOnlyAHeldReservationIsMarked() {
+        String group = group(List.of(obligation("user:u1", null)), NOW);
+        Claim claim = claim(group).claim();
+
+        assertTrue(test(em -> DispatchStore.markInFlight(em, claim, FENCE + 1)));
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.IN_FLIGHT, row.getState());
+            assertEquals(FENCE + 1, row.getRetryFence());
+            assertEquals(FENCE + 1, row.getDueAt());
+            return null;
+        });
+        assertFalse(test(em -> DispatchStore.markInFlight(em, claim, FENCE + 2)), "an attempt in flight is not marked twice");
+        assertEquals(0, count(em -> DispatchStore.cancel(em, claim, NOW)), "an attempt in flight is not cancelled");
+    }
+
+    @Test
+    void theRecheckDefersOnlyToAnotherAttemptInFlightOnASharedOwner() {
+        String first = group(List.of(obligation("user:u1", null)), NOW);
+        Claim firstClaim = claim(first).claim();
+        String second = group(List.of(obligation("session:s1", "user:u1")), NOW);
+        Claim secondClaim = claim(second).claim();
+
+        assertNull(recheck(secondClaim, CaptureRoute.DIRECT, null), "an unsent reservation does not block");
+        assertTrue(test(em -> DispatchStore.markInFlight(em, firstClaim, FENCE)));
+        assertEquals(Refusal.BLOCKED, recheck(secondClaim, CaptureRoute.DIRECT, null));
+        assertEquals(1, count(em -> DispatchStore.queued(em, firstClaim.attemptId(), firstClaim.groupIds(), "queue-1")));
+        assertEquals(Refusal.BLOCKED, recheck(secondClaim, CaptureRoute.DIRECT, "queue-1"), "a direct send never passes a queue acceptance");
+        assertEquals(Refusal.BLOCKED, recheck(secondClaim, CaptureRoute.PROXY, "queue-2"), "an obsolete queue is unresolved");
+        assertNull(recheck(secondClaim, CaptureRoute.PROXY, "queue-1"), "a send through the accepting queue follows it there");
+
+        assertEquals(1, count(em -> DispatchStore.cancel(em, secondClaim, NOW)));
+        assertEquals(Refusal.BUSY, recheck(secondClaim, CaptureRoute.PROXY, "queue-1"), "a cancelled reservation is no longer held");
+    }
+
+    @Test
+    void aCancellationRestoresThePriorAttemptAndFenceSoALateConfirmationStillRetires() {
+        String group = group(List.of(obligation("user:u1", null)), NOW);
+        Claim first = claim(group).claim();
+        assertTrue(test(em -> DispatchStore.markInFlight(em, first, FENCE)));
+
+        Claim second = claim(group, FENCE + 1).claim();
+        assertEquals(new DispatchStore.Prior(first.attemptId(), FENCE, FENCE), second.priors().get(group));
+        assertEquals(1, count(em -> DispatchStore.cancel(em, second, FENCE + 1)));
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PENDING, row.getState());
+            assertEquals(first.attemptId(), row.getAttemptId());
+            assertEquals(FENCE, row.getRetryFence());
+            assertEquals(FENCE + 1, row.getDueAt());
+            return null;
+        });
+        assertEquals(1, count(em -> DispatchStore.retired(em, first.attemptId(), List.of(group))), "the first attempt's late confirmation");
+        assertStoreEmpty();
+    }
+
+    @Test
+    void outcomesChangeOnlyTheGroupsThatTheAttemptHoldsInFlight() {
+        String group = group(List.of(obligation("user:u1", null)), NOW);
+        Claim claim = claim(group).claim();
+
+        assertEquals(0, count(em -> DispatchStore.failed(em, claim.attemptId(), claim.groupIds(), NOW + 1, "early", NOW, false)), "not yet in flight");
+        assertEquals(0, count(em -> DispatchStore.queued(em, claim.attemptId(), claim.groupIds(), "queue-1")), "not yet in flight");
+        assertTrue(test(em -> DispatchStore.markInFlight(em, claim, FENCE)));
+        assertEquals(1, count(em -> DispatchStore.failed(em, claim.attemptId(), claim.groupIds(), FENCE + 100, "timeout", NOW + 10, true)));
+        assertEquals(0, count(em -> DispatchStore.queued(em, claim.attemptId(), claim.groupIds(), "queue-1")), "a late queued cannot undo a failure");
+
+        Claim retry = claim(group, FENCE + 100).claim();
+        assertTrue(test(em -> DispatchStore.markInFlight(em, retry, FENCE + 10_000)));
+        assertEquals(0, count(em -> DispatchStore.failed(em, claim.attemptId(), claim.groupIds(), FENCE + 200, "stale", FENCE, false)));
+        assertEquals(1, count(em -> DispatchStore.failed(em, retry.attemptId(), retry.groupIds(), FENCE + 300, "again", FENCE + 200, false)));
+        assertEquals(new DispatchStore.Progress(NOW, NOW + 10), inTransaction(em -> DispatchStore.progress(em, List.of(group)).get(group)),
+                "a retry keeps the first failure");
+
+        Claim third = claim(group, FENCE + 300).claim();
+        assertTrue(test(em -> DispatchStore.markInFlight(em, third, FENCE + 10_000)));
+        assertEquals(1, count(em -> DispatchStore.queued(em, third.attemptId(), third.groupIds(), "queue-1")));
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.QUEUED, row.getState());
+            assertEquals("queue-1", row.getIncarnation());
+            assertNull(row.getDueAt());
+            assertNull(row.getFailedSince());
+            return null;
+        });
+        assertEquals(0, count(em -> DispatchStore.deadLettered(em, third.attemptId(), third.groupIds(), "late", NOW)), "a queued group waits");
+    }
+
     private ClaimResult claim(String candidate) {
         return claim(candidate, NOW);
     }
@@ -435,6 +542,14 @@ class DispatchStoreTest {
     private ClaimResult claim(String candidate, long now) {
         return inTransaction(em -> DispatchStore.claim(em, candidate, SOURCE, EPOCH, now, Math.max(FENCE, now + 5_000), CaptureRoute.DIRECT,
                 null, 16));
+    }
+
+    private ClaimResult liveClaim(String candidate, long now) {
+        return inTransaction(em -> DispatchStore.claim(em, candidate, SOURCE, EPOCH, now, now + 5_000, CaptureRoute.DIRECT, null, 16, true));
+    }
+
+    private Refusal recheck(Claim claim, CaptureRoute route, String incarnation) {
+        return inTransaction(em -> DispatchStore.recheck(em, claim, SOURCE, EPOCH, route, incarnation, NOW));
     }
 
     private String group(List<NewObligation> obligations, long dueAt) {

@@ -453,7 +453,7 @@ public final class OutboxRelay implements AutoCloseable {
         return items;
     }
 
-    private static boolean needsUser(SwitchyardPayload item) {
+    static boolean needsUser(SwitchyardPayload item) {
         return item instanceof UserLogout || item instanceof GrantRevoke || item instanceof UserSessions;
     }
 

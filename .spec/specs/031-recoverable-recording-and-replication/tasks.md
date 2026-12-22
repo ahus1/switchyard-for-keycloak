@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-418, dispatching committed work under the common guard; T-417 admits a delivered batch through the staged `ReceiptGate`, whose receipt lookup lets T-418 acknowledge an applied batch without a second apply (`D-370`).
+Next: T-419, dispatching direct work in bounded parallelism; T-418 attempts a group through the staged `GroupDispatch`, whose steps `KeycloakDispatch` runs in job transactions of their own and whose batch `Dispatcher.attempt` sends, so T-419 schedules these attempts on parallel workers (`D-371` to `D-374`).
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -143,11 +143,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-416.
   Outcome: `ReceiptGate` is staged until T-432 and served by the test-only `switchyard-staged` resource; a refusal outside the local epoch or before the marker answers 409, a malformed batch or a missing `Switchyard-Apply-By` 400, and a busy stripe or a concurrent receipt retries through the guard (`D-370`); the target applies through Keycloak's own providers with their deferred session writes, as T-406 proved, so there is no synchronous persister; `WriterBoundaryIT` measures the real receipts instead of the probe's.
 
-- [ ] **T-418 Dispatch committed work under the common guard.**
+- [x] **T-418 Dispatch committed work under the common guard.**
   Implement guarded snapshot reads, terminal replay, dependency checks, attempt reservations, retry fences and due transitions for live proxy and relay sends (`R-SPI-10`, `R-SPI-12`, `R-SPI-30`, `R-SPI-76`, `R-SPI-77`, `R-SPI-89`, `R-SPI-90`, `R-SPI-102`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`).
   Repeat T-408's crash and ordering races with actual reservations and a controlled receiver; stop if the selected mechanism fails.
   Done when: fake clocks and crash barriers distinguish missing and failed outcomes, non-default grace, prior fences, ready-time exhaustion, cancellation before I/O and independent live and relay budgets (`A-100`, `R-TST-37`).
   Prerequisites: T-417.
+  Outcome: `GroupDispatch` holds the staged attempt and `GuardedDispatchIT` the PostgreSQL race; the race found that a session could overtake its user held in another group's failed attempt and that holding back on every failed attempt stalled a hot user, so only an attempt in flight or unanswered before its fence holds back, and a session carries its user's current state (`D-371` to `D-374`).
 
 - [ ] **T-419 Dispatch direct work in bounded parallelism.**
   Coalesce notifications, retain periodic recovery and run independent groups in separate guarded worker transactions (`D-362`, `R-SPI-104`, `R-SPI-118`).
