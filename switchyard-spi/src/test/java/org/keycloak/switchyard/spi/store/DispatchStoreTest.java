@@ -293,8 +293,7 @@ class DispatchStoreTest {
         List<String> ids = obligations(group);
         Claim claim = claim(group).claim();
 
-        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
-                Disposition.deadLetter("not_applicable")), NOW + 10)));
+        assertEquals(1, count(settle(claim, Map.of(group, Disposition.deadLetter("not_applicable")), NOW + 10)));
 
         List<Entry> entries = inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10));
         assertEquals(ids, entries.stream().map(Entry::obligationId).toList());
@@ -308,37 +307,61 @@ class DispatchStoreTest {
     }
 
     @Test
-    void aRetryKeepsTheGroupUntilItsLatestRetryTime() {
+    void aRetryMakesTheGroupPendingAtItsDueTimeWithoutAFence() {
         String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
-        List<String> ids = obligations(group);
         Claim claim = claim(group).claim();
 
-        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.retry(NOW + 100, "timeout"),
-                ids.get(1), Disposition.retry(NOW + 200, "timeout")), NOW + 10)));
+        assertEquals(1, count(settle(claim, Map.of(group, Disposition.retry(NOW + 200, "expired")), NOW + 10)));
 
         inTransaction(em -> {
             SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
             assertEquals(DispatchState.PENDING, row.getState());
             assertEquals(NOW + 200, row.getDueAt());
             assertEquals(NOW + 10, row.getFailedSince());
+            assertEquals("expired", row.getReason());
+            assertNull(row.getRetryFence(), "the controller settled the batch, so nothing of it can still apply");
+            assertEquals(claim.attemptId(), row.getAttemptId(), "a late confirmation of the attempt still retires it");
             return null;
         });
     }
 
+    /** D-376: a confirmation names the attempt and realm and retires all of its groups there, without counting their members. */
     @Test
-    void aGroupRetiresOnlyWhenEveryObligationIsResolved() {
-        String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
-        List<String> ids = obligations(group);
-        Claim claim = claim(group).claim();
+    void aConfirmationRetiresEveryGroupOfTheAttemptInItsRealmAndAStaleOneNothing() {
+        String first = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
+        String second = group(List.of(obligation("user:u1", null)), NOW);
+        Claim claim = claim(first).claim();
+        assertEquals(sorted(first, second), claim.groupIds());
 
-        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved()), NOW)));
-        assertEquals(0, count(em -> DispatchStore.settle(em, UUID.randomUUID().toString(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
-                Disposition.resolved()), NOW)), "another attempt's outcome is stale");
-        assertEquals(2, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", UUID.randomUUID().toString(), Map.of(), NOW)),
+                "another attempt's outcome is stale");
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "other-realm", claim.attemptId(), Map.of(), NOW)),
+                "another realm's batch settles only that realm's groups");
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, "epoch-0", "realm", claim.attemptId(), Map.of(), NOW)));
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW)));
+        assertEquals(3, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
 
-        assertEquals(1, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
-                Disposition.resolved()), NOW)));
+        assertEquals(2, count(settle(claim, Map.of(), NOW)), "an attempt in flight, before the sender recorded the queue");
         assertStoreEmpty();
+        assertEquals(0, count(settle(claim, Map.of(), NOW)), "a repeated confirmation changes nothing");
+        assertEquals(0, count(em -> DispatchStore.queued(em, claim.attemptId(), claim.groupIds(), "queue-1")),
+                "the sender's later acceptance finds nothing");
+    }
+
+    @Test
+    void aFailureSettlesOnlyItsGroupWhileTheOthersOfTheBatchRetireAndADeadLetterStays() {
+        String failing = group(List.of(obligation("user:u1", null)), NOW);
+        String applied = group(List.of(obligation("user:u1", null)), NOW);
+        Claim claim = claim(failing).claim();
+
+        assertEquals(2, count(settle(claim, Map.of(failing, Disposition.deadLetter("no resync")), NOW)));
+
+        inTransaction(em -> {
+            assertNull(em.find(SwitchyardDispatchEntity.class, applied));
+            assertEquals(DispatchState.DEAD_LETTER, em.find(SwitchyardDispatchEntity.class, failing).getState());
+            return null;
+        });
+        assertEquals(0, count(settle(claim, Map.of(), NOW + 1)), "a dead letter waits for the administrator, even for a late confirmation");
     }
 
     @Test
@@ -346,7 +369,7 @@ class DispatchStoreTest {
         String group = group(List.of(obligation("user:u1", null), obligation("user:u2", null)), NOW);
         List<String> ids = obligations(group);
         Claim claim = claim(group).claim();
-        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(1), Disposition.deadLetter("refused")), NOW));
+        count(settle(claim, Map.of(group, Disposition.deadLetter("refused")), NOW));
 
         assertEquals(2, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", List.of(ids.get(1)), NOW + 1)));
 
@@ -360,8 +383,7 @@ class DispatchStoreTest {
             return null;
         });
         assertEquals(ids, obligations(group), "requeue keeps the obligation IDs");
-        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
-                Disposition.resolved()), NOW + 2)), "the old attempt cannot retire the requeued group");
+        assertEquals(0, count(settle(claim, Map.of(), NOW + 2)), "the old attempt cannot retire the requeued group");
         assertEquals(0, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "other-realm", ids, NOW + 2)));
     }
 
@@ -385,8 +407,7 @@ class DispatchStoreTest {
         assertStoreEmpty();
         long receipts = inTransaction(em -> em.createQuery("SELECT COUNT(r) FROM SwitchyardReceiptEntity r", Long.class).getSingleResult());
         assertEquals(0, receipts);
-        assertEquals(0, count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(0), Disposition.resolved(), ids.get(1),
-                Disposition.resolved()), NOW + 2)));
+        assertEquals(0, count(settle(claim, Map.of(), NOW + 2)));
     }
 
     @Test
@@ -394,12 +415,11 @@ class DispatchStoreTest {
         String dead = group(List.of(obligation("user:u1", null)), NOW);
         String pending = group(List.of(obligation("user:u2", null)), NOW + 1_000);
         Claim claim = claim(dead).claim();
-        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(obligations(dead).get(0), Disposition.deadLetter("refused")), NOW));
+        count(settle(claim, Map.of(dead, Disposition.deadLetter("refused")), NOW));
 
         assertEquals(1, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", null, NOW + 1)));
-        claim(dead, FENCE + 1);
-        count(em -> DispatchStore.settle(em, inTransaction(e -> e.find(SwitchyardDispatchEntity.class, dead).getAttemptId()),
-                Map.of(obligations(dead).get(0), Disposition.deadLetter("refused")), FENCE + 1));
+        Claim again = claim(dead, FENCE + 1).claim();
+        count(settle(again, Map.of(dead, Disposition.deadLetter("refused")), FENCE + 1));
         assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", null)));
 
         inTransaction(em -> {
@@ -420,7 +440,7 @@ class DispatchStoreTest {
         });
         List<String> ids = obligations(dead);
         Claim claim = claim(dead).claim();
-        count(em -> DispatchStore.settle(em, claim.attemptId(), Map.of(ids.get(1), Disposition.deadLetter("not_applicable")), NOW));
+        count(settle(claim, Map.of(dead, Disposition.deadLetter("not_applicable")), NOW));
 
         List<OutboxEntryView> entries = inTransaction(em -> new StoreOutboxAdministration(s -> em, SOURCE, () -> EPOCH).entries(null, "realm", 10));
 
@@ -543,6 +563,10 @@ class DispatchStoreTest {
             return null;
         });
         assertEquals(0, count(em -> DispatchStore.deadLettered(em, third.attemptId(), third.groupIds(), "late", NOW)), "a queued group waits");
+    }
+
+    private static Function<EntityManager, Integer> settle(Claim claim, Map<String, Disposition> failures, long now) {
+        return em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), failures, now);
     }
 
     private ClaimResult claim(String candidate) {

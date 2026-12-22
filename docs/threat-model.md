@@ -60,6 +60,7 @@ Out of scope:
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The controller; with the direct route, the other cluster's nodes, to check that it is ready | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The controller | Shared secret as a bearer token |
 | Extension resync endpoint for the controller (`/realms/{realm}/switchyard/resync`) | The controller | Shared secret as a bearer token |
+| Extension outcome endpoint (`/realms/{realm}/switchyard/outcomes`) | The controller | Shared secret as a bearer token; the public listener answers `404` |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Extension outbox endpoint (`/admin/realms/{realm}/switchyard/outbox`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Each cluster's outbox entries (`OUTBOX_ENTRY`, Keycloak 26.7 and later) | The cluster's nodes | Database access; items that cannot be read again sealed under the encryption key |

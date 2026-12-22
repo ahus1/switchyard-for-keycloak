@@ -38,6 +38,7 @@ class PublicBlockIT {
                 "/realms/" + REALM + "/switchyard/apply",
                 "/admin/realms/" + REALM + "/switchyard/resync",
                 "/realms/" + REALM + "/switchyard/resync",
+                "/realms/" + REALM + "/switchyard/outcomes",
                 "/realms/" + REALM + "/%73witchyard/apply",
                 "/admin/realms/" + REALM + "/%73witchyard/resync",
                 "/realms/" + REALM + "/./switchyard/apply",
