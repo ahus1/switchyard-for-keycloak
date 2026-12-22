@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-427, the authoritative route recovered; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs.
+Next: T-428, clone readiness published only after durable confirmation; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -201,10 +201,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-425.
   Outcome: the staged `DecisionWriter` persists proposals above every committed and attempted generation, commits before it publishes and copies afterwards, never copies a wake, restores the freeze only after a definite abort, blocks on uncertainty until a fresh read or a higher cancellation settles it, and initializes once from the retained file or proven first use; the extension's staged decision route commits, copies and reads; T-432 wires the HTTP committer and the transitions, T-427 the recovery.
 
-- [ ] **T-427 Recover the authoritative route.**
+- [x] **T-427 Recover the authoritative route.**
   Restore settled and proposed state, reconcile fresh reports and conditionally sleep obsolete peers (`A-98`, `R-CAP-32`, `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-158`, `R-PRX-160`).
   Done when: `ControllerStateTest` covers every `R-TST-39` crash point, equal-generation conflicts, retired peers, uncertain cancellation, expired drains and established versus new proxies without guessing.
   Prerequisites: T-426.
+  Outcome: the staged `RouteRecovery` restores, resolves, initializes or adopts the authoritative route from the file and fresh reads, proves first use only by the original source, keeps new proxies unready on conflicts or missing evidence, resumes committed drains at their deadline and lists conditional sleeps for obsolete peers; `RouteRecoveryTest` replaces the named `ControllerStateTest`; T-432 runs it at startup.
 
 - [ ] **T-428 Publish clone readiness only after durable confirmation.**
   Implement the member, view, drain and PostgreSQL snapshot barrier in `CaptureMonitor` and `NodeReports`, conditional marker persistence and peer eligibility on both routes (`R-CAP-18`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`).
