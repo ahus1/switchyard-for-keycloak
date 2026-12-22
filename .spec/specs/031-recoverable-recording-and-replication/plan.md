@@ -486,6 +486,30 @@ Deviation: duplicate delivery to another node is covered at the store, where eac
 
 Results: the tests and the module verify (3:07 min) pass.
 
+### Bounded callbacks (T-423)
+
+`OutcomeLedger` holds a window of 10,000 slots per direction, the controller's sending window: an attempt with unresolved obligations takes a slot when the delivery worker claims it, or at admission when the controller parks some of its items, and keeps it until the source acknowledges its outcome (`D-361`, `R-DLV-28`).
+A full window skips the attempts of its direction at the claim, so only that direction pauses, and admission refuses a batch that would park with `OUTCOMES_FULL`, which ingestion answers with `503`; unprotected batches and the other direction go on (`R-DLV-5`, `R-DLV-16`).
+Each settled outcome goes to the slot its attempt holds; else a failed spill write to a reserve outside the window, which the writer-behind limit counts among the hand-offs; else to a free slot; else it waits without a slot, charged at 256 bytes to the queue of the other direction until a slot is freed (`R-DLV-25`).
+An attempt superseded while it waits thus needs no slot at admission, and a slot freed promotes the oldest waiting outcome and wakes the delivery to its target.
+`OutcomeCallbacks` sends the outcomes of one realm and epoch per call, oldest first, to `POST /realms/{realm}/switchyard/outcomes` of the source while it is ready; `2xx` frees the slots, `400` and `404` are logged as errors and dropped, and anything else puts the outcomes back first and retries with backoff, never applying the batch again (`R-DLV-31`, `R-DLV-32`).
+A protected batch whose items are all parked now answers `202` with `QUEUED`, or `APPLIED` when a queued deletion superseded it, instead of `204`, which the extension reads as no answer; a direct answer other than `QUEUED` discards the outcome the ledger would otherwise send.
+`negativePending(source)` counts the failures still unacknowledged, for the switch entry to refuse on.
+
+```shell
+./mvnw -B test -pl switchyard-proxy -Dtest='OutcomeLedgerTest,OutcomeCallbacksTest,IngestionTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- `OutcomeLedgerTest` pauses only the full direction until the source acknowledges; charges a superseded attempt that waits for a slot to its queue; takes the slot of a parking batch at admission or refuses it; keeps a failure pending until acknowledged; frees the slot of a direct answer; takes one realm per callback; and keeps a failed spill write outside the window within the hand-offs.
+- `OutcomeCallbacksTest` reports per realm with the secret and frees the slots on `204`; retries a `503` with the same outcomes and calls only the outcomes endpoint; drops a `400`; and sends nothing while the source is not ready.
+- `IngestionTest` answers `QUEUED` for a protected batch whose items are all parked and `APPLIED` for one a queued deletion superseded.
+
+Deviations: the ledger and `OutcomeCallbacks` stay unwired until T-432, which attaches them, wakes the delivery on a freed slot, exposes the slots in status and metrics, and updates the ingest answers in the reference and the release notes; production batches carry no attempt before then.
+The switch entry refuses on `negativePending` at T-430, and node reports count as idle at T-425.
+Outcomes that wait for a slot stay in memory, charged to the queue's bytes, rather than in a spillable queued group, as their number is bounded by the queue.
+
+Results: the tests and the module verify (3:18 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

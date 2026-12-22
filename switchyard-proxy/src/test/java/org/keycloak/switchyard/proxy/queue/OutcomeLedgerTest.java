@@ -9,6 +9,7 @@ import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBat
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.sync;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.upsert;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -34,6 +35,8 @@ import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptKey;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptOutcome;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Rejection;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Stored;
 
 /**
  * The original items of an attempt through queueing, suppression, spill, parking, echo and the separate resync of parked keys (R-DLV-26, R-DLV-27, R-DLV-30,
@@ -249,5 +252,179 @@ class OutcomeLedgerTest {
         store(batch(BLUE, "u1"));
         deliver(GREEN);
         assertEquals(List.of(), ledger.drain());
+    }
+
+    private static List<Long> seqIds(List<QueuedBatch> claimed) {
+        return claimed.stream().map(QueuedBatch::seqId).toList();
+    }
+
+    private static List<AttemptKey> keys(List<AttemptOutcome> outcomes) {
+        return outcomes.stream().map(AttemptOutcome::attempt).toList();
+    }
+
+    private static SwitchyardBatch inRealm(String realm, SwitchyardBatch b) {
+        return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), realm, b.createdAt(), b.userIds(),
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId());
+    }
+
+    /** The ledger with a window of {@code capacity} slots, for the batches stored from now on. */
+    private OutcomeLedger window(int capacity) {
+        OutcomeLedger small = new OutcomeLedger(capacity);
+        store.trackOutcomes(small);
+        return small;
+    }
+
+    /** R-DLV-31: a full window pauses its direction's attempts only; echoes, resyncs and the other direction go on, and the acknowledgement resumes it. */
+    @Test
+    void aFullWindowPausesOnlyTheAttemptsOfItsDirectionUntilTheSourceAcknowledges() {
+        OutcomeLedger small = window(1);
+        List<ClusterName> freed = new ArrayList<>();
+        small.onSlotFreed(freed::add);
+        SwitchyardBatch first = attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1");
+        SwitchyardBatch second = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
+        long a = store(first);
+        long b = store(second);
+        long echo = store(itemBatch(GREEN, upsert("u3")));
+        long resynced = store(resync(itemBatch(GREEN, upsert("u4"))));
+        long other = store(attempt(itemBatch(BLUE, upsert("u5")), UUID.randomUUID(), "o5"));
+        for (int i = 0; i < 5; i++) {
+            assertTrue(store.store(attempt(itemBatch(GREEN, upsert("q" + i)), UUID.randomUUID(), "q" + i), 10, Limits.inMemory(Long.MAX_VALUE), false).accepted(),
+                    "the window bounds the outcomes, not the queue");
+        }
+
+        assertEquals(List.of(a, echo, resynced), seqIds(store.claimNext(BLUE, 3)), "the second attempt waits for a slot, the batches behind it pass");
+        assertEquals(List.of(other), seqIds(store.claimNext(GREEN, 10)), "the other direction has its own window");
+        assertTrue(store.claim(BLUE, b).isEmpty());
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        assertEquals(List.of(), store.claimNext(BLUE, 10), "the slot stays held until the source acknowledged the outcome");
+
+        List<AttemptOutcome> taken = small.take(GREEN, 10);
+        assertEquals(List.of(key(first)), keys(taken));
+        small.unsent(keys(taken));
+        assertEquals(List.of(), store.claimNext(BLUE, 10), "a callback that did not reach the source frees nothing");
+        small.acknowledged(keys(small.take(GREEN, 10)));
+
+        assertEquals(List.of(BLUE), freed);
+        assertEquals(List.of(b), seqIds(store.claimNext(BLUE, 10)));
+    }
+
+    /** R-DLV-31: an attempt that a logout superseded while queued settles without a slot and waits in memory for one, counted against the queue. */
+    @Test
+    void anAttemptSupersededWhileQueuedWaitsForASlotAndCountsAgainstTheQueue() {
+        OutcomeLedger small = window(1);
+        long held = store(attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
+        store.claimNext(BLUE, 10);
+        SwitchyardBatch gone = attempt(itemBatch(GREEN, sync("s2", "u2", false)), UUID.randomUUID(), "o2");
+        store(gone);
+        store(itemBatch(BLUE, new SessionLogout("s2", "u2")));
+
+        assertEquals(1, small.unslotted(GREEN));
+        assertEquals(10 + InMemoryEventStore.UNSLOTTED_BYTES, store.stats(BLUE).openBytes(), "the claimed batch and the outcome waiting for a slot");
+        store.complete(held, DeliveryOutcome.APPLIED, null);
+        small.acknowledged(keys(small.take(GREEN, 10)));
+
+        assertEquals(0, small.unslotted(GREEN));
+        assertEquals(0, store.stats(BLUE).openBytes());
+        List<AttemptOutcome> promoted = small.take(GREEN, 10);
+        assertEquals(List.of(key(gone)), keys(promoted));
+        assertTrue(promoted.getFirst().confirmed());
+    }
+
+    /** R-DLV-30, R-DLV-31: a batch that parks an item takes its slot at admission, and is refused with nothing parked when none is free. */
+    @Test
+    void aBatchThatParksTakesItsSlotAtAdmissionOrIsRefused() {
+        OutcomeLedger small = window(1);
+        spillGreen();
+        long held = store(attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
+        store.claimNext(BLUE, 10);
+        SwitchyardBatch parks = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
+
+        Stored refused = store.store(parks, 10, FROM_BEHIND, false);
+        assertEquals(Rejection.OUTCOMES_FULL, refused.rejection());
+        assertEquals(0, store.stats(GREEN).parkedKeys());
+        assertEquals(Set.of(), small.unresolved(key(parks)));
+
+        store.complete(held, DeliveryOutcome.APPLIED, null);
+        small.acknowledged(keys(small.take(GREEN, 10)));
+        Stored parked = store.store(parks, 10, FROM_BEHIND, false);
+        assertTrue(parked.parked());
+        assertTrue(parked.withheld(), "the source learns of a parked item only by the callback");
+        assertEquals(1, small.slotsHeld(GREEN));
+        assertEquals(Set.of("o2"), small.unresolved(key(parks)));
+    }
+
+    /** R-DLV-32: a failed attempt stays negative and pending until the source acknowledged its callback. */
+    @Test
+    void aFailedAttemptIsPendingUntilTheSourceAcknowledgesIt() {
+        long failed = store(attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
+        store.claimNext(BLUE, 10);
+        store.complete(failed, DeliveryOutcome.FAILED, "HTTP 422");
+
+        assertEquals(1, ledger.negativePending(GREEN));
+        assertEquals(0, ledger.negativePending(BLUE));
+        ledger.unsent(keys(ledger.take(GREEN, 10)));
+        assertEquals(1, ledger.negativePending(GREEN), "a callback that did not reach the source leaves it pending");
+        ledger.acknowledged(keys(ledger.take(GREEN, 10)));
+        assertEquals(0, ledger.negativePending(GREEN));
+        assertEquals(0, ledger.slotsHeld(GREEN));
+    }
+
+    /** R-DLV-31: the answer to the dispatch told the source, so the outcome needs no callback and frees its slot. */
+    @Test
+    void aDirectAnswerDiscardsTheOutcomeAndFreesItsSlot() {
+        SwitchyardBatch direct = attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1");
+        long seqId = store(direct);
+        assertTrue(store.claim(BLUE, seqId).isPresent());
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        assertEquals(1, ledger.slotsHeld(GREEN));
+
+        store.answeredDirectly(direct);
+
+        assertEquals(0, ledger.slotsHeld(GREEN));
+        assertEquals(List.of(), ledger.take(GREEN, 10));
+    }
+
+    /** R-DLV-28: one callback reports the attempts of one realm and recording epoch, the oldest first. */
+    @Test
+    void aCallbackTakesTheOutcomesOfOneRealmAtATime() {
+        SwitchyardBatch r1 = inRealm("r1", attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
+        SwitchyardBatch r2 = inRealm("r2", attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2"));
+        SwitchyardBatch r1Again = inRealm("r1", attempt(itemBatch(GREEN, upsert("u3")), UUID.randomUUID(), "o3"));
+        store(r1);
+        store(r2);
+        store(r1Again);
+        deliver(BLUE);
+
+        assertEquals(List.of(key(r1), key(r1Again)), keys(ledger.take(GREEN, 10)));
+        assertEquals(List.of(key(r2)), keys(ledger.take(GREEN, 10)));
+        assertEquals(List.of(), ledger.take(GREEN, 10));
+    }
+
+    /** R-PRX-79, R-DLV-32: a spill write failure's outcome waits in a reserve outside the window, which the writer's hand-offs bound. */
+    @Test
+    void aSpillWriteFailureWaitsOutsideTheWindowWithinTheHandOffs() {
+        OutcomeLedger small = window(1);
+        store.maxHandoffs = 2;
+        store.channelWrite = (channel, buffer, position) -> {
+            throw new IOException("No space left on device");
+        };
+        for (int i = 0; i < 3; i++) {
+            assertTrue(store.store(attempt(itemBatch(GREEN, upsert("m" + i)), UUID.randomUUID(), "m" + i), 100, THREE, false).accepted());
+        }
+        store.claimNext(BLUE, 1);
+        assertEquals(1, small.slotsHeld(GREEN), "the window is full");
+
+        for (int i = 0; i < 2; i++) {
+            assertTrue(store.store(attempt(itemBatch(GREEN, upsert("s" + i)), UUID.randomUUID(), "s" + i), 100, THREE, false).accepted());
+            int failures = i + 1;
+            Awaitility.await().pollInterval(Duration.ofMillis(1)).until(() -> small.spillFailuresHeld(GREEN) == failures);
+        }
+        assertEquals(Rejection.WRITER_BEHIND, store.store(attempt(itemBatch(GREEN, upsert("s2")), UUID.randomUUID(), "s2"), 100, THREE, false).rejection(),
+                "the failures held count as the writer's hand-offs");
+        assertEquals(2, small.negativePending(GREEN));
+
+        small.acknowledged(keys(small.take(GREEN, 10)));
+        assertEquals(0, small.spillFailuresHeld(GREEN));
+        assertEquals(1, small.slotsHeld(GREEN), "the reserve held no slot");
     }
 }

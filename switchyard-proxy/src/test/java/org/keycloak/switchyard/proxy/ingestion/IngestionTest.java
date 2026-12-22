@@ -548,6 +548,48 @@ class IngestionTest {
         }
     }
 
+    /** A batch of GREEN as one protected attempt: each item carries an obligation of one group. */
+    private static SwitchyardBatch protectedBatch(org.keycloak.switchyard.common.SwitchyardPayload... payloads) {
+        UUID group = UUID.randomUUID();
+        List<SwitchyardItem> items = java.util.Arrays.stream(payloads).map(p -> SwitchyardItem.of(p, NONCE, BODY, UUID.randomUUID().toString(), group)).toList();
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "master", 1L,
+                List.of("u1"), List.of(), null, items, null, null, "epoch-1", UUID.randomUUID());
+    }
+
+    /** R-DLV-30: a protected batch whose items are all parked learns that their outcome comes by the callback, which the answer without a body cannot say. */
+    @Test
+    void answersQueuedForAProtectedBatchWhoseItemsAreAllParked(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
+            harness.gate = Promise.promise();
+            for (int i = 0; i < 3; i++) {
+                assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome());
+            }
+            assertTrue(harness.own.behindSpill(ClusterName.GREEN));
+
+            IngestResponse answer = harness.ingest(protectedBatch(InMemoryEventStoreTest.upsert("u1")));
+
+            assertEquals(DeliveryOutcome.QUEUED, answer.outcome());
+            assertEquals(1, harness.own.stats(ClusterName.GREEN).parkedKeys());
+            harness.gate.complete();
+        }
+    }
+
+    /** R-PRX-25, R-DLV-30: a protected batch that a queued deletion superseded as a whole is done, and the answer says so. */
+    @Test
+    void answersAppliedForAProtectedBatchThatAQueuedDeletionSuperseded() throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s")) {
+            harness.gate = Promise.promise();
+            harness.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
+                    List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(new org.keycloak.switchyard.common.UserDelete("u1")), null, null, null, null));
+
+            IngestResponse answer = harness.ingest(protectedBatch(InMemoryEventStoreTest.upsert("u1")));
+
+            assertEquals(DeliveryOutcome.APPLIED, answer.outcome());
+            assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
+            harness.gate.complete();
+        }
+    }
+
     private SwitchyardBatch epochBatch(String epoch) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
                 List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, epoch, null);

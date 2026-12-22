@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-423, the bounded callbacks that drain `OutcomeLedger` into `POST /realms/{realm}/switchyard/outcomes`, which T-422 added on the extension; T-432 attaches the ledger to the store.
+Next: T-424, failed spill writes distinguished from corruption; T-432 attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -174,10 +174,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-421.
   Outcome: `POST /realms/{realm}/switchyard/outcomes` settles each attempt's groups in the realm in one commit before it answers, retiring confirmed groups and retrying or dead-lettering failed ones; stale, repeated and early outcomes are no-ops or settle once, and the public listener refuses the path.
 
-- [ ] **T-423 Bound positive and negative callback delivery.**
+- [x] **T-423 Bound positive and negative callback delivery.**
   Reserve per-direction capacity before effects, group waiting outcomes and retry callbacks with backoff, not reapplication (`D-361`, `R-DLV-5`, `R-DLV-16`, `R-DLV-25`, `R-DLV-28`, `R-DLV-31`, `R-DLV-32`).
   Done when: lost replies and a saturated source pause only its direction, spill remains usable, reserved work completes and negative outcomes block switching until recorded (`R-TST-36`, `R-TST-42`).
   Prerequisites: T-422.
+  Outcome: a window of 10,000 slots per direction bounds the attempts whose outcomes the source has not acknowledged; a full window pauses only its direction, a failed spill write waits in a reserve, and `OutcomeCallbacks` retries each realm's outcomes with backoff until the source stores them; T-432 wires both.
 
 - [ ] **T-424 Distinguish failed spill writes from corruption.**
   Roll back failed writes and notify the source to retry; latch unreadable spill faults until restart and distinguish recoverable from unknown work at shutdown (`R-PRX-79`, `R-PRX-80`, `R-DLV-9`, `R-STA-37`).

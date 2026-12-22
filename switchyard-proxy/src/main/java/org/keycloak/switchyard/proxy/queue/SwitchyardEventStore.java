@@ -114,23 +114,32 @@ public interface SwitchyardEventStore {
         /** The batch's admission deadline is missing, malformed or past (R-ING-9). */
         DEADLINE,
         /** The batch's expected target queue incarnation is missing or not the current one (R-ING-10). */
-        QUEUE_ID
+        QUEUE_ID,
+        /** The batch parks an item, and no slot is free for its outcome, as too many wait for the source's acknowledgement (R-DLV-31). */
+        OUTCOMES_FULL
     }
 
     /**
      * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code parked} for a batch from a cluster behind its
      * spill whose items the store parked or dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
      * The {@code queueId} is the target queue's incarnation that admitted or refused the batch through an {@link Admission}, and null without one.
+     * {@code withheld} says the batch's attempt took its outcome slot at admission, as it parks an item: the source learns of it only by the callback, so
+     * the answer says queued whatever its delivery does (R-DLV-30).
      */
-    record Stored(long seqId, Rejection rejection, boolean parked, String queueId) {
+    record Stored(long seqId, Rejection rejection, boolean parked, boolean withheld, String queueId) {
 
         public Stored(long seqId, Rejection rejection, boolean parked) {
-            this(seqId, rejection, parked, null);
+            this(seqId, rejection, parked, false, null);
         }
 
         /** The same result under the queue incarnation {@code id}. */
         public Stored withQueueId(String id) {
-            return new Stored(seqId, rejection, parked, id);
+            return new Stored(seqId, rejection, parked, withheld, id);
+        }
+
+        /** The same result, its outcome withheld for the callback when {@code held}. */
+        public Stored withheld(boolean held) {
+            return new Stored(seqId, rejection, parked, held, queueId);
         }
 
         public static Stored accepted(long seqId) {
@@ -166,6 +175,10 @@ public interface SwitchyardEventStore {
     /** The key of a state snapshot that a cluster behind its spill wrote, parked for the resync after its catch-up (R-PRX-82, R-PRX-85); {@code sessionId} is null except for a session. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ParkedKey(String realm, String userId, String sessionId) {
+    }
+
+    /** The source learned the batch's outcome as applied or failed from the answer to its dispatch, so it needs no callback for it (R-DLV-31). */
+    default void answeredDirectly(SwitchyardBatch batch) {
     }
 
     /** A resync request asks the cluster for the keys: their parked obligations wait for the resync batch that carries them (R-DLV-30). */

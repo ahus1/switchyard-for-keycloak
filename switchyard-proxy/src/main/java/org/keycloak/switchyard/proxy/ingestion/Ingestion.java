@@ -187,8 +187,9 @@ public class Ingestion {
         boolean beforeAnswer = draining || cutover.entering() == target || cutover.switchingRoutes(state);
         SwitchyardEventStore.Limits limits = limits(mode, batch.sourceCluster());
         String queueId;
+        SwitchyardEventStore.Stored stored;
         synchronized (claimLock) {
-            SwitchyardEventStore.Stored stored = admission == null
+            stored = admission == null
                     ? store.store(batch, size, limits, draining, traced)
                     : store.store(batch, size, limits, draining, traced, admission);
             queueId = stored.queueId();
@@ -199,12 +200,21 @@ public class Ingestion {
             if (stored.parked()) {
                 metrics.receivedParked(target);
                 tracing.endIngest(traced, "parked");
-                return Future.succeededFuture();
+                if (batch.attemptId() == null) {
+                    return Future.succeededFuture();
+                }
+                // R-DLV-30: a protected batch learns that its parked items wait for the callback, or that nothing of it is left to deliver
+                if (!stored.withheld()) {
+                    store.answeredDirectly(batch);
+                }
+                return Future.succeededFuture(new IngestResponse(0, stored.withheld() ? DeliveryOutcome.QUEUED : DeliveryOutcome.APPLIED, queueId));
             }
             if (!stored.accepted()) {
                 String reason;
                 if (stored.rejection() == SwitchyardEventStore.Rejection.WRITER_BEHIND) {
                     reason = "the spill's disk for " + target + " is behind: too many batches wait for its writer";
+                } else if (stored.rejection() == SwitchyardEventStore.Rejection.OUTCOMES_FULL) {
+                    reason = "too many outcomes wait for " + batch.sourceCluster() + "'s acknowledgement";
                 } else {
                     reason = "the queue for " + target + " is full (switchyard.queue." + (limits.maySpill() ? "max-size" : "memory-size") + ")";
                 }
@@ -253,10 +263,16 @@ public class Ingestion {
                         tracing.endIngest(traced, "queued");
                     }
                 });
+        boolean withheld = stored.withheld();
         deliverer.send(target, claimed.get()).onSuccess(outcome -> {
             synchronous.get(target).decrementAndGet();
             vertx.cancelTimer(timer);
-            if (promise.tryComplete(new IngestResponse(seqId, outcome, queueId))) {
+            // R-DLV-30: the parked items of a batch wait for their resync, so the answer leaves its outcome to the callback
+            DeliveryOutcome answered = withheld ? DeliveryOutcome.QUEUED : outcome;
+            if (promise.tryComplete(new IngestResponse(seqId, answered, queueId))) {
+                if (answered != DeliveryOutcome.QUEUED) {
+                    store.answeredDirectly(batch);
+                }
                 tracing.endIngest(traced, outcome.name().toLowerCase(Locale.ROOT));
             }
         });
