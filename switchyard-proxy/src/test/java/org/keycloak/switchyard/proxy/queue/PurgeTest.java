@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.queue;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -118,10 +119,15 @@ class PurgeTest {
         assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
     }
 
+    private List<String> queueIds() {
+        return List.of(store.queueId(ClusterName.BLUE), store.queueId(ClusterName.GREEN));
+    }
+
     @Test
     void purgesTheQueueOfTheClusterThatIsNotRoutedTo() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
+        List<String> ids = queueIds();
         long first = store(ClusterName.BLUE, "purge-u1");
         store(ClusterName.BLUE, "purge-u2");
         long last = store(ClusterName.BLUE, "purge-u3");
@@ -130,6 +136,8 @@ class PurgeTest {
 
         var response = purge("GREEN");
         assertEquals(200, response.statusCode());
+        assertEquals(ids.get(0), store.queueId(ClusterName.BLUE), "a purge replaces only the purged queue's ID (R-PRX-37)");
+        assertNotEquals(ids.get(1), store.queueId(ClusterName.GREEN));
         JsonNode body = mapper.readTree(response.body());
         assertEquals("GREEN", body.get("target").asText());
         assertEquals(3, body.get("purged").asLong());
@@ -225,10 +233,12 @@ class PurgeTest {
         store.purge(ClusterName.GREEN);
         store(ClusterName.BLUE, "purge-draining");
         setMode(Mode.DRAINING_TO_GREEN);
+        List<String> ids = queueIds();
         for (ClusterName target : ClusterName.values()) {
             Refusals.assertRefusal(purge(target.name()), 409, StatusCode.PURGE_WHILE_DRAINING, "DRAINING_TO_GREEN", "wait until draining ends");
         }
         assertEquals(1, store.stats(ClusterName.GREEN).pending());
+        assertEquals(ids, queueIds(), "a refused purge changes neither ID (R-TST-35)");
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
     }
@@ -237,7 +247,9 @@ class PurgeTest {
     void rejectsAPurgeForTheClusterTheModeRoutesTo() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
+        List<String> ids = queueIds();
         Refusals.assertRefusal(purge("BLUE"), 409, StatusCode.PURGE_ROUTED_TARGET, "routes to it", "switch to a mode that does not route to BLUE");
+        assertEquals(ids, queueIds(), "a refused purge changes neither ID (R-TST-35)");
 
         setMode(Mode.GREEN);
         store(ClusterName.BLUE, "purge-routed");
@@ -253,8 +265,10 @@ class PurgeTest {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
         awaitGreenReady(true);
+        List<String> ids = queueIds();
         try {
             Refusals.assertRefusal(purge("GREEN"), 409, StatusCode.PURGE_READY_TARGET, "is ready", "stop cluster GREEN");
+            assertEquals(ids, queueIds(), "a refused purge changes neither ID (R-TST-35)");
         } finally {
             awaitGreenReady(false);
         }

@@ -2,6 +2,8 @@
 package org.keycloak.switchyard.proxy.ingestion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -17,10 +19,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.junit.QuarkusTest;
 import io.vertx.core.Promise;
@@ -281,6 +287,11 @@ class IngestionTest {
         }
 
         Harness(Mode mode, String forwardTimeout, java.nio.file.Path spillDirectory) throws Exception {
+            this(mode, forwardTimeout, spillDirectory, null);
+        }
+
+        /** @param deliverable the delivery gate of the worker and the ingestion, or null for readiness alone */
+        Harness(Mode mode, String forwardTimeout, java.nio.file.Path spillDirectory, Predicate<ClusterName> deliverable) throws Exception {
             own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), spillDirectory, mapper);
             server = vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
                 arrivals.incrementAndGet();
@@ -304,11 +315,12 @@ class IngestionTest {
             QueueMetrics metrics = QueueMetricsTest.create(registry, config, own);
             deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics,
                     new org.keycloak.switchyard.proxy.queue.ParkedKeyResync(vertx, config, own, readiness, mapper));
-            worker = new DeliveryWorker(vertx, config, own, readiness, deliverer);
+            Predicate<ClusterName> gate = deliverable == null ? readiness::isReady : deliverable;
+            worker = new DeliveryWorker(vertx, config, own, readiness, deliverer, gate);
             worker.start();
             states = new InMemoryStateStore(mode, Clock.systemUTC());
             ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, states, tracing, metrics,
-                    spillDirectory == null ? new SpillDirectory("", 0, 1024) : new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024));
+                    spillDirectory == null ? new SpillDirectory("", 0, 1024) : new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024), gate);
         }
 
         IngestResponse ingest(ClusterName source) throws Exception {
@@ -533,6 +545,106 @@ class IngestionTest {
             assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
             assertEquals(1, harness.own.stats(ClusterName.GREEN).parkedKeys());
             harness.gate.complete();
+        }
+    }
+
+    private SwitchyardBatch epochBatch(String epoch) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, epoch, null);
+    }
+
+    private static IngestResponse admit(Harness harness, SwitchyardBatch batch, SwitchyardEventStore.Admission admission) throws Exception {
+        return harness.ingestion.admit(batch, 10, Context.root(), admission).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private static Ingestion.AdmissionRefusedException refused(Harness harness, SwitchyardBatch batch, SwitchyardEventStore.Admission admission) {
+        ExecutionException failure = assertThrows(ExecutionException.class, () -> admit(harness, batch, admission));
+        return assertInstanceOf(Ingestion.AdmissionRefusedException.class, failure.getCause());
+    }
+
+    private record AdmissionCase(String established, String epoch, String acceptBy, String expected, SwitchyardEventStore.Rejection reason) {
+    }
+
+    @Test
+    void refusesAtAdmissionWithoutTheEstablishedEpochATimelyDeadlineOrTheCurrentQueueIdAndReturnsTheCurrentId() throws Exception {
+        AtomicReference<String> established = new AtomicReference<>();
+        InMemoryEventStoreTest.TestClock clock = new InMemoryEventStoreTest.TestClock();
+        AdmissionFence fence = new AdmissionFence(established::get, clock);
+        try (Harness harness = new Harness(Mode.BLUE, "10s")) {
+            harness.gate = Promise.promise();
+            long first = harness.ingest(ClusterName.BLUE).seqId();
+            String queueId = harness.own.queueId(ClusterName.GREEN);
+            String inTime = Long.toString(clock.millis() + 100);
+            String past = Long.toString(clock.millis() - 1);
+            List<AdmissionCase> cases = List.of(
+                    new AdmissionCase(null, "e1", inTime, queueId, SwitchyardEventStore.Rejection.EPOCH),
+                    new AdmissionCase("e1", null, inTime, queueId, SwitchyardEventStore.Rejection.EPOCH),
+                    new AdmissionCase("e1", "e0", inTime, queueId, SwitchyardEventStore.Rejection.EPOCH),
+                    new AdmissionCase("e1", "e1", null, queueId, SwitchyardEventStore.Rejection.DEADLINE),
+                    new AdmissionCase("e1", "e1", "soon", queueId, SwitchyardEventStore.Rejection.DEADLINE),
+                    new AdmissionCase("e1", "e1", past, queueId, SwitchyardEventStore.Rejection.DEADLINE),
+                    new AdmissionCase("e1", "e1", inTime, null, SwitchyardEventStore.Rejection.QUEUE_ID),
+                    new AdmissionCase("e1", "e1", inTime, UUID.randomUUID().toString(), SwitchyardEventStore.Rejection.QUEUE_ID));
+            for (AdmissionCase c : cases) {
+                established.set(c.established());
+                SwitchyardBatch batch = epochBatch(c.epoch());
+
+                Ingestion.AdmissionRefusedException refusal = refused(harness, batch, fence.admission(batch, c.acceptBy(), c.expected()));
+
+                assertEquals(c.reason(), refusal.reason(), c.toString());
+                assertEquals(queueId, refusal.queueId(), c.toString());
+                assertEquals(1, harness.own.stats(ClusterName.GREEN).pending() + harness.own.stats(ClusterName.GREEN).inFlight(), c.toString());
+                assertEquals(0, harness.own.stats(ClusterName.GREEN).rejected(), c.toString());
+            }
+            established.set("e1");
+            SwitchyardBatch batch = epochBatch("e1");
+            String atTheDeadline = Long.toString(clock.millis());
+
+            IngestResponse accepted = admit(harness, batch, fence.admission(batch, atTheDeadline, queueId));
+
+            assertEquals(first + 1, accepted.seqId(), "the refused batches took no seqId");
+            assertEquals(DeliveryOutcome.QUEUED, accepted.outcome());
+            assertEquals(queueId, accepted.queueId(), "the answer carries the ID that accepted the batch (R-ING-8)");
+            harness.gate.complete();
+            await(() -> harness.delivered(ClusterName.GREEN) == 2);
+            harness.own.purge(ClusterName.GREEN);
+            Ingestion.AdmissionRefusedException stale = refused(harness, batch, fence.admission(batch, atTheDeadline, queueId));
+            assertEquals(SwitchyardEventStore.Rejection.QUEUE_ID, stale.reason(), "a purge replaced the ID the source expects");
+            assertEquals(harness.own.queueId(ClusterName.GREEN), stale.queueId());
+        }
+    }
+
+    @Test
+    void checksTheDeadlineAtAdmissionAndDeliversAnAdmittedBatchOnlyOnceItsTargetJoinedTheEpochWhateverTheDeadline() throws Exception {
+        for (Mode mode : List.of(Mode.BLUE, Mode.DRAINING_TO_GREEN)) {
+            InMemoryEventStoreTest.TestClock clock = new InMemoryEventStoreTest.TestClock();
+            AdmissionFence fence = new AdmissionFence(() -> "e1", clock);
+            ReadinessMonitor ready = new ReadinessMonitor();
+            EpochGate epochs = new EpochGate(ready, () -> "e1");
+            try (Harness harness = new Harness(mode, "10s", null, epochs)) {
+                ready.update(ClusterName.GREEN, true);
+                String queueId = harness.own.queueId(ClusterName.GREEN);
+                SwitchyardBatch late = epochBatch("e1");
+                SwitchyardEventStore.Admission arrivedInTime = fence.admission(late, Long.toString(clock.millis() + 100), queueId);
+                clock.advance(Duration.ofMillis(101));
+                assertEquals(SwitchyardEventStore.Rejection.DEADLINE, refused(harness, late, arrivedInTime).reason(),
+                        mode + ": a request that arrived in time but reached admission after its deadline is refused (R-ING-9)");
+                SwitchyardBatch batch = epochBatch("e1");
+
+                IngestResponse accepted = admit(harness, batch, fence.admission(batch, Long.toString(clock.millis() + 100), queueId));
+
+                assertEquals(DeliveryOutcome.QUEUED, accepted.outcome(), mode + ": a target outside the epoch is not delivered to before the answer either");
+                clock.advance(Duration.ofSeconds(1));
+                harness.worker.wake(ClusterName.GREEN);
+                Awaitility.await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(2)).until(() -> harness.arrivals.get() == 0);
+                assertEquals(1, harness.own.stats(ClusterName.GREEN).pending(), mode + ": the work waits in the queue (R-ING-6)");
+                epochs.joined(ClusterName.GREEN, "e0");
+                harness.worker.wake(ClusterName.GREEN);
+                Awaitility.await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(2)).until(() -> harness.arrivals.get() == 0);
+                epochs.joined(ClusterName.GREEN, "e1");
+                harness.worker.wake(ClusterName.GREEN);
+                await(() -> harness.delivered(ClusterName.GREEN) == 1);
+            }
         }
     }
 }

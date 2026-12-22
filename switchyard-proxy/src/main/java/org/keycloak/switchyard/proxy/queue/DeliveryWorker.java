@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 import io.vertx.core.Vertx;
 import jakarta.annotation.PostConstruct;
@@ -26,16 +27,24 @@ public class DeliveryWorker {
     private final SwitchyardEventStore store;
     private final ReadinessMonitor readiness;
     private final Deliverer deliverer;
+    private final Predicate<ClusterName> deliverable;
     private volatile long timerId = -1;
 
     @Inject
     public DeliveryWorker(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ReadinessMonitor readiness,
             Deliverer deliverer) {
+        this(vertx, config, store, readiness, deliverer, readiness::isReady);
+    }
+
+    /** @param deliverable whether the worker may deliver to a target, such as an {@code EpochGate} that also requires the target's epoch (R-ING-6) */
+    public DeliveryWorker(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ReadinessMonitor readiness,
+            Deliverer deliverer, Predicate<ClusterName> deliverable) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
+        this.deliverable = deliverable;
     }
 
     @PostConstruct
@@ -61,7 +70,7 @@ public class DeliveryWorker {
     }
 
     private void pump(ClusterName target) {
-        boolean ready = readiness.isReady(target);
+        boolean ready = deliverable.test(target);
         deliverer.expire(target, ready);
         if (!ready) {
             return;

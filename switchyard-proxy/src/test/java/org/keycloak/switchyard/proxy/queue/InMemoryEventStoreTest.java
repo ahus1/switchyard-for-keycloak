@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
@@ -24,8 +25,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
+import io.opentelemetry.context.Context;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -50,7 +53,10 @@ import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.Sequencer;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Admission;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Rejection;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Stored;
 import org.keycloak.switchyard.proxy.routing.RequestHold;
 import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.StateStore;
@@ -744,6 +750,92 @@ public class InMemoryEventStoreTest {
 
     long storeDraining(SwitchyardBatch batch) {
         return store.store(batch, 0, Limits.inMemory(Long.MAX_VALUE), true).seqIdOrThrow();
+    }
+
+    Stored admit(SwitchyardBatch batch, boolean draining, Admission admission) {
+        return store.store(batch, 10, Limits.inMemory(Long.MAX_VALUE), draining, Context.root(), admission);
+    }
+
+    @Test
+    void eachStoreStartsWithFreshQueueIdsAndOnlyAPurgeReplacesThePurgedTargetsId() {
+        String blue = store.queueId(ClusterName.BLUE);
+        String green = store.queueId(ClusterName.GREEN);
+        InMemoryEventStore restarted = new InMemoryEventStore(new InMemorySequencer(), clock);
+
+        assertNotEquals(blue, green);
+        assertNotEquals(blue, restarted.queueId(ClusterName.BLUE), "a restart replaces both IDs (R-DLV-29)");
+        assertNotEquals(green, restarted.queueId(ClusterName.GREEN));
+        long seqId = store.store(batch(ClusterName.BLUE, "a"));
+        assertTrue(store.claim(ClusterName.GREEN, seqId).isPresent());
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        assertEquals(green, store.queueId(ClusterName.GREEN), "work does not replace it");
+        store.purge(ClusterName.GREEN);
+        String purged = store.queueId(ClusterName.GREEN);
+        assertNotEquals(green, purged, "a purge replaces the purged queue's ID (R-PRX-37)");
+        assertEquals(blue, store.queueId(ClusterName.BLUE), "and only that one");
+        store.purge(ClusterName.GREEN);
+        assertNotEquals(purged, store.queueId(ClusterName.GREEN), "also when the queue was empty");
+    }
+
+    @Test
+    void aBatchRefusedAtAdmissionTakesNoSeqIdAndChangesNoQueue() {
+        long queued = store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", false)));
+        for (Rejection reason : List.of(Rejection.EPOCH, Rejection.DEADLINE, Rejection.QUEUE_ID)) {
+            List<String> seen = new ArrayList<>();
+
+            Stored refused = admit(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")), true, id -> {
+                seen.add(id);
+                return reason;
+            });
+
+            assertEquals(reason, refused.rejection());
+            assertEquals(0, refused.seqId());
+            assertEquals(List.of(store.queueId(ClusterName.GREEN)), seen, "the check sees the target queue's current ID");
+            assertEquals(store.queueId(ClusterName.GREEN), refused.queueId(), "and the refusal returns it (R-ING-10)");
+            assertEquals(items(sync("s1", "u", false)), itemsOf(ClusterName.BLUE, queued), "the refused logout drops nothing");
+            assertEquals(1, store.stats(ClusterName.BLUE).pending(), "nor is it echoed while draining");
+            assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
+            assertEquals(0, store.stats(ClusterName.GREEN).pending());
+            assertEquals(0, store.stats(ClusterName.GREEN).rejected(), "a refusal at admission is no rejection of the queue");
+        }
+        Stored accepted = admit(batch(ClusterName.BLUE, "a"), false, id -> null);
+
+        assertEquals(queued + 1, accepted.seqIdOrThrow(), "the refusals took no seqId");
+        assertEquals(store.queueId(ClusterName.GREEN), accepted.queueId(), "an accepted batch carries the ID that accepted it (R-ING-8)");
+    }
+
+    @Test
+    void aPurgeCannotSlipBetweenTheAdmissionCheckAndTheStore() throws Exception {
+        String before = store.queueId(ClusterName.GREEN);
+        Admission expectBefore = id -> id.equals(before) ? null : Rejection.QUEUE_ID;
+        CountDownLatch checking = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Stored> admitted = pool.submit(() -> admit(batch(ClusterName.BLUE, "a"), false, id -> {
+                checking.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return expectBefore.check(id);
+            }));
+            assertTrue(checking.await(5, TimeUnit.SECONDS));
+            Future<SwitchyardEventStore.Purged> purge = pool.submit(() -> store.purge(ClusterName.GREEN));
+            assertThrows(TimeoutException.class, () -> purge.get(100, TimeUnit.MILLISECONDS), "the purge waits for the admission");
+            release.countDown();
+
+            assertEquals(before, admitted.get(5, TimeUnit.SECONDS).queueId());
+            assertEquals(1, purge.get(5, TimeUnit.SECONDS).count(), "the batch admitted under the previous ID is purged with its queue");
+            Stored late = admit(batch(ClusterName.BLUE, "b"), false, expectBefore);
+            assertEquals(Rejection.QUEUE_ID, late.rejection(), "work checked against the previous queue cannot enter its replacement");
+            assertEquals(store.queueId(ClusterName.GREEN), late.queueId());
+            assertNotEquals(before, late.queueId());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
     }
 
     @Test
