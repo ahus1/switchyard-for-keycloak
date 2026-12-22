@@ -74,6 +74,21 @@ public interface SwitchyardEventStore {
         throw new UnsupportedOperationException(getClass().getSimpleName() + " has no queue incarnations");
     }
 
+    /**
+     * The direction from a source to its peer, sampled at once.
+     *
+     * @param queueId the current incarnation of the peer's queue
+     * @param idle whether that incarnation holds nothing of the direction that is unresolved: no batch in memory, in delivery or in the spill, no spill
+     *             fault, no key the source parked, and no attempt or outcome of the source that its acknowledgement has not settled (R-ING-11)
+     */
+    record Direction(String queueId, boolean idle) {
+    }
+
+    /** The direction from {@code source}, from one consistent view of the queue and the outcomes it tracks; it changes nothing (R-ING-8, R-ING-11). */
+    default Direction direction(ClusterName source) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no queue incarnations");
+    }
+
     /** The check of {@link #store(SwitchyardBatch, long, Limits, boolean, Context, Admission)} that runs under the queue's lock. */
     @FunctionalInterface
     interface Admission {

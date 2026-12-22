@@ -52,6 +52,7 @@ import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.DirectSendCounts.Origin;
 import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
@@ -104,8 +105,9 @@ class DispatcherTest {
     private volatile long proxyDelayMillis;
     private volatile long peerDelayMillis;
     private volatile String peerResponseBody = "";
+    private volatile String proxyResponseBody = "";
 
-    private record Seen(String path, String applyBy, String authorization) {
+    private record Seen(String path, String applyBy, String authorization, String queueId) {
     }
 
     @BeforeEach
@@ -120,7 +122,8 @@ class DispatcherTest {
         server.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
             String applyBy = exchange.getRequestHeaders().getFirst("Switchyard-Apply-By");
-            requests.add(new Seen(exchange.getRequestURI().getPath(), applyBy, exchange.getRequestHeaders().getFirst("Authorization")));
+            requests.add(new Seen(exchange.getRequestURI().getPath(), applyBy, exchange.getRequestHeaders().getFirst("Authorization"),
+                    exchange.getRequestHeaders().getFirst("Switchyard-Queue-Id")));
             traceparents.add(String.valueOf(exchange.getRequestHeaders().getFirst("traceparent")));
             try {
                 if (direct && waitPastApplyBy.get()) {
@@ -134,7 +137,7 @@ class DispatcherTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            byte[] response = direct ? peerResponseBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
+            byte[] response = (direct ? peerResponseBody : proxyResponseBody).getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status.get(), response.length == 0 ? -1 : response.length);
             if (response.length > 0) {
                 exchange.getResponseBody().write(response);
@@ -287,12 +290,29 @@ class DispatcherTest {
     void directResyncUsesTheApplyEndpointAndDoesNotFallBack() throws IOException, InterruptedException {
         Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
 
-        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8));
+        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8), null);
 
         assertEquals(1, peerRequests.size());
         assertEquals("/realms/realm/switchyard/apply", peerRequests.getFirst().path());
         assertTrue(Long.parseLong(peerRequests.getFirst().applyBy()) > System.currentTimeMillis());
         assertTrue(proxyRequests.isEmpty());
+    }
+
+    /** R-SPI-115: a proxy send names its expected queue, and the controller's refusal names the current one. */
+    @Test
+    void proxySendsCarryTheExpectedQueueAndARefusalNamesTheCurrentOne() throws IOException, InterruptedException {
+        Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
+        proxyStatus.set(409);
+        proxyResponseBody = "{\"queueId\":\"queue-2\"}";
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "key",
+                "realm", 1L, List.of(), null, null, List.of(), null, null, null, null);
+
+        GroupDispatch.Answer answer = dispatcher.attempt(CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, "queue-1");
+        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8), "queue-1");
+
+        assertEquals(409, answer.status());
+        assertEquals("queue-2", answer.queueId());
+        assertEquals(List.of("queue-1", "queue-1"), proxyRequests.stream().map(Seen::queueId).toList());
     }
 
     @Test
@@ -305,7 +325,7 @@ class DispatcherTest {
             peerStatus.set(status);
             dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
             dispatcher.relay("realm", body, Duration.ofSeconds(2));
-            dispatcher.resync("realm", body);
+            dispatcher.resync("realm", body, null);
         }
         DirectSendCounts second = dispatcher.directSends();
 
@@ -321,7 +341,7 @@ class DispatcherTest {
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.PROXY, null, null, null, null));
         dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         dispatcher.relay("realm", body, Duration.ofSeconds(2));
-        dispatcher.resync("realm", body);
+        dispatcher.resync("realm", body, null);
         assertEquals(second.counts(), dispatcher.directSends().counts());
     }
 
@@ -332,7 +352,7 @@ class DispatcherTest {
         byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         slow.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         slow.relay("realm", body, Duration.ofMillis(100));
-        assertThrows(IOException.class, () -> slow.resync("realm", body));
+        assertThrows(IOException.class, () -> slow.resync("realm", body, null));
         DirectSendCounts timedOut = slow.directSends();
         for (Origin origin : Origin.values()) {
             assertEquals(1, attempts(timedOut, origin, Outcome.TIMEOUT), origin.toString());
@@ -346,7 +366,7 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW);
         refused.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         refused.relay("realm", body, Duration.ofSeconds(1));
-        assertThrows(IOException.class, () -> refused.resync("realm", body));
+        assertThrows(IOException.class, () -> refused.resync("realm", body, null));
         DirectSendCounts failed = refused.directSends();
         for (Origin origin : Origin.values()) {
             assertEquals(1, attempts(failed, origin, Outcome.FAILURE), origin.toString());
@@ -377,7 +397,7 @@ class DispatcherTest {
         byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
         dispatcher.relay("realm", body, Duration.ofSeconds(2));
-        assertThrows(IOException.class, () -> dispatcher.resync("realm", body));
+        assertThrows(IOException.class, () -> dispatcher.resync("realm", body, null));
         DirectSendCounts counts = dispatcher.directSends();
         for (Origin origin : Origin.values()) {
             assertEquals(1, attempts(counts, origin, Outcome.FAILURE), origin.toString());

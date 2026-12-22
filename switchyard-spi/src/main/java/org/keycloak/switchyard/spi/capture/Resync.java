@@ -197,7 +197,8 @@ public final class Resync {
             if (withoutRows) {
                 dispatcher.sentWithoutRows(summary);
             }
-            HttpResponse<String> response = dispatcher.resync(realm.getName(), body);
+            // R-SPI-115: T-432 sends the expected queue that a node report names
+            HttpResponse<String> response = dispatcher.resync(realm.getName(), body, null);
             LOG.infof("Resync of %s: the destination responded %d", summary, response.statusCode());
             return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
         } catch (JsonProcessingException e) {

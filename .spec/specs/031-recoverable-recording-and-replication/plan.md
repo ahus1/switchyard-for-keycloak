@@ -539,6 +539,34 @@ Removing resync bodies and the outbox flag from failure handling stays with T-43
 
 Results: the tests, `SpillIT`, the module verify (3:19 min), `dev/ci.sh lint docs` and CheckIds pass.
 
+### Stranded queue acceptances (T-425)
+
+The controller answers a node report with the target queue's current incarnation ID, whether the target is ready for the reporter's recording epoch, and whether the direction from the reporter to that target is idle (`R-ING-11`).
+A direction is idle only when its target queue holds nothing pending, in flight or spilled and has no spill fault, the source's spill parks no key, and the `OutcomeLedger` keeps nothing of that source; the store reads the queue and then the ledger under its lock, so work moving from one to the other cannot slip between them.
+On the extension, every proxy send and resync carries the queue its order was checked against in `Switchyard-Queue-Id`, and an attempt on the proxy route without a known queue claims nothing and asks for a node report (`R-SPI-115`).
+A refusal naming another queue fails the attempt as certain, so its groups retry with backoff and recheck their order, and only asks for a node report; the named ID is never substituted.
+A queued acceptance still records its queue (`R-SPI-106`).
+`QueueRecovery` makes every group accepted into another queue due again when a reply names a new one, also the first one after a restart, page by page in key order (`R-SPI-107`); an acceptance committing after the new queue was published reschedules itself, so the sweep cannot pass it.
+Before each report it reads a page of the groups queued in the known queue, rotating through them, and a fresh reply for that queue and the current epoch that finds the target ready and the direction idle makes them due again (`R-SPI-117`).
+Every reschedule is a compare-and-set on the version read and the state `QUEUED`, so a group that an outcome settled, or that another node rescheduled, stays as it is; the group keeps its attempt, so a late outcome still settles it, and its obligation IDs, so the target recognises what it applied.
+
+```shell
+./mvnw -B test -pl switchyard-proxy -Dtest='NodeRepliesTest,OutcomeLedgerTest,SpillTest' -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B test -pl switchyard-spi -Dtest='GroupDispatchTest,DispatcherTest,DispatchStoreTest,DirectDeliveryTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- `NodeRepliesTest` reports the target ready only for the reporter's epoch, busy only in the direction with work, and a new queue ID after a purge.
+- `OutcomeLedgerTest` keeps only its own direction from idle in each busy state: queued, in delivery, an outcome waiting, a callback sending or failed, an acknowledgement, and a parked key during spill catch-up.
+- `SpillTest` keeps a faulted direction busy after a purge, and only that one.
+- `GroupDispatchTest` sends the expected queue, claims nothing without one, retries a mismatch after a backoff with a refresh, reschedules an acceptance into a queue replaced meanwhile, sweeps the other queues' groups after a restart across pages, and retries stranded groups only on a fresh idle reply, keeping their attempt and obligations, without reviving a settled group, and once for two competing nodes.
+- `DispatcherTest` sends the header on a proxy attempt and resync and reads the current queue from a refusal.
+
+Deviations: the controller's node-report route still answers `204`, and `NodeReporter` neither sends the poll nor feeds the reply to `QueueRecovery` before T-432, which wires `NodeReplies`, `QueueRecovery` and the expected ID of `Resync`.
+`NodeRepliesTest` and `GroupDispatchTest` stand in for the `NodeReportsTest` and `OutboxRelayTest` the mapping names, as the reply and the recovery live in these components.
+That the recovery repeats no effect at the target end to end needs the receipts in production and is proved at T-437.
+
+Results: the tests, the module verify (3:23 min), `dev/ci.sh lint docs` and CheckIds pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

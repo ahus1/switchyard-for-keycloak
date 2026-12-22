@@ -292,9 +292,11 @@ public final class Dispatcher {
     /**
      * Sends a batch of the common dispatch path and waits at most {@code timeoutMillis} for the whole exchange, as the guard holds its locks
      * meanwhile; never throws. The deadline goes into {@code Switchyard-Apply-By} on the direct route and into {@code Switchyard-Accept-By} on
-     * the proxy route, whose answer names the outcome and the accepting queue (R-SPI-89, R-SPI-111). Staged: nothing in production calls it yet.
+     * the proxy route, whose answer names the outcome and the accepting queue (R-SPI-89, R-SPI-111). A proxy send carries the queue its ordering
+     * was checked against in {@code Switchyard-Queue-Id}, and a refusal names the current one (R-SPI-115). Staged: nothing in production calls it
+     * yet.
      */
-    public GroupDispatch.Answer attempt(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis) {
+    public GroupDispatch.Answer attempt(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue) {
         boolean direct = route == CaptureRoute.DIRECT;
         URI destination = destination(batch.realm(), direct);
         if (destination == null) {
@@ -308,14 +310,15 @@ public final class Dispatcher {
         }
         metrics.batchBytes(body.length);
         Duration timeout = Duration.ofMillis(Math.max(1, timeoutMillis));
-        HttpRequest request = request(destination, body, timeout, direct ? WireHeaders.APPLY_BY : WireHeaders.ACCEPT_BY, deadline);
+        HttpRequest request = request(destination, body, timeout, direct ? WireHeaders.APPLY_BY : WireHeaders.ACCEPT_BY, deadline,
+                direct ? null : expectedQueue);
         CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
             reached(direct, true);
             if (response.statusCode() / 100 != 2) {
                 String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
-                return new GroupDispatch.Answer(response.statusCode(), null, null,
+                return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
                         destinationName(direct) + " responded " + response.statusCode() + refusal, true);
             }
             if (direct) {
@@ -410,7 +413,7 @@ public final class Dispatcher {
      * Sends a resync batch to the route's destination and returns its response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
      * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269).
      */
-    HttpResponse<String> resync(String realm, byte[] body) throws IOException, InterruptedException {
+    HttpResponse<String> resync(String realm, byte[] body, String expectedQueue) throws IOException, InterruptedException {
         boolean direct = capture.route() == CaptureRoute.DIRECT;
         long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
         URI destination = destination(realm, direct);
@@ -420,7 +423,8 @@ public final class Dispatcher {
             throw new IOException("the other cluster's peer-url is not configured");
         }
         try {
-            HttpResponse<String> response = http.send(request(destination, body, config.dispatchTimeout(), direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(request(destination, body, config.dispatchTimeout(), WireHeaders.APPLY_BY,
+                    direct ? applyBy : null, direct ? null : expectedQueue), HttpResponse.BodyHandlers.ofString());
             directAttempt(direct, Origin.RESYNC, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
             return response;
         } catch (IOException e) {
@@ -440,10 +444,10 @@ public final class Dispatcher {
 
     // R-TRC-1: the context of the current span, which is the dispatch span
     private HttpRequest request(URI destination, byte[] body, Duration timeout, Long applyBy) {
-        return request(destination, body, timeout, WireHeaders.APPLY_BY, applyBy);
+        return request(destination, body, timeout, WireHeaders.APPLY_BY, applyBy, null);
     }
 
-    private HttpRequest request(URI destination, byte[] body, Duration timeout, String deadlineHeader, Long deadline) {
+    private HttpRequest request(URI destination, byte[] body, Duration timeout, String deadlineHeader, Long deadline, String expectedQueue) {
         HttpRequest.Builder request = HttpRequest.newBuilder(destination)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
@@ -454,8 +458,23 @@ public final class Dispatcher {
         if (deadline != null) {
             request.header(deadlineHeader, deadline.toString());
         }
+        if (expectedQueue != null) {
+            request.header(WireHeaders.QUEUE_ID, expectedQueue);
+        }
         Tracing.inject(request);
         return request.build();
+    }
+
+    /** The queue that a refusal of the controller names as current, as a hint to refresh, or {@code null} (R-SPI-115). */
+    private static String currentQueue(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(body, IngestResponse.class).queueId();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private URI destination(String realm, boolean direct) {

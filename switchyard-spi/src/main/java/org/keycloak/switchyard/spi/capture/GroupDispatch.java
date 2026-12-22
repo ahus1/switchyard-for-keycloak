@@ -113,10 +113,21 @@ public final class GroupDispatch {
 
     /**
      * Sends a batch; {@code deadline} goes into {@code Switchyard-Apply-By} on the direct route and {@code Switchyard-Accept-By} on the proxy
-     * route; never throws.
+     * route, as does {@code expectedQueue} into {@code Switchyard-Queue-Id}; never throws.
      */
     public interface Sender {
-        Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis);
+        Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue);
+    }
+
+    /** The controller's target queue as the last node report named it (R-SPI-115). */
+    @FunctionalInterface
+    public interface QueueView {
+        /** The incarnation ID of the target queue, or {@code null} before a node report named one. */
+        String current();
+
+        /** The controller named {@code named} instead of the expected queue, or none is known: a hint to ask a node report, never authority. */
+        default void refresh(String named) {
+        }
     }
 
     /**
@@ -158,6 +169,8 @@ public final class GroupDispatch {
     public enum Kind {
         /** Not recording, so there was nothing to claim. */
         IDLE,
+        /** On the proxy route before a node report named the target queue, so nothing was claimed (R-SPI-115). */
+        NO_QUEUE,
         /** The claim was refused. */
         REFUSED,
         /** Released before any I/O, keeping what the groups held before. */
@@ -178,7 +191,7 @@ public final class GroupDispatch {
     private final Settings settings;
     private final ItemCipher cipher;
     private final Supplier<CaptureRecord> view;
-    private final Supplier<String> queue;
+    private final QueueView queue;
     private final Readiness readiness;
     private final Transactions transactions;
     private final Guarded guarded;
@@ -186,7 +199,7 @@ public final class GroupDispatch {
     private final LongSupplier clock;
     private final Barrier barrier;
 
-    public GroupDispatch(Settings settings, ItemCipher cipher, Supplier<CaptureRecord> view, Supplier<String> queue, Readiness readiness,
+    public GroupDispatch(Settings settings, ItemCipher cipher, Supplier<CaptureRecord> view, QueueView queue, Readiness readiness,
             Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier) {
         this.settings = settings;
         this.cipher = cipher;
@@ -209,7 +222,11 @@ public final class GroupDispatch {
         CaptureRoute route = record.route();
         String epoch = record.recordingEpoch();
         // R-SPI-76: a queue acceptance lets a send through the same queue pass, never a direct send
-        String incarnation = route == CaptureRoute.PROXY ? queue.get() : null;
+        String incarnation = route == CaptureRoute.PROXY ? queue.current() : null;
+        if (route == CaptureRoute.PROXY && incarnation == null) {
+            queue.refresh(null);
+            return new Result(Kind.NO_QUEUE, null, null, List.of(groupId), "no node report named the controller's queue yet");
+        }
         Budget budget = origin == Origin.LIVE ? settings.live() : settings.relay();
         long start = clock.getAsLong();
         long lockDeadline = start + budget.lockMillis();
@@ -307,7 +324,7 @@ public final class GroupDispatch {
                     }
                     SwitchyardBatch batch = batch(snapshots, realm.getValue());
                     answer[0] = batch.items().isEmpty() ? null
-                            : sender.send(route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()));
+                            : sender.send(route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()), incarnation);
                     barrier.at(Point.ANSWERED);
                 });
                 if (cancelled[0] != null) {
@@ -386,6 +403,21 @@ public final class GroupDispatch {
             return result(Kind.CANCELLED, reason);
         }
 
+        /**
+         * An acceptance that committed after a node report replaced its queue may be behind that queue's sweep: it becomes due again, as the
+         * sweep would have made it (R-SPI-107).
+         */
+        private void recheck(Map<String, List<String>> queued, long now) {
+            String current = queue.current();
+            List<String> obsolete = queued.entrySet().stream()
+                    .filter(accepted -> current != null && !current.equals(accepted.getKey()))
+                    .flatMap(accepted -> accepted.getValue().stream())
+                    .toList();
+            if (!obsolete.isEmpty()) {
+                transactions.call(em -> DispatchStore.rescheduleObsolete(em, obsolete, current, now));
+            }
+        }
+
         // D-376: each realm's batch settles its own groups; a group spanning realms takes the worst of their answers
         private Result outcome(Map<String, Answer> answers, Map<String, Set<String>> realmsOf) {
             long now = clock.getAsLong();
@@ -462,6 +494,13 @@ public final class GroupDispatch {
                 }
                 return changed + (expired.isEmpty() ? 0 : DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now));
             });
+            recheck(queued, now);
+            for (Answer failure : failed.keySet()) {
+                if (failure.queueId() != null && !failure.queueId().equals(incarnation)) {
+                    // R-SPI-115: the groups retry with backoff and recheck their order then; the named queue is only a hint
+                    queue.refresh(failure.queueId());
+                }
+            }
             if (failed.isEmpty()) {
                 return result(queued.isEmpty() ? Kind.DELIVERED : Kind.QUEUED, null);
             }

@@ -486,6 +486,18 @@ public final class OutcomeLedger {
         }
     }
 
+    /**
+     * Whether nothing of the source is left: no attempt still tracked, no outcome waiting for or on its callback, in the window, in the reserve or
+     * without a slot, and no parked obligation waiting for its resync (R-ING-11).
+     */
+    public synchronized boolean idle(ClusterName source) {
+        Predicate<AttemptKey> own = key -> key.source() == source;
+        return slots.get(source).isEmpty() && unslotted.get(source).isEmpty() && attempts.keySet().stream().noneMatch(own)
+                && waiting.keySet().stream().noneMatch(own) && sending.keySet().stream().noneMatch(own) && reserve.stream().noneMatch(own)
+                && parked.get(source).isEmpty() && expected.get(source).isEmpty()
+                && linked.values().stream().flatMap(byKey -> byKey.values().stream()).flatMap(List::stream).noneMatch(ref -> own.test(ref.attempt()));
+    }
+
     /** The source's slots in use, for the status and tests. */
     public synchronized int slotsHeld(ClusterName source) {
         return slots.get(source).size();
