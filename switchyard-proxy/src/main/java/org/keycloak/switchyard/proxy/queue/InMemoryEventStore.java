@@ -8,10 +8,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,6 +48,7 @@ import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.ItemKind;
 import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -58,6 +62,7 @@ import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.Sequencer;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.Ref;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.BehindAction;
 
 /**
@@ -258,6 +263,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private final List<Consumer<ClusterName>> readBackListeners = new CopyOnWriteArrayList<>();
     private SpillCipher cipher;
     private boolean closed;
+    /** Tracks the original items through the queue (R-DLV-30, D-361); staged, so the production store runs without it until the switch-over. */
+    private OutcomeLedger ledger;
 
     // Seams for the tests: the bound of the hand-offs and the write of a buffer.
     public int maxHandoffs = MAX_HANDOFFS;
@@ -317,6 +324,31 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return stored;
     }
 
+    /** Tracks what becomes of the original items of the batches stored from now on. */
+    public void trackOutcomes(OutcomeLedger ledger) {
+        synchronized (lock) {
+            this.ledger = ledger;
+        }
+    }
+
+    @Override
+    public void expectResync(ClusterName cluster, Collection<ParkedKey> keys) {
+        synchronized (lock) {
+            if (ledger != null) {
+                ledger.expect(cluster, keys);
+            }
+        }
+    }
+
+    @Override
+    public void resyncAnswered(ClusterName cluster, Collection<ParkedKey> keys) {
+        synchronized (lock) {
+            if (ledger != null) {
+                ledger.answered(cluster, keys);
+            }
+        }
+    }
+
     @Override
     public String queueId(ClusterName target) {
         synchronized (lock) {
@@ -347,6 +379,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         BehindSplit split = limits.sourceUnserved() && behindSpill(origin) ? split(batch) : null;
         SwitchyardBatch incoming = split == null ? batch : split.rest();
         if (split != null && split.changed() && incoming.items().isEmpty()) {
+            accepted(batch);
             applySplit(origin, batch, split, logged);
             return Stored.parkedAll();
         }
@@ -368,11 +401,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             queue.rejected++;
             return Stored.rejected(Rejection.WRITER_BEHIND);
         }
+        accepted(batch);
         List<SwitchyardItem> logouts = incoming.items().stream().filter(InMemoryEventStore::supersedes).toList();
         if (!logouts.isEmpty()) {
             supersede(origin, logouts);
         }
         SwitchyardBatch stored = dropSuperseded(origin, queue, incoming);
+        superseded(0, incoming, without(incoming.items(), stored.items()));
         if (stored.items().isEmpty() && !incoming.items().isEmpty()) {
             // R-PRX-25, R-PRX-84: a batch that lost its last item to a logout takes neither a seqId nor a delivery
             if (split != null) {
@@ -381,6 +416,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             return Stored.parkedAll();
         }
         long seqId = sequencer.next();
+        if (ledger != null && Boolean.TRUE.equals(stored.resync())) {
+            // R-DLV-30: a resync of parked keys carries their obligations until its delivery settles
+            for (SwitchyardItem item : stored.items()) {
+                ParkedKey key = resyncKey(stored, item);
+                ledger.link(seqId, key, ledger.takeExpected(stored.sourceCluster(), key));
+            }
+        }
         Set<String> keys = keys(incoming);
         if (toSpill) {
             spill.memorySize = limits.memorySize();
@@ -558,6 +600,56 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return batch.rebuilt(batch.batchId(), items);
     }
 
+    /** The items of {@code all} that {@code kept} no longer holds, by identity. */
+    private static List<SwitchyardItem> without(List<SwitchyardItem> all, List<SwitchyardItem> kept) {
+        if (all.size() == kept.size()) {
+            return List.of();
+        }
+        Set<SwitchyardItem> remaining = Collections.newSetFromMap(new IdentityHashMap<>());
+        remaining.addAll(kept);
+        return all.stream().filter(item -> !remaining.contains(item)).toList();
+    }
+
+    /** The key under which a cluster behind its spill parks the item (R-PRX-82). */
+    private static ParkedKey parkedKey(SwitchyardBatch batch, SwitchyardItem item) {
+        return new ParkedKey(batch.realm(), item.userId(), isSync(item) ? clear(item).sessionId() : null);
+    }
+
+    /** The key whose parked obligations an item of a resync carries: an ended session comes back as its logout (R-RSY-1). */
+    private static ParkedKey resyncKey(SwitchyardBatch batch, SwitchyardItem item) {
+        boolean session = isSync(item) || SessionLogout.TYPE.equals(item.type());
+        return new ParkedKey(batch.realm(), item.userId(), session ? clear(item).sessionId() : null);
+    }
+
+    /** The queue accepted the batch: its original items are tracked until their outcome is known. */
+    private void accepted(SwitchyardBatch batch) {
+        if (ledger != null) {
+            ledger.accepted(batch);
+        }
+    }
+
+    /**
+     * A logout or deletion suppressed the items: the original ones and the parked obligations a resync carried for them are superseded (R-DLV-30).
+     *
+     * @param seqId the queued batch's, or 0 for a batch being ingested
+     */
+    private void superseded(long seqId, SwitchyardBatch batch, List<SwitchyardItem> dropped) {
+        if (ledger == null || dropped.isEmpty()) {
+            return;
+        }
+        ledger.resolve(OutcomeLedger.refs(batch, dropped), Disposition.SUPERSEDED);
+        if (Boolean.TRUE.equals(batch.resync())) {
+            for (SwitchyardItem item : dropped) {
+                ParkedKey key = resyncKey(batch, item);
+                if (seqId == 0) {
+                    ledger.resolve(ledger.takeExpected(batch.sourceCluster(), key), Disposition.SUPERSEDED);
+                } else {
+                    ledger.resolveLinked(seqId, key, Disposition.SUPERSEDED);
+                }
+            }
+        }
+    }
+
     /** The chain key of the user or session that the logout or deletion names; the batch of an item that it removes names the same one (D-25). */
     private static String logoutKey(SwitchyardItem logout) {
         boolean session = SessionLogout.TYPE.equals(logout.type());
@@ -598,6 +690,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             List<SwitchyardItem> kept = without(entry.batch.items(), logouts, false);
             if (kept.size() != entry.batch.items().size()) {
                 queue.droppedItems += entry.batch.items().size() - kept.size();
+                superseded(entry.seqId, entry.batch, without(entry.batch.items(), kept));
                 entry.batch = withItems(entry.batch, kept);
                 if (kept.isEmpty()) {
                     end(queue, entry, End.SUPERSEDED);
@@ -697,7 +790,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 dropped.add(item);
             } else if (actions.contains(BehindAction.PARKED)) {
                 parkedItems.add(item);
-                parked.add(new ParkedKey(batch.realm(), item.userId(), isSync(item) ? clear(item).sessionId() : null));
+                parked.add(parkedKey(batch, item));
             } else {
                 kept.add(item);
             }
@@ -720,7 +813,24 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         countBehind(origin, split.dropped(), BehindAction.DROPPED, logged);
         logged.droppedPuts.addAll(split.dropped());
         for (ParkedKey key : split.parked()) {
-            park(batch.sourceCluster(), origin, key);
+            boolean kept = park(batch.sourceCluster(), origin, key);
+            if (ledger != null) {
+                // R-DLV-30: the parked items' obligations stay unresolved with their key, a resync's included, until the key's resync settles
+                List<Ref> refs = new ArrayList<>(OutcomeLedger.refs(batch, split.parkedItems().stream().filter(i -> parkedKey(batch, i).equals(key)).toList()));
+                if (Boolean.TRUE.equals(batch.resync())) {
+                    refs.addAll(ledger.takeExpected(batch.sourceCluster(), resyncKey(batch, split.parkedItems().stream()
+                            .filter(i -> parkedKey(batch, i).equals(key)).findFirst().orElseThrow())));
+                }
+                if (kept) {
+                    ledger.park(batch.sourceCluster(), key, refs);
+                } else {
+                    ledger.resolve(refs, Disposition.FAILED);
+                }
+            }
+        }
+        if (ledger != null) {
+            // a single-use put is deliberately left out for a cluster behind its spill (R-PRX-82)
+            ledger.resolve(OutcomeLedger.refs(batch, split.dropped()), Disposition.SUPERSEDED);
         }
     }
 
@@ -732,12 +842,12 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
-    /** R-PRX-85: hands the key to the cluster's writer; a key that finds its queue full is lost, as one whose write fails will be. */
-    private void park(ClusterName cluster, Queue origin, ParkedKey key) {
+    /** R-PRX-85: hands the key to the cluster's writer; a key that finds its queue full is lost, as one whose write fails will be; whether it was kept. */
+    private boolean park(ClusterName cluster, Queue origin, ParkedKey key) {
         Spill spill = origin.spill;
         if (spill.handoffs.size() >= maxHandoffs) {
             spill.lostKeys++;
-            return;
+            return false;
         }
         if (spill.keyFile == null) {
             if (cipher == null) {
@@ -753,6 +863,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         spill.parkedKeys++;
         spill.handoffs.add(new KeyWork(++spill.keySeq, key, spill.keyFile));
         lock.notifyAll();
+        return true;
     }
 
     /** What to log once the store's lock is released (R-LOG-9). */
@@ -876,6 +987,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             lost = spill.parkedKeys;
             spill.lostKeys += lost;
             retireKeys(spill);
+            if (ledger != null) {
+                ledger.lostKeys(cluster);
+            }
             generation = spill.keyGeneration;
         }
         LOG.errorf("The key file of cluster %s cannot be read (%s); its %d parked keys are lost, and the cluster needs a resync from the Keycloak log", cluster, cause, lost);
@@ -996,6 +1110,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         freed(queue, entry.size);
         if (how == End.APPLIED) {
             queue.delivered++;
+        }
+        if (ledger != null && how != End.PURGED) {
+            Disposition disposition = switch (how) {
+                case APPLIED -> Disposition.APPLIED;
+                case SUPERSEDED -> Disposition.SUPERSEDED;
+                default -> Disposition.FAILED;
+            };
+            ledger.resolve(OutcomeLedger.refs(entry.batch, entry.batch.items()), disposition);
+            ledger.ended(entry.seqId, disposition);
         }
     }
 
@@ -1182,6 +1305,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             long keys = spill.parkedKeys;
             if (spill.keyFile != null) {
                 retireKeys(spill);
+            }
+            if (ledger != null) {
+                // purge is not supersession: the queue's groups get no outcome, and the cluster's parked obligations lose their resync (R-DLV-30)
+                ledger.abandon(target);
+                ledger.lostKeys(target);
             }
             long failedBatches = queue.clearFailed();
             // R-PRX-37: only the purged queue gets a new incarnation, in the same step as its purge
@@ -1421,6 +1549,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                                 spill.keyBytes += written;
                             } else {
                                 spill.lostKeys++;
+                                if (ledger != null) {
+                                    ledger.lostKey(target, key.key());
+                                }
                                 if (--spill.parkedKeys == 0) {
                                     retireKeys(spill);
                                 }
@@ -1489,6 +1620,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 BatchSummary.of(work.batch().batchId(), work.batch().realm(), work.batch().items()).resync());
         queue.fail(failed);
         queue.lastError = reason;
+        if (ledger != null) {
+            ledger.resolve(OutcomeLedger.refs(work.batch(), work.batch().items()), Disposition.FAILED);
+            ledger.ended(work.seqId(), Disposition.FAILED);
+        }
         endIfDrained(spill);
         return failed;
     }

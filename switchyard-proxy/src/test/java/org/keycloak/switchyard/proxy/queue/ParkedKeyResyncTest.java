@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.ObligationOutcomes.Disposition;
+import org.keycloak.switchyard.common.ObligationOutcomes.Entry;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.proxy.FakeCluster;
@@ -47,6 +50,7 @@ import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger.GroupOutcome;
 import org.keycloak.switchyard.proxy.queue.ParkedKeyResync.Outcome;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 
@@ -303,6 +307,43 @@ class ParkedKeyResyncTest {
         assertEquals(3, resync.resyncs(GREEN, Outcome.RETRIED));
         assertEquals(1, resync.resyncs(GREEN, Outcome.ACCEPTED));
         assertEquals(0, resync.resyncs(GREEN, Outcome.FAILED));
+    }
+
+    private static SwitchyardBatch inRealm(String realm, SwitchyardBatch b) {
+        return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), realm, b.createdAt(), b.userIds(),
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId());
+    }
+
+    /** R-DLV-30, R-TST-36: the resync batch that answers carries the obligations of its keys; a key it leaves out fails, and only that key's obligation. */
+    @Test
+    void theResyncBatchOfTheAnswerCarriesTheParkedObligationsAndAKeyItLeavesOutFails() {
+        OutcomeLedger ledger = new OutcomeLedger();
+        store.trackOutcomes(ledger);
+        spillGreen();
+        UUID group = UUID.randomUUID();
+        store.store(inRealm("r1", OutcomeLedgerTest.attempt(itemBatch(GREEN, upsert("u1"), upsert("u2")), group, "o1", "o2")), 1, FROM_BEHIND, false);
+        green.resyncAnswer = call -> {
+            // the extension sends the current state of u1 only, u2 having gone meanwhile, before it answers
+            store.store(inRealm("r1", OutcomeLedgerTest.resync(itemBatch(GREEN, upsert("u1")))), 1, Limits.inMemory(Long.MAX_VALUE), false);
+            return CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
+        };
+        startResync("5s");
+        catchUp();
+        await("the resync answered", () -> resync.resyncs(GREEN, Outcome.ACCEPTED) == 1);
+        List<GroupOutcome> answered = ledger.drain();
+        assertEquals(1, answered.size());
+        assertFalse(answered.getFirst().settled(), "u1 waits for its resync batch");
+        assertEquals(List.of(new Entry("o2", Disposition.FAILED)), answered.getFirst().outcomes(), "the key the answer left out fails at once");
+
+        await("the resync batch delivered to BLUE", () -> {
+            for (QueuedBatch claimed : store.claimNext(ClusterName.BLUE, 10)) {
+                store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
+            }
+            return store.stats(ClusterName.BLUE).pending() == 0;
+        });
+        GroupOutcome settled = ledger.drain().getFirst();
+        assertFalse(settled.confirmed());
+        assertEquals(List.of(new Entry("o2", Disposition.FAILED), new Entry("o1", Disposition.APPLIED)), settled.outcomes());
     }
 
     @Test

@@ -434,6 +434,34 @@ A staged `Ingestion.admit` passes an admission check to the store, which runs it
 
 Results: the three suites and the module verify (3:27 min) pass.
 
+### Original identity (T-421)
+
+`OutcomeLedger` follows each item of a protected attempt, one whose batch has an attempt ID and whose items have obligation and group IDs, by source, realm, recording epoch, group and attempt (`R-DLV-26`, `R-DLV-27`).
+The store resolves each item when it ends: applied, superseded by a logout or deletion, failed or expired as failed; a purge abandons the purged target's groups without an outcome, as the source sends that work again under the new queue ID.
+A group's outcome comes with each failure, naming the failed items and the resolved siblings, and when it settles; only a settled group without a failure is confirmed, so an empty delivery list never confirms pending work (`R-PRX-84`).
+The store calls the ledger only once T-432 attaches it, so production behaviour stays the same until then; T-423 drains it into the bounded callbacks.
+
+- Spill read-back keeps the identity, as the spilled batch JSON carries the attempt ID, the epoch and each item's obligation and group IDs.
+- An echo is a new batch without an attempt ID, so its delivery never resolves the original items.
+- A parked item keeps its obligation on its key, and `ParkedKeyResync` expects the key before each request; the resync batch the extension stores before it answers takes the obligations of the keys it carries, also of an administrator's resync, which carries current state too (`R-DLV-30`).
+  A session is matched by its ID alone, so an ended session's logout answers it.
+- A key that no resync batch took fails once the request is answered or given up, and only its obligations fail; a key lost with a failed write, an unreadable key file or full hand-offs fails too.
+- A single-use put dropped behind the spill is superseded, a deliberate drop; a logout that supersedes a queued resync item supersedes the obligations it carries.
+- An unreadable spill gives no outcome; T-424 latches it as a fault.
+- The ledger's capacity bounds come with the callbacks in T-423.
+
+```shell
+./mvnw -B test -pl switchyard-proxy -Dtest='OutcomeLedgerTest,ParkedKeyResyncTest,InMemoryEventStoreTest,BehindSpillTest,SpillTest,IngestionTest' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- `OutcomeLedgerTest` confirms a group whose items were applied or superseded, also one superseded entirely without delivery, and keeps a fully parked group pending.
+  A parked item withholds its group while the logout forwarded with it is applied and its echo is delivered, until the resync batch for its key is applied; a failed resync fails only its key's obligation, leaves the group unconfirmed and another group's parked key pending.
+  Spilled batches come back with their source, group and attempt, a failed delivery is negative, a purge gives no outcome, and an unprotected batch is not tracked.
+- `ParkedKeyResyncTest` shows the resync batch stored during the request carrying its key's obligation to `APPLIED`, and the key the answer left out failing at once.
+- The existing queue, spill, resync and ingestion suites pass unchanged, so chains, holds and readiness still govern delivery.
+
+Results: the suites and the module verify (3:18 min) pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -896,7 +924,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |
 | `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `GroupDispatchTest`, `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
-| `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
+| `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeLedgerTest`, `ParkedKeyResyncTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
 | `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `ControllerStateTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |

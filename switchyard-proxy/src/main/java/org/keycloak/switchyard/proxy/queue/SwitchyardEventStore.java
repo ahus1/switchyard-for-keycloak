@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -165,6 +166,14 @@ public interface SwitchyardEventStore {
     /** The key of a state snapshot that a cluster behind its spill wrote, parked for the resync after its catch-up (R-PRX-82, R-PRX-85); {@code sessionId} is null except for a session. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ParkedKey(String realm, String userId, String sessionId) {
+    }
+
+    /** A resync request asks the cluster for the keys: their parked obligations wait for the resync batch that carries them (R-DLV-30). */
+    default void expectResync(ClusterName cluster, Collection<ParkedKey> keys) {
+    }
+
+    /** The resync request for the keys was answered or given up: a parked obligation that no resync batch took has failed (R-RSY-9, R-SPI-113). */
+    default void resyncAnswered(ClusterName cluster, Collection<ParkedKey> keys) {
     }
 
     /**

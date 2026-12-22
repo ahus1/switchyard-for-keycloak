@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-421, carrying the original identity through delivery; T-420 fences the staged admission with `AdmissionFence` under the store's lock and gates delivery on the epoch with `EpochGate`, which T-432 wires into the HTTP ingest and the node reports.
+Next: T-422, the authenticated outcome resource on the extension; T-421 tracks each original item in `OutcomeLedger` through the store, spill and parked resync, which T-423 drains into the callbacks and T-432 attaches.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -162,10 +162,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-419.
   Outcome: the store holds the queue IDs and runs the staged `Ingestion.admit`'s `AdmissionFence` under its lock before anything changes; `EpochGate` holds delivery to a standby outside the epoch; production ingestion keeps its path until T-432, and the node report's ID comes with T-424.
 
-- [ ] **T-421 Carry original identity through delivery.**
+- [x] **T-421 Carry original identity through delivery.**
   Preserve original source, group, item and attempt through queueing, spill read-back, suppression, echo and parked resync (`R-DLV-26`, `R-DLV-27`, `R-DLV-30`, `R-PRX-84`).
   Done when: existing chains, holds and readiness still govern delivery, a parked key prevents whole-group confirmation, and failure of its separate resync identifies only affected members (`R-TST-32`, `R-TST-36`).
   Prerequisites: T-420.
+  Outcome: `OutcomeLedger` resolves each original item as it ends in the store, links parked obligations to the resync batch of their key and fails only the keys a resync left out; the store calls it once T-432 attaches it, and T-423 drains it.
 
 - [ ] **T-422 Commit authenticated outcomes on any source node.**
   Add the shared-secret outcome resource and exclude it from public proxy routing (`R-APL-37`, `R-SPI-113`).
