@@ -39,6 +39,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.NodeReply;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -78,6 +79,7 @@ class GroupDispatchTest {
     private final AtomicLong clock = new AtomicLong(NOW);
     private final AtomicReference<CaptureRecord> view = new AtomicReference<>(recording(CaptureRoute.DIRECT));
     private final AtomicReference<String> queue = new AtomicReference<>();
+    private final List<String> refreshed = new ArrayList<>();
     private final AtomicLong readySince = new AtomicLong(0);
     private final Map<String, SwitchyardPayload> users = new HashMap<>();
     private final Set<String> sessions = new HashSet<>();
@@ -96,7 +98,7 @@ class GroupDispatchTest {
     private SessionFactory factory;
     private GroupDispatch dispatch;
 
-    private record Sent(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, long at) {
+    private record Sent(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, long at, String expectedQueue) {
     }
 
     @BeforeEach
@@ -110,7 +112,18 @@ class GroupDispatchTest {
         Configuration configuration = new Configuration().setProperty("hibernate.connection.url", url);
         SwitchyardJpaEntityProviderFactory.ENTITIES.forEach(configuration::addAnnotatedClass);
         factory = configuration.buildSessionFactory();
-        dispatch = new GroupDispatch(SETTINGS, cipher, view::get, queue::get, route -> readySince.get(), this::inTransaction, this::guard,
+        GroupDispatch.QueueView queueView = new GroupDispatch.QueueView() {
+            @Override
+            public String current() {
+                return queue.get();
+            }
+
+            @Override
+            public void refresh(String named) {
+                refreshed.add(named);
+            }
+        };
+        dispatch = new GroupDispatch(SETTINGS, cipher, view::get, queueView, route -> readySince.get(), this::inTransaction, this::guard,
                 this::send, clock::get, point -> {
                     if (point == crashAt) {
                         throw new Crash(point);
@@ -164,6 +177,7 @@ class GroupDispatchTest {
     @Test
     void aMissingLiveProxyOutcomeIsRecoveredAtItsNonDefaultGraceAndNotBefore() {
         view.set(recording(CaptureRoute.PROXY));
+        queue.set("queue-1");
         long grace = 2_000;
         String group = record(NOW + grace, user("u1"));
 
@@ -404,6 +418,128 @@ class GroupDispatchTest {
         assertEquals(DispatchState.DEAD_LETTER, row(rejected).getState());
     }
 
+    /** R-SPI-115: a proxy send names the queue its order was checked against, and without one it waits for a node report. */
+    @Test
+    void aProxySendCarriesItsExpectedQueueAndAMismatchRetriesAfterARefresh() {
+        view.set(recording(CaptureRoute.PROXY));
+        String group = record(NOW, user("u1"));
+
+        GroupDispatch.Result unknown = dispatch.attempt(group, GroupDispatch.Origin.LIVE);
+
+        assertEquals(GroupDispatch.Kind.NO_QUEUE, unknown.kind());
+        assertTrue(sent.isEmpty());
+        assertEquals(DispatchState.PENDING, row(group).getState());
+        assertNull(row(group).getAttemptId(), "nothing was claimed");
+        assertEquals(java.util.Collections.singletonList(null), refreshed);
+
+        queue.set("queue-1");
+        destination = batch -> new GroupDispatch.Answer(409, null, "queue-2", "the controller responded 409", true);
+
+        GroupDispatch.Result mismatch = dispatch.attempt(group, GroupDispatch.Origin.LIVE);
+
+        assertEquals("queue-1", sent.getFirst().expectedQueue());
+        assertEquals(GroupDispatch.Kind.FAILED, mismatch.kind());
+        assertEquals(DispatchState.PENDING, row(group).getState());
+        assertTrue(row(group).getDueAt() > clock.get(), "a certain failure retries after a backoff, not at once with the named queue");
+        assertEquals("queue-2", refreshed.getLast());
+    }
+
+    /** R-SPI-107: an acceptance that commits after a node report replaced its queue is due again, as the replaced queue's sweep may have passed it. */
+    @Test
+    void anAcceptanceIntoAQueueReplacedMeanwhileIsDueAgain() {
+        view.set(recording(CaptureRoute.PROXY));
+        queue.set("queue-1");
+        String group = record(NOW, user("u1"));
+        destination = batch -> {
+            queue.set("queue-2");
+            return new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true);
+        };
+
+        assertEquals(GroupDispatch.Kind.QUEUED, dispatch.attempt(group, GroupDispatch.Origin.LIVE).kind());
+
+        assertEquals(DispatchState.PENDING, row(group).getState());
+        assertEquals(NOW, row(group).getDueAt());
+    }
+
+    /** R-SPI-107: a new queue, also the first one after a restart, makes every group accepted into another one due again, page by page. */
+    @Test
+    void aNewQueueMakesTheGroupsOfEveryOtherQueueDueAgain() {
+        List<String> old = queuedIn("queue-1", 3);
+        List<String> current = queuedIn("queue-2", 1);
+        int[] wakes = {0};
+        QueueRecovery restarted = recovery(() -> wakes[0]++);
+
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false));
+
+        assertEquals("queue-2", restarted.current());
+        old.forEach(group -> assertEquals(DispatchState.PENDING, row(group).getState()));
+        assertEquals(DispatchState.QUEUED, row(current.getFirst()).getState());
+        assertEquals(1, wakes[0]);
+
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false));
+        assertEquals(1, wakes[0], "the same queue again sweeps nothing");
+    }
+
+    /**
+     * R-SPI-117: only a fresh reply that finds the target ready and the direction idle retries the groups read before it, keeping their attempt
+     * and obligations; an older reply, a busy direction or a settled group changes nothing, and two nodes reschedule a group once.
+     */
+    @Test
+    void anIdleDirectionRetriesTheGroupsStrandedInItsQueue() {
+        List<String> groups = queuedIn("queue-1", 2);
+        String stranded = groups.getFirst();
+        String settled = groups.getLast();
+        String attempt = row(stranded).getAttemptId();
+        List<String> obligations = obligations(stranded);
+        int[] wakes = {0};
+        QueueRecovery first = recovery(() -> wakes[0]++);
+        QueueRecovery second = recovery(() -> wakes[0]++);
+        first.answered(first.beforeReport(), new NodeReply("queue-1", false, false));
+        second.answered(second.beforeReport(), new NodeReply("queue-1", false, false));
+
+        QueueRecovery.Poll older = first.beforeReport();
+        QueueRecovery.Poll newer = first.beforeReport();
+        first.answered(newer, new NodeReply("queue-1", true, false));
+        first.answered(older, new NodeReply("queue-1", true, true));
+        assertEquals(DispatchState.QUEUED, row(stranded).getState(), "a busy direction, and then an older reply, retry nothing");
+
+        QueueRecovery.Poll mine = first.beforeReport();
+        QueueRecovery.Poll theirs = second.beforeReport();
+        String settledBy = row(settled).getAttemptId();
+        inTransaction(em -> DispatchStore.retired(em, settledBy, List.of(settled)));
+        first.answered(mine, new NodeReply("queue-1", true, true));
+        long version = row(stranded).getVersion();
+        second.answered(theirs, new NodeReply("queue-1", true, true));
+
+        assertEquals(DispatchState.PENDING, row(stranded).getState());
+        assertEquals(NOW, row(stranded).getDueAt());
+        assertEquals(attempt, row(stranded).getAttemptId(), "a late outcome of the attempt still settles it");
+        assertEquals(obligations, obligations(stranded));
+        assertEquals(version, row(stranded).getVersion(), "the other node's reschedule found the group changed");
+        assertNull(row(settled), "a settled group is not revived");
+        assertEquals(1, wakes[0]);
+    }
+
+    private QueueRecovery recovery(Runnable wake) {
+        return new QueueRecovery(SOURCE, () -> EPOCH, this::inTransaction, clock::get, 2, () -> {
+        }, wake);
+    }
+
+    /** Groups that one attempt sent into {@code incarnation}, each for its own user so that none blocks another. */
+    private List<String> queuedIn(String incarnation, int count) {
+        view.set(recording(CaptureRoute.PROXY));
+        queue.set(incarnation);
+        destination = batch -> new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, incarnation, null, true);
+        List<String> groups = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String userId = incarnation + "-u" + i;
+            users.put(userId, OutboxRelayTest.upsert(userId, userId));
+            groups.add(record(NOW, user(userId)));
+        }
+        groups.forEach(group -> assertEquals(GroupDispatch.Kind.QUEUED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind()));
+        return groups.stream().sorted().toList();
+    }
+
     /** D-376: each realm's batch settles its own groups, so an applied realm retires at once and one the attempt never reached retries. */
     @Test
     void eachRealmsBatchSettlesTheGroupsOfThatRealm() {
@@ -528,8 +664,8 @@ class GroupDispatchTest {
         return true;
     }
 
-    private GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout) {
-        sent.add(new Sent(route, batch, deadline, timeout, clock.get()));
+    private GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, String expectedQueue) {
+        sent.add(new Sent(route, batch, deadline, timeout, clock.get(), expectedQueue));
         return destination.apply(batch);
     }
 

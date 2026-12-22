@@ -37,6 +37,11 @@ public final class EpochGate implements Predicate<ClusterName> {
         joined.remove(target);
     }
 
+    /** Whether {@code target} accepts batches of {@code epoch}: the controller's active epoch, which the target proved to have joined (R-ING-11). */
+    public boolean ready(ClusterName target, String epoch) {
+        return epoch != null && epoch.equals(establishedEpoch.get()) && test(target);
+    }
+
     @Override
     public boolean test(ClusterName target) {
         String epoch = establishedEpoch.get();

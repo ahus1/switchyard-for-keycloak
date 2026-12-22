@@ -373,6 +373,18 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
+    @Override
+    public Direction direction(ClusterName source) {
+        ClusterName target = source.peer();
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            // the ledger is read under the store's lock, as the store changes it, so work moving from the queue to its outcome is seen in one of them
+            boolean idle = queue.pendingCount == 0 && queue.inFlightCount == 0 && queue.spill.spilledCount == 0 && queue.spill.fault == null
+                    && queues.get(source).spill.parkedKeys == 0 && (ledger == null || ledger.idle(source));
+            return new Direction(queueIds.get(target), idle);
+        }
+    }
+
     /** Completes the futures of the entries that ended under the lock, outside it, so no waiter's code runs under it (R-PRX-97). */
     private void flush() {
         List<CompletableFuture<Void>> done;

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy.ingestion;
+
+import java.util.Objects;
+
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReply;
+import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+
+/**
+ * The controller's answer to a node report: the current incarnation of the queue toward the reporter's peer, whether the peer accepts batches of the
+ * reporter's epoch, and whether that incarnation has settled everything of the reporter's direction (R-ING-8, R-ING-11). A source retries the work it
+ * holds as queued only on a fresh answer that says both, so the answer only ever says idle for the direction it was sampled for. Staged: the report
+ * route answers with it from T-432.
+ */
+public final class NodeReplies {
+
+    private final SwitchyardEventStore store;
+    private final EpochGate gate;
+
+    public NodeReplies(SwitchyardEventStore store, EpochGate gate) {
+        this.store = Objects.requireNonNull(store);
+        this.gate = Objects.requireNonNull(gate);
+    }
+
+    public NodeReply reply(NodeReport report) {
+        ClusterName source = report.cluster();
+        String epoch = report.recording() == null ? null : report.recording().epoch();
+        SwitchyardEventStore.Direction direction = store.direction(source);
+        return new NodeReply(direction.queueId(), gate.ready(source.peer(), epoch), direction.idle());
+    }
+}

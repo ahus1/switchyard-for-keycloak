@@ -113,6 +113,41 @@ class OutcomeLedgerTest {
         assertTrue(store.behindSpill(GREEN));
     }
 
+    private boolean idle(ClusterName source) {
+        return store.direction(source).idle();
+    }
+
+    @Test
+    void eachBusyStateKeepsOnlyItsOwnDirectionFromIdle() {
+        assertTrue(idle(BLUE) && idle(GREEN));
+        SwitchyardBatch queued = attempt(itemBatch(BLUE, upsert("u1")), UUID.randomUUID(), "o1");
+        long seqId = store(queued);
+        assertFalse(idle(BLUE), "queued for GREEN");
+        assertTrue(idle(GREEN), "R-ING-11: the other direction stays idle");
+
+        assertTrue(store.claim(GREEN, seqId).isPresent());
+        assertFalse(idle(BLUE), "in delivery");
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        assertEquals(0, store.stats(GREEN).pending() + store.stats(GREEN).inFlight());
+        assertFalse(idle(BLUE), "applied, but its outcome waits for its callback");
+        List<AttemptOutcome> taken = ledger.take(BLUE, 10);
+        assertFalse(idle(BLUE), "the callback is on its way");
+        ledger.unsent(keys(taken));
+        assertFalse(idle(BLUE), "the callback failed and waits again");
+        ledger.acknowledged(keys(ledger.take(BLUE, 10)));
+        assertTrue(idle(BLUE), "the source stored the outcome");
+        assertEquals(store.queueId(GREEN), store.direction(BLUE).queueId(), "R-ING-8: the queue toward the source's peer");
+
+        spillGreen();
+        SwitchyardBatch parked = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
+        assertTrue(store.store(parked, 1, FROM_BEHIND, false).parked());
+        assertFalse(idle(GREEN), "a parked key waits for its resync");
+        assertFalse(idle(BLUE), "GREEN's spill holds BLUE's batches");
+        catchUpGreen();
+        assertTrue(idle(BLUE), "delivered without attempts, nothing of BLUE is left");
+        assertFalse(idle(GREEN), "the key stays parked after GREEN caught up");
+    }
+
     static Failure failure(String obligation, UUID group, String reason) {
         return new Failure(obligation, group, false, reason);
     }

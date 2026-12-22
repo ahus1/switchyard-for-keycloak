@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-425, stranded queue acceptances recovered through `NodeReports`, with idle suppressed by a spill fault and the node report's queue ID; T-432 attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
+Next: T-426, decisions committed before publication; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks` and documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -186,10 +186,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-423.
   Outcome: failed spill writes, lost parked keys and refused parking settle retryable; an unreadable record latches a `SpillFault` that stops only that queue's delivery, survives a purge, refuses switches with `SPILL_FAULT` and shows in status, metric and alert; the shutdown line separates attempt-carrying batches; idle suppression and the node report's queue ID move to T-425, the restart proof to T-437.
 
-- [ ] **T-425 Recover stranded queue acceptances.**
+- [x] **T-425 Recover stranded queue acceptances.**
   Exchange queue knowledge through `NodeReports`, enforce expected IDs on all controller sends and implement replacement sweeps and idle retry (`R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-SPI-117`, `R-ING-11`).
   Done when: stale reports, late acceptances, competing nodes and replacement between ordering and admission cannot reverse order or revive settled work; every busy state suppresses idle only in its direction (`R-TST-34`, `R-TST-48`).
   Prerequisites: T-424.
+  Outcome: the staged `NodeReplies` answers a report with the queue ID, the target's readiness for the reporter's epoch and an idle flag per direction that a spill fault, a parked key or any ledger state of the source clears; proxy sends and resyncs carry the expected queue, a mismatch retries with backoff, and the staged `QueueRecovery` sweeps replaced queues and retries stranded groups with a compare-and-set; T-432 wires the node-report exchange.
 
 ## Phase D: routing and integration
 

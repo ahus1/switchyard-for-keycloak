@@ -547,6 +547,8 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
         assertEquals(fault, stats().spillFault(), "only a restart of the controller clears the fault");
         assertTrue(stats().behindSpill());
+        assertFalse(store.direction(TARGET.peer()).idle(), "R-ING-11: the fault keeps its direction busy with an empty queue");
+        assertTrue(store.direction(TARGET).idle(), "and only its direction");
         long next = putOk("after", THREE);
         assertTrue(store.claim(TARGET, next).isEmpty());
     }

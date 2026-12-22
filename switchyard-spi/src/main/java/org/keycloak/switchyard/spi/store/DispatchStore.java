@@ -364,6 +364,74 @@ public final class DispatchStore {
                 .executeUpdate();
     }
 
+    /** A group accepted into a queue, at the version it was read, for a later reschedule only if nothing changed it since (R-SPI-107, R-SPI-117). */
+    public record Queued(String groupId, long version) {
+    }
+
+    /**
+     * The next page after {@code after}, in the order of the primary key, of the groups accepted into a queue other than {@code current}, for the
+     * sweep that follows a replaced queue (R-SPI-107). It filters by source, epoch and state, without an index on the incarnation.
+     */
+    public static List<Queued> obsoleteQueued(EntityManager em, ClusterName source, String epoch, String current, String after, int limit) {
+        return queuedPage(em, source, epoch, "(d.incarnation IS NULL OR d.incarnation <> :incarnation)", current, after, limit);
+    }
+
+    /** As {@link #obsoleteQueued}, the groups accepted into queue {@code incarnation}, for a retry once that queue is idle (R-SPI-117). */
+    public static List<Queued> queuedIn(EntityManager em, ClusterName source, String epoch, String incarnation, String after, int limit) {
+        return queuedPage(em, source, epoch, "d.incarnation = :incarnation", incarnation, after, limit);
+    }
+
+    private static List<Queued> queuedPage(EntityManager em, ClusterName source, String epoch, String incarnationClause, String incarnation,
+            String after, int limit) {
+        return em.createQuery("SELECT d.groupId, d.version FROM SwitchyardDispatchEntity d WHERE d.sourceCluster = :source AND d.epoch = :epoch"
+                + " AND d.state = :queued AND " + incarnationClause + " AND d.groupId > :after ORDER BY d.groupId", Object[].class)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("queued", DispatchState.QUEUED)
+                .setParameter("incarnation", incarnation)
+                .setParameter("after", after == null ? "" : after)
+                .setMaxResults(limit)
+                .getResultStream()
+                .map(row -> new Queued((String) row[0], (Long) row[1]))
+                .toList();
+    }
+
+    /**
+     * Makes the groups due at {@code now} for an ordered redelivery, each only if it is still queued at the version it was read: a group that an
+     * outcome settled, another node rescheduled or a new attempt holds is left alone. The groups keep their attempt, so its late outcome still
+     * settles them until another attempt claims them, and their obligation IDs, so the target recognises what it applied. Returns the number
+     * rescheduled.
+     */
+    public static int reschedule(EntityManager em, Collection<Queued> groups, long now) {
+        int changed = 0;
+        for (Queued group : groups) {
+            changed += em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :now, d.version = d.version + 1"
+                    + " WHERE d.groupId = :group AND d.version = :version AND d.state = :queued")
+                    .setParameter("pending", DispatchState.PENDING)
+                    .setParameter("now", now)
+                    .setParameter("group", group.groupId())
+                    .setParameter("version", group.version())
+                    .setParameter("queued", DispatchState.QUEUED)
+                    .executeUpdate();
+        }
+        return changed;
+    }
+
+    /**
+     * Makes the groups due at {@code now} that an attempt recorded as accepted into a queue other than {@code current}: an acceptance that
+     * committed while the queue was replaced, behind the sweep's position (R-SPI-107). Returns the number rescheduled.
+     */
+    public static int rescheduleObsolete(EntityManager em, Collection<String> groupIds, String current, long now) {
+        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :now, d.version = d.version + 1"
+                + " WHERE d.groupId IN :groups AND d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :current)")
+                .setParameter("pending", DispatchState.PENDING)
+                .setParameter("now", now)
+                .setParameter("groups", groupIds)
+                .setParameter("queued", DispatchState.QUEUED)
+                .setParameter("current", current)
+                .executeUpdate();
+    }
+
     /**
      * Records a failed attempt: pending again at {@code retryAt}, failing since its first failure, which a retry does not clear (R-SPI-109).
      * The groups keep the attempt, so its late confirmation still settles them until another attempt claims them. An uncertain attempt keeps
