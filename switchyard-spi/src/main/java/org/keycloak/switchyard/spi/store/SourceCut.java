@@ -23,7 +23,6 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
  * outbox; later commits never join it. A check joins the members to the obligations that still exist and pages the blockers in obligation ID
  * order (R-SPI-93), reading the blocking groups before their members (D-377). Taking a cut and an administrative removal both lock the stored state's row, so a removal either precedes the cut or
  * invalidates it; the check reads the cut's state after its blockers, so a member that a removal hid shows as an invalidated cut.
- * Staged until T-430 and T-432 call it from the switch and schedule the cleanup.
  */
 public final class SourceCut {
 

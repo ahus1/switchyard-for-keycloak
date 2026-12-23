@@ -564,18 +564,15 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Keycloak uses the … provider '…' instead of 'switchyard', so Switchyard does not see its writes; …` | Remove the `--spi-…--provider` option that selects another provider for this SPI. |
 | `No … provider to wrap` | Keycloak has no provider for this SPI to wrap; check that the node starts with a supported Keycloak version. |
 | `The user provider method … is in none of Switchyard's lists, …` or `The federated storage method … is in none of Switchyard's lists, …` | This Keycloak version has a method that Switchyard does not know; check that the version is supported, and report it. |
-| `Guard timed out for batch …, sending it unguarded; to resync, send …` | Only on Keycloak 26.6: resync as for a failed dispatch. |
-| `Could not write batch … to the outbox: …; to resync, send …` | Fix the database's cause the line names, and resync with the body the line names, from the cluster that logged it. |
-| `The outbox entry … of … in realm … is a dead letter: …` | Fix the cause the reason names, then requeue the entry, or remove it, see [Dead letters](operations.md#dead-letters). |
-| `The outbox relay's round failed: …` | Check the database of the cluster; the relay tries again in its next round. |
+| `The dispatch group … is a dead letter: …`, `The dispatch groups … are dead letters: …` or `The dispatch groups … are dead letters after … of failures: …` | Fix the cause the reason names, then requeue the entries, or remove them, see [Dead letters](operations.md#dead-letters). |
+| `The direct delivery's scan failed; …`, `Cannot read the due groups: …`, `The attempt for group … failed: …` or `The live dispatch of group … failed, …` | At `WARN` or `ERROR`, check the database of the cluster; the entries stay in the outbox, and a later scan sends them. |
 | `Cannot read the outbox counts for the capture report: …` | Check the database of the cluster; until the count succeeds, the capture report answers `503` and the proxy takes the cluster as not ready. |
-| `Cannot delete the outbox entries of the other cluster: …` | Check the database; the next node that starts tries again, and until then the inherited entries stay, harmless, as the relay never sends them and the counts leave them out. |
-| `Switchyard on … deleted … outbox entries, as it sleeps now` or `Switchyard deleted … outbox entries of the other cluster, which this database inherited` | None; at `INFO`, the entries that sleeping or a clone made obsolete. |
-| `An administrator requeued … outbox entries of realm …`, `An administrator removed … outbox entries of realm …` or `Resync in realm … into the outbox: … entries` | None; at `INFO`, this records the call. |
-| `Capture failed in realm … for …` | Resync the users and sessions it names with a body you write yourself. |
+| `Cannot isolate the outbox entries of the other cluster: …` or `Cannot remove the work of ended Switchyard cycles, a later pass retries: …` | Check the database of the cluster; the next node that starts, or a later pass, tries again. |
+| `Switchyard turned … outbox entries of the other cluster, which this database inherited, into receipts` | None; at `INFO`, a node on a cloned database marks the copied entries as applied. |
+| `An administrator requeued … outbox entries of realm …` or `An administrator removed … outbox entries of realm …` | None; at `INFO`, this records the administrator's action. |
 | `Rejected batch … from … for realm … at item …: …` | The batch does not apply on this cluster; fix the cause, usually a structural change that broke the freeze or another encryption key, and resync. |
-| `Could not record a user write`, `Could not record a write to federated storage`, `Could not record a single-use record`, `Could not record a revoked token`, `Could not capture the stored event …` | The change was not captured; resync the user, or ignore a lost single-use record, which is short-lived. |
-| `Cannot read the capture record …` or `Replacing the capture record … that cannot be read` | Set the capture state again through the proxy. |
+| `Could not record a user write`, `Could not record a write to federated storage`, `Could not record a single-use record`, `Could not capture the stored event …` | The change was not captured; resync the user, or ignore a lost single-use record, which is short-lived. |
+| `Cannot read the Switchyard state, the node stays …: …` | Check the database of the cluster; the node keeps its previous state until it can read the state again. |
 | `User … has verifiable credentials on the source's Keycloak …, which this Keycloak version does not store` | None; the user's verifiable credentials return after the next switch to a version that stores them. |
 | `Skipped the stored … event … of the unknown type … from Keycloak …` | None; this Keycloak version does not know the event type. |
 | `A request to the … endpoint from "…" failed authentication: …; further failures from this address are not logged for a minute` | Give the caller the same shared secret as this node; if the address is not your proxy, find out who calls. |

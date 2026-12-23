@@ -52,7 +52,7 @@ They share no cluster traffic; public traffic goes through the proxies, while th
 - **Replication**: the Switchyard extension, a Keycloak provider JAR built from `switchyard-spi`, on each node captures every change to users, sessions and single-use records, and sends it to the controller after the change has committed, with each change's content [encrypted](#encrypted-items) for the other cluster.
   The controller puts it in order and applies it on the other cluster, usually before the user's request completes.
   With the [direct route](#the-direct-route), which the operator chooses, the nodes send their batches to the other cluster's apply endpoint themselves while the mode is steady, and the controller carries them only during a switch.
-  On Keycloak 26.7 and later, a change that a node cannot send waits in its cluster's [outbox](#the-outbox) until the cluster's nodes send it.
+  Each change waits in its cluster's [outbox](#the-outbox), written in the same transaction as the change, until the other cluster has applied it, so a failed send or a restart of a node or of the controller delays it but does not lose it.
 - **Control**: the operator switches the mode, wakes Switchyard or puts it to sleep, and purges the queue of a stopped cluster through the controller's regular API; the controller switches only to a cluster that is ready and has caught up.
 
 The controller persists membership before it gives a proxy its first configuration.
@@ -69,16 +69,17 @@ While Switchyard sleeps, the extension captures nothing, and none of this happen
 While it records:
 
 1. A Keycloak request changes a user or a session, for example a login, and Keycloak writes it through a wrapped provider or a wrapped user model, or emits an event.
-2. Inside the Keycloak transaction, the extension records which users, sessions and single-use records changed.
-3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, encrypts each item's content, and sends them as one batch to the controller, or with the [direct route](#the-direct-route) to the other cluster, which then applies it as in step 6.
-   The user's request waits for this at most about twice the dispatch timeout, once for the lock and once for the answer, and succeeds even if the controller cannot be reached.
-   On Keycloak 26.7 and later, a batch that the extension cannot send becomes entries of the [outbox](#the-outbox), in the same transaction.
+2. Inside the Keycloak transaction, the extension records which users, sessions and single-use records changed, and just before the commit writes them as one group of obligations to its cluster's [outbox](#the-outbox), so they commit or roll back with the change. <!-- R-SPI-101 -->
+3. On the proxy route, after the transaction has committed, the extension makes a live attempt: it takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, encrypts each item's content, and sends them as one batch to the controller. <!-- R-SPI-102 -->
+   The user's request waits for this at most about twice the dispatch timeout, once for the lock and once for the answer, and succeeds even if the controller cannot be reached; what the live attempt does not send, the outbox sends later.
+   With the [direct route](#the-direct-route), the request waits for nothing: the node's background delivery sends the batch to the other cluster, which then applies it as in step 6. <!-- R-SPI-118 -->
 4. The controller gives the batch the next `seqId`, the only batch sequence number in the system, and stores it in the queue of the other cluster.
-5. Outside a switch the controller answers the extension at once, and a background worker delivers the batch as soon as the other cluster is ready and nothing earlier for the same user, session or single-use record is queued; the cluster's capture report answers `200` only after startup and migration.
-   While a switch drains, in its closing step and in its entry step toward that cluster, the controller delivers the batch first and answers with its outcome, or with `queued` once the forward timeout has passed.
+5. Outside a switch the controller answers the extension at once with `QUEUED`, and a background worker delivers the batch as soon as the other cluster is ready and nothing earlier for the same user, session or single-use record is queued; the cluster's capture report answers `200` only after startup and migration.
+   While a switch drains, in its closing step and in its entry step toward that cluster, the controller delivers the batch first and answers `APPLIED`, or `QUEUED` once the forward timeout has passed.
    <!-- R-DLV-8, CA-22, D-67 -->
 6. The other cluster decrypts every item and then applies the batch in one transaction through its extension's apply endpoint.
    It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
+7. The source keeps the obligations until it learns that the other cluster applied them: from an `APPLIED` answer, from the other cluster's answer on the direct route, or, after `QUEUED`, from the outcome that the controller reports once the delivery has ended, see [Outcomes and queue incarnations](#outcomes-and-queue-incarnations). <!-- R-SPI-103 -->
 
 Outside a switch only one cluster serves traffic, so no request can need the change before its batch is applied, and answering after queueing keeps the extension's wait short: the dispatch timeout covers only the way to the controller, not the other cluster's database, its JVM and the batches queued before.
 While a switch drains, both clusters serve traffic, and a fresh login after a password change, a bearer-token or admin REST call and a single-use record must find the change on the other cluster, so the controller delivers before it answers.
@@ -89,7 +90,10 @@ Applying an older state after a newer one would lose a change, so the order matt
 ## Ordering
 
 The controller delivers the batches of one target in `seqId` order whenever they share a user, a session or a single-use record, and delivers unrelated batches concurrently.
-A failed delivery is retried with backoff and blocks only the later batches that share something with it, until it has failed for the maximum retry time while the target was ready; the controller then drops it as failed and frees them.
+A failed delivery is retried with backoff and blocks only the later batches that share something with it, until it has failed for the maximum retry time while the target was ready; the controller then drops it as failed, frees them, and reports the failure to the source, whose outbox keeps the change as a [dead letter](#dead-letters).
+
+Before a batch leaves its cluster, the outbox keeps the order of its source: it starts no attempt on a user or session while an earlier attempt on it is in flight, or accepted by a queue other than the one the new attempt goes to, as only one queue keeps their order. <!-- R-SPI-76 -->
+A dead letter does not hold back later changes of its user or session, which may repair it.
 
 ### The race guard
 
@@ -98,14 +102,15 @@ On one node, Keycloak serializes changes to the same rows; across the nodes of o
 The race guard makes the order in which batches reach the controller, or the other cluster on the direct route, match the order of the snapshots they carry:
 
 1. After the commit, the extension starts a new transaction and locks the stored rows of the batch's users in ID order: first their rows in Keycloak's user table, then, for users of a user federation without import, the row that Keycloak's federated storage keeps for each, and then the rows of its online and offline sessions.
-2. It reads the users and sessions under the lock, sends the batch, and releases the lock once the destination has answered or the dispatch timeout has passed.
-   On Keycloak 26.7 and later, it first checks under the lock whether a user or session of the batch, or the user of a session of it, has a pending [outbox](#the-outbox) entry, and if one does, it writes the whole batch to the outbox instead of sending it, so the batch does not overtake the entry.
+2. Under the lock, it checks again that no earlier attempt on a user or session of the batch, or on the user of a session of it, is in flight or queued elsewhere, and marks its own attempt in flight in the [outbox](#the-outbox), so a later sender sees it.
+3. It reads the users and sessions under the lock, sends the batch, and releases the lock once the destination has answered or the send's time has passed.
 
 A change on another node waits for the lock, so it reads its snapshot only after the earlier batch has its place in the controller's queue.
-The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the extension retries it with a short random backoff until the dispatch timeout has passed since the commit, so it never blocks a Keycloak thread.
+The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the extension retries it with a short random backoff until its deadline, so it never blocks a Keycloak thread.
+The live attempt has the dispatch timeout since the commit for the lock, and the outbox's background sends have `outbox-send-timeout` for the lock and the send together.
 
-If the lock cannot be taken in time, the extension on Keycloak 26.7 and later writes the batch to the outbox, which sends it later under the lock; on Keycloak 26.6, it sends the batch without the lock and marks it unguarded.
-A batch whose users and sessions have no stored rows, for example for a user without import who has no local data and sessions kept only in memory, has nothing to lock and is unguarded as well.
+If the lock cannot be taken in time, the attempt sends nothing, and its group is due again 100 milliseconds later for the outbox's background delivery, which sends it under the lock; no batch that needs the lock is sent without it. <!-- C-3 -->
+A batch whose users and sessions have no stored rows, for example for a user without import who has no local data and sessions kept only in memory, has nothing to lock and is sent without the lock.
 A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
 
 ### The apply's fence
@@ -121,7 +126,7 @@ The extension fences each apply against that:
 A later batch of the same user waits for the lock until an earlier apply that started in time has committed, and an earlier apply that gets the rows only after a later one is past its time and changes nothing.
 
 A direct send carries the same header, the time of the send plus `direct-apply-window`, `5s` by default, while the user's request waits only for the dispatch timeout.
-When a direct send gets no answer, it may still run in the other cluster until that time, so the node writes the batch to the outbox with its first attempt no earlier than that time plus 5 seconds, and the race guard's check of pending entries keeps every later batch of the same user or session behind it.
+When a direct send gets no answer, it may still run in the other cluster until that time, so the outbox keeps the attempt's fence, that time plus 5 seconds, and starts no other attempt on the same users or sessions, nor the same group again, before it. <!-- R-SPI-90 -->
 The time is the sender's clock, and the target compares it with its own, so the preflight check refuses a wake and a switch on the direct route while the clocks of two live nodes differ by more than half the smallest window.
 The extension answers only after its transaction has committed.
 Users and sessions without stored rows, such as new users or users without import, are protected only by the time.
@@ -154,64 +159,139 @@ Switchyard never lets a user's request wait without a bound for the other cluste
 Each such case is logged or counted, so it is visible, and is healed either by a later change or by the operator, as the table says.
 Only edits that nothing could heal later fail closed: structural edits and unknown writes, which the [freeze](#the-freeze-at-the-proxy) refuses.
 
-The extension sends a batch only after Keycloak has committed its change, so a change stands on its own cluster whether or not it reaches the other one: replication never rolls back, delays or refuses a commit, and the cluster that serves the users is the source of the truth that a resync copies. <!-- C-3, C-5 -->
+The extension sends a batch only after Keycloak has committed its change, so a change stands on its own cluster whether or not it reaches the other one: neither the controller nor the other cluster ever rolls back, delays or refuses a commit, and the cluster that serves the users is the source of the truth that a resync copies. <!-- C-3, C-5 -->
+Only a failure to write the change's obligations to its own database rolls the change back, so no change commits without them. <!-- R-SPI-108 -->
 Sending before the commit, or committing on both clusters together, would make every login depend on the proxy and the other cluster, and would turn their outage into one of Keycloak's.
 
 A batch carries the state, not the change, so a later batch of the same user or session from the same cluster repairs whatever an earlier one missed; this is the automatic healing that most rows rely on.
 The other side of it is that the last write wins: the apply replaces the user or session with the batch's state, without comparing versions, so the order of delivery decides, which the [ordering](#ordering) and the [race guard](#the-race-guard) keep for the batches of one cluster.
 While draining, both clusters serve, and nothing orders a change on one against a change of the same user on the other at the same moment: each applies the other's state over its own, so they can end with each other's. <!-- L-37 -->
 The [holds](#the-hold) narrow this to changes in flight and to logins: a request that names a user in a bearer token or an admin path waits for the batches of that user already queued for its cluster, while the steps of a login name no user that the proxy can read.
-What the operator does by hand is a [resync](operations.md#failed-dispatches-and-resync) with the request body of the log line, or a new clone after a crash of the controller.
+What the operator does by hand is to handle a [dead letter](#dead-letters) of the outbox, or a [resync](operations.md#failed-dispatches-and-resync) of what a forced switch passed.
 
 | Where | Component | Limit | When it runs out | Accepted consequence | Healed |
 |---|---|---|---|---|---|
-| Send from Keycloak to the proxy, or to the other cluster on the direct route | Extension | The dispatch timeout, `300ms` by default | The request completes; on Keycloak 26.7 and later, the batch becomes [outbox](#the-outbox) entries, and on 26.6 the extension logs an `ERROR` line with the body of a resync. | On 26.7 and later, the change arrives late; on 26.6, the other cluster misses it, and a missed sign-out leaves the session usable there by its refresh token after a switch. | On 26.7 and later, automatically by the outbox; on 26.6, by the next change of the same user or session on the same cluster, a session also by its expiry on the other cluster, otherwise by the operator's resync. |
-| The [race guard's](#the-race-guard) lock | Extension | The dispatch timeout, since the commit | On Keycloak 26.7 and later, the batch becomes outbox entries; on 26.6, the extension sends the batch without the lock, marked unguarded, and logs an `ERROR` line with the body of a resync. | On 26.6, the batch may overtake an older one of the same user from another node, so the other cluster may keep the older state. | On 26.7 and later, automatically by the outbox; on 26.6, by the next change of the user on the same cluster, otherwise by the operator's resync. |
-| The outbox's retries | Extension | `outbox-max-retry-time`, `1h` by default, while the destination is ready; at once for a `422` | The entry becomes a dead letter, logged at `ERROR`; the status shows it and the cutover is refused. | The other cluster misses the change until the dead letter is requeued, or a later change repairs it. | By the next change of the same user or session, or by the operator, who requeues or removes the entry. |
-| Delivery to the other cluster before the controller answers the extension, while a switch runs | Controller | `switchyard.forward-timeout`, `200ms` by default | The controller answers `queued` and delivers the batch in the background. | A request that the [hold](#the-hold) does not recognise, such as an admin API read or a login with a changed password, may find the old state on the drained-to cluster. | Automatically, once the batch is delivered, usually within seconds. |
+| The live send from Keycloak to the proxy | Extension | The dispatch timeout, `300ms` by default, once for the lock and once for the answer; on the direct route the request waits for no send | The request completes, and the change stays in the [outbox](#the-outbox). | The change arrives late. | Automatically, by the outbox. |
+| The [race guard's](#the-race-guard) lock | Extension | The dispatch timeout since the commit for the live send, `outbox-send-timeout`, `5s` by default, for a background send | The attempt sends nothing, and the outbox tries again 100 milliseconds later. | The change arrives late. | Automatically, by the outbox. |
+| A Keycloak node that dies after the commit | Extension | None | The change stays in the outbox, and another node sends it once the dead node's send could no longer arrive, `direct-apply-window` plus 5 seconds after it started. <!-- L-31 --> | The change arrives late. | Automatically, by the outbox. |
+| The outbox's retries | Extension | `outbox-max-retry-time`, `1h` by default, while the destination is ready; at once for a `422` | The group becomes a dead letter, logged at `ERROR`; the status shows it and a switch that leaves its cluster waits for it. | The other cluster misses the change until the dead letter is requeued, or a later change repairs it. | By the next change of the same user or session, or by the operator, who requeues or removes the dead letter. |
+| Delivery to the other cluster before the controller answers the extension, while a switch runs | Controller | `switchyard.forward-timeout`, `200ms` by default | The controller answers `QUEUED` and delivers the batch in the background. | A request that the [hold](#the-hold) does not recognise, such as an admin API read or a login with a changed password, may find the old state on the drained-to cluster. | Automatically, once the batch is delivered, usually within seconds. |
 | The [hold](#the-hold) | Proxy | `switchyard.hold.timeout`, `2s` by default, and a limit on held requests | The proxy forwards the request. | The request may find the old state, for example a refresh that fails or a session that still works once after its sign-out. | Automatically, once the batch is delivered; a user whose refresh failed signs in again. |
-| Delivery retries | Controller | `switchyard.delivery.max-retry-time`, `5m` by default, while the cluster is ready | The controller marks the batch failed, lists it in the status and logs its resync body, delivers the later batches of the same users, and on Keycloak 26.7 and later asks the source cluster to write the batch's users and sessions to its outbox. | The other cluster misses the change until the outbox sends it. | Automatically by the source's outbox, or the next change of the same user or session on the same cluster; otherwise by the operator's resync. |
-| The queue | Controller | `switchyard.queue.max-size` per cluster | The controller rejects the batch, and the extension logs an `ERROR` line with the body of a resync unless the durable outbox keeps it. | The other cluster misses the change. | As for a failed delivery. |
-| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. With the direct route in a steady mode, the queue is empty, and nothing is lost. | The other cluster misses the changes queued for it. <!-- L-4 --> | By the operator: a [new clone or a resync](operations.md#after-a-controller-restart). |
-| The entry step of a switch | Controller | 10 seconds for the queue of the drained-to cluster, and on the direct route for the nodes' handover to the proxy route and empty outboxes | The controller refuses the switch and keeps its mode and the route. | The switch waits; no user notices. | By the operator, who requests the switch again. |
+| Delivery retries | Controller | `switchyard.delivery.max-retry-time`, `5m` by default, while the cluster is ready | The controller marks the batch failed, lists it in the status, delivers the later batches of the same users, and reports the failure to the source, whose outbox keeps the change as a dead letter. | The other cluster misses the change until the dead letter is requeued; a switch that leaves the source waits for it. | By the operator, who fixes the cause and requeues the dead letter, or by the next change of the same user or session. |
+| The queue | Controller | `switchyard.queue.max-size` per cluster, and a window of attempts per source whose outcome the controller has not reported yet | The controller answers `503`, and the source's outbox sends the batch again with backoff. | The change arrives late. | Automatically, by the outbox. |
+| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late; a resync that an administrator requested and the parked keys are lost. <!-- L-4 --> | Automatically, by the outboxes; a lost resync by the operator, see [After a controller restart](operations.md#after-a-controller-restart). |
+| The entry step of a switch | Controller | 10 seconds for the queue of the drained-to cluster, for the nodes' handover to the proxy route on the direct route, and for the controller's queue to accept each source's [cut](#the-cut-of-a-switch); `switchyard.drain.max-backlog` for the size of an outbox | The controller refuses the switch and keeps its mode and the route. | The switch waits; no user notices. | By the operator, who requests the switch again. |
+| The closing step's check of the drained-from cluster | Controller | None: neither `force` nor the drain's deadline ends it | The switch waits in its closing step until the controller's queue has accepted the drained-from cluster's [cut](#the-cut-of-a-switch). | The switch takes longer; users are served by the drained-to cluster. | By the operator, who fixes a failing delivery and requeues its dead letters, or returns to the mode the switch came from. |
 | A sign-out while draining | Controller | None | The controller sends the sign-out back to the cluster it came from, after the batches queued there. | A session that the user started on that cluster at the same moment is removed too. | By the user, who signs in again; this errs on the side of security. |
 | Structural edits and unknown writes while recording | Proxy | None | The proxy refuses the write. | The administrator or client cannot make the change until Switchyard sleeps, unless an operator's rule opens it. | Nothing to heal: the clusters stay consistent. |
 
 ## The outbox
 
-On Keycloak 26.7 and later, each cluster keeps the batches that its nodes could not send in an outbox, the rows of Keycloak's `OUTBOX_ENTRY` table in the cluster's own database, so a change that the proxy or the other cluster did not take survives a restart of any node or of the proxy. <!-- R-SPI-72, R-SPI-84 -->
-On Keycloak 26.6, the table does not exist, and the extension logs the body of a resync as before.
+While Switchyard records, each cluster keeps every change it captures in its outbox, tables that the extension owns in the cluster's own database, until the other cluster has applied it. <!-- R-SPI-101, R-SPI-103, R-SPI-112 -->
+It works the same on every supported Keycloak version, so a failed send, a full queue and a restart of a node or of the controller delay a change but do not lose it.
 
-- **Writing**: when a send fails, times out or is refused, or the race guard's lock is not taken in time, the extension writes one entry per user, session or single-use record of the batch, in the transaction of the race guard, which still holds the lock, so the entry is committed before any later send of the same object.
-  An entry of a user or a session names the object and holds no state; one of a consumed single-use record, a revoked token, a stored event or a deletion holds the item in its wire form, sealed under the extension's item key, as nothing could read it again.
-  An entry of a session names its user.
-- **Ordering**: while a user or session, or the user of a session, has a pending entry, every later batch that names it becomes entries as well, so the outbox's send is the next one for that object and nothing overtakes it.
-  Each entry is a row of its own, so a writer never waits for a row that a relay holds.
-- **The relay**: every node runs a relay that claims due entries of its own cluster without waiting for rows that another node holds.
-  For each object, it takes the race guard's lock and the entries' row locks, claims every pending entry of that object, reads the current state, and sends it, with the items of the claimed entries, in one batch to the destination the node uses at that moment, the proxy or the other cluster; a session goes together with its user when the user has an entry too, user first.
-  It deletes the claimed entries after the destination acknowledged the send, which ends within `outbox-send-timeout`, `5s` by default.
-  A user or session that no longer exists is sent as a removal or a sign-out, as a resync does.
-  The relay retries with a backoff from `100ms`, doubling up to `1m`, and sends nothing while the destination is not ready: the other cluster's capture report does not answer `200`, or the proxy does not answer.
-- **Dead letters**: an entry that keeps failing for `outbox-max-retry-time`, `1h` by default, while its destination is ready, or that the destination refuses with `422`, becomes a dead letter, logged at `ERROR`.
-  It stays until an administrator requeues or removes it through the extension's admin endpoint, and it does not hold back later sends of its object, which may repair it.
-- **Clusters**: an entry's kind names the cluster that wrote it, and a relay sends only its own cluster's entries; a clone inherits the entries of the cluster it was cloned from, and each node deletes them when it starts.
-- **Counts**: the capture report counts the cluster's pending entries and dead letters in the database on each call and answers `503` when the count fails, so the proxy's status, its readiness and its cutover check see current counts.
-- **The controller's failures**: when the controller gives up on a batch, or cannot write it to its spill, it asks the source cluster to write the batch's users and sessions to its outbox, which then sends their current state.
+### The tables
+
+The extension brings a Liquibase changelog, which Keycloak applies at startup with its own and records in `DATABASECHANGELOG_SWITCHYARD`, and maps its entities through a `JpaEntityProvider`.
+The entities are in a package outside `org.keycloak`, because Keycloak 26.6 and 26.7 map a provider's entities only there. <!-- D-367 -->
+
+| Table | Holds |
+|---|---|
+| `SWITCHYARD_STATE` | One row with the cluster's stored decision: its generation, capture mode, route, recording epoch, active source, clone-ready marker and drain, see [Recording epochs and decisions](#recording-epochs-and-decisions). |
+| `SWITCHYARD_EPOCH_GUARD` | 64 stripes: an apply locks those of its groups, and a decision that starts or ends an epoch locks all of them. |
+| `SWITCHYARD_OUTBOX` | The obligations: one row per user, session or other item of a change, with its source cluster, recording epoch, realm, group and position in the group. |
+| `SWITCHYARD_OWNER` | The users and sessions that each obligation concerns, which order the sends. |
+| `SWITCHYARD_DISPATCH` | One row per group: its state, its current attempt, when it is due and its fence. |
+| `SWITCHYARD_RECEIPT` | The obligations that the cluster applied, by recording epoch, source cluster, realm and obligation ID. |
+| `SWITCHYARD_CUT` and `SWITCHYARD_CUT_MEMBER` | The fixed [cuts](#the-cut-of-a-switch) that a switch takes of an outbox. |
+
+### Obligations and groups
+
+The extension registers a Hibernate before-completion callback on the writer's session when a transaction first captures a change, and in it, after Keycloak's last flush, inserts the transaction's obligations through the same connection, so they commit or roll back with the change. <!-- R-SPI-101, D-369 -->
+If it cannot insert them, it fails the commit, and Keycloak rolls the change back. <!-- R-SPI-108 -->
+A Hibernate listener on every insert, update and delete of the stored user and client session rows adds the sessions that Keycloak writes while it commits, including a change of a timestamp alone.
+A single-use write that Keycloak applies at once and does not roll back is recorded in a transaction of its own when its transaction rolls back. <!-- R-SPI-44 -->
+While Switchyard records, the extension refuses a transaction that removes every session of a realm in one statement, as no obligation could name them; the administrator signs the users out after the switch instead. <!-- R-SPI-119 -->
+
+The obligations of one transaction and realm form a group, which the outbox sends, retries and settles as a whole, as the target applies a batch in one transaction. <!-- D-376 -->
+The group belongs to the recording epoch that the transaction read when it first captured.
+An obligation of a user or a session names it and holds no state: a send reads its current state, so a later send carries the latest state, not the one of the failed send, and a user or session that no longer exists is sent as a removal or a sign-out.
+Any other item, such as a sign-out, a removed user, a revoked token, a used single-use record or a stored event, cannot be read again, so the obligation keeps it, sealed under the [item key](#encrypted-items) before it is stored, with the header fields that its authenticated data binds. <!-- R-SPI-114 -->
+
+A group's state in `SWITCHYARD_DISPATCH` is one of these:
+
+| State | Meaning |
+|---|---|
+| `PENDING` | Due at its time: new, failed and waiting for its retry, or made due again. |
+| `RESERVED` | Claimed by an attempt that has not sent yet. |
+| `IN_FLIGHT` | Sent, or being sent, by an attempt. |
+| `QUEUED` | Accepted by an incarnation of the controller's queue, waiting for the outcome. |
+| `DEAD_LETTER` | Given up, kept for the administrator. |
+
+A group that the other cluster applied is deleted with its obligations.
+
+### Sending
+
+A send claims a due group together with the other due groups that share a user or session with it, skipping rows that another node holds, and commits the reservation with a fence before it sends anything.
+Then, under the [race guard's](#the-race-guard) lock, it checks the reservation again, marks it in flight, reads the snapshots, and sends one batch per realm: users first, then the sealed items, then sessions.
+
+- **Proxy route**: the live attempt runs after the commit, on the request's thread, from an after-completion hook. <!-- R-SPI-102 -->
+  What it leaves becomes due `direct-apply-window`, `5s` by default, after the commit, and the node's background delivery takes it over.
+- **Direct route**: the commit only wakes the background delivery, see [the direct route](#the-direct-route). <!-- R-SPI-118 -->
+- **Retries**: a failed attempt is due again after 100 milliseconds, doubling the wait up to one minute; an attempt whose outcome is uncertain keeps its fence, as the destination may still apply it.
+  The background delivery sends nothing while its destination is not ready.
+- **Headers**: a direct send carries `Switchyard-Apply-By`, see [the apply's fence](#the-applys-fence); a send to the controller carries `Switchyard-Accept-By` and `Switchyard-Queue-Id`, the incarnation of the queue it expects.
+  The batch carries the recording epoch, the attempt's ID, and the ID of each item's obligation and group.
+
+### Outcomes and queue incarnations
+
+On the proxy route, the controller answers an accepted batch with `202`, its `seqId`, the ID of the queue's incarnation and an outcome: `APPLIED` when it delivered the batch before answering, otherwise `QUEUED`. <!-- R-SPI-77, R-SPI-106 -->
+`APPLIED`, or a `2xx` from the other cluster on the direct route, retires the groups.
+`QUEUED` marks them as accepted by that incarnation; they stay in the outbox, and the outbox does not send them again while it waits for their outcome.
+
+When a delivery ends, the controller reports each attempt's outcome to its source, at the extension's `/realms/{realm}/switchyard/outcomes`, one call at a time per source, realm and epoch, retried with backoff. <!-- R-DLV-30, R-DLV-31 -->
+The extension settles the groups in one transaction before it answers `204`.
+An applied or superseded item retires its group, a delivery that expired or that the target refused makes it a [dead letter](#dead-letters), and a failure of the controller itself, such as a failed write to its spill, makes it due again.
+The controller tracks, per source, a window of attempts whose outcome it has not reported; while the window is full, it pauses the delivery in that direction and answers new batches `503`, which the source retries. <!-- D-361 -->
+
+The controller refuses a batch with `409` and `QUEUE_CHANGED` when it names another incarnation of the queue, `EPOCH_MISMATCH` when its recording epoch is not the current one, and `ACCEPT_BY_PASSED` when its `Switchyard-Accept-By` has passed; the source sends it again later. <!-- R-SPI-115 -->
+A node learns the current incarnation from the answers to its node reports, and sends nothing to the controller before it knows one.
+When the incarnation changes, for example after a controller restart, the extension makes every group that an earlier incarnation accepted due again, page by page, so the source sends again what the lost queue held, without a user's request or an operator. <!-- R-SPI-107 -->
+When an answer says that the other cluster is ready and its direction is idle, the groups that the current incarnation accepted are due again as well, as their outcome may be lost. <!-- R-SPI-117 -->
+Each group is rescheduled only if nothing changed it since it was read, and keeps its obligation IDs, so the target recognises what it applied.
+
+### Receipts at the target
+
+The target inserts a receipt for each obligation in the transaction that applies it, and skips the items whose receipt exists already, so a group that arrives twice, for example after a lost answer, is applied once. <!-- R-APL-38 -->
+A resync's batches carry no obligations and get no receipts.
+
+### Dead letters
+
+A group becomes a dead letter when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready, when the destination refuses it as not applicable with `422`, when the controller reports that its delivery expired or was refused, or when the extension cannot read it. <!-- R-SPI-81, R-SPI-113 -->
+The extension logs it at `ERROR` with the group and the reason.
+It stays until an administrator requeues or removes it through the extension's admin endpoint, and it does not hold back later sends of its users and sessions, which may repair it.
+Removing a dead letter invalidates every open [cut](#the-cut-of-a-switch). <!-- D-359 -->
+
+### Counts
+
+The capture report counts the cluster's pending obligations and dead letters of the current epoch in the database on each call, and answers `503` when the count fails, so the controller's status, its readiness and its switch see current counts. <!-- R-SPI-116 -->
 
 ## The direct route
 
 The operator chooses the route of replication on the controller: `proxy`, the default, or `direct`. <!-- R-PRX-110 -->
-The controller stores it in its state file and in the capture record it sends to both clusters, and each node reads it there, as it reads the capture state.
+The controller stores it in its state file and in the decision it commits on the clusters, see [Recording epochs and decisions](#recording-epochs-and-decisions), and each node reads it there, as it reads the capture state.
 While the route is `direct` and Switchyard records, each node sends its batches with the shared secret to the other cluster's apply endpoint at the extension option `peer-url`, instead of to the controller, and the controller's queue stays empty.
 
 - **Choosing it**: the controller accepts `direct` only when both clusters are ready and every node of both reports that it reaches the other cluster's capture report with the shared secret, which each node checks when the route changes and while it records.
 - **Switching**: the apply has no version check, so a batch that waits in the controller's queue must not arrive after a newer direct send of the same object. <!-- R-PRX-114 -->
-  `CutoverRun` keeps the switch as a phase in memory: `EMPTYING` delivers each batch before answering and keeps the route in use `proxy` until neither queue has a batch, `CONFIRMING` writes `direct` to the capture records and still delivers before answering until every live node reports `direct`, and `LEAVING` does the same on the way back until every live node reports `proxy`, as one node may still send directly while another already sends to the proxy.
+  `CutoverRun` keeps the switch as a phase in memory: `EMPTYING` delivers each batch before answering and keeps the route in use `proxy` until neither queue has a batch, `CONFIRMING` commits `direct` in the clusters' decisions and still delivers before answering until every live node reports `direct`, and `LEAVING` does the same on the way back until every live node reports `proxy`, as one node may still send directly while another already sends to the proxy.
   The ticker advances the phase, so the drain's end and a restart take the same way; the route endpoint waits for it within 10 seconds and writes `proxy` back otherwise.
-  A batch answered as queued in `CONFIRMING` or `LEAVING`, as its delivery took longer than the forward timeout, is logged with its resync body.
+  A batch answered as queued in `CONFIRMING` or `LEAVING`, as its delivery took longer than the forward timeout, is logged at `ERROR` with its resync body.
 - **The fence**: a direct send carries `Switchyard-Apply-By` as the controller's sends do, see [the apply's fence](#the-applys-fence).
-- **Failures**: a direct send that fails becomes outbox entries, never a send to the controller, whose queue could hold an older snapshot of the same object that would then overtake it; on Keycloak 26.6, which has no outbox, the extension logs the body of a resync.
+- **Delivery**: the commit only wakes the node's background delivery, which sends due groups with a few workers in parallel, keeps the groups of one user or session off parallel workers, and scans the outbox regularly for groups that another node left. <!-- R-SPI-118 -->
+- **Failures**: a direct send that fails stays in the outbox and is retried directly, never sent to the controller, whose queue could hold an older snapshot of the same object that would then overtake it.
 - **The switch**: the entry step hands the nodes over to the controller, and the closing step hands them back, see [the steps of a switch](#the-steps-of-a-switch), so the [hold](#the-hold) sees every change in flight from the controller's queue alone.
+  A node holds the fence of each direct send in the outbox before it leaves the direct route, so the [cut](#the-cut-of-a-switch) of the entry step sees every direct send that may still arrive. <!-- R-PRX-111 -->
 
 ## What the extension captures
 
@@ -300,8 +380,8 @@ The race guard also locks the stored session rows.
 The apply sets the protocol of each client session that it creates to its client's protocol, because Keycloak sets it only at a login, and a logout skips the client sessions without one: their applications would get no front-channel or back-channel logout.
 
 A SAML single logout changes the user session's state to `LOGGING_OUT`, keeps the application that started it in the user session's notes, and marks each client session it reaches, all without an event. <!-- R-SML-3, D-184 -->
-The extension registers a Hibernate listener on the stored rows of user and client sessions, which compares the old and the new data of each updated row and adds the session to the request's batch when one of these changed.
-The batch is sent when the request's Keycloak session closes, after the commit, because Keycloak writes the rows while it commits.
+The extension registers a Hibernate listener on every insert, update and delete of the stored rows of user and client sessions, which records the session as an obligation of the transaction that writes the row. <!-- D-369 -->
+Keycloak writes the rows while it commits, so the obligation commits with them, and the batch is sent after the commit.
 The item carries the session's state, and the apply writes the state and replaces the notes of the user session and its client sessions with the item's, so the other cluster continues an open logout from where the first one stopped and asks the applications not yet reached once more.
 Online sessions that Keycloak keeps only in memory have no rows, so their state stays on the cluster that changed it. <!-- L-34 -->
 
@@ -322,33 +402,32 @@ The key ID is a one-way function of the key, an HMAC with a fixed label, so it n
 
 ## Sleeping and recording
 
-The operator sets one capture state, `SLEEPING` or `RECORDING`, for both clusters through the proxy, which sends it to each cluster's capture endpoint, `/realms/master/switchyard/capture`, with the shared secret.
+The operator sets one capture state, `SLEEPING` or `RECORDING`, for both clusters through the controller, which commits it as a decision in the database of the cluster that serves users before it applies it.
 
 ```mermaid
 sequenceDiagram
     participant Operator
-    participant Proxy
+    participant Controller
     participant Node1 as BLUE node 1
     participant Db as BLUE database
     participant Node2 as BLUE node 2
-    Operator->>Proxy: POST /q/switchyard/capture RECORDING
-    Proxy->>Proxy: write the state file
-    Proxy->>Node1: POST capture RECORDING
-    Node1->>Db: store the capture record in SERVER_CONFIG, or remove it for SLEEPING
+    Operator->>Controller: POST /q/switchyard/capture RECORDING
+    Controller->>Controller: write the proposal to the state file
+    Controller->>Node1: POST decision RECORDING
+    Node1->>Db: commit the decision in SWITCHYARD_STATE
     Node1-->>Node2: cluster notification
-    Node2->>Db: read the capture record
-    Node1-->>Proxy: capture report
+    Node2->>Db: read the decision
+    Node1-->>Controller: committed
+    Controller->>Controller: write the state file and publish it to the proxies
     loop every capture refresh interval
-        Node2->>Db: read the capture record
+        Node2->>Db: read the decision
     end
 ```
 
-- **The capture record**: the node that receives `RECORDING` stores it with the time and the route in Keycloak's `SERVER_CONFIG` table, under one key that does not name the cluster, and the node that receives `SLEEPING` removes it, and deletes the cluster's outbox entries, dead letters included, so a clone made while Switchyard sleeps carries none.
-  A cluster started on a clone of the database inherits the record, so it records from its first request when the cluster it was cloned from records.
-  It also inherits the outbox entries of the cluster it was cloned from, whose kind names that cluster; each node deletes the entries of another cluster's kind when it starts, and sends only those of its own.
-  Without a record, a node sleeps, so a new installation sleeps until the operator wakes it; a `SLEEPING` record that an earlier release stored counts as no record until the next wake replaces it.
-- **The notification and the refresh**: the storing node tells the other nodes of its cluster with a cluster event, and each reads the record again in a transaction of its own.
-  Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
+- **The stored decision**: the cluster keeps its capture state, its route and the drain in the one row of `SWITCHYARD_STATE`, which the controller writes through the extension's decision endpoint, `/realms/master/switchyard/decision`, with the shared secret, see [Recording epochs and decisions](#recording-epochs-and-decisions).
+  Without a committed decision, a node sleeps, so a new installation sleeps until the operator wakes it.
+- **The notification and the refresh**: the node that commits a decision tells the other nodes of its cluster with a cluster event, and each reads the row again in a transaction of its own.
+  Each node also reads the row at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old row and join after the notification, and a cluster event can be lost in a network split.
 - **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores, the listener on the session rows and the resync endpoint, returns at once while it sleeps.
   A sleeping node takes no lock, reads nothing and sends no batches, but still applies the batches it receives.
   With Keycloak's metrics on, the entry points of a sleeping node instead record the key of each change in the request's context, as while recording, but read no snapshot, row or user; the commit merges the keys and counts the items per type, without the race guard, the cipher or a send, see [Metrics](#metrics).
@@ -361,16 +440,51 @@ sequenceDiagram
   At orderly shutdown the extension stops new reporter and relay work, waits up to one second for both workers together, and attempts a marked departure from its cached report with current direct-send counts, using the same five-second timeout as a report.
   The proxy removes only the report of that process, identified by its incarnation; a missing departure or an earlier report arriving later leaves the existing silent-node rules as the fallback.
   This is a best-effort status signal, not a barrier for Keycloak requests or a guarantee that every earlier report has finished.
+  The controller's answer names the current incarnation of the queue toward the other cluster, and whether that cluster is ready and its direction idle, which the [outbox](#outcomes-and-queue-incarnations) acts on.
 - **The preflight endpoint**: the facts that the cluster's database holds come from the extension's preflight endpoint on request, in a transaction that it rolls back, rather than in every report.
   Per realm, it reads whether user-managed access is allowed and, through Keycloak's workflow provider bound to that realm, the enabled workflows with a step whose `after` is a positive duration, a `schedule.after`, or rows in `WORKFLOW_STATE`; the vendor and version come from the JDBC metadata.
-- **The controller**: it reads each cluster's capture report on every readiness check, sends the desired state again with backoff to a cluster that reports another one or cannot be reached, so a cluster that starts later gets it, and refuses a request that starts a switch unless both clusters record.
+- **The controller**: it reads each cluster's capture report on every readiness check, and refuses a request that starts a switch unless both clusters record.
+
+### Recording epochs and decisions
+
+A wake starts a recording epoch, a fresh ID that names one recording cycle; every obligation, group, receipt and batch carries it, and a sleep ends it. <!-- R-CAP-27, R-CAP-28 -->
+The controller decides the capture state and the routing, and the clusters store each decision, so a restarted controller finds out from them which cluster serves and which epoch runs. <!-- R-PRX-157, R-PRX-158 -->
+
+- **Committing a decision**: before the controller publishes a change of the mode, the capture state, the route or the drain, it writes the proposal to its state file, commits the decision at its site, writes the state file again and publishes it to the proxies, and then copies the decision to the other cluster on a best-effort basis. <!-- D-360, R-PRX-161 -->
+  The site is the serving cluster for a wake and a sleep, the drained-to cluster for a drain, and the cluster it returns to for a cancel.
+  Each decision has a generation that only grows, and a cluster refuses one whose generation is lower than the one it stores.
+  When the controller cannot tell whether a commit took effect, it changes nothing more until it has read the cluster again.
+- **The epoch**: only the serving cluster adopts the epoch of a wake; a copy stores the generation, the route and the drain, but never starts an epoch, and a wake is never copied.
+  The other cluster records the epoch only by starting on a clone of the serving cluster's database, which carries the row.
+  A sleep clears the epoch, the active source and the clone-ready marker, and ends a running epoch only when it names that epoch, so a delayed sleep of an earlier cycle changes nothing. <!-- R-CAP-32 -->
+  A decision that starts or ends an epoch locks every stripe of `SWITCHYARD_EPOCH_GUARD`, so no apply that checked the old epoch still runs.
+- **Ended cycles**: after a decision changes the epoch, at startup and regularly, the nodes delete the groups, cuts and receipts of ended epochs, dead letters included, so the next wake starts with an empty outbox. <!-- R-SPI-85 -->
+- **The controller's start**: it decides the route from its state file and fresh reads of both clusters' decisions, never from the configured colour or a queue, and until then publishes only the freeze, so an established proxy keeps its last route and a new one stays unready. <!-- R-PRX-158, R-PRX-100 -->
+  A cluster that still records an epoch that has ended, for example one that was down during the sleep, gets a sleep for that epoch, which it stores only while it records that epoch. <!-- R-CAP-32 -->
+- **Recording on a node**: a node confirms an epoch in its node report only once no transaction is left that started before it learned the epoch and might not record, and its startup has completed. <!-- R-CAP-31 -->
+
+### The clone-ready marker
+
+A clone must hold every change that its source recorded no obligation for, so the controller marks the source's database ready to clone only once no such change can still commit. <!-- R-CAP-26, R-CAP-31 -->
+
+1. Every known node of the serving cluster confirms the epoch in its node report.
+2. The controller asks the extension's clone barrier, `/realms/master/switchyard/clone-barrier`: on PostgreSQL it stores the current transaction ID, and opens once no older transaction is in progress, so every transaction that started before the nodes recorded has ended; on other databases it does not wait, and the marker is unverified. <!-- R-DOC-66 -->
+3. The controller checks the nodes' confirmations again, and writes a fresh marker for the epoch to `SWITCHYARD_STATE` through `/realms/master/switchyard/clone-marker`.
+
+A clone taken after the marker carries it, and a standby never creates a marker of its own.
+The controller delivers to a cluster only once it records the epoch with its source's marker, and the apply answers `409` with `epoch_not_active` otherwise, so a clone taken too early receives nothing and the operator clones again. <!-- R-ING-6 -->
+
+A clone also carries its source's outbox.
+At startup, before the apply accepts a batch, each node turns every obligation of another source, dead letters included, into a receipt, and deletes it with its group, owners and cuts, in one transaction. <!-- R-SPI-105 -->
+So the clone neither sends the original's work nor applies it a second time when the original delivers it.
 
 ## The controller's state
 
-The controller keeps its mode, the desired capture state, the chosen route and known proxy membership in a state file in a directory of its own, which an operator mounts from a persistent volume.
+The controller keeps its mode, the desired capture state, the chosen route and known proxy membership in a state file in a directory of its own, which an operator mounts from a persistent volume, and its decisions also in the clusters' databases, see [Recording epochs and decisions](#recording-epochs-and-decisions).
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted controller retains the mode the operator last chose.
 The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
 The [spill](#the-spill-of-the-queue) only saves memory: the controller empties its files when it starts, so a restart still loses the queue.
+Each start begins a new incarnation of the queues, and the sources send again every change that the lost queue held, as their outboxes keep it until its outcome, see [Outcomes and queue incarnations](#outcomes-and-queue-incarnations); only a resync that an administrator requested and the parked keys are lost. <!-- L-4 -->
 With the [direct route](#the-direct-route) in a steady mode, the nodes send nothing to the controller, so its queue stays empty, and a restart loses no change.
 
 ## The indexes of the queue
@@ -423,7 +537,7 @@ The key is random, generated when the controller starts and kept only in its mem
 The whole header is the associated data, so a record cannot be swapped for another, and a changed size or time fails the authentication.
 The items' bodies are encrypted end to end already; the second encryption covers the fields in clear, such as the user and session IDs.
 A record that cannot be read, decrypted or parsed latches a fault on the target's queue: the controller stops delivering to that target, keeps its batches and its spill files, still accepts batches up to the queue's limit, and shows the fault in the status until it restarts. <!-- R-PRX-80 -->
-A refused or failed write to the spill, a lost parked key and a refused parking return their attempts to the source for another send, while an expired or failed delivery is final.
+A refused or failed write to the spill, a lost parked key and a refused parking return their attempts to the source for another send, while an expired or failed delivery makes them [dead letters](#dead-letters) at the source.
 
 ### Behind its spill
 
@@ -456,10 +570,11 @@ Every other request follows the mode, and works on either cluster because its st
 ### The steps of a switch
 
 An operator requests `GREEN` or `BLUE`, never a draining mode.
-A request for the other cluster's mode starts with the entry step: the mode stays, the controller delivers each new batch for the drained-to cluster before it answers, and the request waits, without blocking, until the batches that were queued for the drained-to cluster at the request are applied or failed.
-With the [direct route](#the-direct-route), the entry step first hands the nodes over to the controller: it sends the capture record with the route `proxy` to both clusters, and waits until every live node reports that route and both outboxes are empty, so that every later change of either cluster passes through the queue that the [hold](#the-hold) reads; only then does it wait for the queue.
+A request for the other cluster's mode starts with the entry step: the mode stays, and the controller delivers each new batch for the drained-to cluster before it answers.
+With the [direct route](#the-direct-route), the entry step first hands the nodes over to the controller: it commits the route `proxy` on both clusters and waits until every capture record and live node reports that route, so that every later change of either cluster passes through the queue that the [hold](#the-hold) reads, or refuses with `ROUTE_NOT_PROXY`; the outboxes need not be empty.
+Then each source takes a [cut](#the-cut-of-a-switch) of its outbox, and the request waits, without blocking, until the controller's queue has accepted both cuts, and then until the batches queued for the drained-to cluster are applied or failed.
 Under load the queue is rarely empty, but once new batches are delivered before the answer it only shrinks, so the wait ends.
-A batch accepted more than 10 seconds before the request, or a queue not applied within 10 seconds, refuses the request and the mode stays; only the drain is a mode, so the entry step is not in the state file, and a restarted controller repeats its checks on the next request.
+A batch accepted more than 10 seconds before the request, or a cut or queue not settled within 10 seconds, refuses the request and the mode stays; only the drain is a mode, so the entry step is not in the state file, and a restarted controller repeats its checks on the next request.
 Then the request starts the drain: the controller writes the draining mode and the end of the drain, the drain's deadline, to its state file, and proxies apply it and route as the table says until the deadline.
 A new request for the same mode moves the deadline to its own drain time, so a drain time of `0s` ends the drain at once, and a request for the mode the switch left returns to it at once.
 A controller that restarts during a drain resumes it with the stored deadline, or goes on to the closing step when the deadline has passed.
@@ -467,15 +582,15 @@ A proxy learns the remaining time from the controller and keeps a local countdow
 
 When the deadline has passed, each proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, and keeps the [hold](#the-hold).
 The controller waits for every known proxy to acknowledge the closing state and report its in-flight count, or be safely gone, and for the drained-to cluster to be ready and, unless the switch is forced, its queue to empty.
+Then it waits for the [cut](#the-cut-of-a-switch) of the drained-from cluster, which neither `force` nor the deadline skips.
 It waits for nonzero reported counts only until `switchyard.hold.timeout` after the drain deadline, `2s` by default, and warns if it switches with a nonzero count.
 The count is the proxy's last report and can include a request that has already finished.
 An unchanged long poll ends after one second during draining or closing, and after 10 seconds in a stable mode, so the next poll brings fresh in-flight counts and status counters.
 The controller then switches to the new mode and restores the chosen route.
 For the direct route, it keeps delivery before the answer without a gap through the route handover, bounded by the forward timeout.
-An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the controller refuses to start a cutover while an outbox holds an entry, and reads both clusters' capture reports at that moment.
+The controller commits the steady decision on the new cluster before it writes its state file.
 
-The closing step does not wait for an entry that arises during the drain, as a send that keeps failing would hold the switch for the outbox's retry time.
-Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
+Keycloak answers a request only after its change and obligations have committed, so the closing cut holds the changes of every request that has finished, and once the queue has accepted the cut and delivered its batches, they are applied.
 With a drain long enough for ordinary requests to finish, requests to the old cluster near its end are mostly login-flow continuations, marked code exchanges and logout confirmations.
 An unusually long request routed before the drain can still be running too.
 Each proxy counts a request at the moment it routes it, but one still running after the bounded wait can write after the switch, and its batch can overwrite a newer change on the new cluster.
@@ -498,6 +613,22 @@ Cancelling is local: the transport settles it at once and the controller may sti
 Everything inside the budget counts, including the wait for a cancellation that does not settle, each call's timeouts and the pauses, and a call that completes after the budget is ignored.
 The retries keep the incarnation and registration checks, so a departure of a replaced incarnation is refused and does not close its replacement, and a permanent refusal ends the wait at once.
 A timed-out call may have reached the controller, so an unconfirmed departure does not prove that the controller did not record it.
+
+### The cut of a switch
+
+A change of the drained-from cluster delivered after the switch would carry its state over newer changes of the new one, so a switch waits until the controller's queue has accepted what each source's outbox held when the switch began.
+Waiting for empty outboxes would never end under load, so each source takes a fixed cut instead, through the extension's `/realms/master/switchyard/cut`: one statement copies the IDs of the source's outstanding obligations of the epoch into `SWITCHYARD_CUT_MEMBER`, and changes recorded after it do not hold the switch.
+The controller reads the cut page by page against the current incarnation of the queue that the source sends to.
+A member blocks while its obligation still exists and its group is not accepted by that incarnation: a pending group, a dead letter, a group accepted by an earlier incarnation, or an attempt in flight that the queue has not admitted.
+
+- **At the entry step**, both sources take a cut in parallel, and the controller waits for them within the entry step's 10 seconds. <!-- R-PRX-162 -->
+  It refuses the switch with `BACKLOG_TOO_LARGE` when a source holds more outstanding obligations, dead letters included, than `switchyard.drain.max-backlog`, which it checks from the capture reports before any node leaves the direct route and again with the cut, `FAILURE_NOT_ACKNOWLEDGED` while a source has not settled a failure that the controller reported, `OUTBOX_NOT_ACCEPTED` when a member still blocks after 10 seconds, `QUEUE_CHANGED` when the queue's incarnation changes, and `CLUSTER_NOT_RECORDING` or `CLUSTER_NOT_READY` when a source does not record the epoch or does not answer.
+  A forced switch skips the backlog limit and the wait for blockers, and keeps the blockers it passed in the status's `forcedCutover`, but never the checks of the epoch, the answers and the failures.
+- **At the closing step**, after every proxy acknowledged it and the requests to the drained-from cluster ended, the controller takes one more cut of the drained-from cluster, without the backlog limit, and waits until the target's queue has accepted it.
+  The status shows `OUTBOX_UNSETTLED` and what it waits for under `cutover.closingCheck`; neither `force` nor the drain's deadline ends the wait, and returning to the mode the switch came from does.
+  A delivery that keeps failing returns to its source as a dead letter, which holds the closing step until it is requeued and accepted.
+
+The controller closes each cut as completed or invalidated when the step ends, and removing a dead letter invalidates every open cut, so the next check takes a new one. <!-- D-359 -->
 
 ### Protocol steps while draining
 
@@ -601,13 +732,13 @@ The guards are:
 - **Tests**: the end-to-end tests run every supported upgrade path every night, so a change in a newer version fails them; a maintainer also runs them against a pinned Keycloak nightly build, and a daily workflow proposes a new pin for review when the nightly changes; passing them does not make Keycloak 27 supported.
 - **Probe**: the extension detects at runtime whether a class or a method exists, and falls back to what the older version does.
 - **Startup line**: the extension logs an `ERROR` line at startup for unsupported or bypassed capture methods.
-- **Fail open**: an error on the capture path is logged, and Keycloak's request completes. <!-- C-5 -->
+- **Fail open**: an error after the commit, on the way to the other cluster, is logged, and Keycloak's request completes; only a failure to store an obligation fails the commit, so no change commits unrecorded. <!-- C-5, R-SPI-108 -->
 
 Inside Keycloak, the extension uses:
 
 | Internal | What for | Guard |
 |---|---|---|
-| The JPA entities `UserEntity`, `FederatedUser` and `PersistentUserSessionEntity`, with pessimistic row locks that do not wait | The [race guard](#the-race-guard) locks the rows of a batch's users, of users without import and of sessions; Keycloak 26.6 reports a busy lock as `LockTimeoutException`, 26.8 as `PessimisticLockException`, and the extension accepts both. | Build; tests; fail open: a batch whose lock it cannot take is kept in the durable outbox, or sent unguarded with an `ERROR` line for reconciliation. |
+| The JPA entities `UserEntity`, `FederatedUser` and `PersistentUserSessionEntity`, with pessimistic row locks that do not wait | The [race guard](#the-race-guard) locks the rows of a batch's users, of users without import and of sessions; Keycloak 26.6 reports a busy lock as `LockTimeoutException`, 26.8 as `PessimisticLockException`, and the extension accepts both. | Build; tests; a batch whose lock the extension cannot take in time stays in the outbox, which tries again. |
 | The JPA entities of verifiable credentials, `UserVerifiableCredentialEntity`, `IssuedVerifiableCredentialEntity` and their federated forms, through Keycloak's entity manager and by reflection | The apply writes [verifiable credentials](#verifiable-credentials) with the source's IDs, which Keycloak's own methods would replace; the classes exist only from Keycloak 26.7. | Probe: older versions without this data need no repair; if the API exists but a class or method is missing or changed, the extension logs an `ERROR` line and neither sends nor applies verifiable credentials; tests. |
 | `ParEndpoint.buildCacheKey(String, String)`, by reflection | Whether this version keeps pushed authorization requests under a key with the realm ID, as 26.8 does, so the apply translates the key. | Probe, which also detects a backport; tests on the path from 26.6 to 26.8. |
 | The class `DefaultJWTAuthorizationGrantValidator`, by name, and the prefixes of the five JWT validators | Whether this version keys used client assertions and JWT authorization grants with the validator's prefix, as 26.7 does, so the apply translates the key. | Probe, which also detects a backport; tests on the path from 26.6 to 26.8. |
@@ -617,14 +748,16 @@ Inside Keycloak, the extension uses:
 | The built-in `EventType` constants and the public `name()` and `valueOf(String)` methods | Event capture compares built-in constants by identity, and stored-event capture and apply call the methods through cached reflection, so the extension can run with either an enum or an interface. | Probe and tests on both API shapes; an unknown type is skipped on apply, while an unexpected failure is reported. |
 | The resource paths of admin events, such as `users/{id}/logout`, `users/{id}/consents/{client}` and `sessions/{id}`, and the `offline` field of a removed session's representation | The sign-outs, revoked grants and removed sessions that an administrator causes. <!-- KF-1, KF-5 --> | Tests. |
 | `UserSessionPersisterProvider`, and the session provider loading a session from the database | The apply writes sessions with the source's start times through the persister and lets the session provider load them, which needs Keycloak's persistent sessions; the removal of a session reads its user from the stored row. | Tests; the operations guide asks to [keep online sessions in the database](operations.md#keep-online-sessions-in-the-database). |
-| Hibernate's listener registry, `PostUpdateEventListener`, and the entities `PersistentUserSessionEntity` and `PersistentClientSessionEntity` with the fields `state`, `notes` and `action` in their `DATA` JSON | The [listener on the session rows](#sessions-in-the-database) sees a logout's state, which raises no event. <!-- KF-17 --> | Tests on both versions; fail open: a capture failure is logged with an `ERROR` line, and a missing field counts as a change. |
+| Hibernate's listener registry, `PostInsertEventListener`, `PostUpdateEventListener` and `PostDeleteEventListener`, and the entities `PersistentUserSessionEntity` and `PersistentClientSessionEntity` | The [listener on the session rows](#sessions-in-the-database) records every session that Keycloak writes, such as a logout's state, which raises no event. <!-- KF-17 --> | Tests on all versions; a failure fails the writer's flush, so the row never commits without its obligation. |
+| Hibernate's `TransactionCompletionCallbacks` of the writer's session, with a before-completion and an after-completion callback | The [outbox](#obligations-and-groups) inserts the obligations after Keycloak's last flush on the writer's connection, and the live attempt starts after the commit. <!-- D-369 --> | Build; tests on all versions; a failed insert fails the commit. |
 | `UserSessionModel` and `AuthenticatedClientSessionModel` implemented by detached models | The persister reads the replicated session from them. | Build; tests. |
 | `UserSessionManager` | The apply revokes offline tokens and removes a client from an offline session as Keycloak does. | Build; tests. |
 | `UserStoragePrivateUtil.userLocalStorage` and `UserManager.removeUser` | The apply and the snapshot read and write the user's local copy, past the user cache and the federation, and remove it with Keycloak's events. | Build; tests. |
 | `UserCache.evict` with a detached user model | The apply evicts users without import, which have no stored model, from the user cache. <!-- KF-15 --> | Tests. |
 | The Infinispan cache classes `UserCacheSession` and `InfinispanOrganizationProvider` | The apply invalidates the cached organization memberships of a user without import, with the cache keys of `InfinispanOrganizationProvider.registerMemberInvalidation`, which is not public; the keys are the same in 26.6 and 26.8. | Build; tests; skipped when the user cache is another class. |
-| The JPA entity `OutboxEntryEntity` and its `OUTBOX_ENTRY` table of Keycloak 26.7 and later, through the extension's own JPQL, compiled against a copy of the class that the JAR leaves out | The [outbox](#the-outbox): the extension writes, claims and deletes its entries with row locks that do not wait, and does not use Keycloak's `OutboxStore`, whose drain and purges follow the rules of Keycloak's own signals. | Probe: on Keycloak 26.6, which has no such entity, the extension uses no outbox and logs resync bodies; tests on both versions. |
-| `ServerConfigStorageProvider` and its `SERVER_CONFIG` table | The [capture record](#sleeping-and-recording), which a clone inherits. | Build; tests; a failed read logs a `WARN` line and keeps the node's state. |
+| `JpaEntityProvider` with a Liquibase changelog, and Keycloak's own changelog run at startup | The extension's [tables](#the-tables), which Keycloak creates and upgrades with its own; the entities are outside the package `org.keycloak`, which Keycloak 26.6 and 26.7 do not scan for a provider's entities. <!-- D-367 --> | Build; tests on all versions. |
+| Row locks that skip locked rows, `FOR NO KEY UPDATE SKIP LOCKED` on PostgreSQL, through Hibernate's lock timeout | The [outbox](#sending) claims due groups without waiting for rows that another node holds. | Tests on all versions. |
+| PostgreSQL's `pg_current_xact_id()`, `pg_current_snapshot()` and `pg_stat_activity` | The [clone barrier](#the-clone-ready-marker) waits until every transaction older than the wake has ended. | Tests on PostgreSQL; on other databases the marker is stored unverified. <!-- R-DOC-66 --> |
 | `ClearCacheEvent`, sent through `ClusterProvider` under the task key `switchyard-capture` | The notification of a capture change to the other nodes; Keycloak marshals cluster events with ProtoStream and offers no way to register a schema, and reuses `ClearCacheEvent` the same way. | Build; tests; a lost notification only delays the change until the capture refresh interval. |
 | The Infinispan `Transport` of Keycloak's embedded cache manager, its view listener, and the `JGROUPS_PING` table with its `last_update` column of Keycloak 26.7 and later | The [node report](#sleeping-and-recording): the node's view and the cache clusters on its database. | Build; tests on both versions; without a transport or the column, the node reports only its own cache cluster, and a failed read logs at `DEBUG`. |
 | A subclass of `JpaEventStoreProvider` | The wrapped event store, when the delegate is Keycloak's JPA store, because `JpaEventStoreProviderFactory` casts the store to that class to clear expired admin events. <!-- KF-14 --> | Build; tests. |

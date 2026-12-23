@@ -366,7 +366,7 @@ public interface StateStore {
      */
     boolean compareAndSetController(ControllerState expected, ControllerState next);
 
-    /** The persisted routing decisions; {@link DecisionRecord#EMPTY} until the first proposal (R-PRX-157). Staged until T-432. */
+    /** The persisted routing decisions; {@link DecisionRecord#EMPTY} until the first proposal (R-PRX-157). */
     DecisionRecord decisions();
 
     /**

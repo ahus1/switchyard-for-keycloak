@@ -749,9 +749,34 @@ While blocked, unanswered, unrecorded or waiting for a failed attempt, it answer
 - an invalidated cut is taken again.
 
 Deviations: wiring `ClosingCheck` into `CutoverRun`'s closing tick and `finishIfReady`, its verdict into the status as the affected source, blocker and next action, and `cancel` into the cancellation and the return move to T-432 with `SwitchEntry`.
-`R-TST-46`'s end-to-end closing in both directions, with a committed but undispatched change of a request in flight and an accepted drain-time batch lost on a controller restart, needs the activated protocol and runs in T-432's `RecoveryIT` or T-437.
+`R-TST-46`'s end-to-end closing in both directions, with a committed but undispatched change of a request in flight and an accepted drain-time batch lost on a controller restart, needs the activated protocol and runs in T-437.
 
 Results: `ClosingCheckTest` (10 tests) and the controller's module verify (1,333 tests, 2:53 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
+### Activation (T-432)
+
+The controller wires `SwitchEntry` and `CutClient` into the switch in place of the count of `CutoverCheck`, `ClosingCheck` into the closing tick, its status and the cancellation, `OutcomeLedger` and `OutcomeCallbacks` into the store, `NodeReplies` into the node-report route, `DecisionWriter` with an HTTP committer and `RouteRecovery` into startup and the transitions, and `CloneBarrier.step` into the capture loop.
+It adds `switchyard.drain.max-backlog` with `BACKLOG_TOO_LARGE` (`R-PRX-162`, `R-STA-47`), keeps a forced entry's identifiers in `forcedCutover`, answers an ingest `202` with `QUEUED` or `APPLIED` and `503` for a full window, and removes the parked keys' outbox resync (`R-DLV-20`, `R-RSY-11` withdrawn).
+The extension records through `WriterCapture` and `WriterRowListener` in production, dispatches through `DispatchStore`, `GroupDispatch`, `KeycloakDispatch` and `DirectDelivery`, admits through `ReceiptGate`, serves the decision, cut, outcome and clone routes, isolates a clone at startup before apply, pauses direct delivery at the handover and schedules the cut cleanup.
+The legacy outbox, its schema, the failure replay and the resync bodies in the Keycloak log are gone, as are the test selector `switchyard-staged` and the use-batches option of `WriterBoundaryIT`'s node2.
+
+```shell
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='RecoveryIT,ApplyIT,SandboxIT' -Dfailsafe.failIfNoSpecifiedTests=false
+./mvnw -B -o verify -pl switchyard-e2e -P extended -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SchemaIT,MultiNodeIT,ProxyHaIT,CloneBoundaryIT,WriterBoundaryIT,DrainingIT,FederatedUsersIT' -Dfailsafe.failIfNoSpecifiedTests=false
+./mvnw -B verify
+```
+
+- `RecoveryIT` runs `R-TST-31`'s default scenario in `verify`: with `GREEN` stopped and the controller paused, `BLUE` commits a change that waits unsent in its outbox; the controller accepts it and a refresh, loses them on a restart, `BLUE` sends both to the new queue, and the same session refreshes after the switch and after the rollback.
+- `ApplyIT` posts a batch without `recordingEpoch`, `attemptId` and obligation IDs to the production apply route and gets `400` naming the missing fields, with nothing applied (`D-370`).
+- `WriterBoundaryIT` passes 28 tests on 26.6.4 and 26.8.3 beside the extension's capture; `SchemaIT` finds nine changesets for eight tables; `ProxyHaIT` and `FederatedUsersIT` heal a lost queue without a resync; `DrainingIT` holds closing on a dead letter (`R-PRX-159`).
+- The controller's module verify passes 1,336 tests in about 3 minutes.
+
+Deviations: `R-TST-46`'s closing in both directions moves to T-437, which lists it.
+The controller still logs resync bodies for a forced cutover, a batch answered as queued during a route switch and a failed spill write, and `Ingestion` still names the SPI's resync bodies; T-433 replaces them.
+`R-PRE-18` still says a cluster writes outbox entries or only logs; T-440 restates it, as every version writes them.
+
+Results: the full verify passes in 12:35 min, above the 7:30 budget the maintainer waived for 031: the extension 21 s, the controller 3:15 min with 1,336 tests, the end-to-end module 8:51 min, of which `ApplyIT` and `SandboxIT` take 1:44 min each and `RecoveryIT` 33 s; `dev/ci.sh lint docs` and `CheckIds` pass.
 
 ## Design
 

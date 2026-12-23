@@ -40,9 +40,9 @@ A check that the proxy or the extension can verify on its own is tested in that 
 ## Unit-test concurrency
 
 The extension's unit tests use a fixed JUnit pool of at most two threads, with classes and methods sequential unless they opt in with `@Execution(CONCURRENT)`.
-`CaptureContextTest`, `NodeReporterTest` and `OutboxRelayTest` opt in: each test invocation owns its HTTP servers on ephemeral ports, state, clocks and workers.
-Their real HTTP and shutdown waits can overlap without shortening the deadlines they verify.
-`DispatcherTest` and `OutboxTimingTest` stay isolated from all other tests because they capture process-wide loggers; the database tests keep their methods sequential because they share a database.
+`NodeReporterTest` opts in: each test invocation owns its HTTP servers on ephemeral ports, state, clocks and workers.
+Its real HTTP and shutdown waits can overlap without shortening the deadlines they verify.
+`DispatcherTest` stays isolated from all other tests because it captures a process-wide logger; the database tests keep their methods sequential because they share a database.
 Audit every mutable fixture, port, clock, logger and global setting before opting another class into concurrency.
 
 ## The Keycloak nightly

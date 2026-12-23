@@ -63,7 +63,7 @@ Out of scope:
 | Extension outcome endpoint (`/realms/{realm}/switchyard/outcomes`) | The controller | Shared secret as a bearer token; the public listener answers `404` |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Extension outbox endpoint (`/admin/realms/{realm}/switchyard/outbox`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
-| Each cluster's outbox entries (`OUTBOX_ENTRY`, Keycloak 26.7 and later) | The cluster's nodes | Database access; items that cannot be read again sealed under the encryption key |
+| Each cluster's outbox entries and receipts (`SWITCHYARD_OUTBOX`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_RECEIPT`) | The cluster's nodes | Database access; items that cannot be read again sealed under the encryption key |
 | Clone of `BLUE`'s database | Operators | Database access |
 | The controller's state directory | The controller, operators | File system permissions |
 | The controller's spill directory | The controller | File system permissions; each record encrypted and authenticated under a key only in the controller's memory |
@@ -198,7 +198,7 @@ Logs, status output or error responses reveal credential data.
 
 - Mitigation: no secret, encryption key, `secretData`, `credentialData`, identity provider token, single-use key, note, or detail, IP address or representation of a stored event in logs, status or errors; <!-- R-CFG-4, A-16 --> failed batches in the status list no item contents, and a reason names user IDs, not a username or email; <!-- R-STA-1, R-APL-28 --> the controller's log and the authenticated status JSON name the user and session IDs of a rejected batch, and of the pending batches of a forced cutover, as its resync body, read from the clear fields, and the status page names none, though the ID of a user of a federation without import carries its external ID, which can be the LDAP username; <!-- R-DLV-16 --> the hold logs nothing of the cookies and tokens it reads; <!-- R-PRX-20 --> the controller holds only encrypted item bodies, so nothing it logs can reveal them. <!-- R-PRX-41 -->
 - Mitigation: Switchyard's spans carry the batch ID, the `seqId`, the realm, the clusters, the source version, the item types with their counts and the outcome, and no user ID, session ID, single-use key or credential material; <!-- R-TRC-4 --> the end-to-end tests check it.
-- Residual: the failed-dispatch, unguarded-batch and lost-batch log lines name user, session, revoked token and stored event IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced. <!-- L-17 -->
+- Residual: the controller's resync bodies, in its log and in the status's failed batches, and the outbox's admin list name user, session, revoked token and stored event IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced. <!-- L-17 -->
 - Residual: Keycloak's own spans, which tracing enables, carry what Keycloak puts in them; and the proxy continues a `traceparent` that a public client sends, so a client can choose the trace of its request's spans and, with a sampler that follows the parent, have them sampled.
 
 ### TM-14 Code inside Keycloak
@@ -314,7 +314,7 @@ An attacker who controls a node of one cluster writes into the other, an attacke
   Each send carries an apply-by time that the target's fence checks, so a send that arrives late does not overwrite a newer one, <!-- R-SPI-89, R-SPI-90 --> and a failed direct send never goes to the controller, where an older snapshot could overtake a newer one. <!-- R-SPI-91 -->
 - Mitigation: an outbox entry of a user or session names the entity and holds no state, and the items that cannot be read again, such as a consumed single-use record, a revoked token or a deletion, are sealed under the encryption key, so the database holds no replicated data in the clear that it did not hold already; <!-- R-SPI-73, R-SPI-75 --> the entries are deleted when Switchyard sleeps, and a clone drops the other cluster's entries. <!-- R-SPI-85, R-SPI-87 -->
 - Mitigation: the outbox endpoint needs `manage-users` in the realm and is blocked on the public listener; it lists entries without their payloads, and each requeue and removal is logged with its count and counted in a metric. <!-- R-APL-33, R-PRX-39 -->
-- Residual: an administrator with `manage-users` who removes an entry keeps the change from the other cluster, as one who resyncs could overwrite it (`TM-8`); on Keycloak 26.6, a failed direct send is only logged, so a sign-out in it holds on the other cluster only after a resync. <!-- L-47 -->
+- Residual: an administrator with `manage-users` who removes an entry keeps the change from the other cluster, as one who resyncs could overwrite it (`TM-8`).
   A node that dies between a commit and its send leaves no entry (`TM-9`). <!-- L-31 -->
 
 ### TM-26 The calls between the proxies and the controller

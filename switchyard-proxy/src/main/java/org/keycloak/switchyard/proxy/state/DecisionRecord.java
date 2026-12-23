@@ -9,7 +9,6 @@ import org.keycloak.switchyard.common.RoutingDecision;
 /**
  * The routing decisions that the controller persists before it commits one at a cluster and publishes it (R-PRX-157, R-PRX-158).
  * A new generation is allocated above every committed and attempted one, so a retry of an uncertain commit never reuses a generation with other content.
- * Staged until T-432.
  *
  * @param committed the last decision a cluster confirmed, or {@code null} before the first one
  * @param committedAt the cluster that confirmed it, or {@code null} with it
