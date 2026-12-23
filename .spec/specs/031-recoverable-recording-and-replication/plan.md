@@ -640,6 +640,46 @@ Fixing the compilation of the end-to-end tests after T-425 is a separate commit.
 
 Results: the targeted tests, the module verify (3:22 min) and the three end-to-end tests pass; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Fixed source cuts (T-429)
+
+The extension's `SourceCut` takes a cut under the stored state's row lock, only while the source records the epoch, with one `INSERT INTO SWITCHYARD_CUT_MEMBER ... SELECT` of the source's outstanding obligation IDs of the epoch, so the statement's visibility point defines the cut and its update count is the member count (`D-359`, `R-PRX-156`, `R-PRX-159`).
+The check joins the members to the obligations that still exist and their dispatch rows, returns in obligation ID order every member not accepted by the pinned queue, at most 1000 per page with a keyset cursor, and reads the cut's state after the blockers, so a member that a removal hid shows as a closed cut.
+`DispatchStore.remove` takes the same lock before it deletes and invalidates the source's open cuts when it removed anything; completion and invalidation succeed only on an open cut, and cleanup removes the members of closed or expired cuts in bounded passes and each cut once it is empty.
+The staged routes `POST cut`, `GET cut/{id}` and `POST cut/{id}?outcome=` answer `503 outbox_unavailable` when the database cannot be read (`R-SPI-93`).
+The controller's staged `SourceCutCheck` walks the pages: an attempt in flight joins the delivery wait only when the admission records match it exactly, and the walk continues past it; anything else blocks, and a closed cut, a failed read or a walk longer than its page limit is never clear; it reads no node report counts (`R-TST-38`, `R-TST-43`).
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest='SourceCutTest,CutResourceTest,DispatchStoreTest'
+./mvnw -B -o test -pl switchyard-proxy -Dtest='SourceCutCheckTest'
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+./mvnw -B -o test-compile -DskipTests
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SourceCutIT' -Dfailsafe.failIfNoSpecifiedTests=false -Dswitchyard.cut.sizes=10000,100000,1000000
+```
+
+- `SourceCutTest`: a cut only while the source records the epoch; it holds the source's obligations of the epoch and none of another source or epoch, none committed later and none of a transaction open across the take; only a group queued in the pinned queue stops blocking, while another queue, a dead letter, an attempt in flight and a reservation block; a retired member stops blocking; pages follow the obligation order; a removal invalidates the source's open cuts and a removal of nothing does not; completion and invalidation happen once and an unknown cut is closed; cleanup keeps open cuts and removes closed and expired ones in bounded passes.
+- `CutResourceTest`: every route answers `503 outbox_unavailable` when the outbox cannot be read, refuses invalid requests before reading and answers a refused take or a closed cut with `409`.
+- `SourceCutCheckTest`: a lost `queued` reply joins the wait while an unsent blocker behind it still blocks; admitted attempts across pages are clear with their waits; a dead letter, another queue, a reservation, another attempt, an unadmitted obligation or an invalid attempt ID block; a closed cut, a failed or refused read and a walk beyond its page limit are never clear.
+- `SourceCutIT` on PostgreSQL: four writers commit continuously while the cut is taken (3,119 commits, 1,674 members in the run): every obligation committed before the take is a member, none committed after it, the open transaction's is not, and later commits never extend it; a removal holding the state's lock makes the take wait and precedes the cut, and a removal after the take invalidates it.
+
+Timing on PostgreSQL, with every group queued in the pinned queue and fresh statistics before the take:
+
+| Outstanding | Take | First blocker, none | First blocker, one late | Cleanup of two cuts |
+|---|---|---|---|---|
+| 10,000 | 27 ms | 30 ms | 29 ms | 147 ms in 3 passes |
+| 100,000 | 334 ms | 544 ms | 542 ms | 1.2 s in 21 passes |
+| 1,000,000 | 4.1 s | 7.4 s | 3.7 s | 27 s in 201 passes |
+
+Materialization alone stays within the 10 s entry budget, so the task's stop does not apply.
+At 1,000,000 outstanding obligations the take and a check without a blocker together exceed it: the planner estimates the fresh cut from statistics older than the take, 670 members instead of 1,000,000, and probes both primary keys for each member, about 7.5 µs per member; filtering the dispatch and outbox rows by source and epoch as well did not change the plan.
+Following the design, a switch with such a backlog refuses with `409` on expiry rather than weakening the check; T-430 measures the whole entry against the budget.
+
+Deviations: the HTTP client for the cut routes, matching admissions against `OutcomeLedger` and replacing the count of `CutoverCheck` with `SourceCutCheck` move to T-430, which checks both source cuts at switch entry; scheduling the cleanup moves to T-432.
+The plan's `CutoverTest` and `RecoveryIT` remain for T-430 and T-431; this task's tests are `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest` and `SourceCutIT`.
+Statement consistency is verified on PostgreSQL and H2 only, the databases the tests run on; whether the other databases Keycloak supports need a transaction snapshot for the take, as the design requires where a statement alone is insufficient, is not verified, which `L-55` records.
+The default run of `SourceCutIT` times 10,000 and 100,000 obligations; `-Dswitchyard.cut.sizes` adds larger ones.
+
+Results: the targeted tests, the module verify (3:17 min), the reactor `test-compile` and `SourceCutIT` pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1112,8 +1152,8 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
 | `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `RouteRecoveryTest`, `DecisionWriterTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
-| `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
-| `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
+| `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
+| `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `SourceCutTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
 | `R-STA-41`, `R-STA-42`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
 | `R-PRE-2`, `R-PRE-19`, `R-PRE-20` | `PreflightTest`, `CutoverTest`: a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes; a wake and a cutover refused while a node writes in batches. |
 | `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |

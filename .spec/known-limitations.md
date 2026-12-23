@@ -153,6 +153,11 @@ Operators plan around a constraint or do extra work.
   The changelog table is created without Keycloak's database lock, so when several nodes first start with the extension at the same moment, one of them can fail to start.
   The operator starts one node first, and under `manual` on 26.6 starts the node again after the refusal.
   - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md); status: accepted, as Keycloak 26.7 and 26.8.3 fix it (`KF-19`); not planned.
+- **L-55** Before a switch, Switchyard takes a fixed cut of each cluster's outstanding changes with one database statement, and the switch waits for every change in it (`R-PRX-156`, `D-359`).
+  That the cut holds every change committed before it is verified on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server it relies on the database's statement-level read consistency, which Switchyard's tests do not verify.
+  If a database showed a statement less than that, a change committed just before the switch could be missing from the cut, and the switch would not wait for it to reach the other cluster.
+  The operator who runs Keycloak on another database resyncs the users and sessions changed in the seconds before a switch when their state differs between the clusters.
+  - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md); status: accepted, as the end-to-end tests run on PostgreSQL only; not planned until users of another database ask for it.
 
 ## Removed
 
