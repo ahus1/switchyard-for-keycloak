@@ -32,6 +32,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code forcedCutover} is the latest forced cutover with the source outbox entries of its pending batches, kept until the next cutover that is not forced or a restart
  * (R-PRX-46, R-LOG-14).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
+ * {@code nextSwitch} names the cluster that serves users, the next cutover or rollback and whether it can be requested now, or the switch in progress (R-STA-44).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code writes} counts the writes that the proxies did not know, and shows the operator's rules (R-STA-18).
  * {@code controller} shows the known proxies, the pending capture operation, the freeze and the return barrier; it is absent while no proxy was ever known and nothing is pending (R-STA-35, R-STA-38).
@@ -42,7 +43,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
         @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
-        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes,
+        List<Advice.Step> advice, Advice.NextSwitch nextSwitch, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes,
         @JsonInclude(JsonInclude.Include.NON_NULL) ControllerStatus.View controller, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean cloneReady,
         @JsonInclude(JsonInclude.Include.NON_NULL) CloneBarrier.Readiness cloneReadiness) {
 

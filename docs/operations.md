@@ -504,6 +504,10 @@ Don't block these paths on the cluster's URL that the controller uses on the int
 
 The controller's regular port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
 The overview puts the next migration step and its blockers beside the desired mode, capture state and the proxies' last acknowledgements and contact.
+It starts with the cluster that serves users and whether you can request the next switch or rollback now: ready to request, catching up while only a large outbox shrinks, blocked with the reasons, or unknown while a cluster's outbox counts are missing; while a switch drains, it shows the switch in progress.
+Ready to request uses the same checks as the switch itself, from the latest reports, and the request checks again when you send it, so a problem that appears in between still refuses it.
+The **Evidence** link leads to the outbox, its trend and its rates in the diagnostics.
+While the other cluster waits to be cloned, the overview shows how far the serving cluster is from ready to clone, as the number of nodes that confirm recording, an unknown membership, or the wait for transactions from before the wake; the names of the nodes are only in the status JSON.
 A proxy acknowledges a change within a second, so for two seconds after a change the page shows a proxy that has not acknowledged it yet as applying it, and refreshes every second until it has.
 The desired mode is the controller's instruction, not proof that every proxy has applied it or that public requests succeed.
 A compact comparison shows each cluster's readiness, capture state, pending batches, recording nodes, outbox summary and migration verdict:
@@ -656,6 +660,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 4. Wait until the status shows `cloneReady` `true`.
    Switchyard then has marked `BLUE`'s database ready to clone: every node of `BLUE` confirmed the recording, and the transactions that started before the wake have ended.
    Until then, `BLUE` shows `CLONE_NOT_READY`, and `cloneReadiness` says what Switchyard waits for, such as the nodes that have not confirmed, or `oldestTransactionMillis`, the age of the oldest transaction that holds the mark.
+   The status page shows the same progress without the names of the nodes.
    A clone taken before the mark does not count: the controller does not deliver to a cluster started on it, and you clone again.
 5. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
    `GREEN` starts in `BLUE`'s capture state and records from its first request.

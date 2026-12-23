@@ -518,6 +518,31 @@ class CutoverTest {
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
+    // R-TST-45, R-STA-44: the status shows readiness, and the request checks again
+    @Test
+    void aBlockerThatAppearsAfterTheStatusShowedTheSwitchReadyRefusesTheRequest() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        assertEquals("UNKNOWN", status().get("nextSwitch").get("readiness").asText(), "no outbox counts are no evidence");
+        try {
+            STUBS.values().forEach(stub -> stub.outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}");
+            await(() -> captures.observed(ClusterName.BLUE).outbox() != null && captures.observed(ClusterName.GREEN).outbox() != null);
+            var next = status().get("nextSwitch");
+            assertEquals("CUTOVER", next.get("kind").asText(), next.toString());
+            assertEquals("BLUE", next.get("from").asText());
+            assertEquals("GREEN", next.get("to").asText());
+            assertEquals("READY", next.get("readiness").asText(), next.toString());
+
+            setReady(true, false);
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLUSTER_NOT_READY, "GREEN is not ready", "start cluster GREEN");
+            assertEquals(Mode.BLUE, modes.current().mode());
+            assertEquals("BLOCKED", status().get("nextSwitch").get("readiness").asText());
+        } finally {
+            STUBS.values().forEach(stub -> stub.outbox = "");
+            setReady(true, true);
+        }
+    }
+
     /** Queues a batch for GREEN that the stub holds, claimed at once by the worker that the ingestion wakes. */
     private void queueHeldBatch() {
         ingestion.ingest(batchFrom(ClusterName.BLUE), 100);

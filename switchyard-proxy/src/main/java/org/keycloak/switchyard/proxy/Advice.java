@@ -222,12 +222,95 @@ public final class Advice {
                 blockedBy.add(new Blocker(StatusCode.SPLIT_VIEW, cluster));
             }
         }
+        // the entry step holds on a dead letter of either cluster (R-PRX-153)
+        for (ClusterName cluster : ClusterName.values()) {
+            if (OutboxStatus.of(clusters.get(cluster).observed()).deadLetters()) {
+                blockedBy.add(new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, cluster));
+            }
+        }
         steps.add(new Step(StatusCode.SWITCH, other, cutover(switchTo, null), List.copyOf(blockedBy), null));
         if (switchedSince(state, changedAt)) {
             steps.add(new Step(StatusCode.SLEEP, null, capture(CaptureState.SLEEPING),
                     controller != null && controller.waitingForReturn() > 0 ? List.of(new Blocker(StatusCode.PROXY_NOT_APPLIED, null)) : List.of(), null));
         }
         return steps;
+    }
+
+    /** Whether the next switch takes users to another cluster than the one that served when recording began, or back to it. */
+    public enum SwitchKind { CUTOVER, ROLLBACK }
+
+    /**
+     * Whether the next switch can be requested now (R-STA-44).
+     * {@code READY} only from fresh evidence; the request itself still checks again.
+     */
+    public enum Readiness {
+        /** Nothing known holds the switch. */
+        READY,
+        /** Only a backlog that shrinks by itself holds it. */
+        CATCHING_UP,
+        /** Something that needs the operator holds it. */
+        BLOCKED,
+        /** The outbox evidence of a cluster is stale or missing. */
+        UNKNOWN,
+        /** A switch drains now. */
+        IN_PROGRESS
+    }
+
+    /**
+     * The next switch the operator could request: from the cluster that serves users now to the other one, or while draining the switch in progress (R-STA-44).
+     * {@code blockedBy} uses the same prerequisites as the SWITCH step, and so as the cutover request.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record NextSwitch(SwitchKind kind, ClusterName from, ClusterName to, Readiness readiness, List<Blocker> blockedBy) {
+    }
+
+    private static final java.util.Set<StatusCode> CATCHING_UP = java.util.EnumSet.of(StatusCode.BACKLOG_SPILLED, StatusCode.BACKLOG_TOO_LARGE);
+
+    /** The next switch from the advice that {@link #of} computed for the same state and clusters; never a trend (R-STA-44). */
+    static NextSwitch nextSwitch(StateStore.State state, Map<ClusterName, ClusterInput> clusters, List<Step> steps) {
+        Mode mode = state.mode();
+        ClusterName served = Routing.defaultCluster(mode);
+        if (mode.draining()) {
+            return new NextSwitch(kind(state, served), other(served), served, Readiness.IN_PROGRESS, List.of());
+        }
+        ClusterName to = other(served);
+        List<Blocker> blockedBy = steps.stream().filter(s -> s.code() == StatusCode.SWITCH).findFirst().map(Step::blockedBy).orElse(null);
+        if (blockedBy == null) {
+            var refusals = new ArrayList<>(versionBlockers(clusters));
+            refusals.addAll(blockers(mode, Mode.valueOf(to.name()), clusters));
+            if (refusals.stream().noneMatch(b -> b.code() == StatusCode.CLUSTER_NOT_RECORDING)) {
+                refusals.add(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, served));
+            }
+            blockedBy = List.copyOf(refusals);
+        }
+        Readiness readiness;
+        if (blockedBy.stream().anyMatch(b -> !CATCHING_UP.contains(b.code()))) {
+            readiness = Readiness.BLOCKED;
+        } else if (clusters.values().stream().anyMatch(c -> OutboxStatus.of(c.observed()).state() != OutboxStatus.State.REPORTED)) {
+            readiness = Readiness.UNKNOWN;
+        } else {
+            readiness = blockedBy.isEmpty() ? Readiness.READY : Readiness.CATCHING_UP;
+        }
+        return new NextSwitch(kind(state, to), served, to, readiness, blockedBy);
+    }
+
+    /** A switch to {@code to} is a rollback when {@code to} served users when recording last began and a switch completed since then. */
+    private static SwitchKind kind(StateStore.State state, ClusterName to) {
+        Instant changedAt = state.captureChangedAt();
+        if (changedAt == null) {
+            return SwitchKind.CUTOVER;
+        }
+        return state.timeline().entries().stream()
+                .filter(e -> e.kind() == Timeline.Kind.MODE && !e.at().isBefore(changedAt) && e.from() != null)
+                .findFirst()
+                .map(e -> origin(Mode.valueOf(e.from())) == to ? SwitchKind.ROLLBACK : SwitchKind.CUTOVER)
+                .orElse(SwitchKind.CUTOVER);
+    }
+
+    /** The cluster that served before a change from {@code from}: a drain left the other one. */
+    private static ClusterName origin(Mode from) {
+        ClusterName cluster = Routing.defaultCluster(from);
+        return from.draining() ? other(cluster) : cluster;
     }
 
     /** The reasons the proxy refuses the request for {@code requested} now. */
@@ -288,31 +371,7 @@ public final class Advice {
         };
         var waits = new ArrayList<String>();
         for (Blocker blocker : step.blockedBy()) {
-            String name = blocker.cluster() == null ? "" : blocker.cluster().name();
-            long queued = blocker.cluster() == null ? 0 : pendingOf.applyAsLong(blocker.cluster());
-            waits.add(switch (blocker.code()) {
-                case CLUSTER_NOT_READY -> name + " is not ready";
-                case CLUSTER_NOT_RECORDING -> name + " does not record";
-                case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
-                        : "batches are queued for " + name;
-                case BACKLOG_SPILLED -> "the queue or the parked keys of " + name + " are spilled to disk";
-                case SPILL_FAULT -> "the spill of " + name + " cannot be read until the controller restarts";
-                case BACKLOG_TOO_LARGE -> "the outbox of " + name + " holds more entries than switchyard.drain.max-backlog";
-                case OUTBOX_UNSETTLED -> "the controller has not accepted every outbox entry of " + name;
-                case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
-                case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
-                case CLONE_NOT_READY -> "Switchyard has not marked the database of " + name + " ready to clone";
-                case FAILED_BATCHES -> "batches for " + name + " failed";
-                case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
-                case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
-                case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
-                case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
-                case PROXY_NOT_APPLIED -> "known proxies have not applied the latest state";
-                case ROUTE_NOT_PROXY -> name + " has not switched to proxy replication yet";
-                case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
-                case SESSIONS_IN_BATCHES -> "a node of " + name + " writes user sessions in batches";
-                default -> "the controller refuses it (" + blocker.code().name() + ")";
-            });
+            waits.add(blockerText(blocker, pendingOf));
         }
         if (!waits.isEmpty()) {
             text += " Not yet: " + String.join(", ", waits) + ".";
@@ -321,6 +380,36 @@ public final class Advice {
             text += " Not before " + step.notBefore().truncatedTo(java.time.temporal.ChronoUnit.SECONDS) + ".";
         }
         return text;
+    }
+
+    /** What a blocker waits for, as fixed English built only from cluster names and counts (R-STA-13). */
+    static String blockerText(Blocker blocker, ToLongFunction<ClusterName> pendingOf) {
+        String name = blocker.cluster() == null ? "" : blocker.cluster().name();
+        long queued = blocker.cluster() == null ? 0 : pendingOf.applyAsLong(blocker.cluster());
+        return switch (blocker.code()) {
+            case CLUSTER_NOT_READY -> name + " is not ready";
+            case CLUSTER_NOT_RECORDING -> name + " does not record";
+            case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
+                    : "batches are queued for " + name;
+            case BACKLOG_SPILLED -> "the queue or the parked keys of " + name + " are spilled to disk";
+            case SPILL_FAULT -> "the spill of " + name + " cannot be read until the controller restarts";
+            case BACKLOG_TOO_LARGE -> "the outbox of " + name + " holds more entries than switchyard.drain.max-backlog";
+            case OUTBOX_UNSETTLED -> "the controller has not accepted every outbox entry of " + name;
+            case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
+            case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
+            case CLONE_NOT_READY -> "Switchyard has not marked the database of " + name + " ready to clone";
+            case FAILED_BATCHES -> "batches for " + name + " failed";
+            case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
+            case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
+            case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
+            case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
+            case PROXY_NOT_APPLIED -> "known proxies have not applied the latest state";
+            case ROUTE_NOT_PROXY -> name + " has not switched to proxy replication yet";
+            case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
+            case SESSIONS_IN_BATCHES -> "a node of " + name + " writes user sessions in batches";
+            case OUTBOX_DEAD_LETTERS -> "the outbox of " + name + " has dead letters, entries that failed for good";
+            default -> "the controller refuses it (" + blocker.code().name() + ")";
+        };
     }
 
     private static ClusterName other(ClusterName cluster) {

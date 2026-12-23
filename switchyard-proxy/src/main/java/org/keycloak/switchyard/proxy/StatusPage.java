@@ -21,6 +21,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.ingestion.CloneBarrier;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.Cutover;
 import org.keycloak.switchyard.proxy.state.ControllerState;
@@ -59,7 +60,8 @@ final class StatusPage {
 
     /** What the page needs of the proxy; {@code controller} and {@code preflight} are null while unknown. */
     record Model(Mode mode, CaptureState capture, CaptureRoute route, Cutover cutover, ControllerStatus.View controller,
-            ManagementRoutes.Level overall, List<Cluster> clusters, List<Advice.Step> advice, Preflight.Result preflight, Instant now,
+            ManagementRoutes.Level overall, List<Cluster> clusters, List<Advice.Step> advice, Advice.NextSwitch nextSwitch, CloneBarrier.Readiness cloneReadiness,
+            Preflight.Result preflight, Instant now,
             Map<ClusterName, Long> pending) {
     }
 
@@ -332,6 +334,7 @@ final class StatusPage {
 
     private static void nextStep(StringBuilder page, Model m, boolean refreshOff) {
         page.append("<section id=\"next\">\n<h2>Next step and blockers</h2>\n");
+        nextSwitch(page, m, refreshOff);
         var steps = m.advice();
         Advice.Step first = steps.stream().filter(s -> s.doableAt(m.now())).findFirst().orElse(steps.isEmpty() ? null : steps.get(0));
         if (first == null) {
@@ -348,6 +351,63 @@ final class StatusPage {
             }
         }
         page.append("<p>The commands are in the <a href=\"").append(href(View.DIAGNOSTICS, refreshOff, "advice")).append("\">diagnostics</a>.</p>\n</section>\n");
+    }
+
+    /** Which cluster serves users and whether the next switch can be requested now, from the same prerequisites as the request (R-STA-44). */
+    private static void nextSwitch(StringBuilder page, Model m, boolean refreshOff) {
+        var next = m.nextSwitch();
+        if (next == null) {
+            return;
+        }
+        String what = next.kind() == Advice.SwitchKind.ROLLBACK ? "Rollback" : "Switch";
+        page.append("<p><strong>");
+        if (next.readiness() == Advice.Readiness.IN_PROGRESS) {
+            page.append(what).append(" from ").append(next.from().name()).append(" to ").append(next.to().name()).append(" in progress.</strong></p>\n");
+            return;
+        }
+        String verdict = switch (next.readiness()) {
+            case READY -> "ready to request";
+            case CATCHING_UP -> "catching up";
+            case BLOCKED -> "blocked";
+            default -> "unknown";
+        };
+        page.append(next.from().name()).append(" serves users. ").append(what).append(" to ").append(next.to().name()).append(": ").append(verdict).append(".</strong>");
+        var reasons = new ArrayList<String>();
+        next.blockedBy().forEach(b -> reasons.add(Advice.blockerText(b, c -> m.pending().getOrDefault(c, 0L))));
+        if (next.readiness() == Advice.Readiness.UNKNOWN) {
+            reasons.add("the outbox of a cluster has not been reported recently, so the controller cannot tell");
+        }
+        if (!reasons.isEmpty()) {
+            page.append(" ").append(escape(capitalize(String.join(", ", reasons)))).append(".");
+        }
+        if (next.readiness() == Advice.Readiness.READY) {
+            page.append(" The request checks again before it switches.");
+        }
+        page.append(" <a href=\"").append(href(View.DIAGNOSTICS, refreshOff, "replication")).append("\">Evidence</a></p>\n");
+        var clone = m.advice().stream().filter(s -> s.code() == StatusCode.CLONE_DATABASE).findFirst();
+        if (clone.isPresent() && m.cloneReadiness() != null) {
+            page.append("<p>Clone: ").append(escape(cloneProgress(clone.get().cluster(), m.cloneReadiness()))).append(".</p>\n");
+        }
+    }
+
+    /** How far the database of {@code source} is from ready to clone, as counts and the phase only, never a member or cache-cluster name (R-STA-13, R-STA-42). */
+    static String cloneProgress(ClusterName source, CloneBarrier.Readiness readiness) {
+        String name = source.name();
+        return switch (readiness.phase()) {
+            case WAITING_FOR_MEMBERS -> readiness.known() == null
+                    ? "the membership of " + name + " is unknown, so Switchyard waits until every node reports that it records"
+                    : readiness.confirmed() + " of " + readiness.known() + " nodes of " + name + " confirm that they record";
+            case WAITING_FOR_NO_VIEW_INTERVAL -> "the nodes of " + name + " report no cache-cluster view, so Switchyard waits one capture refresh interval after the wake";
+            case WAITING_FOR_DATABASE -> "waiting for the database transactions of " + name + " from before the wake to end"
+                    + (readiness.oldestTransactionMillis() == null ? "" : "; the oldest is " + age(Duration.ofMillis(readiness.oldestTransactionMillis())) + " old");
+            case MARKING -> "Switchyard marks the database of " + name + " ready to clone";
+            case READY -> "the database of " + name + " is ready to clone";
+            case REFUSED -> "Switchyard cannot mark the database of " + name + " ready to clone; the authenticated status JSON says why";
+        };
+    }
+
+    private static String capitalize(String text) {
+        return text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
     private static String outboxSummary(Cluster c, Instant now) {
