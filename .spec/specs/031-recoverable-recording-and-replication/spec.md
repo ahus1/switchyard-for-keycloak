@@ -248,7 +248,7 @@ These are proposed changes to the living capabilities, not a description of the 
 - **R-PRX-153** BEFORE routing the first public request to the destination of a switch in either direction, THE controller SHALL require fresh evidence of the matching clone-ready epoch, recording, transactional capture and receipt support on both clusters, and passage of the queue and outbox checks under `R-PRX-156`.
   Keep the existing bounded entry step, readiness, route handover and freeze checks.
 - **R-PRX-154** IF that evidence is unavailable or recovery is incomplete, THEN THE controller SHALL refuse the switch with `409`, identify the blocker and leave traffic on the serving cluster.
-  Neither `force` nor a cached report from a previous cycle may bypass the epoch or protected recovery checks.
+  Neither `force` nor a cached report from a previous cycle may bypass the epoch or protected recovery checks, except that `force` skips the backlog limit and the wait for the entry cuts under `R-PRX-162`.
   A controller restart alone does not authorize a switch.
 - **R-PRX-155** WHILE a drain allows requests to finish on both clusters, THE SYSTEM SHALL keep capturing each source's writes under the same epoch, including requests begun before the drain, without requiring a single writer or a global pause in logins.
 - **R-PRX-156** WHEN cutover or rollback entry begins, THE controller SHALL require every obligation committed on either source before entry to be applied, deliberately superseded or accepted by the current target queue before starting the drain.
@@ -257,6 +257,10 @@ These are proposed changes to the living capabilities, not a description of the 
   Later commits do not extend this fixed backlog and remain subject to the existing live delivery and handover rules.
   Do not require an empty outbox or wait for confirmation callbacks for work already accounted for by the current queue.
   If the controller cannot establish this within the existing entry deadline, refuse the switch under `R-PRX-154` without restarting the deadline.
+- **R-PRX-162** IF a source's outstanding obligations of the epoch exceed `switchyard.drain.max-backlog`, by default 100,000, THEN THE controller SHALL refuse a cutover or rollback with `409 BACKLOG_TOO_LARGE`, naming the source, its exact count and the limit, before any node leaves the direct route.
+  Refuse on the nodes' reports when they already exceed the limit, otherwise on an exact count of the source's outstanding obligations before the take, and finally on the take's own count, invalidating that cut.
+  Do not apply the limit to a choice of the route, to the closing cut of `R-PRX-159` or to the return to the direct route.
+  A request with `force` skips the limit and the wait for the entry cuts; the obligations left in them are delivered later, logged and kept in `forcedCutover` under `R-LOG-14` (`L-32`).
 - **R-PRX-159** WHEN the proxies have stopped routing new requests to the drained-from cluster and the bounded in-flight wait of `R-PRX-139` is satisfied, THE controller SHALL check a fixed backlog of obligations committed by that cluster through that point before completing the switch.
   Require application, deliberate supersession or acceptance by the current destination queue as at entry (`R-PRX-156`), including changes committed during the wait and entries still within dispatch grace.
   Then complete the existing destination queue and readiness checks.
@@ -284,6 +288,7 @@ These are proposed changes to the living capabilities, not a description of the 
 - **R-STA-41** WHEN reporting recording and recovery, THE controller SHALL show the epoch, clone readiness, outstanding or unknown work in each direction and the next safe operator action.
   Report source outbox protection separately from target receipt support.
   Distinguish waiting for the active nodes, ready to clone, wrong or premature clone, catching up, blocked recovery and ready to switch.
+- **R-STA-47** WHILE a source's reported outstanding obligations exceed `switchyard.drain.max-backlog`, THE controller SHALL flag that source in the status JSON and on the status page as blocking a switch under `R-PRX-162`, with the count and the limit.
   A controller copy and its source obligation are not two independent lost changes.
 - **R-STA-44** WHEN reporting a settled serving mode, THE controller SHALL name the serving cluster and the destination of the next switch or rollback on the status page and in status JSON, and explicitly state whether the operator can request it now.
   For example, after switching to GREEN, show `Rollback to BLUE: ready to request`, `catching up`, `blocked` or `unknown`, with the reason and next safe action when not ready.

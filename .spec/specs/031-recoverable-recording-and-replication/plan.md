@@ -1007,7 +1007,7 @@ The statement's visibility point defines the local cut; do not page across diffe
 Include work still within grace and already queued, not just currently failed work.
 On supported isolation levels verify statement consistency; require a transaction snapshot where a statement alone is insufficient.
 Keep only IDs, never hold the snapshot transaction open across HTTP waits.
-Join the fixed set against current obligations with an indexed first-blocker query.
+Find the fixed set's blockers from the blocking dispatch rows of the source and epoch through an index, then keep only the set's members (`D-377`).
 For uncertain replies page candidate IDs and attempt IDs in bounded keyset order, matching against the controller's admission records for the pinned incarnation.
 An exact match joins the corresponding delivery wait even when the source missed `queued`; continue past that match to find other blockers.
 Never excuse a different attempt, negative outcome or dead letter, and do not retire an entry from this check.
@@ -1021,7 +1021,7 @@ Track destination queue work at entry and retain admission-to-completion associa
 Recheck negative outcomes, replacement, readiness and source answers before committing the decision.
 Never hold up the cut for later unrelated writes, positive callbacks or an exact count.
 Invalidate on replacement and repeat against the new queue without restarting the entry clock.
-`force` can skip the existing target queue delivery waits, not either source cut, handover, stale evidence, spill refusal, unresolved negative outcomes or readiness.
+`force` can skip the existing target queue delivery waits, the backlog limit and the wait for the entry cuts (`D-377`), not the closing cut, handover, stale evidence, spill refusal or readiness.
 Log the precise pending identifiers for a forced switch and early route handover.
 
 One monotonic 10 s entry budget covers checks and waits.
@@ -1127,6 +1127,12 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   A transaction writing to two realms records a group for each, as the target applies each realm's batch in a transaction of its own; so an attempt answered `applied` for one realm and `queued` for another retires the first realm's groups at once and waits for the callback only for the second's, and a realm with nothing left to send retires its groups.
   Rejected: settling a group when every member is reported, which never happens as an attempt leaves out superseded members and adds current state under new IDs; one group across realms whose confirmation deletes the realm's obligations, which rewrites obligations against `D-364`.
   Revisit if the target ever applies one batch in more than one transaction.
+- **D-377** Bound the switch entry by refusing a large backlog, and check a cut from its blockers rather than from its members.
+  A switch is refused when a source's outstanding obligations exceed `switchyard.drain.max-backlog`, by default 100,000 (`R-PRX-162`): on the nodes' reports, then on an exact `COUNT` before the take, 54 ms at 1,000,000 on PostgreSQL, and finally on the take's count; a backlog that large already points to a problem, and the exact count tells the operator how large it is.
+  The check pages the blocking dispatch rows of the source and epoch through an index on (`SOURCE_CLUSTER`, `EPOCH`, `STATE`, `INCARNATION`, `GROUP_ID`) and keeps only the cut's members, so its cost grows with the blockers, not the cut: 6 ms instead of 8 s at 1,000,000 without a blocker, as PostgreSQL plans the member join from statistics older than the cut.
+  `force` skips the limit and the entry cuts' wait and delivers their obligations later, as it already does for the controller's queue (`L-32`); it never skips the epoch, recording, spill or proxy checks.
+  Rejected: `ANALYZE` after the take, which Keycloak's database user may not be allowed to run; `pg_class.reltuples`, which only PostgreSQL has and only as fresh as its statistics; a bounded `OFFSET` probe, which gives no exact number; a warning instead of a refusal; applying the limit to route choices or the closing cut, which would trap a switch half done; dead-lettering the skipped obligations under `force`, which leaves resync to the operator.
+  Revisit if the take itself grows beyond the entry budget below the limit, or a database plans the blocker query badly.
 
 ## Requirement → verification mapping
 
@@ -1152,9 +1158,9 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
 | `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `RouteRecoveryTest`, `DecisionWriterTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
-| `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
+| `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-PRX-162`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `SourceCutTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
-| `R-STA-41`, `R-STA-42`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
+| `R-STA-41`, `R-STA-42`, `R-STA-47`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
 | `R-PRE-2`, `R-PRE-19`, `R-PRE-20` | `PreflightTest`, `CutoverTest`: a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes; a wake and a cutover refused while a node writes in batches. |
 | `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |
 
