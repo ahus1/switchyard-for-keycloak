@@ -140,6 +140,19 @@ class StatusResponseTest {
     }
 
     @Test
+    void theAgeOfTheDesiredVersionCountsFromWhenTheStatusFirstSawItAndRestartsWithEachNewVersion() {
+        Rig r = sleeping();
+        join(r, "a");
+        assertEquals(0, r.status().view().desiredAgeMillis());
+        nanos.addAndGet(3_000_000_000L);
+        assertEquals(3_000, r.status().view().desiredAgeMillis());
+        assertEquals(CaptureBarrier.Kind.PENDING, r.barrier().requestStart("op").kind());
+        assertEquals(0, r.status().view().desiredAgeMillis(), "a new version is young again");
+        nanos.addAndGet(500_000_000L);
+        assertEquals(500, r.status().view().desiredAgeMillis());
+    }
+
+    @Test
     void showsAPendingStartWithTheBlockingProxiesAndEachProxysAppliedStateRulesAndHash() throws Exception {
         Rig r = sleeping();
         long a = join(r, "a");

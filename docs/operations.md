@@ -504,6 +504,7 @@ Don't block these paths on the cluster's URL that the controller uses on the int
 
 The controller's regular port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
 The overview puts the next migration step and its blockers beside the desired mode, capture state and the proxies' last acknowledgements and contact.
+A proxy acknowledges a change within a second, so for two seconds after a change the page shows a proxy that has not acknowledged it yet as applying it, and refreshes every second until it has.
 The desired mode is the controller's instruction, not proof that every proxy has applied it or that public requests succeed.
 A compact comparison shows each cluster's readiness, capture state, pending batches, recording nodes, outbox summary and migration verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.

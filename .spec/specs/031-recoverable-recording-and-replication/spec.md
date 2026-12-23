@@ -494,6 +494,9 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
   A purge does not clear the fault.
   After the operator restarts the controller, use normal queue replacement and recovery checks (`R-DLV-29`, `R-SPI-107`, `R-PRX-156`, `R-PRX-159`).
 - **R-STA-1** (restated) THE controller SHALL retain failed-batch diagnostics without resync bodies in authenticated status.
+- **R-STA-19** (restated) WHEN an active proxy has not acknowledged a desired version that the controller published less than two seconds ago, THE status page SHALL count it as applying the change, not as behind, raise no notice for it, and refresh after one second until it acknowledges or the two seconds pass.
+  The rest of `R-STA-19` stands.
+  Why: the controller publishes a change within its tick and the proxy acknowledges it with its next poll, well within a second; a page that rendered in that moment showed a healthy proxy as behind until its next refresh, ten seconds later.
 - **R-STA-37** (restated) WHEN the controller loses its queue, THE status and operator guidance SHALL distinguish automatic recovery of outstanding obligations from changes known to be lost or requiring investigation, rather than recommending resync solely because the queue was lost.
 - **R-RSY-9**, **R-LOG-9** (restated) WHEN internal resync exhausts its retries, THE controller SHALL log diagnostics under `R-LOG-13` and report failure for affected outstanding obligations under `R-DLV-32`.
 - **R-PRX-46**, **R-PRX-114** (restated) THE controller SHALL report forced cutover and early acknowledgement during route handover under `R-LOG-14` instead of supplying resync bodies.
