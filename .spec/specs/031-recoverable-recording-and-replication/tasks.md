@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-429, fixed source cuts; T-432 wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs, and calls the controller's `CloneBarrier.step` from the capture loop with an HTTP client for the `clone-barrier` and `clone-marker` routes, adopts a stored marker at startup, shows the readiness of `R-STA-42`, checks `CloneEvidence.peerEligible` on both routes and explains the wait before cloning, its age in the status and the check on other databases in the operator checklist.
+Next: T-430, fence handover and switch entry, which calls the cut routes with an HTTP client, matches admissions against `OutcomeLedger`, replaces the count of `CutoverCheck` with `SourceCutCheck` and measures the whole entry against the 10 s budget, given that a check of 1,000,000 outstanding obligations without a blocker takes 7.4 s; T-432 schedules the cut cleanup, states `L-55` in the operations guide and wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs, and calls the controller's `CloneBarrier.step` from the capture loop with an HTTP client for the `clone-barrier` and `clone-marker` routes, adopts a stored marker at startup, shows the readiness of `R-STA-42`, checks `CloneEvidence.peerEligible` on both routes and explains the wait before cloning, its age in the status and the check on other databases in the operator checklist.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -215,11 +215,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-427.
   Outcome: the staged `CloneBarrier` of the controller confirms members, waits for the database and revalidates before the conditional marker, which the extension's `CloneBarrier` writes only while the PostgreSQL barrier is open and only on the epoch's original source; `CloneMarkerIT` proves the delayed commit on PostgreSQL; the wiring, the status fields and the checklist text move to T-432.
 
-- [ ] **T-429 Take fixed source cuts.**
+- [x] **T-429 Take fixed source cuts.**
   Implement snapshot membership, scoped blocker queries, bounded paging, invalidation on removal and cleanup of abandoned cuts (`D-359`, `R-SPI-93`, `R-PRX-156`, `R-PRX-159`).
   Time representative PostgreSQL cuts with no blocker and one late blocker before integration; stop for review if materialization alone exhausts the 10 s entry budget.
   Done when: concurrent commits neither omit earlier obligations nor extend the cut, reads fail with `503`, a lost `queued` reply does not hide another blocker and stale statistics never authorize progress (`R-TST-38`, `R-TST-43`).
   Prerequisites: T-428.
+  Outcome: the extension's `SourceCut` takes a cut with one statement under the state's lock, pages its blockers and is invalidated by a removal, its staged routes answer `503` when the outbox cannot be read, and the controller's staged `SourceCutCheck` joins only exactly admitted attempts; `SourceCutIT` proves the race on PostgreSQL, where a take of 1,000,000 obligations takes 4.1 s and a check without a blocker 7.4 s; the HTTP client, the `OutcomeLedger` matcher and replacing `CutoverCheck`'s count move to T-430, the cleanup's schedule to T-432.
 
 - [ ] **T-430 Fence handover and switch entry.**
   Close direct initiation including resync, settle or fence active workers and check both source cuts plus the fixed direct handover set within the single entry deadline (`R-CAP-11`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`).

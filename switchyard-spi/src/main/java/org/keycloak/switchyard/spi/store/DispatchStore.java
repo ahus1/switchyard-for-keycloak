@@ -621,17 +621,26 @@ public final class DispatchStore {
 
     /**
      * Removes the groups of the named obligations, or all dead letters if {@code obligationIds} is null, without a receipt: removal is not
-     * confirmation. Returns the number of obligations removed.
+     * confirmation, so it invalidates every open cut of the source in the same transaction (D-359). Returns the number of obligations removed.
      */
     public static int remove(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds) {
+        List<String> groups = selected(em, source, epoch, realmId, obligationIds);
+        if (groups.isEmpty()) {
+            return 0;
+        }
+        // before the groups' rows: serializes with taking a cut, so a cut either misses the removed obligations or is invalidated
+        SourceCut.lockState(em);
         int count = 0;
-        for (String groupId : selected(em, source, epoch, realmId, obligationIds)) {
+        for (String groupId : groups) {
             SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
             if (row == null || obligationIds == null && row.getState() != DispatchState.DEAD_LETTER) {
                 continue;
             }
             count += (int) size(em, groupId);
             delete(em, row);
+        }
+        if (count > 0) {
+            SourceCut.invalidateOpen(em, source);
         }
         return count;
     }

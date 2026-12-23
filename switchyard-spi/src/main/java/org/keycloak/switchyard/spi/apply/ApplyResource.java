@@ -29,6 +29,7 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -51,6 +52,8 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CutPage;
+import org.keycloak.switchyard.common.CutTaken;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -70,6 +73,7 @@ import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
 import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.SourceCut;
 import org.keycloak.switchyard.spi.store.StateStore;
 
 /**
@@ -300,6 +304,81 @@ final class ApplyResource implements RealmResourceProvider {
             return versioned(error(400, "invalid_request", null, e.getMessage()));
         }
         return versioned(json(answer.phase() == CloneBarrierAnswer.Phase.REFUSED ? 409 : 200, answer));
+    }
+
+    /**
+     * Takes a fixed cut of this source's outstanding obligations of the epoch for a switch (R-PRX-156, D-359); 409 with the stored state if the
+     * source does not record the epoch. Served only where the staged admission runs, until T-432.
+     */
+    @POST
+    @Path("cut")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response takeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch) {
+        Response refused = refuseStaged("cut", authorization);
+        return refused != null ? refused : answer(CutResource.take(epoch, cuts()));
+    }
+
+    /**
+     * One page of the blockers of a cut, read from the current outbox (R-SPI-93): members not accepted by queue {@code incarnation}, after
+     * obligation ID {@code after}. Served only where the staged admission runs, until T-432.
+     */
+    @GET
+    @Path("cut/{cut}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response cutPage(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @PathParam("cut") String cutId,
+            @QueryParam("incarnation") String incarnation, @QueryParam("after") String after, @QueryParam("limit") Integer limit) {
+        Response refused = refuseStaged("cut", authorization);
+        return refused != null ? refused : answer(CutResource.page(cutId, incarnation, after, limit, cuts()));
+    }
+
+    /**
+     * Completes a cut once the switch it guarded committed, or invalidates it for an abandoned switch; 409 if it is no longer open. Served only
+     * where the staged admission runs, until T-432.
+     */
+    @POST
+    @Path("cut/{cut}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response closeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @PathParam("cut") String cutId,
+            @QueryParam("outcome") String outcome) {
+        Response refused = refuseStaged("cut", authorization);
+        return refused != null ? refused : answer(CutResource.close(cutId, outcome, cuts()));
+    }
+
+    private CutResource.Store cuts() {
+        ClusterName local = config.orElseThrow().cluster();
+        return new CutResource.Store() {
+            @Override
+            public CutTaken take(String epoch, String cutId) {
+                return inOwnTransaction(em -> SourceCut.take(em, local, epoch, cutId, Time.currentTimeMillis()));
+            }
+
+            @Override
+            public CutPage page(String cutId, String incarnation, String after, int limit) {
+                return inOwnTransaction(em -> SourceCut.page(em, cutId, incarnation, after, limit));
+            }
+
+            @Override
+            public boolean close(String cutId, boolean complete) {
+                return inOwnTransaction(em -> complete ? SourceCut.complete(em, cutId) : SourceCut.invalidate(em, cutId));
+            }
+        };
+    }
+
+    private static Response answer(CutResource.Answer answer) {
+        if (answer.error() != null) {
+            return versioned(error(answer.status(), answer.error(), null, answer.reason()));
+        }
+        return versioned(answer.body() == null ? Response.status(answer.status()).build() : json(answer.status(), answer.body()));
+    }
+
+    private Response refuseStaged(String endpoint, String authorization) {
+        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized(endpoint, authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        return null;
     }
 
     private <T> T inOwnTransaction(Function<EntityManager, T> work) {
