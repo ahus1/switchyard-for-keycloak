@@ -903,11 +903,11 @@ class DeliveryTest {
         greenStub.ready = false;
 
         assertEquals(DeliveryOutcome.QUEUED, get(spilling.ingest(batch(ClusterName.BLUE, "a", "a1"), 100)).outcome());
-        assertEquals(DeliveryOutcome.QUEUED, get(spilling.ingest(batch(ClusterName.BLUE, "b", "b1"), 100)).outcome());
+        assertEquals(DeliveryOutcome.QUEUED, get(spilling.ingest(batch(ClusterName.BLUE, "b", "session-z"), 100)).outcome());
 
         await("the failed write", () -> store.stats(ClusterName.GREEN).failed() == 1);
         await("the line", () -> LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")
-                && l.contains("for cluster GREEN: the write to the spill failed: ") && !l.contains("b1")));
+                && l.contains("for cluster GREEN: the write to the spill failed: ") && !l.contains("session-z")));
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")), ERROR_LINES.toString());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"));
         assertEquals(100, store.stats(ClusterName.GREEN).openBytes());
