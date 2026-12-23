@@ -151,6 +151,9 @@ A separate scenario checks that a stopping controller wakes a held poll and that
 
 ## Runtime budget
 
+Before committing a task, also compile the whole build with `./mvnw -B -o test-compile -DskipTests`, about 20 seconds.
+A verify of the modules a task changed builds neither `switchyard-e2e` nor `switchyard-e2e-providers`, so a changed signature can break them unnoticed until the sandbox or the end-to-end tests run.
+
 Report the runtime after each full verify.
 Raise it with the maintainer when the full verify exceeds 7:30 minutes, or when one test class runs longer than a minute beyond the environment's start.
 A timeout that a test waits out on purpose, such as a drain or a lock, gets the shortest value that still shows the behaviour.
