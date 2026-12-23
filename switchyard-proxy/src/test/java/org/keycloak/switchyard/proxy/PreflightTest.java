@@ -160,9 +160,10 @@ class PreflightTest {
                 StatusCode.CLUSTERS_SHARE_MEMBER, StatusCode.CLOCK_DIFFERS, StatusCode.UNTESTED_VERSION, StatusCode.DISPATCH_TIMEOUT_TOO_SHORT,
                 StatusCode.CUSTOM_PROVIDER, StatusCode.WRAPPER_BYPASSED, StatusCode.DATABASE_NOT_TESTED, StatusCode.USER_MANAGED_ACCESS,
                 StatusCode.WORKFLOW_ACROSS_SWITCH, StatusCode.PREFLIGHT_UNREADABLE, StatusCode.UNKNOWN_WRITES, StatusCode.CUSTOM_ENDPOINT,
-                StatusCode.SSF_POLL_STREAM, StatusCode.OUTBOX), checks.stream().map(Check::code).collect(Collectors.toSet()));
+                StatusCode.SSF_POLL_STREAM, StatusCode.OUTBOX, StatusCode.SESSIONS_IN_BATCHES, StatusCode.SESSIONS_IN_MEMORY),
+                checks.stream().map(Check::code).collect(Collectors.toSet()));
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.OK), checks.toString());
-        assertEquals(20, checks.size());
+        assertEquals(22, checks.size());
     }
 
     @Test
@@ -273,7 +274,7 @@ class PreflightTest {
 
     private static ClusterFacts windowed(ClusterName cluster, String name, long offsetMillis, long windowMillis, long tookMillis) {
         var reported = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "switchyard"), "singleUseObject", List.of("infinispan", "switchyard")),
-                List.of(), windowMillis);
+                List.of(), windowMillis, null, null);
         return with(healthy(cluster, name),
                 List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), reported, NOW.toEpochMilli() - offsetMillis, tookMillis)));
     }
@@ -396,6 +397,39 @@ class PreflightTest {
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.WRAPPER_BYPASSED, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
         assertTrue(check.detail().contains("singleUseObject"), check.detail());
+    }
+
+    private static NodeReport.Facts sessions(Boolean persistent, Boolean batches) {
+        return new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of(), List.of(), 0, persistent, batches);
+    }
+
+    private static NodeReports.Entry sessionNode(ClusterName cluster, String name, List<String> view, NodeReport.Facts facts) {
+        return node(cluster, name, CaptureState.RECORDING, view, facts, NOW.toEpochMilli(), 0);
+    }
+
+    // R-PRE-19, R-PRE-20: a cluster of mixed nodes names only the nodes that keep sessions in memory or write them in batches; a node that reports neither raises nothing
+    @Test
+    void sessionsOnlyInMemoryWarnAndSessionsWrittenInBatchesFailNamingTheNodes() {
+        var view = List.of("green-1", "green-2", "green-3", "green-4");
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(sessionNode(ClusterName.GREEN, "green-1", view, sessions(false, false)),
+                sessionNode(ClusterName.GREEN, "green-2", view, sessions(true, true)), sessionNode(ClusterName.GREEN, "green-3", view, sessions(true, false)),
+                sessionNode(ClusterName.GREEN, "green-4", view, sessions(null, null))));
+        var checks = evaluate(healthy(ClusterName.BLUE, "blue-1"), green);
+
+        var memory = only(checks, StatusCode.SESSIONS_IN_MEMORY, Status.WARN);
+        assertWarnWithStep(memory, ClusterName.GREEN);
+        assertTrue(memory.detail().endsWith(": green-1"), memory.detail());
+        assertTrue(memory.next().contains("persistent-user-sessions"), memory.next());
+
+        var batches = only(checks, StatusCode.SESSIONS_IN_BATCHES, Status.ERROR);
+        assertEquals(ClusterName.GREEN, batches.cluster());
+        assertTrue(batches.detail().endsWith(": green-2"), batches.detail());
+        assertTrue(batches.next().contains("spi-user-sessions--infinispan--use-batches"), batches.next());
+
+        var silent = with(healthy(ClusterName.GREEN, "green-4"), List.of(sessionNode(ClusterName.GREEN, "green-4", List.of("green-4"), sessions(null, null))));
+        var none = evaluate(healthy(ClusterName.BLUE, "blue-1"), silent);
+        assertOk(none, StatusCode.SESSIONS_IN_MEMORY);
+        assertOk(none, StatusCode.SESSIONS_IN_BATCHES);
     }
 
     @Test
@@ -534,7 +568,7 @@ class PreflightTest {
     }
 
     @Test
-    void onlyAVersionMismatchANodeThatDoesNotRecordAndAClockDifferenceAreErrors() {
+    void onlyAVersionMismatchANodeThatDoesNotRecordAClockDifferenceAndBatchedSessionsAreErrors() {
         var old = new NodeReport.Facts("0.9.0", "27.1.0", "other", 100, Map.of("user", List.of("custom")), List.of("user"));
         var sleeping = node(ClusterName.GREEN, "green-1", CaptureState.SLEEPING, List.of("blue-1", "green-1"), old, 1, 0);
         var green = with(new ClusterFacts(false, "gone", "0.9.0", null, List.of(), List.of(), null), List.of(sleeping));
@@ -763,6 +797,34 @@ class PreflightTest {
         greenNodeRuns(proxyVersion);
         nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-skewed", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-skewed")), List.of(),
                 new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), REPORT_CLOCK.next() + 1_000_000));
+        reset();
+    }
+
+    // R-PRE-20: batched session writes refuse a wake and a cutover, the advice names them, and a node that stops writing in batches clears them
+    @Test
+    void sessionsWrittenInBatchesRefuseAWakeAndACutoverAndTheAdviceNamesThem() throws Exception {
+        awaitReady();
+        reset();
+        nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-batches", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-batches")),
+                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of(), 0, true, true), REPORT_CLOCK.next()));
+        var wake = post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}");
+        Refusals.assertRefusal(wake, 409, StatusCode.SESSIONS_IN_BATCHES, "pf-batches", "use-batches");
+        var cutover = post("/q/switchyard/cutover", "{\"mode\":\"GREEN\",\"drain\":\"1h\"}");
+        Refusals.assertRefusal(cutover, 409, StatusCode.SESSIONS_IN_BATCHES, "pf-batches", "use-batches");
+        assertEquals(Mode.BLUE, modes.current().mode());
+
+        var steps = mapper.readTree(get("/q/switchyard/status", "Bearer test-secret-at-least-32-bytes-long").body()).get("advice");
+        boolean blocked = false;
+        for (JsonNode step : steps) {
+            for (JsonNode blocker : step.get("blockedBy")) {
+                blocked |= blocker.get("code").asText().equals("SESSIONS_IN_BATCHES") && blocker.get("cluster").asText().equals("GREEN");
+            }
+        }
+        assertTrue(blocked, "the advice names the batched session writes as what blocks the next step: " + steps);
+
+        nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-batches", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-batches")),
+                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of(), 0, true, false), REPORT_CLOCK.next()));
+        assertTrue(preflight.blockingChecks().stream().noneMatch(c -> c.code() == StatusCode.SESSIONS_IN_BATCHES), preflight.blockingChecks().toString());
         reset();
     }
 

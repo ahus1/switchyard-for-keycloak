@@ -899,6 +899,13 @@ class CutoverTest {
                 List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), sentAt));
     }
 
+    // a cache cluster of its own, so the members of "cutover-kc" that other tests report stay as they leave them
+    private void reportBatches(boolean sessionBatches) {
+        nodeReports.put(new NodeReport(ClusterName.GREEN, "cutover-batches", CaptureState.RECORDING, 3_600_000L, "cutover-batches-kc",
+                new NodeReport.View("v1", List.of("cutover-batches")), List.of(),
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of(), 0, true, sessionBatches), System.currentTimeMillis()));
+    }
+
     @Test
     void rejectsADrainingModeWhileAMemberOfAReportedViewDoesNotReport() throws Exception {
         setReady(true, true);
@@ -923,6 +930,19 @@ class CutoverTest {
         assertEquals(Mode.BLUE, modes.current().mode());
 
         report("cutover-skewed", System.currentTimeMillis());
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
+    }
+
+    // R-PRE-20
+    @Test
+    void rejectsTheStartOfACutoverWhileANodeWritesUserSessionsInBatchesAndAcceptsItOnceItDoesNot() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        reportBatches(true);
+        Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.SESSIONS_IN_BATCHES, "cutover-batches", "spi-user-sessions--infinispan--use-batches");
+        assertEquals(Mode.BLUE, modes.current().mode());
+
+        reportBatches(false);
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 

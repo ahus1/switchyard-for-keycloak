@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-441, report how nodes store user sessions, then T-433, which replaces the controller's remaining resync bodies: `ManagementRoutes`' next steps "then resync from the Keycloak log", `Ingestion`'s "the SPI logs each with its resync body", the forced cutover's and the route switch's bodies in `CutoverRun`, `FailedBatch.resync`, the unreadable key file's line in `InMemoryEventStore` and `ShutdownReport`'s recording line. `R-TST-46`'s closing in both directions runs in T-437.
+Next: T-433, which replaces the controller's remaining resync bodies: `ManagementRoutes`' next steps "then resync from the Keycloak log", `Ingestion`'s "the SPI logs each with its resync body", the forced cutover's and the route switch's bodies in `CutoverRun`, `FailedBatch.resync`, the unreadable key file's line in `InMemoryEventStore` and `ShutdownReport`'s recording line. `R-TST-46`'s closing in both directions runs in T-437.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -244,11 +244,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-431.
   Outcome: the controller and the extension run the coordinated protocol in production on every supported minor: writer capture, the dispatch store, receipts, stored decisions, the clone mark, fixed cuts at entry and closing, outcomes and the queue's recovery; the legacy outbox, the failure replay and the Keycloak log's resync bodies are gone; `RecoveryIT` runs `R-TST-31` in `verify`, and `R-TST-46` moves to T-437.
 
-- [ ] **T-441 Report how nodes store user sessions.**
+- [x] **T-441 Report how nodes store user sessions.**
   Split from T-432, as the preflight facts don't depend on the new contract and their tests stand alone; it follows the activation because online sessions only in memory stop replicating there (`D-369`).
   Report the feature `persistent-user-sessions` and the use-batches option among the node's facts; warn about the first and block on the second in the preflight check, wake and cutover (`R-PRE-2`, `R-PRE-19`, `R-PRE-20`, `DV-2`); update the operations guide's section on keeping online sessions in the database and the release notes.
   Done when: `PreflightTest` and `CutoverTest` cover a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes, and a wake and a cutover are refused while a node writes in batches.
   Prerequisites: T-432.
+  Outcome: nodes report `persistentUserSessions` and `sessionBatches`; the preflight check warns with `SESSIONS_IN_MEMORY` and fails with `SESSIONS_IN_BATCHES`, which refuses a wake and the start of a cutover and blocks the advice's steps; the operations guide, the reference and the release notes describe both, and the guide lists `L-54`.
 
 ## Phase E: operator evidence and acceptance
 

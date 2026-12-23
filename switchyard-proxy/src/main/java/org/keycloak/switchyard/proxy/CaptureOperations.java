@@ -99,9 +99,12 @@ public class CaptureOperations {
         return next == CaptureState.RECORDING ? blocking(preflight.run()) : Optional.empty();
     }
 
-    /** The refusal of a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10) or a node's clock differs from the proxy's (R-PRE-17). */
+    /**
+     * The refusal of a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10), a node's clock differs from the
+     * proxy's (R-PRE-17) or a node writes user sessions in batches (R-PRE-20).
+     */
     static Optional<Refused> blocking(Preflight.Result result) {
-        for (StatusCode code : List.of(StatusCode.VERSION_MISMATCH, StatusCode.CLOCK_DIFFERS)) {
+        for (StatusCode code : List.of(StatusCode.VERSION_MISMATCH, StatusCode.CLOCK_DIFFERS, StatusCode.SESSIONS_IN_BATCHES)) {
             var errors = result.errors(code);
             if (!errors.isEmpty()) {
                 return Optional.of(new Refused(code, errors.stream().map(Preflight.Check::detail).collect(Collectors.joining("; ")), errors.get(0).next()));
