@@ -590,7 +590,7 @@ public class InMemoryEventStoreTest {
         store.complete(first, DeliveryOutcome.FAILED, "unknown role");
 
         assertEquals(List.of(new FailedBatch(first, rejected.batchId(), "realm", ClusterName.BLUE, "unknown role",
-                org.keycloak.switchyard.common.BatchSummary.of(rejected.batchId(), "realm", rejected.items()).resync())),
+                org.keycloak.switchyard.common.BatchSummary.of(rejected.batchId(), "realm", rejected.items()).entries(), null)),
                 store.failed(ClusterName.GREEN));
         assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
         store.complete(second, DeliveryOutcome.APPLIED, null);

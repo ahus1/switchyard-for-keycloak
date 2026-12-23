@@ -201,9 +201,9 @@ class StatusTest {
         assertEquals("BLUE", failure.get("sourceCluster").asText());
         assertEquals("unknown type", failure.get("reason").asText());
         assertTrue(failure.has("batchId"));
-        assertTrue(failure.get("resync").has("users"));
-        assertEquals(6, failure.size());
-        assertEquals("secret-session-id", failure.get("resync").get("sessions").get(0).get("id").asText());
+        assertTrue(failure.get("entries").isArray(), failure.toString());
+        assertFalse(failure.has("resync"), failure.toString());
+        assertFalse(failure.toString().contains("secret-session-id"), failure.toString());
         assertFalse(get("Bearer test-secret-at-least-32-bytes-long").body().contains("\"body\""));
 
         assertTrue(root.get("targets").get("BLUE").has("pending"));

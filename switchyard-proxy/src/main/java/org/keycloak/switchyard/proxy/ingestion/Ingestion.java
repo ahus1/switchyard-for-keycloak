@@ -220,7 +220,7 @@ public class Ingestion {
                     reason = "the queue for " + target + " is full (switchyard.queue." + (limits.maySpill() ? "max-size" : "memory-size") + ")";
                 }
                 if (full.add(target)) {
-                    LOG.warnf("%s, and the proxy rejects batches; the SPI logs each with its resync body", reason);
+                    LOG.warnf("%s, and the proxy rejects batches; the sources' outboxes keep them and send them again", reason);
                 }
                 metrics.received(target, false);
                 tracing.endIngest(traced, "rejected");
@@ -251,7 +251,7 @@ public class Ingestion {
             }
             // toward a cluster that is not ready, a direct send fails as well, so it cannot overtake the batch
             if (beforeAnswer && deliverable.test(target)) {
-                cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
+                cutover.warnAnsweredQueued(seqId, target, batch, traced);
             }
             tracing.endIngest(traced, "queued");
             return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED, queueId));
@@ -260,7 +260,7 @@ public class Ingestion {
         long timer = vertx.setTimer(Math.max(1, config.forwardTimeout().toMillis()),
                 id -> {
                     if (promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED, queueId))) {
-                        cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
+                        cutover.warnAnsweredQueued(seqId, target, batch, traced);
                         tracing.endIngest(traced, "queued");
                     }
                 });

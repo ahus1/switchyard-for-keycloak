@@ -93,7 +93,7 @@ class EventStoreEquivalenceTest {
     }
 
     static List<FailedBatch> withoutId(List<FailedBatch> failed) {
-        return failed.stream().map(f -> new FailedBatch(f.seqId(), null, f.realm(), f.sourceCluster(), f.reason(), f.resync())).toList();
+        return failed.stream().map(f -> new FailedBatch(f.seqId(), null, f.realm(), f.sourceCluster(), f.reason(), f.entries(), null)).toList();
     }
 
     static boolean fresh(QueuedBatch reference, boolean store) {

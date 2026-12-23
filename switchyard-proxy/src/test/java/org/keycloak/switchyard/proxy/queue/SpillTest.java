@@ -446,7 +446,6 @@ class SpillTest {
         FailedBatch failed = reported.getFirst();
         assertEquals(stored.get(3), failed.seqId());
         assertTrue(failed.reason().contains("No space left on device"), failed.reason());
-        assertNotNull(failed.resync());
         assertEquals("realm", failed.realm());
         TargetStats stats = stats();
         assertEquals(1, stats.failed());

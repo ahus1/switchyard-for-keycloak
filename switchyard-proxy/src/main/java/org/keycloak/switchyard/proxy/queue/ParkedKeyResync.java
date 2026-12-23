@@ -275,8 +275,8 @@ public class ParkedKeyResync {
                     }
                 }
                 if (counted >= config.delivery().maxRetryTime().toNanos()) {
-                    LOG.errorf("Gave up resyncing parked keys of cluster %s after %s with %s: realm %s; to resync, send %s", cluster,
-                            config.delivery().maxRetryTime(), answer.error, LogValues.quote(request.realm, 64), request.body);
+                    LOG.errorf("Gave up resyncing parked keys of cluster %s after %s with %s: realm %s, %s; its outbox keeps their entries as dead letters",
+                            cluster, config.delivery().maxRetryTime(), answer.error, LogValues.quote(request.realm, 64), keys(request.keys));
                     complete(request, Outcome.FAILED);
                     return;
                 }
@@ -374,6 +374,13 @@ public class ParkedKeyResync {
     }
 
     private record Request(String realm, String body, List<Integer> indices, List<ParkedKey> keys) {
+    }
+
+    /** The users and sessions of the keys, for a log line: identifiers only (R-LOG-13). */
+    static String keys(List<ParkedKey> keys) {
+        List<String> users = keys.stream().filter(key -> key.sessionId() == null).map(key -> LogValues.quote(key.userId(), 64)).distinct().toList();
+        List<String> sessions = keys.stream().filter(key -> key.sessionId() != null).map(key -> LogValues.quote(key.sessionId(), 64)).distinct().toList();
+        return "users " + users + ", sessions " + sessions;
     }
 
     private record Answer(boolean accepted, int maxEntries, String kind, String error) {

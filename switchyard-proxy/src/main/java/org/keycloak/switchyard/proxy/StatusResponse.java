@@ -12,7 +12,6 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.NodeReport;
-import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
@@ -30,7 +29,8 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
  * {@code cutover} describes the drain or the closing step in progress and is absent otherwise (R-PRX-42, R-PRX-45).
- * {@code forcedCutover} is the latest forced cutover with the resync body of its pending batches, kept until the next cutover that is not forced or a restart (R-PRX-46).
+ * {@code forcedCutover} is the latest forced cutover with the source outbox entries of its pending batches, kept until the next cutover that is not forced or a restart
+ * (R-PRX-46, R-LOG-14).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code writes} counts the writes that the proxies did not know, and shows the operator's rules (R-STA-18).
@@ -152,6 +152,13 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             NodeReport.View view, List<NodeReport.CacheCluster> sharedDatabase, Instant receivedAt, boolean silent) {
     }
 
-    public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason, ResyncRequest resync) {
+    /**
+     * A batch whose delivery failed for good, without item contents or a resync body (R-STA-1, R-LOG-13).
+     *
+     * @param entries the obligation IDs of its items, which the outbox administration of {@code sourceCluster} lists (R-APL-33)
+     * @param traceId the trace of its ingest, absent when it has none
+     */
+    public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason, List<String> entries,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String traceId) {
     }
 }

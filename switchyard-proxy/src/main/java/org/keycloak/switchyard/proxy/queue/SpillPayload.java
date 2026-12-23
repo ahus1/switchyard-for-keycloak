@@ -76,7 +76,11 @@ final class SpillPayload {
                 headers.put(name, new String(value, StandardCharsets.US_ASCII));
             }
         }
-        Context context = headers.isEmpty() ? Context.root() : PROPAGATOR.extract(Context.root(), headers, GETTER);
-        return new Decoded(context, buffer.position());
+        return new Decoded(context(headers), buffer.position());
+    }
+
+    /** The context of the trace headers that {@link #headers(Context)} took. */
+    static Context context(Map<String, String> headers) {
+        return headers.isEmpty() ? Context.root() : PROPAGATOR.extract(Context.root(), headers, GETTER);
     }
 }

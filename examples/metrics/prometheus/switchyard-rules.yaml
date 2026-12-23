@@ -27,7 +27,7 @@ groups:
           severity: page
         annotations:
           summary: "The controller rejected batches for {{ $labels.target }}"
-          description: "The queue was full and refused a batch, so the clusters may differ. Check the queue's size and the target cluster, then resync."
+          description: "The queue was full and refused a batch, whose changes wait in the outbox of the cluster that sent it. Check the queue's size and the target cluster; the outbox sends them again once the queue has room."
 
       - alert: SwitchyardDeliveryFailed
         expr: increase(switchyard_delivery_attempts_total{outcome="failed"}[5m]) > 0
@@ -35,7 +35,7 @@ groups:
           severity: page
         annotations:
           summary: "The controller gave up delivering a batch to {{ $labels.target }}"
-          description: "A batch failed for good, so the clusters may differ. Check the controller's status and log for the batch, and the target cluster's log."
+          description: "A batch failed for good, so the clusters may differ. Check the controller's status and log for the batch and its outbox entries, and the target cluster's log; once fixed, requeue the entries in the source's outbox."
 
       - alert: SwitchyardSpillFault
         expr: switchyard_spill_fault > 0
@@ -51,7 +51,7 @@ groups:
           severity: page
         annotations:
           summary: "A resync of the parked keys of {{ $labels.source }} failed"
-          description: "The resync that the controller asked {{ $labels.source }} for after its spill failed, so snapshots that the cluster wrote may be stale on the other cluster. Check the controller's log and the cluster's readiness, then resync the keys by hand."
+          description: "The resync that the controller asked {{ $labels.source }} for after its spill failed, so snapshots that the cluster wrote may be stale on the other cluster. Check the controller's log and the cluster's readiness, then requeue the dead letters that the log line names in that cluster's outbox."
 
       - alert: SwitchyardParkedKeyLost
         expr: increase(switchyard_parked_keys_lost_total[5m]) > 0
@@ -59,7 +59,7 @@ groups:
           severity: page
         annotations:
           summary: "The controller lost parked keys of {{ $labels.source }}"
-          description: "The controller could not keep the keys of snapshots that {{ $labels.source }} wrote while it was behind its spill, so they stay stale on the other cluster. Check the disk of the spill directory and the controller's log, then resync the users and sessions it names."
+          description: "The controller could not keep the keys of snapshots that {{ $labels.source }} wrote while it was behind its spill, so they stay stale on the other cluster. Check the disk of the spill directory and the controller's log; the cluster's outbox sends their changes again."
 
       # The nodes of a cluster read the same outbox, so the rules take the maximum of their gauges, not the sum.
       # A cluster without a gauge has no value, so the rules never turn it into zero: no alert fires for it, and an alert that fired resolves

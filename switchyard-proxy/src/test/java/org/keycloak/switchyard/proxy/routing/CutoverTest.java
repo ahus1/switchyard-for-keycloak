@@ -777,7 +777,8 @@ class CutoverTest {
             var forcedCutover = status().get("forcedCutover");
             assertEquals("GREEN", forcedCutover.get("to").asText());
             assertEquals(1, forcedCutover.get("pendingBatches").asInt());
-            assertEquals("cutover-session", forcedCutover.get("resync").get("sessions").get(0).get("id").asText());
+            assertFalse(forcedCutover.has("resync"), forcedCutover.toString());
+            assertEquals("cutover-session", forcedCutover.get("pending").get(0).get("sessions").get(0).asText(), forcedCutover.toString());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();

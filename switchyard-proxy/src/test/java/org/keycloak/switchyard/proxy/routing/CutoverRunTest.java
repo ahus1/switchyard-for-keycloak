@@ -881,14 +881,14 @@ class CutoverRunTest {
         }));
     }
 
-    @Test
-    void aForcedCutoverLogsAnErrorWithTheResyncBodyOnlyWhenBatchesWerePending() {
-        var levels = new java.util.ArrayList<String>();
+    /** Captures what {@link CutoverRun} logs, as level and message. */
+    private static List<String> logged(Runnable action) {
+        var lines = new ArrayList<String>();
         var logger = java.util.logging.Logger.getLogger(CutoverRun.class.getName());
         var handler = new java.util.logging.Handler() {
             @Override
             public void publish(java.util.logging.LogRecord record) {
-                levels.add(record.getLevel().intValue() + " " + new java.util.logging.SimpleFormatter().formatMessage(record));
+                lines.add(record.getLevel().intValue() + " " + new java.util.logging.SimpleFormatter().formatMessage(record));
             }
 
             @Override
@@ -899,21 +899,99 @@ class CutoverRunTest {
             public void close() {
             }
         };
-        var run = new CutoverRun();
-        run.clock = CLOCK;
-        var batch = org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE);
         logger.addHandler(handler);
         try {
-            run.recordForced("ops", ClusterName.GREEN, List.of(), Map.of());
-            run.recordForced("ops", ClusterName.GREEN,
-                    List.of(new org.keycloak.switchyard.proxy.common.QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), CLOCK.instant(), true, false, 0)),
-                    Map.of());
+            action.run();
         } finally {
             logger.removeHandler(handler);
         }
-        assertEquals(2, levels.size(), levels.toString());
-        assertTrue(levels.get(0).startsWith(java.util.logging.Level.INFO.intValue() + " ") && levels.get(0).contains("no pending batches"), levels.get(0));
-        assertTrue(levels.get(1).startsWith(java.util.logging.Level.SEVERE.intValue() + " ") && levels.get(1).contains("with 1 pending batches") && levels.get(1).contains("to resync, send {"), levels.get(1));
+        return lines;
+    }
+
+    private static final String ERROR = java.util.logging.Level.SEVERE.intValue() + " ";
+
+    /** A batch of {@code source} whose items are a user's upsert and a logout of one of its sessions, recorded as the outbox entries {@code obligations}. */
+    private static org.keycloak.switchyard.common.SwitchyardBatch recorded(ClusterName source, String user, String session, String... obligations) {
+        return org.keycloak.switchyard.proxy.queue.OutcomeLedgerTest.attempt(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBatch(source,
+                org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.upsert(user), new org.keycloak.switchyard.common.SessionLogout(session, user)),
+                java.util.UUID.randomUUID(), obligations);
+    }
+
+    private static org.keycloak.switchyard.proxy.common.QueuedBatch queued(long seqId, org.keycloak.switchyard.common.SwitchyardBatch batch) {
+        return new org.keycloak.switchyard.proxy.common.QueuedBatch(seqId, batch, io.opentelemetry.context.Context.root(), CLOCK.instant(), true, false, 0);
+    }
+
+    // R-LOG-14, R-PRX-46: a forced cutover names the changes it did not wait for by source, realm, epoch, users, sessions and outbox entries, never a body
+    @Test
+    void aForcedCutoverLogsAndRecordsThePendingChangesByIdentifierOnlyWhenBatchesWerePending() {
+        var run = new CutoverRun();
+        run.clock = CLOCK;
+        var blue = recorded(ClusterName.BLUE, "user-1", "session-1", "entry-1", "entry-2");
+        var green = recorded(ClusterName.GREEN, "user-2", "session-2", "entry-3", "entry-4");
+        List<String> lines = logged(() -> {
+            run.recordForced("ops", ClusterName.GREEN, List.of(), Map.of());
+            run.recordForced("ops", ClusterName.GREEN, List.of(queued(1, blue), queued(2, green), queued(3, recorded(ClusterName.BLUE, "user-3", "session-3",
+                    "entry-5", "entry-6"))), Map.of());
+        });
+
+        assertEquals(4, lines.size(), lines.toString());
+        assertTrue(lines.get(0).startsWith(java.util.logging.Level.INFO.intValue() + " ") && lines.get(0).contains("no pending batches"), lines.get(0));
+        assertTrue(lines.get(1).startsWith(ERROR) && lines.get(1).contains("with 3 pending batches"), lines.get(1));
+        assertEquals(ERROR + "Forced cutover by ops to GREEN did not wait for changes of cluster BLUE, realm \"realm\", epoch \"epoch-1\": users [\"user-1\", "
+                + "\"user-3\"], sessions [\"session-1\", \"session-3\"], outbox entries [\"entry-1\", \"entry-2\", \"entry-5\", \"entry-6\"]", lines.get(2));
+        assertTrue(lines.get(3).contains("cluster GREEN") && lines.get(3).contains("[\"entry-3\", \"entry-4\"]"), lines.get(3));
+        assertTrue(lines.stream().noneMatch(line -> line.contains("{")), "no body: " + lines);
+
+        ForcedCutover forced = run.forcedCutover();
+        assertEquals(3, forced.pendingBatches());
+        assertEquals(0, forced.omittedEntries());
+        assertEquals(new ForcedCutover.Pending(ClusterName.GREEN, "realm", "epoch-1", List.of("user-2"), List.of("session-2"), List.of("entry-3", "entry-4")),
+                forced.pending().get(1));
+    }
+
+    @Test
+    void aForcedCutoverListsAtMostTheLimitOfEntriesAndCountsTheRest() {
+        var run = new CutoverRun();
+        run.clock = CLOCK;
+        var pending = new ArrayList<org.keycloak.switchyard.proxy.common.QueuedBatch>();
+        for (int i = 0; i < SwitchEntry.MAX_FORCED / 2 + 1; i++) {
+            pending.add(queued(i, recorded(ClusterName.BLUE, "user-" + i, "session-" + i, "entry-" + i + "-a", "entry-" + i + "-b")));
+        }
+        List<String> lines = logged(() -> run.recordForced("ops", ClusterName.GREEN, pending, Map.of()));
+
+        assertEquals(SwitchEntry.MAX_FORCED, run.forcedCutover().pending().getFirst().entries().size());
+        assertEquals(2, run.forcedCutover().omittedEntries());
+        assertTrue(lines.getLast().startsWith(ERROR) && lines.getLast().endsWith("did not wait for 2 more outbox entries, which it does not list"), lines.getLast());
+    }
+
+    // R-LOG-14, R-PRX-114: a batch answered before it was applied while the nodes switch routes is named by its source, epoch, trace and entries
+    @Test
+    void aBatchAnsweredQueuedWhileTheNodesSwitchRoutesLogsItsEntriesAndTrace() {
+        var run = new CutoverRun();
+        run.clock = CLOCK;
+        var modes = new InMemoryStateStore(Mode.GREEN, CLOCK);
+        modes.setRoute(CaptureRoute.DIRECT);
+        run.modes = modes;
+        run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+        run.observeCapturePush(() -> {
+        });
+        run.observeRouteReports(route -> List.of("node-a"));
+        var batch = recorded(ClusterName.BLUE, "user-1", "session-1", "entry-1", "entry-2");
+        var span = io.opentelemetry.api.trace.SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331",
+                io.opentelemetry.api.trace.TraceFlags.getSampled(), io.opentelemetry.api.trace.TraceState.getDefault());
+        var traced = io.opentelemetry.context.Context.root().with(io.opentelemetry.api.trace.Span.wrap(span));
+
+        assertTrue(logged(() -> run.warnAnsweredQueued(7, ClusterName.GREEN, batch, traced)).isEmpty(), "no switch, no warning");
+        run.advanceRouteSwitch();
+        assertEquals(RouteSwitch.CONFIRMING, run.routeSwitch());
+        List<String> lines = logged(() -> run.warnAnsweredQueued(7, ClusterName.GREEN, batch, traced));
+
+        assertEquals(1, lines.size(), lines.toString());
+        String line = lines.getFirst();
+        assertTrue(line.startsWith(ERROR + "Batch 7 (batch " + batch.batchId() + ") of cluster BLUE, realm \"realm\", epoch \"epoch-1\" for GREEN"), line);
+        assertTrue(line.contains(", trace 0af7651916cd43dd8448eb211c80319c;"), line);
+        assertTrue(line.endsWith("check these on GREEN and correct them there: users [\"user-1\"], sessions [\"session-1\"], outbox entries [\"entry-1\", "
+                + "\"entry-2\"]"), line);
     }
 
     @Test

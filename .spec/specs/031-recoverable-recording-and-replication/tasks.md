@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-433, which replaces the controller's remaining resync bodies: `ManagementRoutes`' next steps "then resync from the Keycloak log", `Ingestion`'s "the SPI logs each with its resync body", the forced cutover's and the route switch's bodies in `CutoverRun`, `FailedBatch.resync`, the unreadable key file's line in `InMemoryEventStore` and `ShutdownReport`'s recording line. `R-TST-46`'s closing in both directions runs in T-437.
+Next: T-434, scoped oldest-age probes, committed and confirmed rates and sample quality (`R-STA-41`, `R-STA-43`, `R-STA-45`, `R-MET-28`, `R-MET-29`). `R-TST-46`'s closing in both directions runs in T-437.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -253,10 +253,11 @@ Default `verify` includes the module tests and the shared-environment continuati
 
 ## Phase E: operator evidence and acceptance
 
-- [ ] **T-433 Replace failure replay bodies with actionable diagnostics.**
+- [x] **T-433 Replace failure replay bodies with actionable diagnostics.**
   Provide targeted remedies and verify withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20` and `R-RSY-11` behavior while retaining administrative and parked resync (`R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-PRX-46`, `R-PRX-114`).
   Done when: failed and forced delivery diagnostics identify the right source entries without payloads or replay bodies, including targeted removal after handover (`R-TST-42`, `R-TST-44`).
   Prerequisites: T-432.
+  Outcome: failed batches, forced cutovers and early answers name outbox entries, users and sessions instead of resync bodies; `DrainingIT` requeues and removes the named entries.
 
 - [ ] **T-434 Report recovery without recounting the outbox.**
   Implement scoped oldest-age probes, committed and confirmed rates, sample quality and matching dashboard semantics (`R-STA-41`, `R-STA-43`, `R-STA-45`, `R-MET-28`, `R-MET-29`).

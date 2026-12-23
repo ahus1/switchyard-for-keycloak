@@ -6,20 +6,22 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
@@ -32,8 +34,8 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.ResyncRequest;
-import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
@@ -63,8 +65,6 @@ public class CutoverRun {
     private static final long TICK_MILLIS = 50;
     /** How long the entry step waits for the batches queued at the request, and the age of a batch that refuses the request at once (R-DLV-13). */
     public static final Duration ENTRY_LIMIT = Duration.ofSeconds(10);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     /**
      * Where the switch between the proxy and the direct route stands, kept in memory (R-PRX-114).
      * {@code EMPTYING} keeps the nodes on {@code proxy} until both queues are empty, {@code CONFIRMING} has told them {@code direct} and waits for their reports,
@@ -279,18 +279,67 @@ public class CutoverRun {
         return store.open(target);
     }
 
-    /** Keeps the forced cutover for the status and logs the resync body of its pending batches; call it under {@link #stateChange()} once the request succeeded. */
+    /**
+     * Keeps the forced cutover for the status and logs the source outbox entries of its pending batches, with their users and sessions, by source, realm and epoch
+     * (R-PRX-46, R-LOG-14); call it under {@link #stateChange()} once the request succeeded.
+     */
     public void recordForced(String by, ClusterName target, List<QueuedBatch> pending, Map<ClusterName, SwitchEntry.Forced> outbox) {
-        var items = pending.stream().flatMap(queued -> queued.batch().items().stream()).toList();
-        ResyncRequest resync = BatchSummary.of(null, null, items).resync();
-        forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), resync, outbox);
-        String body = resyncBody(resync);
+        Map<List<Object>, Changes> groups = new LinkedHashMap<>();
+        long omitted = 0;
+        int listed = 0;
+        for (QueuedBatch queued : pending) {
+            SwitchyardBatch batch = queued.batch();
+            BatchSummary summary = BatchSummary.of(batch.batchId(), batch.realm(), batch.items());
+            int room = SwitchEntry.MAX_FORCED - listed;
+            if (room <= 0) {
+                omitted += summary.entries().size();
+                continue;
+            }
+            Changes changes = groups.computeIfAbsent(Arrays.asList(batch.sourceCluster(), batch.realm(), batch.recordingEpoch()),
+                    key -> new Changes(batch.sourceCluster(), batch.realm(), batch.recordingEpoch()));
+            changes.users.addAll(summary.users());
+            changes.sessions.addAll(summary.sessions());
+            List<String> entries = summary.entries();
+            changes.entries.addAll(entries.subList(0, Math.min(room, entries.size())));
+            listed += Math.min(room, entries.size());
+            omitted += Math.max(0, entries.size() - room);
+        }
+        List<ForcedCutover.Pending> changes = groups.values().stream().map(Changes::pending).toList();
+        forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), changes, omitted, outbox);
         if (pending.isEmpty()) {
             LOG.infof("Forced cutover by %s to %s with no pending batches", by, target);
             return;
         }
-        LOG.errorf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users, so to resync, send %s",
-                by, target, pending.size(), body);
+        LOG.errorf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users and sessions on %s, "
+                + "so check those it lists next on %s once delivered and correct them there", by, target, pending.size(), target, target);
+        for (ForcedCutover.Pending change : changes) {
+            LOG.errorf("Forced cutover by %s to %s did not wait for changes of cluster %s, realm %s, epoch %s: %s", by, target, change.source(),
+                    LogValues.quote(change.realm(), 64), LogValues.quote(change.epoch(), 64), affected(change.users(), change.sessions(), change.entries()));
+        }
+        if (omitted > 0) {
+            LOG.errorf("Forced cutover by %s to %s did not wait for %d more outbox entries, which it does not list", by, target, omitted);
+        }
+    }
+
+    /** The changes of pending batches from one source, realm and epoch, while a forced cutover collects them. */
+    private record Changes(ClusterName source, String realm, String epoch, Set<String> users, Set<String> sessions, List<String> entries) {
+
+        Changes(ClusterName source, String realm, String epoch) {
+            this(source, realm, epoch, new LinkedHashSet<>(), new LinkedHashSet<>(), new ArrayList<>());
+        }
+
+        ForcedCutover.Pending pending() {
+            return new ForcedCutover.Pending(source, realm, epoch, List.copyOf(users), List.copyOf(sessions), entries);
+        }
+    }
+
+    /** Users, sessions and outbox entries by ID, for a log line without payloads (R-LOG-14). */
+    private static String affected(Collection<String> users, Collection<String> sessions, Collection<String> entries) {
+        return "users " + quoted(users) + ", sessions " + quoted(sessions) + ", outbox entries " + quoted(entries);
+    }
+
+    private static String quoted(Collection<String> values) {
+        return values.stream().map(value -> LogValues.quote(value, 64)).collect(Collectors.joining(", ", "[", "]"));
     }
 
     /** Changes the limit of the entry step, for tests that cannot wait 10 seconds. */
@@ -421,30 +470,20 @@ public class CutoverRun {
     }
 
     /**
-     * Logs the resync body of a batch that the proxy answers as queued while the nodes use or move to the direct route, so a newer direct send
-     * can arrive before it (R-PRX-114, L-50).
+     * Logs a batch that the proxy answers as queued while the nodes use or move to the direct route, so a newer direct send can arrive before it, with its
+     * source, realm, epoch, users, sessions and outbox entries, and the trace of its ingest (R-PRX-114, R-LOG-14, L-50).
+     * The line is an {@code ERROR}, as checking these users and sessions on the target is the operator's to do.
      */
-    public void warnAnsweredQueued(long seqId, ClusterName target, List<SwitchyardItem> items) {
-        warnAnsweredQueued(seqId, target, items, null, null);
-    }
-
-    /** As above, naming the batch and the trace of its ingest when they are known; the line is an {@code ERROR}, as the resync is the operator's to run. */
-    public void warnAnsweredQueued(long seqId, ClusterName target, List<SwitchyardItem> items, UUID batchId, Context traced) {
+    public void warnAnsweredQueued(long seqId, ClusterName target, SwitchyardBatch batch, Context traced) {
         if (routeSwitch != RouteSwitch.CONFIRMING && routeSwitch != RouteSwitch.LEAVING) {
             return;
         }
         SpanContext span = traced == null ? SpanContext.getInvalid() : Span.fromContext(traced).getSpanContext();
-        LOG.errorf("Batch %d%s for %s was answered before it was applied while the nodes switch between the routes, so a newer direct send can arrive before it%s; "
-                + "resync its users and sessions with this body: %s", seqId, batchId == null ? "" : " (batch " + batchId + ")", target,
-                span.isValid() ? ", trace " + span.getTraceId() : "", resyncBody(BatchSummary.of(null, null, items).resync()));
-    }
-
-    private static String resyncBody(ResyncRequest resync) {
-        try {
-            return MAPPER.writeValueAsString(resync);
-        } catch (JsonProcessingException e) {
-            return "{}";
-        }
+        BatchSummary summary = BatchSummary.of(batch.batchId(), batch.realm(), batch.items());
+        LOG.errorf("Batch %d (batch %s) of cluster %s, realm %s, epoch %s for %s was answered before it was applied while the nodes switch between the routes, "
+                + "so a newer direct send can arrive before it%s; check these on %s and correct them there: %s", seqId, batch.batchId(), batch.sourceCluster(),
+                LogValues.quote(batch.realm(), 64), LogValues.quote(batch.recordingEpoch(), 64), target, span.isValid() ? ", trace " + span.getTraceId() : "",
+                target, affected(summary.users(), summary.sessions(), summary.entries()));
     }
 
     /** Starts the entry step toward {@code target}; call it under {@link #stateChange()}. Returns false when another one runs. */
