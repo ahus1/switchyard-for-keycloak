@@ -25,6 +25,9 @@ import org.keycloak.switchyard.spi.store.StateStore;
  */
 public final class CaptureSwitch {
 
+    /** The limit up to which a node counts its obligations until a capture poll names the controller's (the default backlog limit, R-PRX-162). */
+    public static final long DEFAULT_LIMIT = 100_000;
+
     /** The task key of the cluster notification that makes the other nodes read the record again (D-74). */
     public static final String TASK_KEY = "switchyard-capture";
 
@@ -38,6 +41,8 @@ public final class CaptureSwitch {
     // null while the node sleeps without a committed generation (R-CAP-1, R-CAP-4); a sleeping state keeps its generation and destination
     // (R-CAP-30)
     private volatile CaptureRecord record;
+    // the limit of the last capture poll, which the metrics count up to as well (R-STA-43, D-378)
+    private volatile long limit = DEFAULT_LIMIT;
     private volatile boolean recording;
     private volatile Runnable onChange = () -> {
     };
@@ -119,19 +124,34 @@ public final class CaptureSwitch {
         return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null, null, null, null, null, null), false, null, refreshIntervalMillis);
     }
 
-    /** Adds the counts of the recorded obligations read in the current request's transaction (R-SPI-93). */
-    public CaptureReport report(KeycloakSession session, CaptureReport report) {
+    /**
+     * Adds the counts of the recorded obligations read in the current request's transaction, up to one more than the controller's backlog
+     * limit, which the node keeps for its metrics (R-SPI-93, R-STA-43); without a limit, up to the last one.
+     */
+    public CaptureReport report(KeycloakSession session, CaptureReport report, Long limit) {
+        if (limit != null && limit >= 0) {
+            this.limit = limit;
+        }
         OutboxSummary summary = summary(session);
         return new CaptureReport(report.cluster(), report.record(), report.stored(), report.ageMillis(), report.refreshIntervalMillis(), summary, report.protection());
     }
 
-    /** The counts of the cluster's obligations of the current recording epoch, none without one (R-SPI-93, R-MET-27). */
+    /** The exact counts of the cluster's obligations of the current recording epoch, {@code null} without one, for the preflight check (R-PRE-21). */
+    public OutboxSummary exactSummary(KeycloakSession session) {
+        CaptureRecord current = record;
+        if (current == null || current.recordingEpoch() == null) {
+            return null;
+        }
+        return DispatchStore.summary(session.getProvider(JpaConnectionProvider.class).getEntityManager(), cluster, current.recordingEpoch());
+    }
+
+    /** The counts of the cluster's obligations of the current recording epoch up to the last limit, none without one (R-SPI-93, R-MET-27). */
     public OutboxSummary summary(KeycloakSession session) {
         CaptureRecord current = record;
         if (current == null || current.recordingEpoch() == null) {
             return OutboxSummary.EMPTY;
         }
-        return DispatchStore.summary(session.getProvider(JpaConnectionProvider.class).getEntityManager(), cluster, current.recordingEpoch());
+        return DispatchStore.summary(session.getProvider(JpaConnectionProvider.class).getEntityManager(), cluster, current.recordingEpoch(), limit);
     }
 
     /**

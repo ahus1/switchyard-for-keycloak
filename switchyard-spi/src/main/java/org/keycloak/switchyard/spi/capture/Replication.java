@@ -74,7 +74,7 @@ public final class Replication implements AutoCloseable {
                         span.end();
                     }
                 }, Time::currentTimeMillis, point -> {
-                }, capture::initiating);
+                }, capture::initiating, dispatcher.obligations());
     }
 
     /** Starts the delivery and binds the writer capture's signals to it; {@code reportNow} asks for a node report soon. */

@@ -1273,6 +1273,18 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   `force` skips the limit and the entry cuts' wait and delivers their obligations later, as it already does for the controller's queue (`L-32`); it never skips the epoch, recording, spill or proxy checks.
   Rejected: `ANALYZE` after the take, which Keycloak's database user may not be allowed to run; `pg_class.reltuples`, which only PostgreSQL has and only as fresh as its statistics; a bounded `OFFSET` probe, which gives no exact number; a warning instead of a refusal; applying the limit to route choices or the closing cut, which would trap a switch half done; dead-lettering the skipped obligations under `force`, which leaves resync to the operator.
   Revisit if the take itself grows beyond the entry budget below the limit, or a database plans the blocker query badly.
+- **D-378** Count the outbox on each status refresh only up to one more than the backlog limit, and exactly only in the preflight check.
+  The capture report a proxy polls every few seconds carries the limit; the extension counts the epoch's obligations and dead letters with a `LIMIT` of the limit plus one, and finds the oldest pending entry by one probe per epoch-guard bucket, skipping dead letters.
+  On PostgreSQL with 1,000 dead letters, a refresh takes 27 to 31 ms at 100,000, 1,000,000 and 10,000,000 entries, with fresh statistics and with statistics taken on empty tables, while the exact count takes up to 990 ms at 10,000,000 (`SourceCutIT`); the expected scale is 10,000 to 10,000,000 entries and 1 to 1,000 dead letters.
+  Above the limit, the status and refusals say "more than" the limit and the page "at least", which is all a refusal needs; the preflight check reads the exact counts on request (`R-PRE-21`), and the switch's entry still counts exactly before its take (`D-377`).
+  Rejected: exact counts on every refresh, which load the database by seconds per minute at the upper scale while a backlog is large, exactly when it is busiest; no counts or planner estimates, which tell neither whether a switch will be refused nor, on stale statistics, anything at all.
+  Revisit if a refresh exceeds 100 ms at the expected scale, or the limit is raised far above its default.
+- **D-379** Judge the trend of outstanding work from each node's counts over the last minute, or four refresh intervals if longer, starting at the newest first report among the nodes, and call it steady while both summed rates differ by no more than 5% of the larger.
+  Each node reports its process, the recording epoch and its committed and confirmed counts; `NodeReports` keeps the reports it accepts, and a node's rate is its delta from its first report at or after the common start to its latest, over that node's own span, summed over the nodes.
+  A trend needs every member reporting, with no other process, epoch, lower count or missed report in the window, and a span of at least two refresh intervals; otherwise it is unknown, with the reasons, until the window has passed.
+  The flag of no confirmations needs a known trend, so an unknown trend never reads as a stall.
+  Rejected: one controller-side sample per refresh of the page, which depends on how often someone looks; the outbox count's difference, which a cap, a removal or a dead letter changes without progress; an exact equality for steady, which flips on every batch.
+  Revisit if operators read a steady trend while a backlog visibly grows or shrinks, or a minute proves too short for nodes reporting every 30 seconds or more.
 
 ## Requirement → verification mapping
 

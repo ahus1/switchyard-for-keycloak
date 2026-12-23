@@ -153,7 +153,8 @@ public class CaptureMonitor {
     private Future<CaptureReport> send(ClusterName name) {
         Cluster cluster = clusters.get(name);
         String url = config.clusters().of(name).url().toString().replaceAll("/+$", "") + PATH;
-        HttpRequest<Buffer> request = client.getAbs(url);
+        // R-STA-43: the node counts the outbox only up to one more than the backlog limit
+        HttpRequest<Buffer> request = client.getAbs(url).addQueryParam("limit", Long.toString(config.drain().maxBacklog()));
         request.putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis());
         Future<io.vertx.ext.web.client.HttpResponse<Buffer>> response = request.send();
         return response.transform(result -> {

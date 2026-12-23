@@ -211,9 +211,10 @@ public final class GroupDispatch {
     private final LongSupplier clock;
     private final Barrier barrier;
     private final Gate gate;
+    private final ObligationCounter counter;
 
     public GroupDispatch(Settings settings, ItemCipher cipher, Supplier<CaptureRecord> view, QueueView queue, Readiness readiness,
-            Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier, Gate gate) {
+            Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier, Gate gate, ObligationCounter counter) {
         this.settings = settings;
         this.cipher = cipher;
         this.view = view;
@@ -225,6 +226,7 @@ public final class GroupDispatch {
         this.clock = clock;
         this.barrier = barrier;
         this.gate = gate;
+        this.counter = counter;
     }
 
     /**
@@ -519,23 +521,28 @@ public final class GroupDispatch {
                     due.put(failure, uncertain(failure) ? Math.max(retryAt, fence) : retryAt);
                 });
             }
-            transactions.call(em -> {
-                int changed = applied.isEmpty() ? 0 : DispatchStore.retired(em, attemptId, applied);
+            int confirmed = transactions.call(em -> {
+                DispatchStore.Settled retired = applied.isEmpty() ? new DispatchStore.Settled(0, 0) : DispatchStore.retired(em, attemptId, applied);
                 for (Map.Entry<String, List<String>> accepted : queued.entrySet()) {
-                    changed += DispatchStore.queued(em, attemptId, accepted.getValue(), accepted.getKey());
+                    DispatchStore.queued(em, attemptId, accepted.getValue(), accepted.getKey());
                 }
                 for (Map.Entry<Answer, List<String>> failing : failed.entrySet()) {
                     List<String> rejectedHere = failing.getValue().stream().filter(rejected::contains).toList();
                     if (!rejectedHere.isEmpty()) {
-                        changed += DispatchStore.deadLettered(em, attemptId, rejectedHere, code(failing.getKey()), now);
+                        DispatchStore.deadLettered(em, attemptId, rejectedHere, code(failing.getKey()), now);
                     }
                 }
                 for (Map.Entry<Answer, List<String>> retrying : retry.entrySet()) {
-                    changed += DispatchStore.failed(em, attemptId, retrying.getValue(), due.get(retrying.getKey()), code(retrying.getKey()), now,
+                    DispatchStore.failed(em, attemptId, retrying.getValue(), due.get(retrying.getKey()), code(retrying.getKey()), now,
                             uncertain(retrying.getKey()));
                 }
-                return changed + (expired.isEmpty() ? 0 : DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now));
+                if (!expired.isEmpty()) {
+                    DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
+                }
+                return retired.confirmed();
             });
+            // R-STA-45: counted once its transaction committed
+            counter.confirmed(epoch, confirmed);
             recheck(queued, now);
             for (Answer failure : failed.keySet()) {
                 if (failure.queueId() != null && !failure.queueId().equals(incarnation)) {

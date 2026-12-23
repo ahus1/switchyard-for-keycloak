@@ -5,6 +5,7 @@ import static org.keycloak.switchyard.proxy.ManagementRoutes.escape;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -24,7 +25,8 @@ import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 final class ReplicationSection {
 
     /** What the page needs of one cluster. */
-    record Cluster(List<NodeReports.Entry> nodes, List<CacheClusterSummary> summary, OutboxStatus outbox, NodeReports.DirectTotals direct) {
+    record Cluster(List<NodeReports.Entry> nodes, List<CacheClusterSummary> summary, OutboxStatus outbox, NodeReports.DirectTotals direct,
+            NodeReports.Progress progress) {
     }
 
     private static final List<String> PEER_STATES = List.of("yes", "no", "not configured", "unknown");
@@ -36,7 +38,7 @@ final class ReplicationSection {
         var page = new StringBuilder();
         page.append("<section id=\"replication\">\n<h2>Replication</h2>\n<p>Chosen route: <strong>").append(escape(tag(chosen))).append("</strong></p>\n");
         page.append("<div class=\"scroll\"><table><caption>Route, peers and outbox of each cluster</caption><tr><th>Cluster</th><th>Route of its nodes</th><th>Its nodes reach the other cluster</th><th>Pending outbox entries</th>"
-                + "<th>Dead letters</th><th>Oldest outbox entry</th></tr>\n");
+                + "<th>Dead letters</th><th>Oldest outbox entry</th><th>Outstanding work</th></tr>\n");
         for (var entry : clusters.entrySet()) {
             Cluster cluster = entry.getValue();
             var outbox = outboxCells(cluster.outbox(), nowMillis);
@@ -46,11 +48,14 @@ final class ReplicationSection {
                     .append("</td><td>").append(outbox.get(0))
                     .append("</td><td>").append(outbox.get(1))
                     .append("</td><td>").append(outbox.get(2))
+                    .append("</td><td>").append(progress(cluster))
                     .append("</td></tr>\n");
         }
         page.append("</table></div>\n");
         page.append("<p>The outbox holds the changes that a node could not send; they are separate from the pending batches in the controller's queue."
-                + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty.</p>\n");
+                + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty."
+                + " Outstanding work shrinks when the other cluster confirms more changes per second than the nodes record, and grows when they record more;"
+                + " it stays steady when both rates differ by no more than 5%. Retries and removed entries do not count.</p>\n");
         page.append("<h3>Direct send attempts observed</h3>\n");
         page.append("<div class=\"scroll\"><table><caption>Direct send attempts by the nodes, as the controller accumulated them from their reports</caption><tr><th>Source cluster</th><th>Origin</th><th>Acknowledged</th><th>Rejected</th><th>Timeout</th><th>Failure</th><th>Totals</th></tr>\n");
         for (var entry : clusters.entrySet()) {
@@ -138,11 +143,20 @@ final class ReplicationSection {
         OutboxSummary counts = outbox.counts();
         return switch (outbox.state()) {
             case UNAVAILABLE -> List.of("unavailable", "unavailable", "unavailable");
-            case REPORTED -> List.of(String.valueOf(counts.pending()), String.valueOf(counts.deadLetters()), oldest(counts, nowMillis));
+            case REPORTED -> List.of(pending(counts), deadLetters(counts), oldest(counts, nowMillis));
             case STALE -> counts.isEmpty() ? List.of("unavailable", "unavailable", "unavailable")
-                    : List.of("unavailable, last reported " + counts.pending(), "unavailable, last reported " + counts.deadLetters(),
+                    : List.of("unavailable, last reported " + pending(counts), "unavailable, last reported " + deadLetters(counts),
                             "unavailable, last reported " + oldest(counts, nowMillis));
         };
+    }
+
+    // R-STA-43: the cluster counts only up to one more than the backlog limit, so a capped count is a lower bound
+    private static String pending(OutboxSummary counts) {
+        return (counts.outstandingCapped() ? "at least " : "") + counts.pending();
+    }
+
+    private static String deadLetters(OutboxSummary counts) {
+        return (counts.deadLettersCapped() ? "at least " : "") + counts.deadLetters();
     }
 
     private static String oldest(OutboxSummary counts, long nowMillis) {
@@ -150,6 +164,38 @@ final class ReplicationSection {
             return "none";
         }
         return counts.oldestCreatedAt() == null ? "unknown" : Math.max(0, nowMillis - counts.oldestCreatedAt()) / 1000 + " s";
+    }
+
+    // R-STA-45: a trend that cannot be observed is unknown, never zero progress
+    static String progress(Cluster cluster) {
+        NodeReports.Progress progress = cluster.progress();
+        if (progress.trend() == NodeReports.Trend.UNKNOWN) {
+            var reasons = new ArrayList<String>();
+            for (NodeReports.Unobserved reason : progress.unknown()) {
+                reasons.add(switch (reason) {
+                    case NO_REPORTS -> "no node has reported";
+                    case SILENT_NODES -> "a node stopped reporting";
+                    case MISSING_NODES -> "a node has not reported";
+                    case UNSUPPORTED_NODES -> "a node does not count its changes";
+                    case RESTARTED -> "a node restarted or recording started again";
+                    case GAP -> "a node missed reports";
+                    case FEW_SAMPLES -> "too few reports yet";
+                });
+            }
+            return "unknown: " + escape(String.join(", ", reasons));
+        }
+        var text = new StringBuilder(progress.trend().name().toLowerCase(Locale.ROOT))
+                .append(": ").append(rate(progress.committedPerSecond())).append(" recorded and ").append(rate(progress.confirmedPerSecond()))
+                .append(" confirmed per second over the last ").append(progress.intervalMillis() / 1000).append(" s");
+        OutboxSummary counts = cluster.outbox().counts();
+        if (cluster.outbox().state() == OutboxStatus.State.REPORTED && progress.noConfirmations(counts.pending())) {
+            text.append(", <strong>no confirmations</strong>");
+        }
+        return text.toString();
+    }
+
+    private static String rate(Double perSecond) {
+        return String.format(Locale.ROOT, "%.1f", perSecond);
     }
 
     private static long attempts(NodeReports.DirectTotals totals, DirectSendCounts.Origin origin, DirectSendCounts.Outcome outcome) {

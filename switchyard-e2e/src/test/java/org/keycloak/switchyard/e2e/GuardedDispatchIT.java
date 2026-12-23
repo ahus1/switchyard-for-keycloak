@@ -53,6 +53,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.capture.GroupDispatch;
+import org.keycloak.switchyard.spi.capture.ObligationCounter;
 import org.keycloak.switchyard.spi.capture.WriterCapture;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
@@ -239,7 +240,7 @@ class GuardedDispatchIT {
                             throw new Crash();
                         }
                     }, () -> () -> {
-                    });
+                    }, new ObligationCounter(UUID.randomUUID()));
         }
 
         private <T> T call(Function<EntityManager, T> work) {

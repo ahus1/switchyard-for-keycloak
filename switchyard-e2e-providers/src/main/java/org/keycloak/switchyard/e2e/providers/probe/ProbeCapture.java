@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -38,6 +39,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.spi.capture.ObligationCounter;
 import org.keycloak.switchyard.spi.capture.RecordingDrain;
 import org.keycloak.switchyard.spi.capture.WriterCapture;
 
@@ -65,7 +67,8 @@ final class ProbeCapture {
             return cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm, Version.VERSION, epoch, obligationId, groupId, payload);
         };
         capture = new WriterCapture(ClusterName.valueOf(System.getenv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER")), cipher.keyId(), sealer,
-                VIEW::get, new RecordingDrain(System::currentTimeMillis), System::currentTimeMillis, 5_000);
+                VIEW::get, new RecordingDrain(System::currentTimeMillis), new ObligationCounter(UUID.randomUUID()), System::currentTimeMillis,
+                5_000);
         var registry = emf.unwrap(SessionFactoryImplementor.class).getEventEngine().getListenerRegistry();
         // Hibernate refuses a second listener of a class it has, and the extension registers its WriterRowListener
         Rows rows = new Rows();

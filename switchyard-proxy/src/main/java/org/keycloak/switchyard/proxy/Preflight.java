@@ -41,6 +41,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
@@ -229,6 +230,7 @@ public class Preflight {
                 unknownWrites(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space(),
                 current.route())));
         checks.addAll(proxyCounts(controllerStatus.view()));
+        checks.addAll(backlogs(clusters, config.drain().maxBacklog()));
         var result = new Result(now, checks);
         publish(result);
         logSummary(result);
@@ -334,6 +336,25 @@ public class Preflight {
         checks.addAll(spillSpace(in));
         checks.addAll(outbox(in));
         return List.copyOf(checks);
+    }
+
+    /**
+     * Warns of a cluster whose outbox holds more entries of the recording epoch than the backlog limit, by the exact counts that the preflight
+     * read, which the status only counts up to the limit; a switch away from it is refused until they settle (R-PRE-21, D-378).
+     */
+    static List<Check> backlogs(Map<ClusterName, ClusterFacts> clusters, long maxBacklog) {
+        var problems = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            ClusterFacts facts = clusters.get(cluster);
+            OutboxSummary outbox = facts == null || facts.database() == null ? null : facts.database().outbox();
+            if (outbox != null && outbox.outstanding() > maxBacklog) {
+                problems.add(problem(StatusCode.BACKLOG_TOO_LARGE, Status.WARN, cluster, cluster + " holds " + outbox.outstanding()
+                        + " outstanding entries in its outbox, " + outbox.pending() + " pending and " + outbox.deadLetters()
+                        + " dead letters, more than switchyard.drain.max-backlog of " + maxBacklog + ", so a switch away from it is refused",
+                        "wait until the status shows the outbox of " + cluster + " below the limit, requeue or remove its dead letters, or raise switchyard.drain.max-backlog"));
+            }
+        }
+        return outcome(StatusCode.BACKLOG_TOO_LARGE, problems);
     }
 
     private static List<Check> outcome(StatusCode code, List<Check> problems) {

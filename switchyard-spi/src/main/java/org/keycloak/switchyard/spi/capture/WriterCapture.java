@@ -79,6 +79,7 @@ public final class WriterCapture {
     private final Sealer sealer;
     private final Supplier<CaptureRecord> view;
     private final RecordingDrain drain;
+    private final ObligationCounter counter;
     private final LongSupplier clock;
     private final long proxyGraceMillis;
     private final Map<SharedSessionContractImplementor, Collector> collectors = Collections.synchronizedMap(new IdentityHashMap<>());
@@ -88,18 +89,19 @@ public final class WriterCapture {
     };
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
 
-    public WriterCapture(ClusterName source, ItemCipher cipher, Supplier<CaptureRecord> view, RecordingDrain drain, LongSupplier clock,
-            long proxyGraceMillis) {
+    public WriterCapture(ClusterName source, ItemCipher cipher, Supplier<CaptureRecord> view, RecordingDrain drain, ObligationCounter counter,
+            LongSupplier clock, long proxyGraceMillis) {
         this(source, cipher.keyId(), (realm, epoch, obligationId, groupId, payload) -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm,
-                Version.VERSION, epoch, obligationId, groupId, payload), view, drain, clock, proxyGraceMillis);
+                Version.VERSION, epoch, obligationId, groupId, payload), view, drain, counter, clock, proxyGraceMillis);
     }
 
     /**
      * @param proxyGraceMillis how long after its commit the work of the proxy route waits for its live dispatch before the relay may send it;
      *                         the work of the direct route is due at once
      */
-    public WriterCapture(ClusterName source, String keyId, Sealer sealer, Supplier<CaptureRecord> view, RecordingDrain drain, LongSupplier clock,
-            long proxyGraceMillis) {
+    public WriterCapture(ClusterName source, String keyId, Sealer sealer, Supplier<CaptureRecord> view, RecordingDrain drain, ObligationCounter counter,
+            LongSupplier clock, long proxyGraceMillis) {
+        this.counter = counter;
         this.source = source;
         this.keyId = keyId;
         this.sealer = sealer;
@@ -344,11 +346,13 @@ public final class WriterCapture {
                 dueAt(collector, now)));
     }
 
-    // R-MET-3, R-MET-27: what a committed transaction recorded, per wire type
+    // R-MET-3, R-MET-27, R-STA-45: what a committed transaction recorded, per wire type
     private void counted(Collector collector) {
         SwitchyardMetrics current = metrics;
         collector.types.forEach((type, count) -> current.items(type, CaptureState.RECORDING, count));
-        current.outboxWritten(collector.types.values().stream().mapToInt(Integer::intValue).sum());
+        int recorded = collector.types.values().stream().mapToInt(Integer::intValue).sum();
+        current.outboxWritten(recorded);
+        counter.committed(collector.epoch, recorded);
     }
 
     private void signal(Collector collector) {

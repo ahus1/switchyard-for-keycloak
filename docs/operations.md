@@ -718,6 +718,13 @@ Before you choose the direct route:
 
 When the other cluster goes down on the direct route, the nodes' sends to it fail, and each change waits in the outbox until the other cluster is ready again; the status shows the outbox's pending entries growing, and the route stays `direct`.
 
+To see whether an outbox catches up, read the outstanding work in the Replication diagnostics of the status page, or `capture.progress` in the status JSON.
+It compares the changes that the cluster's nodes recorded with those the other cluster confirmed per second, over the last minute or less:
+`shrinking` means the outbox catches up, `steady` that both rates differ by no more than 5%, and `growing` that it falls further behind.
+"No confirmations" means the outbox has pending entries and the other cluster confirmed none of them in that time; check that the other cluster is ready and that its nodes reach it.
+The trend is `unknown` for a minute after a node restarts or recording starts again, while a node has sent fewer than three reports, and while a node stops reporting; this does not mean that nothing moves.
+The trend tells you how the backlog develops; it never allows or refuses a switch.
+
 ### The route in a drain
 
 A drain always carries the changes through the controller, because only its queue knows which changes the new cluster still waits for, so it can [hold](#the-hold) a request until they arrive.

@@ -357,7 +357,8 @@ public final class NodeReporter implements AutoCloseable {
         QueueRecovery recovery = Boolean.TRUE.equals(built.departing()) ? null : queue;
         QueueRecovery.Poll poll = recovery == null ? null : recovery.beforeReport();
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
-        NodeReport report = built.withSentAt(Time.currentTimeMillis()).withDirectSends(dispatcher.directSends());
+        NodeReport report = built.withSentAt(Time.currentTimeMillis()).withDirectSends(dispatcher.directSends())
+                .withObligations(dispatcher.obligations().counts(built.recording() == null ? null : built.recording().epoch()));
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")

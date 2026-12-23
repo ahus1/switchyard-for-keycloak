@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
@@ -24,6 +25,7 @@ import org.keycloak.switchyard.spi.capture.DirectDelivery;
 import org.keycloak.switchyard.spi.capture.GroupDispatch;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.KeycloakDispatch;
+import org.keycloak.switchyard.spi.capture.ObligationCounter;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 
 /**
@@ -55,7 +57,7 @@ final class ProbeDelivery {
                     }
                 }, (origin, route, batch, deadline, timeoutMillis, expectedQueue, traceparents) -> send(URI.create(peerUrl), batch, timeoutMillis), System::currentTimeMillis, point -> {
                 }, () -> () -> {
-                });
+                }, new ObligationCounter(UUID.randomUUID()));
         DirectDelivery.Settings defaults = DirectDelivery.Settings.defaults();
         delivery = DirectDelivery.start(new DirectDelivery.Settings(slots, defaults.pageSize(), defaults.pages(), defaults.wakeMillis(), tickMillis,
                 defaults.deferMillis(), defaults.shutdownMillis()), (start, limit) -> {

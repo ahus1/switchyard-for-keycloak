@@ -32,6 +32,7 @@ import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.DirectSendCounts.Origin;
 import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.ObligationCounts;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 
 /** The node reports and their endpoint (R-CAP-12, R-CAP-15, D-171). */
@@ -621,5 +622,147 @@ class NodeReportsTest {
         assertEquals(204, post(departure, SECRET).statusCode());
         assertEquals(204, post(departure, SECRET).statusCode());
         assertFalse(stored(node));
+    }
+
+    private static final UUID PROCESS = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+    private void obligations(String node, UUID incarnation, String epoch, long committed, long confirmed) {
+        unit.put(report(ClusterName.BLUE, node, clock.now.toEpochMilli(), CaptureState.RECORDING)
+                .withObligations(new ObligationCounts(incarnation, epoch, committed, confirmed)));
+    }
+
+    /** Three reports of one node a second apart, which span the two refresh intervals that a trend needs. */
+    private NodeReports.Progress observed(long committed, long confirmed) {
+        obligations("n1", PROCESS, "e1", 100, 50);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", PROCESS, "e1", 100 + committed / 2, 50 + confirmed / 2);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", PROCESS, "e1", 100 + committed, 50 + confirmed);
+        return unit.progress(ClusterName.BLUE);
+    }
+
+    // R-STA-45, R-TST-45
+    @Test
+    void theTrendComparesTheObligationsCommittedAndConfirmedOverTheSameInterval() {
+        var shrinking = observed(20, 40);
+        assertEquals(NodeReports.Trend.SHRINKING, shrinking.trend());
+        assertEquals(10.0, shrinking.committedPerSecond());
+        assertEquals(20.0, shrinking.confirmedPerSecond());
+        assertEquals(2000L, shrinking.intervalMillis());
+        assertEquals(List.of(), shrinking.unknown());
+
+        assertEquals(NodeReports.Trend.GROWING, NodeReports.trend(40, 10));
+        assertEquals(NodeReports.Trend.STEADY, NodeReports.trend(20, 19.5));
+        assertEquals(NodeReports.Trend.STEADY, NodeReports.trend(0, 0));
+    }
+
+    // R-STA-45, R-TST-45
+    @Test
+    void aGrowingBacklog() {
+        assertEquals(NodeReports.Trend.GROWING, observed(40, 10).trend());
+    }
+
+    // R-STA-45, R-TST-45
+    @Test
+    void aSteadyBacklog() {
+        assertEquals(NodeReports.Trend.STEADY, observed(40, 39).trend());
+    }
+
+    // R-STA-45, R-TST-45
+    @Test
+    void aSteadyBacklogWithoutWork() {
+        var idle = observed(0, 0);
+        assertEquals(NodeReports.Trend.STEADY, idle.trend());
+        assertFalse(idle.noConfirmations(0), "nothing outstanding is not stuck");
+        assertTrue(idle.noConfirmations(3), "outstanding work without confirmations is flagged");
+    }
+
+    // R-STA-45, R-TST-45: the nodes count obligations, not attempts, so a retry or a manual removal leaves the confirmed count alone
+    @Test
+    void outstandingWorkWithoutConfirmationsIsFlagged() {
+        var stuck = observed(10, 0);
+        assertEquals(NodeReports.Trend.GROWING, stuck.trend());
+        assertEquals(0L, stuck.confirmed());
+        assertTrue(stuck.noConfirmations(7));
+    }
+
+    // R-STA-45, R-TST-45
+    @Test
+    void tooFewReportsAreUnknownNotZero() {
+        assertEquals(List.of(NodeReports.Unobserved.NO_REPORTS), unit.progress(ClusterName.BLUE).unknown());
+        obligations("n1", PROCESS, "e1", 0, 0);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", PROCESS, "e1", 5, 0);
+        var few = unit.progress(ClusterName.BLUE);
+        assertEquals(NodeReports.Trend.UNKNOWN, few.trend());
+        assertEquals(List.of(NodeReports.Unobserved.FEW_SAMPLES), few.unknown());
+        assertEquals(null, few.committedPerSecond());
+        assertFalse(few.noConfirmations(5), "an unknown trend does not claim that nothing was confirmed");
+    }
+
+    // R-STA-45
+    @Test
+    void aRestartAnotherEpochOrAResetCountIsUnknownUntilItLeavesTheWindow() {
+        obligations("n1", PROCESS, "e1", 10, 0);
+        clock.now = clock.now.plusSeconds(1);
+        UUID restarted = UUID.randomUUID();
+        obligations("n1", restarted, "e1", 0, 0);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", restarted, "e1", 1, 0);
+        assertEquals(List.of(NodeReports.Unobserved.RESTARTED), unit.progress(ClusterName.BLUE).unknown());
+
+        var epochs = new NodeReports(clock);
+        epochs.put(report(ClusterName.BLUE, "n1", 1, CaptureState.RECORDING).withObligations(new ObligationCounts(PROCESS, "e1", 0, 0)));
+        clock.now = clock.now.plusSeconds(1);
+        epochs.put(report(ClusterName.BLUE, "n1", 2, CaptureState.RECORDING).withObligations(new ObligationCounts(PROCESS, "e2", 0, 0)));
+        clock.now = clock.now.plusSeconds(1);
+        epochs.put(report(ClusterName.BLUE, "n1", 3, CaptureState.RECORDING).withObligations(new ObligationCounts(PROCESS, "e2", 1, 1)));
+        assertEquals(List.of(NodeReports.Unobserved.RESTARTED), epochs.progress(ClusterName.BLUE).unknown());
+
+        for (int i = 0; i < 61; i++) {
+            clock.now = clock.now.plusSeconds(1);
+            epochs.put(report(ClusterName.BLUE, "n1", 4 + i, CaptureState.RECORDING).withObligations(new ObligationCounts(PROCESS, "e2", 1 + i, 1 + i)));
+        }
+        assertEquals(NodeReports.Trend.STEADY, epochs.progress(ClusterName.BLUE).trend());
+    }
+
+    // R-STA-45
+    @Test
+    void aMissedReportOrASilentNodeIsUnknown() {
+        obligations("n1", PROCESS, "e1", 0, 0);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", PROCESS, "e1", 1, 1);
+        clock.now = clock.now.plusSeconds(5);
+        obligations("n1", PROCESS, "e1", 2, 2);
+        clock.now = clock.now.plusSeconds(1);
+        obligations("n1", PROCESS, "e1", 3, 3);
+        assertEquals(List.of(NodeReports.Unobserved.GAP), unit.progress(ClusterName.BLUE).unknown());
+
+        clock.now = clock.now.plusSeconds(3);
+        assertTrue(unit.progress(ClusterName.BLUE).unknown().contains(NodeReports.Unobserved.SILENT_NODES));
+    }
+
+    // R-STA-45
+    @Test
+    void theRatesOfTheNodesAddUp() {
+        UUID other = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        for (int second = 0; second <= 2; second++) {
+            obligations("n1", PROCESS, "e1", 2L * second, second);
+            obligations("n2", other, "e1", 4L * second, second);
+            clock.now = clock.now.plusSeconds(1);
+        }
+        clock.now = clock.now.minusSeconds(1);
+        var both = unit.progress(ClusterName.BLUE);
+        assertEquals(NodeReports.Trend.GROWING, both.trend());
+        assertEquals(6.0, both.committedPerSecond());
+        assertEquals(2.0, both.confirmedPerSecond());
+        assertEquals(12L, both.committed());
+    }
+
+    // R-STA-45
+    @Test
+    void aNodeWithoutCountsMakesTheTrendUnknown() {
+        unit.put(report(ClusterName.BLUE, "n1", 1, CaptureState.RECORDING));
+        assertEquals(List.of(NodeReports.Unobserved.UNSUPPORTED_NODES), unit.progress(ClusterName.BLUE).unknown());
     }
 }

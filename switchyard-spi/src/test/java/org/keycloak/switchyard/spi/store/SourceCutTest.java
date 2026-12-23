@@ -171,7 +171,7 @@ class SourceCutTest {
         String a = group("o-a", SOURCE, EPOCH);
         take("cut-1");
         set(a, DispatchState.IN_FLIGHT, "a-1", null, null);
-        assertEquals(1, count(em -> DispatchStore.retired(em, "a-1", List.of(a))));
+        assertEquals(1, count(em -> DispatchStore.retired(em, "a-1", List.of(a)).groups()));
 
         CutPage page = page("cut-1", null, 10);
 
