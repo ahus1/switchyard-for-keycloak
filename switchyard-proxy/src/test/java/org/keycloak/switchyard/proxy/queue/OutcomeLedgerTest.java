@@ -170,6 +170,36 @@ class OutcomeLedgerTest {
     }
 
     @Test
+    void admitsAnAttemptWhileTrackedOrWaitingForItsCallbackButNotAFailedObligationAnotherAttemptOrAPurgedQueue() {
+        UUID g = UUID.randomUUID();
+        SwitchyardBatch applied = attempt(itemBatch(BLUE, upsert("u1"), upsert("u2")), g, "o1", "o2");
+        store(applied);
+        AttemptKey other = new AttemptKey(BLUE, applied.realm(), applied.recordingEpoch(), UUID.randomUUID());
+        assertTrue(ledger.admitted(key(applied), "o1"), "queued");
+        assertFalse(ledger.admitted(other, "o1"), "another attempt of the obligation");
+        assertFalse(ledger.admitted(new AttemptKey(BLUE, applied.realm(), "epoch-2", applied.attemptId()), "o1"), "another epoch");
+
+        deliver(GREEN);
+        assertTrue(ledger.admitted(key(applied), "o1"), "a delayed positive outcome: applied, its callback not yet stored");
+        ledger.acknowledged(keys(ledger.take(BLUE, 10)));
+        assertFalse(ledger.admitted(key(applied), "o1"), "the source stored the outcome, so it no longer blocks on it");
+
+        SwitchyardBatch failed = attempt(itemBatch(BLUE, upsert("u3"), upsert("u4")), g, "o3", "o4");
+        store(failed);
+        ledger.fail(List.of(new OutcomeLedger.Ref(key(failed), g, "o3")), "expired");
+        assertFalse(ledger.admitted(key(failed), "o3"), "R-DLV-32: a failed obligation");
+        assertTrue(ledger.admitted(key(failed), "o4"), "the attempt's other obligation is still queued");
+        ledger.fail(List.of(new OutcomeLedger.Ref(key(failed), g, "o4")), "expired");
+        assertFalse(ledger.admitted(key(failed), "o3"), "settled negative, waiting for its callback");
+        assertFalse(ledger.admitted(key(failed), "o4"));
+
+        SwitchyardBatch purged = attempt(itemBatch(BLUE, upsert("u5")), g, "o5");
+        store(purged);
+        ledger.abandon(GREEN);
+        assertFalse(ledger.admitted(key(purged), "o5"), "a purge abandons what the old incarnation admitted");
+    }
+
+    @Test
     void aFullySupersededAttemptSettlesWithoutDeliveryWhileAFullyParkedOneStaysPending() {
         store(itemBatch(GREEN, new SessionLogout("s1", "u1")));
         UUID g = UUID.randomUUID();

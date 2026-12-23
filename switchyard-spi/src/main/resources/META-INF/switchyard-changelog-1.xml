@@ -269,4 +269,15 @@
         <addPrimaryKey tableName="SWITCHYARD_OWNER" columnNames="OWNER_KEY, OBLIGATION_ID" constraintName="PK_SWITCHYARD_OWNER"/>
     </changeSet>
 
+    <!-- the blockers of a fixed source cut, read before its members (D-377) -->
+    <changeSet author="switchyard" id="switchyard-1-dispatch-cut">
+        <createIndex tableName="SWITCHYARD_DISPATCH" indexName="IDX_SWITCHYARD_DISPATCH_CUT">
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)"/>
+            <column name="EPOCH" type="VARCHAR(36)"/>
+            <column name="STATE" type="VARCHAR(16)"/>
+            <column name="INCARNATION" type="VARCHAR(36)"/>
+            <column name="GROUP_ID" type="VARCHAR(36)"/>
+        </createIndex>
+    </changeSet>
+
 </databaseChangeLog>

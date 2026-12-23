@@ -48,7 +48,7 @@ class SwitchyardSchemaTest {
                 assertEquals(Buckets.COUNT - 1, stripes.getInt(3));
             }
             assertEquals(Map.of("SWITCHYARD_OUTBOX", Set.of("PK_SWITCHYARD_OUTBOX", "IDX_SWITCHYARD_OUTBOX_GROUP", "IDX_SWITCHYARD_OUTBOX_OLDEST"),
-                    "SWITCHYARD_DISPATCH", Set.of("PK_SWITCHYARD_DISPATCH", "IDX_SWITCHYARD_DISPATCH_DUE"), "SWITCHYARD_RECEIPT",
+                    "SWITCHYARD_DISPATCH", Set.of("PK_SWITCHYARD_DISPATCH", "IDX_SWITCHYARD_DISPATCH_DUE", "IDX_SWITCHYARD_DISPATCH_CUT"), "SWITCHYARD_RECEIPT",
                     Set.of("PK_SWITCHYARD_RECEIPT")), deliveryIndexes(connection));
         }
     }

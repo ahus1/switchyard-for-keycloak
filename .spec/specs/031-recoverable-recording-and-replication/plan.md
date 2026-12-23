@@ -680,6 +680,47 @@ The default run of `SourceCutIT` times 10,000 and 100,000 obligations; `-Dswitch
 
 Results: the targeted tests, the module verify (3:17 min), the reactor `test-compile` and `SourceCutIT` pass; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Switch entry (T-430)
+
+The extension closes direct initiation with a read-write lock in `CaptureSwitch`: `GroupDispatch` claims a group under the read lock and sends after releasing it, a direct resync runs whole under it, and the update that leaves the direct route takes the write lock, so the route flips only once every claim begun on it is durably fenced as `RESERVED` or `IN_FLIGHT`, which the entry cut sees as a blocker the queue never admitted (`R-CAP-11`, `R-SPI-90`).
+A cut's page now lists the blocking groups first, through the new index `IDX_SWITCHYARD_DISPATCH_CUT` on the source, epoch, state, incarnation and group, and then their members; the cursor is a group ID and the limit counts groups (`R-SPI-93`).
+A take with a limit counts the source's outstanding obligations of the epoch exactly before it takes the lock, refuses above the limit with the count, and invalidates its own cut in the same transaction if the members it inserted exceed it (`R-PRX-162`).
+The controller's staged `SwitchEntry` refuses on unacknowledged negative outcomes and on node reports above the limit, takes both cuts in parallel through `CutClient`, walks each with `SourceCutCheck` against the current incarnation of its peer's queue and `OutcomeLedger.admitted`, and walks again after a pause until both are clear, within one monotonic deadline that bounds each call and that a retake of an invalidated cut does not restart (`R-PRX-154`, `R-PRX-156`, `R-DLV-12`).
+Before the switch commits, `recheck` refuses a replaced queue or a new negative outcome; a refusal invalidates the cuts, and a commit completes them.
+With `force` the limit and the wait are skipped: the whole cut is walked once and its unadmitted blockers are kept, up to 1,000 per source, and logged by source, realm, epoch and outbox entry ID; the epoch, the sources' answers and negative outcomes are never skipped (`R-LOG-14`, `L-32`).
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest='GroupDispatchTest,DispatcherTest,DirectDeliveryTest,SourceCutTest,CutResourceTest'
+./mvnw -B -o test -pl switchyard-proxy -Dtest='SwitchEntryTest,CutClientTest,SourceCutCheckTest,OutcomeLedgerTest'
+./mvnw -B -o verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs
+./mvnw -B -o test-compile -DskipTests
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SourceCutIT,GuardedDispatchIT' -Dfailsafe.failIfNoSpecifiedTests=false
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SourceCutIT' -Dfailsafe.failIfNoSpecifiedTests=false -Dswitchyard.cut.sizes=10000,100000,1000000
+```
+
+- `GroupDispatchTest`: a claim happens under the direct gate and the send after its release; `DispatcherTest`: leaving the direct route waits for a send begun on it, and a send begun afterwards takes the proxy route.
+- `SourceCutTest`: pages by blocking group, continues past a blocking group written after the take that holds no member yet, refuses a backlog above the limit with its count and keeps no cut, and removes a cut whose members grew past the limit after the count; `CutResourceTest`: a negative limit is invalid and a refusal answers `409`.
+- `OutcomeLedgerTest`: an attempt is admitted while queued and while its positive outcome waits for its callback, not for another attempt or epoch, a failed obligation, an acknowledged outcome or a purged queue.
+- `SwitchEntryTest`, in place of the plan's `CutoverTest`: delayed positives enter at once and commit completes both cuts; a late admission joins while writes after the take do not hold the entry; a blocker past the deadline refuses with `409` after exactly the budget and invalidates both cuts; an invalidated cut is taken again without restarting the deadline; a replaced queue refuses at the recheck and its admissions no longer count; negative outcomes refuse before the take, after the wait and at the recheck, also with `force`; the backlog refuses on the reports and on the source's exact count, and `force` skips the limit and the wait; `force` lists the blockers of every page but never passes an unrecorded epoch or an unavailable source; a source that fails briefly is asked again.
+- `CutClientTest`: the routes, query parameters and authorization, a `409` refusal of a take, and a failed call for `503` and a closed cut.
+
+Timing on PostgreSQL, with every group queued in the pinned queue:
+
+| Outstanding | Exact count | Take | First blocker, none | First blocker, one late | Cleanup of two cuts |
+|---|---|---|---|---|---|
+| 10,000 | 5 ms | 27 ms | 7 ms | 7 ms | 161 ms in 3 passes |
+| 100,000 | 16 ms | 308 ms | 22 ms | 23 ms | 1.2 s in 21 passes |
+| 1,000,000 | 38 ms | 4.4 s | 84 ms | 74 ms | 27 s in 201 passes |
+
+At the default limit of 100,000 a source's count, take and check take about 350 ms of the 10 s budget, and both sources run in parallel; the blocker-first check no longer depends on the cut's statistics.
+
+Deviations: wiring `SwitchEntry` and `CutClient` into `CutoverRun` and `ManagementRoutes` in place of the count of `CutoverCheck`, the option `switchyard.drain.max-backlog`, the status code `BACKLOG_TOO_LARGE`, keeping the forced identifiers in `forcedCutover` and pausing `DirectDelivery` at the handover move to T-432, which activates the protocol.
+The entry cuts are taken after the sources acknowledge the handover from the direct route, so one cut per source holds both the backlog before entry and the direct work committed during the handover, instead of a separate fixed direct handover set.
+A forced entry logs outbox entry IDs, not the users and sessions of `R-LOG-14`, which the blockers do not carry; it keeps at most 1,000 identifiers per source and counts the rest.
+The legacy `Dispatcher.send` and `relay` paths, which T-432 retires, are not gated.
+
+Results: the targeted tests, the module verify (3:23 min), the reactor `test-compile`, `SourceCutIT` and `GuardedDispatchIT` pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1021,7 +1062,7 @@ Track destination queue work at entry and retain admission-to-completion associa
 Recheck negative outcomes, replacement, readiness and source answers before committing the decision.
 Never hold up the cut for later unrelated writes, positive callbacks or an exact count.
 Invalidate on replacement and repeat against the new queue without restarting the entry clock.
-`force` can skip the existing target queue delivery waits, the backlog limit and the wait for the entry cuts (`D-377`), not the closing cut, handover, stale evidence, spill refusal or readiness.
+`force` can skip the existing target queue delivery waits, the backlog limit and the wait for the entry cuts (`D-377`), not the closing cut, handover, stale evidence, spill refusal, unresolved negative outcomes or readiness.
 Log the precise pending identifiers for a forced switch and early route handover.
 
 One monotonic 10 s entry budget covers checks and waits.

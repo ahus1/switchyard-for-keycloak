@@ -7,13 +7,14 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
- * One page of the blockers of a fixed source cut, in obligation ID order, read from the source's current state (R-SPI-93): every member that
+ * One page of the blockers of a fixed source cut, by group and then obligation ID, read from the source's current state (R-SPI-93): every member that
  * is still outstanding and not accepted by the pinned queue. A cut that is no longer open, because an administrator removed obligations, the
  * controller invalidated or completed it, or it expired, answers with {@code open} false and no blockers, and never counts as clear.
  *
  * @param open     whether the cut is open, read after the blockers, so a removal that hid a member shows as a closed cut
- * @param blockers the blockers after the requested obligation ID, at most the requested number
- * @param next     the obligation ID to continue after; absent on the last page
+ * @param blockers the blockers in the blocking groups after the requested group ID, at most the requested number of groups; a page may carry
+ *                 none and still continue, as a blocking group a later commit wrote holds no member
+ * @param next     the group ID to continue after; absent on the last page
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)

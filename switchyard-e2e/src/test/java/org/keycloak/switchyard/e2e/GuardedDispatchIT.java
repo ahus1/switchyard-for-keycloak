@@ -238,6 +238,7 @@ class GuardedDispatchIT {
                         if (faults.get() && ThreadLocalRandom.current().nextInt(100) < CRASH_PERCENT_PER_BARRIER) {
                             throw new Crash();
                         }
+                    }, () -> () -> {
                     });
         }
 

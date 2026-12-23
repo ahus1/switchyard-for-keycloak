@@ -51,7 +51,7 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * Fixed source cuts of {@link SourceCut} on PostgreSQL (T-429): commits racing the take neither go missing from the cut nor extend it, an
  * administrative removal waits for or invalidates a cut, and the take and the first-blocker query are timed against the 10 s entry budget
- * (R-PRX-156, R-PRX-159, D-359). {@code -Dswitchyard.cut.sizes=10000,100000,1000000} times larger outboxes than the default.
+ * (R-PRX-156, R-PRX-159, R-PRX-162, D-359, D-377). {@code -Dswitchyard.cut.sizes=10000,100000,1000000} times larger outboxes than the default.
  */
 class SourceCutIT {
 
@@ -172,7 +172,7 @@ class SourceCutIT {
             removal.getTransaction().commit();
         }
         assertEquals(2L, racing.get(10, TimeUnit.SECONDS).members());
-        assertEquals(List.of("o-2", "o-3"), blockers("after-removal"));
+        assertEquals(Set.of("o-2", "o-3"), Set.copyOf(blockers("after-removal")), "listed by group, not by obligation");
 
         assertEquals(1, (int) inTransaction(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-2"))));
         CutPage page = inTransaction(em -> SourceCut.page(em, "after-removal", QUEUE, null, 10));
@@ -190,6 +190,12 @@ class SourceCutIT {
             sql("INSERT INTO SWITCHYARD_DISPATCH (GROUP_ID, SOURCE_CLUSTER, EPOCH, BUCKET, STATE, ATTEMPT_ID, INCARNATION, VERSION)"
                     + " SELECT GROUP_ID, SOURCE_CLUSTER, EPOCH, BUCKET, 'QUEUED', GROUP_ID, '" + QUEUE + "', 0 FROM SWITCHYARD_OUTBOX");
             sql("ANALYZE");
+
+            long counting = System.nanoTime();
+            CutTaken refused = inTransaction(em -> SourceCut.take(em, SOURCE, EPOCH, "refused-" + count, 1, (long) count - 1));
+            long counted = millis(counting);
+            assertEquals(CutTaken.Refusal.BACKLOG, refused.refusal());
+            assertEquals(count, refused.members(), "R-PRX-162: the exact count before the take");
 
             String clear = "clear-" + count;
             long taking = System.nanoTime();
@@ -215,9 +221,9 @@ class SourceCutIT {
             while (inTransaction(em -> SourceCut.clean(em, Long.MAX_VALUE, 10_000)).more()) {
                 passes++;
             }
-            LOG.info("EVIDENCE cut of {} outstanding obligations on PostgreSQL: take {} ms, first-blocker query without a blocker {} ms,"
-                    + " with one late blocker {} ms; cleanup of both cuts {} ms in {} passes of 10000 members", count, took, checkedNone,
-                    checkedLate, millis(cleaning), passes + 1);
+            LOG.info("EVIDENCE cut of {} outstanding obligations on PostgreSQL: refused count above the limit {} ms, take {} ms,"
+                    + " first-blocker query without a blocker {} ms, with one late blocker {} ms; cleanup of both cuts {} ms in {} passes of 10000 members",
+                    count, counted, took, checkedNone, checkedLate, millis(cleaning), passes + 1);
         }
     }
 

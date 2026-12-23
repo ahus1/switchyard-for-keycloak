@@ -2,7 +2,9 @@
 package org.keycloak.switchyard.spi.store;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -19,11 +21,14 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
  * Fixed source cuts for a switch (D-359, R-PRX-156, R-PRX-159): one statement copies the IDs of the source's outstanding obligations of the
  * epoch into {@code SWITCHYARD_CUT_MEMBER}, so its visibility point defines the cut, without clocks, allocated IDs or waiting for an empty
  * outbox; later commits never join it. A check joins the members to the obligations that still exist and pages the blockers in obligation ID
- * order (R-SPI-93). Taking a cut and an administrative removal both lock the stored state's row, so a removal either precedes the cut or
+ * order (R-SPI-93), reading the blocking groups before their members (D-377). Taking a cut and an administrative removal both lock the stored state's row, so a removal either precedes the cut or
  * invalidates it; the check reads the cut's state after its blockers, so a member that a removal hid shows as an invalidated cut.
  * Staged until T-430 and T-432 call it from the switch and schedule the cleanup.
  */
 public final class SourceCut {
+
+    private static final List<DispatchState> BLOCKING = List.of(DispatchState.PENDING, DispatchState.RESERVED, DispatchState.IN_FLIGHT,
+            DispatchState.DEAD_LETTER);
 
     private SourceCut() {
     }
@@ -32,11 +37,37 @@ public final class SourceCut {
     public record Pass(int members, int cuts, boolean more) {
     }
 
-    /** Takes cut {@code cutId} if the source records {@code epoch}; otherwise answers without a cut and with the state it holds. */
+    /** Takes cut {@code cutId} without a limit on its members. */
     public static CutTaken take(EntityManager em, ClusterName source, String epoch, String cutId, long now) {
+        return take(em, source, epoch, cutId, now, null);
+    }
+
+    /**
+     * Takes cut {@code cutId} if the source records {@code epoch} and holds at most {@code maxBacklog} outstanding obligations of it;
+     * otherwise answers without a cut, with the state it holds and, for a backlog, its count (R-PRX-162, D-377). An exact count runs
+     * before the state's lock, so a large backlog is refused before the slower take; one that grew past the limit meanwhile removes the cut
+     * it took in the same transaction.
+     */
+    public static CutTaken take(EntityManager em, ClusterName source, String epoch, String cutId, long now, Long maxBacklog) {
+        if (maxBacklog != null) {
+            long backlog = em.createQuery("SELECT COUNT(b) FROM SwitchyardObligationEntity b WHERE b.sourceCluster = :source AND b.epoch = :epoch",
+                    Long.class)
+                    .setParameter("source", source)
+                    .setParameter("epoch", epoch)
+                    .getSingleResult();
+            if (backlog > maxBacklog) {
+                SwitchyardStateEntity state = em.find(SwitchyardStateEntity.class, SwitchyardStateEntity.SINGLETON);
+                return new CutTaken(null, backlog, state == null ? null : StateStore.toRecord(state), CutTaken.Refusal.BACKLOG);
+            }
+        }
+        return takeCounted(em, source, epoch, cutId, now, maxBacklog);
+    }
+
+    /** The take after the count: a backlog that grew past the limit meanwhile removes the cut it took. */
+    static CutTaken takeCounted(EntityManager em, ClusterName source, String epoch, String cutId, long now, Long maxBacklog) {
         SwitchyardStateEntity state = lockState(em);
         if (state == null || state.getCaptureMode() != CaptureState.RECORDING || epoch == null || !epoch.equals(state.getEpoch())) {
-            return new CutTaken(null, null, state == null ? null : StateStore.toRecord(state));
+            return new CutTaken(null, null, state == null ? null : StateStore.toRecord(state), CutTaken.Refusal.EPOCH);
         }
         SwitchyardCutEntity cut = new SwitchyardCutEntity();
         cut.setCutId(cutId);
@@ -52,40 +83,62 @@ public final class SourceCut {
                 .setParameter("source", source)
                 .setParameter("epoch", epoch)
                 .executeUpdate();
-        return new CutTaken(cutId, (long) members, StateStore.toRecord(state));
+        if (maxBacklog != null && members > maxBacklog) {
+            em.createQuery("DELETE FROM SwitchyardCutMemberEntity m WHERE m.cutId = :cut").setParameter("cut", cutId).executeUpdate();
+            em.createQuery("DELETE FROM SwitchyardCutEntity c WHERE c.cutId = :cut").setParameter("cut", cutId).executeUpdate();
+            return new CutTaken(null, (long) members, StateStore.toRecord(state), CutTaken.Refusal.BACKLOG);
+        }
+        return new CutTaken(cutId, (long) members, StateStore.toRecord(state), null);
     }
 
     /**
-     * The blockers of the cut after obligation ID {@code after}, at most {@code limit}: members whose obligation still exists and whose group is
-     * not accepted by queue {@code incarnation}. Dead letters, other queues and attempts in flight all block; the controller may match an
-     * attempt in flight against its own admissions, never anything else.
+     * The blockers of the cut in up to {@code limit} groups after group ID {@code after}: members whose obligation still exists and whose group
+     * is not accepted by queue {@code incarnation}. Dead letters, other queues and attempts in flight all block; the controller may match an
+     * attempt in flight against its own admissions, never anything else. It reads the source's blocking groups of the epoch first, through
+     * their index, and only then their members, so a check without a blocker never reads the cut's members (D-377); a blocking group that
+     * holds no member, as a later commit wrote it, still counts against the limit, and a page may carry no blocker yet continue.
      */
     public static CutPage page(EntityManager em, String cutId, String incarnation, String after, int limit) {
-        List<Object[]> rows = em.createQuery("SELECT m.obligationId, b.groupId, b.realmId, d.state, d.attemptId, d.incarnation, d.reason"
-                + " FROM SwitchyardCutMemberEntity m, SwitchyardObligationEntity b, SwitchyardDispatchEntity d WHERE m.cutId = :cut"
-                + " AND m.obligationId > :after AND b.obligationId = m.obligationId AND d.groupId = b.groupId"
-                + " AND (d.state <> :queued OR d.incarnation IS NULL OR d.incarnation <> :incarnation) ORDER BY m.obligationId", Object[].class)
-                .setParameter("cut", cutId)
+        SwitchyardCutEntity taken = em.find(SwitchyardCutEntity.class, cutId);
+        if (taken == null) {
+            return new CutPage(false, List.of(), null);
+        }
+        List<Object[]> groups = em.createQuery("SELECT d.groupId, d.state, d.attemptId, d.incarnation, d.reason FROM SwitchyardDispatchEntity d"
+                + " WHERE d.sourceCluster = :source AND d.epoch = :epoch AND d.groupId > :after"
+                + " AND (d.state IN :blocking OR d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :incarnation))"
+                + " ORDER BY d.groupId", Object[].class)
+                .setParameter("source", taken.getSourceCluster())
+                .setParameter("epoch", taken.getEpoch())
                 .setParameter("after", after == null ? "" : after)
+                .setParameter("blocking", BLOCKING)
                 .setParameter("queued", DispatchState.QUEUED)
                 .setParameter("incarnation", incarnation == null ? "" : incarnation)
                 .setMaxResults(limit + 1)
                 .getResultList();
+        List<Object[]> read = groups.subList(0, Math.min(limit, groups.size()));
+        Map<String, Object[]> byGroup = new HashMap<>();
+        read.forEach(row -> byGroup.put((String) row[0], row));
         List<CutPage.Blocker> blockers = new ArrayList<>();
-        for (Object[] row : rows.subList(0, Math.min(limit, rows.size()))) {
-            DispatchState state = (DispatchState) row[3];
-            blockers.add(new CutPage.Blocker((String) row[0], (String) row[1], (String) row[2], CutPage.State.valueOf(state.name()), (String) row[4],
-                    state == DispatchState.QUEUED ? (String) row[5] : null, (String) row[6]));
+        if (!byGroup.isEmpty()) {
+            List<Object[]> members = em.createQuery("SELECT m.obligationId, b.groupId, b.realmId FROM SwitchyardObligationEntity b,"
+                    + " SwitchyardCutMemberEntity m WHERE b.groupId IN :groups AND m.cutId = :cut AND m.obligationId = b.obligationId"
+                    + " ORDER BY b.groupId, m.obligationId", Object[].class)
+                    .setParameter("groups", byGroup.keySet())
+                    .setParameter("cut", cutId)
+                    .getResultList();
+            for (Object[] member : members) {
+                Object[] group = byGroup.get((String) member[1]);
+                DispatchState state = (DispatchState) group[1];
+                blockers.add(new CutPage.Blocker((String) member[0], (String) member[1], (String) member[2], CutPage.State.valueOf(state.name()),
+                        (String) group[2], state == DispatchState.QUEUED ? (String) group[3] : null, (String) group[4]));
+            }
         }
         // after the blockers: a removal deletes and invalidates in one transaction, so a member it hid shows here as a closed cut
-        SwitchyardCutEntity cut = em.find(SwitchyardCutEntity.class, cutId);
-        if (cut != null) {
-            em.refresh(cut);
-        }
-        if (cut == null || cut.getState() != CutState.OPEN) {
+        em.refresh(taken);
+        if (taken.getState() != CutState.OPEN) {
             return new CutPage(false, List.of(), null);
         }
-        return new CutPage(true, blockers, rows.size() > limit ? blockers.get(blockers.size() - 1).obligationId() : null);
+        return new CutPage(true, blockers, groups.size() > limit ? (String) read.get(read.size() - 1)[0] : null);
     }
 
     /** Marks the open cut completed once its switch decision committed; false if it is no longer open. */

@@ -417,6 +417,25 @@ public final class OutcomeLedger {
         keys.values().removeIf(List::isEmpty);
     }
 
+    /**
+     * Whether the queue accepted this attempt of the obligation and holds no failure for it: the attempt is tracked, or settled and waiting for its
+     * callback, and the obligation did not fail. A purge abandons the target's attempts, so only the current incarnation admits (R-PRX-156, R-DLV-32).
+     */
+    public synchronized boolean admitted(AttemptKey attempt, String obligationId) {
+        Tracked tracked = attempts.get(attempt);
+        if (tracked != null) {
+            return !tracked.failures.containsKey(obligationId);
+        }
+        AttemptOutcome outcome = waiting.get(attempt);
+        if (outcome == null) {
+            outcome = sending.get(attempt);
+        }
+        if (outcome == null) {
+            outcome = unslotted.get(attempt.source()).get(attempt);
+        }
+        return outcome != null && outcome.failures().stream().noneMatch(failure -> failure.obligationId().equals(obligationId));
+    }
+
     /** The obligations of the attempt still unresolved; empty once it settled or when it is not tracked. */
     public synchronized Set<String> unresolved(AttemptKey attempt) {
         Tracked tracked = attempts.get(attempt);

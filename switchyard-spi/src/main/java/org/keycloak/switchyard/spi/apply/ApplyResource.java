@@ -308,19 +308,21 @@ final class ApplyResource implements RealmResourceProvider {
 
     /**
      * Takes a fixed cut of this source's outstanding obligations of the epoch for a switch (R-PRX-156, D-359); 409 with the stored state if the
-     * source does not record the epoch. Served only where the staged admission runs, until T-432.
+     * source does not record the epoch, or with the count if it holds more than {@code maxBacklog} of them (R-PRX-162). Served only where the
+     * staged admission runs, until T-432.
      */
     @POST
     @Path("cut")
     @Produces(MediaType.APPLICATION_JSON)
-    public Response takeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch) {
+    public Response takeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch,
+            @QueryParam("maxBacklog") Long maxBacklog) {
         Response refused = refuseStaged("cut", authorization);
-        return refused != null ? refused : answer(CutResource.take(epoch, cuts()));
+        return refused != null ? refused : answer(CutResource.take(epoch, maxBacklog, cuts()));
     }
 
     /**
-     * One page of the blockers of a cut, read from the current outbox (R-SPI-93): members not accepted by queue {@code incarnation}, after
-     * obligation ID {@code after}. Served only where the staged admission runs, until T-432.
+     * One page of the blockers of a cut, read from the current outbox (R-SPI-93): members not accepted by queue {@code incarnation}, in the
+     * blocking groups after group ID {@code after}. Served only where the staged admission runs, until T-432.
      */
     @GET
     @Path("cut/{cut}")
@@ -348,8 +350,8 @@ final class ApplyResource implements RealmResourceProvider {
         ClusterName local = config.orElseThrow().cluster();
         return new CutResource.Store() {
             @Override
-            public CutTaken take(String epoch, String cutId) {
-                return inOwnTransaction(em -> SourceCut.take(em, local, epoch, cutId, Time.currentTimeMillis()));
+            public CutTaken take(String epoch, String cutId, Long maxBacklog) {
+                return inOwnTransaction(em -> SourceCut.take(em, local, epoch, cutId, Time.currentTimeMillis(), maxBacklog));
             }
 
             @Override

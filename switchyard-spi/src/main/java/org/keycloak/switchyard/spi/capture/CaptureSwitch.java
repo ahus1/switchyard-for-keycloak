@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -41,6 +42,7 @@ public final class CaptureSwitch {
     private final LongSupplier clock;
     private final Outbox outbox;
     private final RecordingDrain drain;
+    private final ReentrantReadWriteLock directGate = new ReentrantReadWriteLock();
     // null while the node sleeps without a committed generation: the database has no record, or a SLEEPING record of an earlier release
     // (R-CAP-1, R-CAP-4); a sleeping state from SWITCHYARD_STATE keeps its generation and destination (R-CAP-30)
     private volatile CaptureRecord record;
@@ -94,6 +96,16 @@ public final class CaptureSwitch {
 
     public long refreshIntervalMillis() {
         return refreshIntervalMillis;
+    }
+
+    /**
+     * Holds the direct gate while a send reads the route and starts on it: a change away from the direct route waits until every send that
+     * started on it holds a durable fence or finished, so none starts on the direct route once the node reports the proxy route
+     * (R-PRX-111, T-430). Never change the state while holding it.
+     */
+    public GroupDispatch.Held initiating() {
+        directGate.readLock().lock();
+        return directGate.readLock()::unlock;
     }
 
     public CaptureRoute route() {
@@ -195,7 +207,17 @@ public final class CaptureSwitch {
         boolean routeChanged = previousRoute != nextRoute;
         boolean stateChanged = recording != nowRecording;
         CaptureRecord previous = record;
-        record = nowRecording || next != null && next.generation() != null ? next : null;
+        boolean leavingDirect = previousRoute == CaptureRoute.DIRECT && nextRoute != CaptureRoute.DIRECT;
+        if (leavingDirect) {
+            directGate.writeLock().lock();
+        }
+        try {
+            record = nowRecording || next != null && next.generation() != null ? next : null;
+        } finally {
+            if (leavingDirect) {
+                directGate.writeLock().unlock();
+            }
+        }
         if (stateChanged) {
             recording = nowRecording;
             LOG.infof("Switchyard on this node of %s is now %s", cluster, nowRecording ? CaptureState.RECORDING : CaptureState.SLEEPING);

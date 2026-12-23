@@ -411,9 +411,16 @@ public final class Dispatcher {
 
     /**
      * Sends a resync batch to the route's destination and returns its response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
-     * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269).
+     * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269). It holds the direct gate
+     * until the send ends, as a resync has no durable fence: the node leaves the direct route only after a direct resync finished (T-430).
      */
     HttpResponse<String> resync(String realm, byte[] body, String expectedQueue) throws IOException, InterruptedException {
+        try (GroupDispatch.Held held = capture.initiating()) {
+            return resyncHeld(realm, body, expectedQueue);
+        }
+    }
+
+    private HttpResponse<String> resyncHeld(String realm, byte[] body, String expectedQueue) throws IOException, InterruptedException {
         boolean direct = capture.route() == CaptureRoute.DIRECT;
         long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
         URI destination = destination(realm, direct);
