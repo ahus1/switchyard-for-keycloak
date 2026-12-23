@@ -40,8 +40,9 @@ import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
- * Without a state file, the controller freezes its desired state and stays unready until each cluster answered or failed its first capture report (R-PRX-100),
- * and adopts SLEEPING once both clusters answered and none records, and sends nothing (R-PRX-29).
+ * Without a state file, the controller freezes its desired state and stays unready until each cluster answered or failed its first capture report (R-PRX-100);
+ * the original source alone proves first use when it stores no decision, as the peer may not be installed yet, and a peer that starts later is sent
+ * nothing (R-PRX-29, A-98).
  */
 @QuarkusTest
 @TestProfile(CaptureAdoptionTest.Profile.class)
@@ -135,15 +136,16 @@ class CaptureAdoptionTest {
 
         holdOfBlue.complete(null);
         await("ready with GREEN down").pollInterval(Duration.ofMillis(10)).until(() -> status(managementPort, "/q/health/ready", "GET") == 200);
-        assertNull(states.current().capture(), "one answer of a sleeping cluster adopts nothing while GREEN is unknown");
+        await("first use proven by the original source alone").pollInterval(Duration.ofMillis(5)).until(() -> states.current().capture() != null);
+        assertEquals(CaptureState.SLEEPING, states.current().capture());
         assertFalse(CaptureBarrier.frozen(states.current()), "the desired state no longer freezes once each cluster answered or failed");
     }
 
     @Test
     @Order(2)
-    void adoptsSleepingWhenNoClusterRecords() throws Exception {
+    void sendsNothingToAPeerThatStartsLaterWithTheSameDecision() throws Exception {
         green.start();
-        await("an adoption").pollInterval(Duration.ofMillis(5)).until(() -> states.current().capture() != null);
+        await("GREEN answers").pollInterval(Duration.ofMillis(5)).until(() -> green.decisions.stored() != null && green.postsArrived.get() == 0);
         assertEquals(CaptureState.SLEEPING, states.current().capture());
         await("no pushes").during(Duration.ofMillis(200)).until(() -> green.posts.isEmpty());
     }

@@ -40,6 +40,7 @@ import org.keycloak.switchyard.proxy.FakeCluster;
 import org.keycloak.switchyard.proxy.Refusals;
 import org.keycloak.switchyard.proxy.ReportClock;
 import org.keycloak.switchyard.proxy.TestBodies;
+import org.keycloak.switchyard.proxy.TestIngest;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
@@ -106,6 +107,9 @@ class RouteRoutesTest {
 
     @Inject
     SwitchyardEventStore store;
+
+    @Inject
+    RoutingDecisions decisions;
 
     @Inject
     com.fasterxml.jackson.databind.ObjectMapper batchMapper;
@@ -263,8 +267,8 @@ class RouteRoutesTest {
 
     private String ingest() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
-                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null, null);
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, TestIngest.epoch(decisions), null);
+        var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.BLUE)
                 .header("Content-Type", "application/json").header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString(batchMapper.writeValueAsString(batch))).build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -369,17 +373,15 @@ class RouteRoutesTest {
     }
 
     @Test
-    void sendsTheChosenRouteWithEachCapturePush() throws Exception {
+    void commitsTheChosenRouteAsARoutingDecisionOnTheServingCluster() throws Exception {
         bothClustersReadyAndReaching();
+        long before = blue.decisions.stored().generation();
         var waiting = chooseAsync("direct");
         await("the nodes are told direct").until(() -> green.route.equals("direct"));
         reportRoutes(CaptureRoute.DIRECT);
         assertEquals(200, waiting.get(10, TimeUnit.SECONDS).statusCode());
-        blue.routePosts.clear();
-        blue.route = "proxy";
-        // a cluster that reports another route than the chosen one gets it again from the monitor
-        await("the route written again").until(() -> blue.route.equals("direct"));
-        assertTrue(blue.routePosts.contains("direct"));
+        assertEquals(CaptureRoute.DIRECT, blue.decisions.stored().route());
+        assertTrue(blue.decisions.stored().generation() > before, "the route change uses the next generation (R-PRX-157)");
     }
 
     @Test

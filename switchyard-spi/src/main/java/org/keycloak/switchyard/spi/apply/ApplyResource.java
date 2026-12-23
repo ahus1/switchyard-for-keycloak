@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import io.opentelemetry.api.trace.Span;
@@ -48,12 +47,11 @@ import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
-import org.keycloak.switchyard.common.CaptureRoute;
-import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
+import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -66,12 +64,13 @@ import org.keycloak.switchyard.spi.RateLimit;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
-import org.keycloak.switchyard.spi.capture.CaptureContext;
+import org.keycloak.switchyard.spi.capture.Applying;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
 import org.keycloak.switchyard.spi.store.CloneBarrier;
+import org.keycloak.switchyard.spi.store.Cycles;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.SourceCut;
 import org.keycloak.switchyard.spi.store.StateStore;
@@ -95,17 +94,12 @@ final class ApplyResource implements RealmResourceProvider {
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
     private final Optional<Dispatcher> dispatcher;
-    private final Admission admission;
+    private final ReceiptGate admission = ReceiptGate.INSTANCE;
 
     ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher) {
-        this(session, config, dispatcher, Admission.UNPROTECTED);
-    }
-
-    ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher, Admission admission) {
         this.session = session;
         this.config = config;
         this.dispatcher = dispatcher;
-        this.admission = admission;
     }
 
     @Override
@@ -192,39 +186,16 @@ final class ApplyResource implements RealmResourceProvider {
         return captureReport(dispatcher.get().capture().report());
     }
 
-    /** The body names the state to store, for example {@code {"state":"RECORDING"}}. */
-    @POST
-    @Path("capture")
-    @Consumes(MediaType.APPLICATION_JSON)
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response capture(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
-        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
-            return Response.status(Response.Status.NOT_FOUND).build();
-        }
-        if (!authorized("capture", authorization) || dispatcher.isEmpty()) {
-            return Response.status(Response.Status.UNAUTHORIZED).build();
-        }
-        CaptureState state;
-        CaptureRoute route = null;
-        try {
-            JsonNode tree = MAPPER.readTree(body);
-            state = CaptureState.valueOf(tree.path("state").asText());
-            if (tree.hasNonNull("route")) {
-                route = CaptureRoute.fromWireValue(tree.get("route").asText());
-            }
-        } catch (IOException | RuntimeException e) {
-            return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING, and optionally the route, proxy or direct");
-        }
-        return captureReport(dispatcher.get().capture().store(session, state, route));
-    }
-
-    /** Commits or copies a routing decision; served only where the staged admission runs, until T-432 (R-PRX-157). */
+    /**
+     * Commits or copies a routing decision (R-PRX-157); once stored, the node acts on it, notifies the other nodes, and removes the work of a
+     * cycle that the decision ended (R-SPI-85, R-CAP-28).
+     */
     @POST
     @Path("decision")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response decision(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("site") String site, byte[] body) {
-        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized("decision", authorization)) {
@@ -235,6 +206,13 @@ final class ApplyResource implements RealmResourceProvider {
                 (decision, at) -> KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
                         job -> StateStore.commit(job.getProvider(JpaConnectionProvider.class).getEntityManager(), decision, at, local,
                                 Time.currentTimeMillis())));
+        if (answer.status() == 200 && answer.answer().outcome() == Outcome.COMMITTED && dispatcher.isPresent()) {
+            CaptureRecord before = dispatcher.get().capture().view();
+            dispatcher.get().capture().decided(session, answer.answer().state());
+            if (!Objects.equals(before == null ? null : before.recordingEpoch(), answer.answer().state().recordingEpoch())) {
+                Cycles.clean(session.getKeycloakSessionFactory());
+            }
+        }
         return versioned(answer.error() == null ? json(answer.status(), answer.answer()) : error(answer.status(), answer.error(), null, answer.reason()));
     }
 
@@ -243,7 +221,7 @@ final class ApplyResource implements RealmResourceProvider {
     @Path("decision")
     @Produces(MediaType.APPLICATION_JSON)
     public Response decision(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
-        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized("decision", authorization)) {
@@ -256,13 +234,13 @@ final class ApplyResource implements RealmResourceProvider {
 
     /**
      * Polls the clone barrier of the epoch: samples it once in a transaction of its own, then checks it in another, so the sample's own
-     * transaction has ended (R-CAP-26). Served only where the staged admission runs, until T-432.
+     * transaction has ended (R-CAP-26).
      */
     @POST
     @Path("clone-barrier")
     @Produces(MediaType.APPLICATION_JSON)
     public Response cloneBarrier(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch) {
-        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized("clone-barrier", authorization)) {
@@ -279,15 +257,14 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     /**
-     * Stores the clone-ready marker of the epoch once the barrier is open; a barrier that still waits writes nothing (R-CAP-26). Served only
-     * where the staged admission runs, until T-432.
+     * Stores the clone-ready marker of the epoch once the barrier is open; a barrier that still waits writes nothing (R-CAP-26).
      */
     @POST
     @Path("clone-marker")
     @Produces(MediaType.APPLICATION_JSON)
     public Response cloneMarker(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch,
             @QueryParam("marker") String marker) {
-        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized("clone-marker", authorization)) {
@@ -308,41 +285,39 @@ final class ApplyResource implements RealmResourceProvider {
 
     /**
      * Takes a fixed cut of this source's outstanding obligations of the epoch for a switch (R-PRX-156, D-359); 409 with the stored state if the
-     * source does not record the epoch, or with the count if it holds more than {@code maxBacklog} of them (R-PRX-162). Served only where the
-     * staged admission runs, until T-432.
+     * source does not record the epoch, or with the count if it holds more than {@code maxBacklog} of them (R-PRX-162).
      */
     @POST
     @Path("cut")
     @Produces(MediaType.APPLICATION_JSON)
     public Response takeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("epoch") String epoch,
             @QueryParam("maxBacklog") Long maxBacklog) {
-        Response refused = refuseStaged("cut", authorization);
+        Response refused = refuseControllerRoute("cut", authorization);
         return refused != null ? refused : answer(CutResource.take(epoch, maxBacklog, cuts()));
     }
 
     /**
      * One page of the blockers of a cut, read from the current outbox (R-SPI-93): members not accepted by queue {@code incarnation}, in the
-     * blocking groups after group ID {@code after}. Served only where the staged admission runs, until T-432.
+     * blocking groups after group ID {@code after}.
      */
     @GET
     @Path("cut/{cut}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response cutPage(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @PathParam("cut") String cutId,
             @QueryParam("incarnation") String incarnation, @QueryParam("after") String after, @QueryParam("limit") Integer limit) {
-        Response refused = refuseStaged("cut", authorization);
+        Response refused = refuseControllerRoute("cut", authorization);
         return refused != null ? refused : answer(CutResource.page(cutId, incarnation, after, limit, cuts()));
     }
 
     /**
-     * Completes a cut once the switch it guarded committed, or invalidates it for an abandoned switch; 409 if it is no longer open. Served only
-     * where the staged admission runs, until T-432.
+     * Completes a cut once the switch it guarded committed, or invalidates it for an abandoned switch; 409 if it is no longer open.
      */
     @POST
     @Path("cut/{cut}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response closeCut(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @PathParam("cut") String cutId,
             @QueryParam("outcome") String outcome) {
-        Response refused = refuseStaged("cut", authorization);
+        Response refused = refuseControllerRoute("cut", authorization);
         return refused != null ? refused : answer(CutResource.close(cutId, outcome, cuts()));
     }
 
@@ -373,8 +348,8 @@ final class ApplyResource implements RealmResourceProvider {
         return versioned(answer.body() == null ? Response.status(answer.status()).build() : json(answer.status(), answer.body()));
     }
 
-    private Response refuseStaged(String endpoint, String authorization) {
-        if (admission == Admission.UNPROTECTED || !Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+    private Response refuseControllerRoute(String endpoint, String authorization) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized(endpoint, authorization)) {
@@ -440,6 +415,8 @@ final class ApplyResource implements RealmResourceProvider {
         }
         List<String> violations = admission.violations(batch, config.map(SwitchyardConfig::cluster).orElse(null), applyBy);
         if (!violations.isEmpty()) {
+            LOG.warnf("Refused batch %s from %s for realm %s, as it is not valid: %s", batch.batchId(), batch.sourceCluster(), realm.getName(),
+                    String.join("; ", violations));
             return error(400, "invalid_batch", null, String.join("; ", violations));
         }
         List<SwitchyardItem> sealed = batch.items() == null ? List.of() : batch.items();
@@ -466,7 +443,7 @@ final class ApplyResource implements RealmResourceProvider {
             }
             ran[0] = true;
             applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
-            CaptureContext.applying(applying);
+            Applying.mark(applying);
             Set<Integer> skip = admission.admit(applying.getProvider(JpaConnectionProvider.class).getEntityManager(), applyingRealm.getId(), batch);
             BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
             for (int i = 0; i < items.size(); i++) {

@@ -63,7 +63,9 @@ public record DecisionRecord(RoutingDecision committed, ClusterName committedAt,
         /** A drain is cancelled on the return cluster. */
         CANCEL,
         /** Recording ends on the serving cluster. */
-        SLEEP
+        SLEEP,
+        /** The route or the serving cluster changes outside the other transitions. */
+        ROUTE
     }
 
     /**

@@ -43,6 +43,8 @@ import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
@@ -75,7 +77,17 @@ class ManagementLogTest {
     static void startStubs() throws Exception {
         vertx = Vertx.vertx();
         for (var entry : Map.of(BLUE_PORT, ClusterName.BLUE, GREEN_PORT, ClusterName.GREEN).entrySet()) {
+            var decisions = new FakeDecisions(decision -> {
+            }).store(FakeDecisions.seed(ClusterName.BLUE, CaptureState.RECORDING));
+            var cut = new FakeCut();
             vertx.createHttpServer().requestHandler(request -> {
+                if (cut.handle(request)) {
+                    return;
+                }
+                if (request.path().equals(FakeDecisions.PATH) && !(entry.getValue() == ClusterName.GREEN && !greenReady)) {
+                    request.body().onSuccess(body -> decisions.handle(request, body));
+                    return;
+                }
                 if (entry.getValue() == ClusterName.GREEN && !greenReady || !request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
                     return;
@@ -98,6 +110,12 @@ class ManagementLogTest {
 
     @Inject
     ReadinessMonitor readiness;
+
+    @Inject
+    RoutingDecisions decisions;
+
+    @Inject
+    SwitchyardEventStore store;
 
     @Inject
     StateStore modes;
@@ -205,7 +223,7 @@ class ManagementLogTest {
     @Test
     void logsSleepAndWake() throws Exception {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
-        assertEquals(202, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode(), "no cluster runs to confirm the stop");
+        assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode(), "the serving cluster holds the sleeping decision");
         assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}", SECRET).statusCode());
         var changes = matching("Capture change by");
         assertEquals(2, changes.size(), lines.toString());
@@ -275,8 +293,8 @@ class ManagementLogTest {
     @Test
     void quotesTheVersionOfARefusedBatch() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "log-realm", 1L,
-                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY, null, null)), null, null, null, null);
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY, null, null)), null, null, TestIngest.epoch(decisions), null);
+        var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.BLUE)
                 .header("Authorization", SECRET).header("Content-Type", "application/json").header("Switchyard-Version", "0.0.1\" FORGED\tTAB")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch)));
         try {

@@ -17,7 +17,6 @@ import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.DirectSendCounts.Origin;
 import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.OutboxSummary;
-import org.keycloak.switchyard.spi.outbox.NoOutbox;
 
 class SwitchyardMetricsTest {
 
@@ -103,7 +102,7 @@ class SwitchyardMetricsTest {
         assertEquals(30, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS), 5);
         metrics.outboxSummary(new OutboxSummary(0, 1, Time.currentTimeMillis() - 60_000, null));
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
-        metrics.outboxSummary(NoOutbox.INSTANCE.summary(null));
+        metrics.outboxSummary(OutboxSummary.EMPTY);
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS));
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
 

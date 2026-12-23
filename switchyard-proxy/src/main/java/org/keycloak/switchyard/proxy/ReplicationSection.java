@@ -50,8 +50,7 @@ final class ReplicationSection {
         }
         page.append("</table></div>\n");
         page.append("<p>The outbox holds the changes that a node could not send; they are separate from the pending batches in the controller's queue."
-                + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty;"
-                + " an outbox that is not supported belongs to a Keycloak release that keeps none.</p>\n");
+                + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty.</p>\n");
         page.append("<h3>Direct send attempts observed</h3>\n");
         page.append("<div class=\"scroll\"><table><caption>Direct send attempts by the nodes, as the controller accumulated them from their reports</caption><tr><th>Source cluster</th><th>Origin</th><th>Acknowledged</th><th>Rejected</th><th>Timeout</th><th>Failure</th><th>Totals</th></tr>\n");
         for (var entry : clusters.entrySet()) {
@@ -138,7 +137,6 @@ final class ReplicationSection {
     static List<String> outboxCells(OutboxStatus outbox, long nowMillis) {
         OutboxSummary counts = outbox.counts();
         return switch (outbox.state()) {
-            case UNSUPPORTED -> List.of("not supported", "not supported", "not supported");
             case UNAVAILABLE -> List.of("unavailable", "unavailable", "unavailable");
             case REPORTED -> List.of(String.valueOf(counts.pending()), String.valueOf(counts.deadLetters()), oldest(counts, nowMillis));
             case STALE -> counts.isEmpty() ? List.of("unavailable", "unavailable", "unavailable")

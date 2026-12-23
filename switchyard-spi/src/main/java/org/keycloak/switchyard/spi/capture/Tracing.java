@@ -19,6 +19,7 @@ import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.propagation.TextMapGetter;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -60,8 +61,8 @@ public final class Tracing {
      * Starts the span of a batch of the outbox relay, which starts a trace of its own, and links it to the traces of the requests that wrote
      * the entries, as their W3C trace contexts give them, the first {@link #MAX_LINKS} distinct ones (R-TRC-9).
      */
-    static Span startRelay(KeycloakSession session, Collection<String> traceparents) {
-        SpanBuilder builder = tracer(session).spanBuilder(RELAY_SPAN).setSpanKind(SpanKind.CLIENT).setNoParent();
+    static Span startRelay(Tracer tracer, Collection<String> traceparents) {
+        SpanBuilder builder = tracer.spanBuilder(RELAY_SPAN).setSpanKind(SpanKind.CLIENT).setNoParent();
         traceparents.stream().map(Tracing::spanContext).filter(SpanContext::isValid).distinct().limit(MAX_LINKS).forEach(builder::addLink);
         return builder.startSpan();
     }
@@ -93,6 +94,13 @@ public final class Tracing {
     }
 
     // The provider can be missing when the session is closing; the span is then a no-op.
+    /** Keycloak's tracer, resolved in a session of its own, for the delivery's background sends. */
+    static Tracer tracer(KeycloakSessionFactory factory) {
+        try (KeycloakSession session = factory.create()) {
+            return tracer(session);
+        }
+    }
+
     private static Tracer tracer(KeycloakSession session) {
         try {
             TracingProvider provider = session == null ? null : session.getProvider(TracingProvider.class);

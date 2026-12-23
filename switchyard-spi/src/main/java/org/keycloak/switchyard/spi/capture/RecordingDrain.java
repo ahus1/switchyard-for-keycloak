@@ -17,7 +17,6 @@ import org.keycloak.switchyard.common.NodeReport;
  * Keycloak's bootstrap has completed (R-CAP-31).
  * A transaction enters before it reads the capture view, so none slips past a switch to recording; it leaves as soon as it decides to record,
  * or else at its completion, whether it commits, rolls back or fails.
- * Staged until T-416 enters the protected writer's transactions and T-432 reports the confirmation.
  */
 public final class RecordingDrain {
 

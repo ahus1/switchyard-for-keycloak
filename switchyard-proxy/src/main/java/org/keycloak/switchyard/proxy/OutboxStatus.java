@@ -10,25 +10,22 @@ import org.keycloak.switchyard.proxy.common.ObservedCapture;
  */
 public record OutboxStatus(State state, OutboxSummary counts) {
 
-    /** A reported empty outbox is not unavailable information, and an unsupported one is not an empty one. */
+    /** A reported empty outbox is not unavailable information. */
     public enum State {
         /** The cluster answers and reported counts, which may be zero. */
         REPORTED,
         /** The cluster does not answer, so only the counts of its last report are known. */
         STALE,
-        /** No counts yet, or none from a cluster that is supposed to have an outbox. */
-        UNAVAILABLE,
-        /** The cluster's Keycloak has no outbox. */
-        UNSUPPORTED
+        /** No counts yet. */
+        UNAVAILABLE
     }
 
-    public static OutboxStatus of(ObservedCapture observed, String keycloakVersion) {
+    public static OutboxStatus of(ObservedCapture observed) {
         OutboxSummary counts = observed.outbox();
         if (counts != null) {
             return new OutboxStatus(observed.reachable() ? State.REPORTED : State.STALE, counts);
         }
-        String minor = Preflight.minorOf(keycloakVersion);
-        return new OutboxStatus(minor != null && !Preflight.hasOutbox(minor) ? State.UNSUPPORTED : State.UNAVAILABLE, null);
+        return new OutboxStatus(State.UNAVAILABLE, null);
     }
 
     boolean pending() {

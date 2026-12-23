@@ -263,13 +263,16 @@ class CloneBoundaryIT {
             }
             long visible = -1;
             long open = -1;
+            boolean openedBeforeVisible = false;
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BEYOND_MILLIS + 15_000);
             while (System.nanoTime() < deadline && (visible < 0 || open < 0)) {
-                if (visible < 0 && attribute(user, "probe-slow") != null) {
-                    visible = elapsed(start);
-                }
+                // the barrier first: a commit between the two queries would otherwise look like a barrier that opened too early
                 if (open < 0 && barrierOpen(horizon)) {
                     open = elapsed(start);
+                    openedBeforeVisible = attribute(user, "probe-slow") == null;
+                }
+                if (visible < 0 && attribute(user, "probe-slow") != null) {
+                    visible = elapsed(start);
                 }
                 Thread.sleep(100);
             }
@@ -282,7 +285,7 @@ class CloneBoundaryIT {
             assertTrue(visible > TIMEOUT_SECONDS * 1000L, "the delayed commit became visible after the timeout: " + visible);
             // R-CAP-26, A-102: the barrier sampled after the node gave up stays closed until the commit is visible, then opens
             assertTrue(oldestAgeMillis >= sampledAfter - 1_000, "the delayed commit holds a transaction ID: " + oldestAgeMillis);
-            assertTrue(open >= visible, "the barrier opened at " + open + " ms, before the commit became visible at " + visible + " ms");
+            assertTrue(open >= 0 && !openedBeforeVisible, "the barrier opened at " + open + " ms, before the commit became visible");
             assertTrue(open - visible < 5_000, "the barrier opened soon after the commit: " + open);
         } finally {
             try (Connection connection = jdbc(); Statement statement = connection.createStatement()) {

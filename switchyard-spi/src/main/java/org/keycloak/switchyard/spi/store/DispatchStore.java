@@ -15,6 +15,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.switchyardforkeycloak.spi.store.Buckets;
 import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
@@ -26,7 +27,6 @@ import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
  * Every method runs in the caller's transaction; a claim commits its reservation before any network I/O, and never waits for a locked row.
  * A group is all or nothing: it is confirmed, retried, dead-lettered, requeued and removed as a whole, as the target applies it in one
  * transaction and its receipts make a repeated send of already applied items harmless (R-APL-38).
- * Staged next to {@code JpaOutbox} until T-432 wires it into production.
  */
 public final class DispatchStore {
 
@@ -643,6 +643,37 @@ public final class DispatchStore {
             SourceCut.invalidateOpen(em, source);
         }
         return count;
+    }
+
+    /**
+     * The counts of the obligations of {@code source} and {@code epoch}: those still to settle, in any state but a dead letter, and the dead letters,
+     * with the creation time of the oldest of either and of the oldest still to settle (R-SPI-93, R-MET-27, R-MET-29).
+     */
+    public static OutboxSummary summary(EntityManager em, ClusterName source, String epoch) {
+        long pending = 0;
+        long deadLetters = 0;
+        Long oldest = null;
+        Long oldestPending = null;
+        for (Object[] row : em.createQuery("SELECT d.state, COUNT(b), MIN(b.createdAt) FROM SwitchyardObligationEntity b, SwitchyardDispatchEntity d"
+                        + " WHERE d.groupId = b.groupId AND b.sourceCluster = :source AND b.epoch = :epoch GROUP BY d.state", Object[].class)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .getResultList()) {
+            long count = ((Number) row[1]).longValue();
+            Long created = (Long) row[2];
+            if (row[0] == DispatchState.DEAD_LETTER) {
+                deadLetters += count;
+            } else {
+                pending += count;
+                oldestPending = min(oldestPending, created);
+            }
+            oldest = min(oldest, created);
+        }
+        return new OutboxSummary(pending, deadLetters, oldest, oldestPending);
+    }
+
+    private static Long min(Long a, Long b) {
+        return a == null ? b : b == null ? a : Math.min(a, b);
     }
 
     /** The realm's obligations of {@code source} and {@code epoch}, oldest first, at most {@code max}. */

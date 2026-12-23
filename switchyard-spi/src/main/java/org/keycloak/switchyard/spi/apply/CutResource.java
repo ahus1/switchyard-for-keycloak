@@ -9,7 +9,7 @@ import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
 
 /**
- * The staged routes of fixed source cuts (R-PRX-156, R-PRX-159, D-359), apart from HTTP: validates the request, reads the outbox in a
+ * The routes of fixed source cuts (R-PRX-156, R-PRX-159, D-359), apart from HTTP: validates the request, reads the outbox in a
  * transaction of its own and answers 503 when it cannot, so a check never mistakes a failed read for an empty outbox (R-SPI-93).
  */
 final class CutResource {

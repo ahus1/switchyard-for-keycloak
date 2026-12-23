@@ -11,8 +11,7 @@ import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.storage.federated.UserFederatedStorageProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.Wrapping;
-import org.keycloak.switchyard.spi.capture.CaptureContext;
-import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.WriterCapture;
 import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 
 /**
@@ -30,12 +29,12 @@ public final class SwitchyardFederatedStorageProviderFactory implements UserFede
     public UserFederatedStorageProvider create(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
         UserFederatedStorageProvider delegate = session.getProvider(UserFederatedStorageProvider.class, delegateId(factory));
-        Dispatcher dispatcher = SwitchyardSingleUseObjectProviderFactory.dispatcher(factory);
-        if (dispatcher == null || delegate == null) {
+        WriterCapture writer = SwitchyardSingleUseObjectProviderFactory.writer(factory);
+        if (writer == null || delegate == null) {
             return delegate;
         }
         checkMethods(delegate);
-        return FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> CaptureContext.userWritten(session, dispatcher, realm, userId, removed),
+        return FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> UserWrites.written(session, writer, realm, userId, true, removed),
                 id -> VerifiableCredentials.get().issuedCredentialOwner(session.getProvider(JpaConnectionProvider.class).getEntityManager(), id, true));
     }
 

@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.keycloak.switchyard.common.CaptureState;
@@ -26,6 +27,8 @@ import org.keycloak.switchyard.proxy.state.ControllerState.PendingCapture;
  * No lock is held while a push is in flight: the push seam returns at once, and its completion only records what the clusters answered, without any file write.
  * The release is persisted by the next {@link #evaluate()}, which the caller runs under its state-change boundary when {@link Result#push()} completes and on each report.
  * The caller also holds the controller's state-change boundary.
+ * Before it persists a new capture state it commits the routing decision on the serving cluster, still under {@link ProxyMembership#serialized}, so no proxy
+ * joins between the commit and the publication (R-PRX-157); a commit that fails leaves the operation pending, and the next evaluation tries again.
  * The persisted capture state {@code RECORDING} is the point where the start has begun: a pending start whose capture state is already {@code RECORDING}, left
  * by a crash or a failed write, is finished, never cancelled.
  * A cluster counts as stopped only by the answer of such a push; an earlier report, a failed push and an absent answer are no evidence, also after a restart,
@@ -72,6 +75,7 @@ public final class CaptureBarrier {
     private final LongSupplier rulesRevision;
     private final Supplier<String> rulesHash;
     private final Supplier<CompletionStage<Map<ClusterName, CaptureState>>> push;
+    private final Predicate<CaptureState> commit;
     private final Clock clock;
     private long pushSequence;
     // the first push of the stop in progress, so only answers of pushes that started after the stop count; 0 while no stop push started in this process
@@ -85,14 +89,16 @@ public final class CaptureBarrier {
      * @param rulesHash     the hash of the rules in force, or {@code null} without custom rules, for the timeline entry of the recording start
      * @param push          starts sending the desired capture state to the clusters and returns at once; it must read the desired state when called, queue behind
      *                      earlier pushes to a cluster, and complete with the state each cluster answered that very push with, leaving out a cluster that did not answer
+     * @param commit        commits the routing decision with the given capture state on the serving cluster and waits for it; false when it is not committed
      */
     public CaptureBarrier(StateStore store, ProxyMembership membership, LongSupplier rulesRevision, Supplier<String> rulesHash,
-            Supplier<CompletionStage<Map<ClusterName, CaptureState>>> push, Clock clock) {
+            Supplier<CompletionStage<Map<ClusterName, CaptureState>>> push, Predicate<CaptureState> commit, Clock clock) {
         this.store = Objects.requireNonNull(store);
         this.membership = Objects.requireNonNull(membership);
         this.rulesRevision = Objects.requireNonNull(rulesRevision);
         this.rulesHash = Objects.requireNonNull(rulesHash);
         this.push = Objects.requireNonNull(push);
+        this.commit = Objects.requireNonNull(commit);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -194,11 +200,17 @@ public final class CaptureBarrier {
                 if (!blockers.isEmpty()) {
                     return new Result(Kind.PENDING, blockers, pending.version());
                 }
+                if (!commit.test(CaptureState.RECORDING)) {
+                    return new Result(Kind.PENDING, List.of(), pending.version());
+                }
                 store.setCapture(CaptureState.RECORDING, "capture", by == null ? pending.by() : by, rulesHash.get());
             }
             return finishStart(pending);
         }
         if (state.capture() != CaptureState.SLEEPING) {
+            if (!commit.test(CaptureState.SLEEPING)) {
+                return new Result(Kind.STOPPING, notStopped(), pending.version());
+            }
             store.setCapture(CaptureState.SLEEPING, "capture", pending.by());
         }
         if (stopFrom != 0 && notStopped().isEmpty()) {

@@ -11,8 +11,7 @@ import org.keycloak.models.UserProviderFactory;
 import org.keycloak.provider.ProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.Wrapping;
-import org.keycloak.switchyard.spi.capture.CaptureContext;
-import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.WriterCapture;
 import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 
 /**
@@ -29,12 +28,12 @@ public final class SwitchyardUserProviderFactory implements UserProviderFactory<
     public UserProvider create(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
         UserProvider delegate = session.getProvider(UserProvider.class, delegateId(factory));
-        Dispatcher dispatcher = SwitchyardSingleUseObjectProviderFactory.dispatcher(factory);
-        if (dispatcher == null) {
+        WriterCapture writer = SwitchyardSingleUseObjectProviderFactory.writer(factory);
+        if (writer == null) {
             return delegate;
         }
         checkMethods(delegate);
-        return UserProviderProxy.wrap(delegate, (realm, userId, removed) -> CaptureContext.userWritten(session, dispatcher, realm, userId, removed),
+        return UserProviderProxy.wrap(delegate, (realm, userId, removed) -> UserWrites.written(session, writer, realm, userId, false, removed),
                 id -> VerifiableCredentials.get().issuedCredentialOwner(session.getProvider(JpaConnectionProvider.class).getEntityManager(), id, false));
     }
 

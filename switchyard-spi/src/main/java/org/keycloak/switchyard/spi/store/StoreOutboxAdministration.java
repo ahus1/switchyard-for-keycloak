@@ -17,7 +17,6 @@ import org.switchyardforkeycloak.spi.store.DispatchState;
 /**
  * The administrator's calls on the source's recorded obligations of the current epoch (R-APL-33): a requeue or removal of an obligation takes
  * its whole group, as a group is all or nothing. The schema keeps no attempt count, so the list reports none.
- * Staged until T-432 wires it in place of {@code JpaOutbox}.
  */
 public final class StoreOutboxAdministration implements OutboxAdministration {
 
@@ -29,11 +28,6 @@ public final class StoreOutboxAdministration implements OutboxAdministration {
         this.entityManager = entityManager;
         this.source = source;
         this.epoch = epoch;
-    }
-
-    @Override
-    public boolean durable() {
-        return true;
     }
 
     @Override

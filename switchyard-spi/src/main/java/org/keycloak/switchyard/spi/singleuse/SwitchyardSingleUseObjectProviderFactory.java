@@ -12,6 +12,7 @@ import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardEventListenerProviderFactory;
 import org.keycloak.switchyard.spi.Wrapping;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.WriterCapture;
 
 /**
  * Wraps the single-use object provider that Keycloak would otherwise select (D-39, R-SPI-35).
@@ -23,13 +24,19 @@ public final class SwitchyardSingleUseObjectProviderFactory implements SingleUse
     @Override
     public SwitchyardSingleUseObjectProvider create(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
-        return new SwitchyardSingleUseObjectProvider(session, session.getProvider(SingleUseObjectProvider.class, delegateId(factory)), dispatcher(factory));
+        return new SwitchyardSingleUseObjectProvider(session, session.getProvider(SingleUseObjectProvider.class, delegateId(factory)), writer(factory));
     }
 
-    // The listener's factory creates the dispatcher in its init, which runs before any provider is created.
+    // The listener's factory creates the dispatcher and the writer capture in its init, which runs before any provider is created.
     public static Dispatcher dispatcher(KeycloakSessionFactory factory) {
         return factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener
                 ? listener.dispatcher().orElse(null) : null;
+    }
+
+    /** The node's writer capture, or {@code null} without a configuration, which records nothing. */
+    public static WriterCapture writer(KeycloakSessionFactory factory) {
+        return factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener
+                ? listener.writer().orElse(null) : null;
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

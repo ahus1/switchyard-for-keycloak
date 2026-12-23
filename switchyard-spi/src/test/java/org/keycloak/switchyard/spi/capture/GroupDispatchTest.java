@@ -102,7 +102,7 @@ class GroupDispatchTest {
     private SessionFactory factory;
     private GroupDispatch dispatch;
 
-    private record Sent(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, long at, String expectedQueue) {
+    private record Sent(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, long at, String expectedQueue, List<String> traceparents) {
     }
 
     @BeforeEach
@@ -140,7 +140,7 @@ class GroupDispatchTest {
                         gateHeld.set(false);
                     };
                 });
-        users.put("u1", OutboxRelayTest.upsert("u1", "alice"));
+        users.put("u1", upsert("u1", "alice"));
         sessions.add("s1");
     }
 
@@ -182,6 +182,18 @@ class GroupDispatchTest {
         assertEquals(List.of(group), claimedUnderGate);
         assertEquals(List.of(false), gateHeldAtSend);
         assertFalse(gateHeld.get());
+    }
+
+    // R-TRC-9: the relay's span links to the traces of the requests that wrote the obligations it sends
+    @Test
+    void theSendNamesTheTracesThatWroteItsObligations() {
+        String first = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        String second = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        String group = record(NOW, session("s1", "u1", first), sealed(new UserLogout("u2"), second), session("s2", "u1", first));
+
+        assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind());
+
+        assertEquals(List.of(first, second), sent.getFirst().traceparents());
     }
 
     @Test
@@ -260,7 +272,7 @@ class GroupDispatchTest {
         assertEquals(NOW, row.getFailedSince(), "R-SPI-109: failed, not like a new entry");
         assertEquals(NOW + WINDOW + SKEW, row.getDueAt(), "R-SPI-90: the destination may apply it until its Apply-By");
 
-        users.put("u2", OutboxRelayTest.upsert("u2", "bob"));
+        users.put("u2", upsert("u2", "bob"));
         String rejected = record(NOW, user("u2"));
         destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true);
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(rejected, GroupDispatch.Origin.LIVE).kind());
@@ -555,7 +567,7 @@ class GroupDispatchTest {
         List<String> groups = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             String userId = incarnation + "-u" + i;
-            users.put(userId, OutboxRelayTest.upsert(userId, userId));
+            users.put(userId, upsert(userId, userId));
             groups.add(record(NOW, user(userId)));
         }
         groups.forEach(group -> assertEquals(GroupDispatch.Kind.QUEUED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind()));
@@ -579,7 +591,7 @@ class GroupDispatchTest {
         assertNull(row(here), "the applied realm's group retires without waiting for the other realm's callback");
         assertEquals(DispatchState.QUEUED, row(there).getState());
 
-        users.put("u2", OutboxRelayTest.upsert("u2", "bob"));
+        users.put("u2", upsert("u2", "bob"));
         String notReached = record(NOW, user("u2"));
         String rejected = record(NOW, user("u2", OTHER_REALM_ID));
         destination = batch -> new GroupDispatch.Answer(503, null, null, null, true);
@@ -636,7 +648,7 @@ class GroupDispatchTest {
         inTransaction(em -> {
             DispatchStore.record(em, SOURCE, EPOCH, group, List.of(new DispatchStore.NewObligation(obligation, REALM_ID, UserLogout.TYPE,
                     OwnerKeys.user("u1"), null, json(old), json(new WriterCapture.SealedHeader(SwitchyardBatch.SCHEMA_VERSION, REALM, "26.6.4",
-                            cipher.keyId(), NOW)))), NOW, NOW);
+                            cipher.keyId(), NOW, null)))), NOW, NOW);
             return null;
         });
 
@@ -680,15 +692,16 @@ class GroupDispatchTest {
 
             @Override
             public SwitchyardPayload session(String sessionId, String userId, boolean offline) {
-                return sessions.contains(sessionId) ? OutboxRelayTest.sessionOf(sessionId, userId) : new SessionLogout(sessionId, userId, null);
+                return sessions.contains(sessionId) ? sessionOf(sessionId, userId) : new SessionLogout(sessionId, userId, null);
             }
         });
         return true;
     }
 
-    private GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, String expectedQueue) {
+    private GroupDispatch.Answer send(GroupDispatch.Origin origin, CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, String expectedQueue,
+            List<String> traceparents) {
         gateHeldAtSend.add(gateHeld.get());
-        sent.add(new Sent(route, batch, deadline, timeout, clock.get(), expectedQueue));
+        sent.add(new Sent(route, batch, deadline, timeout, clock.get(), expectedQueue, traceparents));
         return destination.apply(batch);
     }
 
@@ -712,21 +725,29 @@ class GroupDispatchTest {
 
     private static Member user(String userId, String realmId) {
         return group -> new DispatchStore.NewObligation(UUID.randomUUID().toString(), realmId, UserUpsert.TYPE, OwnerKeys.user(userId), null,
-                json(new OutboxEntries.Snapshot(userId, null, null)), null);
+                json(new OutboxEntries.Snapshot(userId, null, null, null)), null);
     }
 
     private static Member session(String sessionId, String userId) {
+        return session(sessionId, userId, null);
+    }
+
+    private static Member session(String sessionId, String userId, String traceparent) {
         return group -> new DispatchStore.NewObligation(UUID.randomUUID().toString(), REALM_ID, SessionSync.TYPE, OwnerKeys.session(sessionId),
-                OwnerKeys.user(userId), json(new OutboxEntries.Snapshot(userId, sessionId, false)), null);
+                OwnerKeys.user(userId), json(new OutboxEntries.Snapshot(userId, sessionId, false, traceparent)), null);
     }
 
     private Member sealed(SwitchyardPayload payload) {
+        return sealed(payload, null);
+    }
+
+    private Member sealed(SwitchyardPayload payload, String traceparent) {
         return group -> {
             String obligation = UUID.randomUUID().toString();
             SwitchyardItem item = cipher.seal(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, EPOCH, obligation, UUID.fromString(group), payload);
             OutboxEntries.Owner owner = OutboxEntries.owner(payload);
             return new DispatchStore.NewObligation(obligation, REALM_ID, item.type(), owner.key(), owner.container(), json(item),
-                    json(new WriterCapture.SealedHeader(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, cipher.keyId(), NOW)));
+                    json(new WriterCapture.SealedHeader(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, cipher.keyId(), NOW, traceparent)));
         };
     }
 
@@ -768,5 +789,14 @@ class GroupDispatchTest {
         private Crash(GroupDispatch.Point point) {
             super("crash at " + point);
         }
+    }
+
+    private static UserUpsert upsert(String userId, String username) {
+        return new UserUpsert(userId, username, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
+    }
+
+    private static SessionSync sessionOf(String sessionId, String userId) {
+        return new SessionSync(sessionId, userId, null, null, null, null, null, null, null, Map.of(), List.of(), null);
     }
 }

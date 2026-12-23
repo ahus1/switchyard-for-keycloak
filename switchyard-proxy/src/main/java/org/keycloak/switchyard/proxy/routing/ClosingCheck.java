@@ -25,7 +25,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
  * latest verdict. A clear verdict holds only for a walk that began while nothing else held the closing step, against the queue incarnation that is still
  * current and with no failed attempt unacknowledged, so the walk is repeated before completion when anything changed since (R-PRX-154). Neither
  * {@code force} nor a deadline skips it: while blocked or unanswered the step stays in closing and reports the source, the blocker and the next action,
- * and it can be cancelled, which invalidates the cut. Staged until T-432 wires it to {@code CutoverRun}.
+ * and it can be cancelled, which invalidates the cut.
  */
 public final class ClosingCheck {
 

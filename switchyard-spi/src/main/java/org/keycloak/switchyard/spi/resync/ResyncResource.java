@@ -13,13 +13,17 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Resync;
+import org.keycloak.switchyard.spi.outbox.OutboxAdministration;
+import org.keycloak.switchyard.spi.store.StoreOutboxAdministration;
 
 /**
  * {@code POST /admin/realms/{realm}/switchyard/resync}: sends the current state of the named users and sessions (R-RSY-1 … R-RSY-4);
@@ -56,7 +60,14 @@ public final class ResyncResource {
     /** The administrator's calls on the outbox of the node's cluster (R-APL-33). */
     @Path("outbox")
     public OutboxResource outbox() {
-        return new OutboxResource(session, realm, auth, dispatcher.map(Dispatcher::outbox), dispatcher.map(Dispatcher::metrics).orElse(SwitchyardMetrics.NONE));
+        Optional<OutboxAdministration> outbox = dispatcher.map(current -> new StoreOutboxAdministration(
+                keycloakSession -> keycloakSession.getProvider(JpaConnectionProvider.class).getEntityManager(), current.config().cluster(),
+                () -> epoch(current.capture().view())));
+        return new OutboxResource(session, realm, auth, outbox, dispatcher.map(Dispatcher::metrics).orElse(SwitchyardMetrics.NONE));
+    }
+
+    private static String epoch(CaptureRecord view) {
+        return view == null ? null : view.recordingEpoch();
     }
 
     /**
@@ -68,7 +79,6 @@ public final class ResyncResource {
         return Response.status(outcome.status()).type(outcome.contentType()).entity(outcome.body()).build();
     }
 
-    /** The proxy's flag {@code outbox} writes outbox entries instead, on Keycloak 26.7 and later; on 26.6 the request is sent (R-RSY-11). */
     static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
@@ -89,9 +99,6 @@ public final class ResyncResource {
         String problem = Resync.validate(request, maxEntries);
         if (problem != null) {
             return error(400, "invalid_request", problem);
-        }
-        if (proxy && Boolean.TRUE.equals(request.outbox()) && dispatcher.get().outbox().durable()) {
-            return Resync.outbox(session, realm, dispatcher.get(), request);
         }
         return Resync.send(session, realm, dispatcher.get(), request);
     }

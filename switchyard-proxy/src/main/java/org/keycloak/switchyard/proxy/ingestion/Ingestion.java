@@ -27,6 +27,7 @@ import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.common.Tracing;
+import org.keycloak.switchyard.proxy.queue.Deliverable;
 import org.keycloak.switchyard.proxy.queue.Deliverer;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
@@ -89,8 +90,8 @@ public class Ingestion {
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
-            QueueMetrics metrics, SpillDirectory spill) {
-        this(store, readiness, deliverer, worker, cutover, vertx, config, modes, tracing, metrics, spill, readiness::isReady);
+            QueueMetrics metrics, SpillDirectory spill, Deliverable deliverable) {
+        this(store, readiness, deliverer, worker, cutover, vertx, config, modes, tracing, metrics, spill, (Predicate<ClusterName>) deliverable);
     }
 
     /** @param deliverable whether a batch may be delivered to a target before the answer, such as an {@code EpochGate} that also requires the target's epoch (R-ING-6) */

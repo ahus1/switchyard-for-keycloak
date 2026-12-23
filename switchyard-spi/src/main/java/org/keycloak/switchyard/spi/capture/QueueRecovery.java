@@ -13,8 +13,7 @@ import org.keycloak.switchyard.spi.store.DispatchStore;
  * Recovers the groups that the controller accepted into a queue but can no longer settle, from what a node report answers (R-SPI-107, R-SPI-117).
  * A new queue makes every group accepted into another one due again, page by page; a reply that finds the target ready and the direction idle
  * makes due again the groups still queued in that queue that this node read before the report. Either way a group is rescheduled only if it is
- * still queued at the version read, so a group that an outcome settled meanwhile, or that another node rescheduled, stays as it is. Staged until
- * T-432 sends the node reports.
+ * still queued at the version read, so a group that an outcome settled meanwhile, or that another node rescheduled, stays as it is.
  */
 public final class QueueRecovery implements GroupDispatch.QueueView {
 

@@ -127,6 +127,17 @@ class RoleConfigTest {
         }
     }
 
+    // R-PRX-162
+    @Test
+    void aControllerWithANegativeBacklogLimitRefusesToStart() {
+        var properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.drain.max-backlog", "-1");
+        var negative = ConfigTest.map(properties);
+        assertTrue(assertThrows(IllegalStateException.class, () -> RoleStartup.maxBacklog(negative)).getMessage().contains("switchyard.drain.max-backlog"));
+        properties.put("switchyard.drain.max-backlog", "0");
+        assertEquals(0, RoleStartup.maxBacklog(ConfigTest.map(properties)));
+    }
+
     @Test
     void aProxyWithoutAUsableControllerUrlOrInstanceIdRefusesToStart() {
         var properties = new HashMap<>(ConfigTest.REQUIRED);

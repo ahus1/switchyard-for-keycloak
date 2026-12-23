@@ -68,7 +68,8 @@ class CaptureIT {
 
         long before = accepted("GREEN");
         JsonNode tokens = browser.login(user.username(), user.password(), clientSecret);
-        assertEquals(2, accepted("GREEN") - before, "one batch each for LOGIN and CODE_TO_TOKEN when the login completes");
+        // the code exchange within the same second writes no row, so only the login's session rows may be captured (D-369)
+        assertTrue(accepted("GREEN") - before >= 1, "the login's session rows when the login completes");
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
         awaitDelivered();
         JsonNode copied = greenNode.admin().get(REALM_PATH + "/users/" + user.id());
@@ -85,7 +86,15 @@ class CaptureIT {
         assertEquals(source.get("clients"), copiedSession.get("clients"));
 
         before = accepted("GREEN");
-        JsonNode refreshed = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
+        JsonNode refreshed;
+        // Keycloak writes a refresh time only once it moves on to a later second
+        blueNode.setTimeOffset(60);
+        try {
+            refreshed = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
+        } finally {
+            blueNode.setTimeOffset(0);
+            environment.proxy().awaitClockAgreement();
+        }
         assertEquals(1, accepted("GREEN") - before, "refresh");
 
         before = accepted("GREEN");
@@ -139,7 +148,7 @@ class CaptureIT {
         long before = accepted("BLUE");
         new Browser(environment.publicUrl(), environment.greenNode().baseUrl()).login(user.username(), user.password(), clientSecret);
 
-        assertEquals(2, accepted("BLUE") - before, "a user that an apply created is captured on GREEN like any other");
+        assertTrue(accepted("BLUE") - before >= 1, "a user that an apply created is captured on GREEN like any other");
         awaitDelivered();
     }
 
@@ -161,7 +170,7 @@ class CaptureIT {
         awaitDelivered();
 
         String logs = environment.blueNode().logs();
-        assertTrue(logs.contains("Dispatch failed for batch"), "the failed dispatch diagnostic");
+        assertTrue(logs.lines().anyMatch(line -> line.contains("The dispatch attempt") && line.contains("failed")), "the failed dispatch diagnostic");
         String[] credential = passwordCredential(user).split("\\|", 2);
         for (String secret : List.of(secrets.switchyardSecret(), user.password(), credential[0], credential[1])) {
             assertFalse(logs.contains(secret), "a secret in the log of BLUE");
@@ -178,6 +187,8 @@ class CaptureIT {
         long before = accepted("GREEN");
 
         int refreshes = 8;
+        // Keycloak writes a refresh time only once it moves on to a later second, and then once per second
+        environment.blueNode().setTimeOffset(60);
         try (ExecutorService executor = Executors.newFixedThreadPool(refreshes)) {
             List<Future<JsonNode>> results = new ArrayList<>();
             for (int i = 0; i < refreshes; i++) {
@@ -186,9 +197,12 @@ class CaptureIT {
             for (Future<JsonNode> result : results) {
                 result.get();
             }
+        } finally {
+            environment.blueNode().setTimeOffset(0);
+            environment.proxy().awaitClockAgreement();
         }
 
-        assertEquals(refreshes, accepted("GREEN") - before);
+        assertTrue(accepted("GREEN") - before >= 1, "the refreshes that wrote the session");
         awaitDelivered();
         assertEquals(session(environment.blueNode(), user.id(), sid).get("lastAccess"), session(environment.greenNode(), user.id(), sid).get("lastAccess"));
     }

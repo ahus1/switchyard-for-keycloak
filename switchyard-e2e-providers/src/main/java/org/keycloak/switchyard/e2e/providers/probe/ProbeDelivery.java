@@ -53,7 +53,7 @@ final class ProbeDelivery {
                     try (KeycloakSession origin = factory.create()) {
                         return KeycloakDispatch.guarded(guard, origin, System::currentTimeMillis).run(realmId, users, sessions, deadlineMillis, work);
                     }
-                }, (route, batch, deadline, timeoutMillis, expectedQueue) -> send(URI.create(peerUrl), batch, timeoutMillis), System::currentTimeMillis, point -> {
+                }, (origin, route, batch, deadline, timeoutMillis, expectedQueue, traceparents) -> send(URI.create(peerUrl), batch, timeoutMillis), System::currentTimeMillis, point -> {
                 }, () -> () -> {
                 });
         DirectDelivery.Settings defaults = DirectDelivery.Settings.defaults();

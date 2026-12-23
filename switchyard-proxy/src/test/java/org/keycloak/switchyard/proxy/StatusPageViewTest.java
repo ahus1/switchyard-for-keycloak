@@ -88,12 +88,12 @@ class StatusPageViewTest {
         var steps = List.of(new Advice.Step(StatusCode.SWITCH, ClusterName.GREEN, Advice.STATUS_COMMAND, List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), null),
                 new Advice.Step(StatusCode.SLEEP, null, Advice.PREFLIGHT_COMMAND, List.of(), null));
         var model = model(null, null, steps, cluster(ClusterName.BLUE, stats(3, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
-                cluster(ClusterName.GREEN, stats(0, 0, false), new OutboxStatus(OutboxStatus.State.UNSUPPORTED, null), new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+                cluster(ClusterName.GREEN, stats(0, 0, false), new OutboxStatus(OutboxStatus.State.UNAVAILABLE, null), new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.indexOf("Switchyard for Keycloak") < overview.indexOf("Switchyard on GitHub") && overview.contains("<h1>Switchyard for Keycloak</h1>"), overview);
         assertTrue(overview.contains("<title>Switchyard</title>") && overview.contains("Not yet: GREEN is not ready"), overview);
         assertTrue(overview.contains("<strong>Next step:</strong> When you no longer need the rollback"), "the first step that can be done leads: " + overview);
-        assertTrue(overview.contains("not supported") && overview.contains("0 pending, 0 dead letters"), overview);
+        assertTrue(overview.contains("unavailable") && overview.contains("0 pending, 0 dead letters"), overview);
         assertFalse(overview.contains("oldest none"), overview);
         assertTrue(overview.contains("Desired state and migration checks, not end-to-end availability"), overview);
         assertEquals(1, overview.split("not end-to-end availability", -1).length - 1, "the disclaimer is said once");

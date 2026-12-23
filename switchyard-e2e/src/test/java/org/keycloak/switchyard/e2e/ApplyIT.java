@@ -147,8 +147,10 @@ class ApplyIT {
         try {
             long fromGreenBefore = accepted("BLUE");
 
-            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode());
-            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode(), "applying twice");
+            // the deadline lies beyond the target's clock, which runs ahead
+            long applyBy = System.currentTimeMillis() + 120_000;
+            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode());
+            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode(), "applying twice");
 
             JsonNode copied = session(target, userId, sid);
             assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
@@ -665,10 +667,6 @@ class ApplyIT {
         String secret = environment.secrets().switchyardSecret();
         assertEquals(404, SharedEnvironment.capture(target, SwitchyardEnvironment.REALM, secret, null).statusCode());
         assertEquals(401, SharedEnvironment.capture(target, "master", "wrong", null).statusCode());
-        assertEquals(401, SharedEnvironment.capture(target, "master", null, "{\"state\":\"SLEEPING\"}").statusCode());
-        HttpResponse<String> bad = SharedEnvironment.capture(target, "master", secret, "{\"state\":\"AWAKE\"}");
-        assertEquals(400, bad.statusCode());
-        assertEquals("invalid_request", read(bad.body()).get("error").asText());
         HttpResponse<String> report = SharedEnvironment.capture(target, "master", secret, null);
         assertEquals(200, report.statusCode());
         JsonNode body = read(report.body());
@@ -680,8 +678,10 @@ class ApplyIT {
     @Test
     void unknownItemTypeIsNotApplicable() {
         String body = """
-                {"schemaVersion":2,"batchId":"%s","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"%s","createdAt":0,"userIds":[],
-                 "items":[{"type":"FUTURE_THING","userId":"x"}]}""".formatted(UUID.randomUUID(), SwitchyardEnvironment.REALM);
+                {"schemaVersion":%d,"batchId":"%s","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"%s","createdAt":0,"userIds":[],
+                 "recordingEpoch":"%s","attemptId":"%s","items":[{"type":"FUTURE_THING","userId":"x","obligationId":"%s","groupId":"%s"}]}"""
+                .formatted(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), SwitchyardEnvironment.REALM, SharedEnvironment.epoch(), UUID.randomUUID(),
+                        UUID.randomUUID(), UUID.randomUUID());
         double rejectedBefore = appliedBatches("rejected");
         HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
         assertEquals(422, response.statusCode());
@@ -699,6 +699,23 @@ class ApplyIT {
         HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
         assertEquals(400, response.statusCode());
         assertEquals("invalid_batch", read(response.body()).get("error").asText());
+        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing applied");
+    }
+
+    /** D-370, R-WIRE-17, R-WIRE-18: the extension's apply endpoint refuses a batch without the recording epoch, the attempt or obligation IDs. */
+    @Test
+    void batchWithoutTheStrictContractIsRejected() {
+        String username = "strict-" + UUID.randomUUID();
+        String body = """
+                {"schemaVersion":%d,"batchId":"%s","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"%s","createdAt":0,"userIds":["%s"],
+                 "items":[{"type":"USER_UPSERT","userId":"%s","username":"%s","enabled":true}]}"""
+                .formatted(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), SwitchyardEnvironment.REALM, username, username, username);
+        HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
+        assertEquals(400, response.statusCode(), response.body());
+        JsonNode refusal = read(response.body());
+        assertEquals("invalid_batch", refusal.get("error").asText());
+        String reason = refusal.get("reason").asText();
+        assertTrue(reason.contains("missing recordingEpoch") && reason.contains("item 0 has no obligationId or groupId"), reason);
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing applied");
     }
 

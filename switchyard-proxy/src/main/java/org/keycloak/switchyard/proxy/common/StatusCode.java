@@ -20,10 +20,14 @@ public enum StatusCode {
     CAPTURE_DIFFERS(Kind.STATE),
     /** Batches are queued for the cluster. */
     PENDING_BATCHES(Kind.STATE),
+    /** The database of the epoch's active source cannot be cloned yet, as Switchyard has not stored the clone-ready marker (R-CAP-26, R-STA-42). */
+    CLONE_NOT_READY(Kind.STATE),
     /** The cluster's outbox has entries that wait to be sent (R-STA-8). */
     OUTBOX_PENDING(Kind.STATE),
     /** The cluster's outbox has dead letters, entries that failed for good (R-STA-8). */
     OUTBOX_DEAD_LETTERS(Kind.STATE),
+    /** The closing step waits for an outbox entry of the drained-from cluster that the controller has not accepted, or for its check (R-PRX-159, R-PRX-45). */
+    OUTBOX_UNSETTLED(Kind.STATE),
     /** A node of the cluster does not report the desired capture state, or has not reported. */
     NODES_DIFFER(Kind.STATE),
     /** The nodes of a cache cluster of the cluster report different views. */
@@ -51,10 +55,17 @@ public enum StatusCode {
     BACKLOG_TOO_OLD(Kind.REFUSAL),
     /** A target has spilled batches, parked keys or a resync of them in progress, so a switch would lose or reorder changes. */
     BACKLOG_SPILLED(Kind.REFUSAL),
+    /** A source holds more outstanding obligations of the epoch than {@code switchyard.drain.max-backlog}, which refuses a switch (R-PRX-162, R-STA-47). */
+    BACKLOG_TOO_LARGE(Kind.REFUSAL),
     /** The spill of a target has a record that cannot be read, which stops the target's delivery until the controller restarts (R-PRX-80). */
     SPILL_FAULT(Kind.REFUSAL),
-    /** The outbox of a cluster has an entry, a dead letter included, which a cutover and the closing step of a drain wait for (R-PRX-112). */
-    OUTBOX_NOT_EMPTY(Kind.REFUSAL),
+    /**
+     * An outbox entry that a source committed before the switch has not been accepted by the controller's current queue toward the other cluster within the entry
+     * step, or the source holds more outstanding entries than one check reads (R-PRX-156, R-PRX-112).
+     */
+    OUTBOX_NOT_ACCEPTED(Kind.REFUSAL),
+    /** A source has failed deliveries that it has not acknowledged yet, so it has not sent them again (R-DLV-32, R-PRX-154). */
+    FAILURE_NOT_ACKNOWLEDGED(Kind.REFUSAL),
     /** A cluster's capture record or one of its nodes does not use the proxy route, which a cutover needs (R-PRX-111). */
     ROUTE_NOT_PROXY(Kind.REFUSAL),
     /** The entry step of another cutover request is running. */
@@ -81,8 +92,16 @@ public enum StatusCode {
     PURGE_READY_TARGET(Kind.REFUSAL),
     /** The state file cannot be written, so the proxy keeps the previous state (503). */
     STATE_FILE_NOT_WRITABLE(Kind.REFUSAL),
+    /** The serving cluster did not commit the routing decision of the change, so the controller keeps the previous state (503, R-PRX-157). */
+    DECISION_NOT_COMMITTED(Kind.REFUSAL),
     /** The queue of the target cluster is full (503). */
     QUEUE_FULL(Kind.REFUSAL),
+    /** The controller has no established recording epoch, or the batch belongs to another one (409, R-ING-7). */
+    EPOCH_MISMATCH(Kind.REFUSAL),
+    /** The batch's {@code Switchyard-Accept-By} deadline is missing, malformed or past at admission (409, R-ING-9). */
+    ACCEPT_BY_PASSED(Kind.REFUSAL),
+    /** The batch expected another incarnation of the target's queue than the current one (409, R-ING-10). */
+    QUEUE_CHANGED(Kind.REFUSAL),
     /** A write that changes structure, which Switchyard does not replicate, while Switchyard records. */
     STRUCTURAL_FREEZE(Kind.REFUSAL),
     /** A write to the UMA resources, permissions and policies of users, which Switchyard does not replicate, while Switchyard records. */

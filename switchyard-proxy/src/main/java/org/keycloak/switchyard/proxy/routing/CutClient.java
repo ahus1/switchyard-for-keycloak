@@ -22,7 +22,7 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 
 /**
  * The cut routes of the sources for {@link SwitchEntry} (R-PRX-156, R-SPI-93): a take answers its cut, or its refusal with {@code 409}; any other
- * answer, such as the {@code 503} of an unreadable outbox, fails the stage. Staged until T-432 wires it to the switch.
+ * answer, such as the {@code 503} of an unreadable outbox, fails the stage.
  */
 public final class CutClient implements SwitchEntry.Sources, AutoCloseable {
 

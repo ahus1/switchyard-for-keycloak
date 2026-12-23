@@ -26,7 +26,6 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
-import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -54,7 +53,6 @@ public class Deliverer {
     private final ClusterVersions versions;
     private final Tracing tracing;
     private final QueueMetrics metrics;
-    private final ParkedKeyResync resync;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failureLog = new RateLimitedLog(LOG);
@@ -63,7 +61,7 @@ public class Deliverer {
 
     @Inject
     public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing,
-            QueueMetrics metrics, ParkedKeyResync resync) {
+            QueueMetrics metrics) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;
@@ -71,7 +69,6 @@ public class Deliverer {
         this.versions = versions;
         this.tracing = tracing;
         this.metrics = metrics;
-        this.resync = resync;
         var clientOptions = new WebClientOptions();
         this.client = WebClient.wrap(HttpClients.create(vertx, clientOptions,
                 new PoolOptions().setHttp1MaxSize(config.delivery().concurrency()),
@@ -177,8 +174,7 @@ public class Deliverer {
                 spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
-                LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s; to resync, send %s", target, queued.batch().batchId(), seqId, reason,
-                        resyncBody(queued));
+                LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s", target, queued.batch().batchId(), seqId, reason);
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
                 outcome = DeliveryOutcome.FAILED;
                 spanOutcome = "failed";
@@ -206,37 +202,18 @@ public class Deliverer {
         return outcome;
     }
 
-    /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each with its resync body (R-DLV-5). */
+    /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each without its content (R-DLV-5). */
     void expire(ClusterName target, boolean ready) {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
             metrics.attempt(target, DeliveryOutcome.FAILED);
-            LOG.errorf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
-                    batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
-            toOutbox(batch);
+            LOG.errorf("Gave up delivering batch %s (seqId %d) to cluster %s: %s", batch.batchId(), batch.seqId(), target, batch.reason());
         }
     }
 
-    /** R-PRX-79: a batch whose write to the target's spill failed is counted as failed, as a batch given up is, and logged with its resync body and sent to the outbox. */
+    /** R-PRX-79: a batch whose write to the target's spill failed is counted as failed and logged, as a batch given up is. */
     private void writeFailed(ClusterName target, FailedBatch batch) {
         metrics.attempt(target, DeliveryOutcome.FAILED);
-        LOG.errorf("Gave up spilling batch %s (seqId %d) for cluster %s: %s; to resync, send %s",
-                batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
-        toOutbox(batch);
-    }
-
-    /** R-DLV-20: the source's extension writes outbox entries for the dropped batch's users and sessions, which heals the batch from the source's current state. */
-    private void toOutbox(FailedBatch batch) {
-        if (batch.sourceCluster() != null && batch.resync() != null) {
-            resync.requestOutbox(batch.sourceCluster(), batch.realm(), batch.resync());
-        }
-    }
-
-    private String resyncJson(FailedBatch batch) {
-        try {
-            return mapper.writeValueAsString(batch.resync());
-        } catch (Exception e) {
-            return "{}";
-        }
+        LOG.errorf("Gave up spilling batch %s (seqId %d) for cluster %s: %s", batch.batchId(), batch.seqId(), target, batch.reason());
     }
 
     private Duration backoff(int attempt) {
@@ -259,14 +236,6 @@ public class Deliverer {
             }
         }
         return cause == null ? "unknown error" : cause.getClass().getSimpleName();
-    }
-
-    private String resyncBody(QueuedBatch queued) {
-        try {
-            return mapper.writeValueAsString(BatchSummary.of(queued.batch().batchId(), queued.batch().realm(), queued.batch().items()).resync());
-        } catch (Exception e) {
-            return "{}";
-        }
     }
 
     private String rejectionReason(HttpResponse<Buffer> response) {

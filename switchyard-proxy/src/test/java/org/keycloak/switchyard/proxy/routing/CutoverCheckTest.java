@@ -2,7 +2,9 @@
 package org.keycloak.switchyard.proxy.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
@@ -48,12 +50,18 @@ class CutoverCheckTest {
         assertEquals(List.of(), refusals(Mode.BLUE, captures));
     }
 
+    // R-PRX-156, R-PRX-162: an outbox with entries refuses nothing, a reported backlog above the limit does, and only the route allows the handover
     @Test
-    void refusesTheRouteBeforeTheOutboxAndLeavesADrainAlone() {
+    void refusesTheRouteAndABacklogAboveTheLimitButNotAnOutboxWithEntries() {
         var captures = Map.of(ClusterName.BLUE, observed(ClusterName.BLUE, CaptureRoute.DIRECT, new OutboxSummary(1, 0, 1L)),
                 ClusterName.GREEN, observed(ClusterName.GREEN, CaptureRoute.PROXY, new OutboxSummary(0, 2, 1L)));
-        assertEquals(List.of(new Blocker(StatusCode.ROUTE_NOT_PROXY, ClusterName.BLUE), new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.BLUE),
-                new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.GREEN)), refusals(Mode.BLUE, captures));
+        var route = List.of(new Blocker(StatusCode.ROUTE_NOT_PROXY, ClusterName.BLUE));
+        assertEquals(route, refusals(Mode.BLUE, captures));
+        assertTrue(CutoverCheck.canStartHandover(Mode.BLUE, Mode.GREEN, CaptureRoute.DIRECT, route));
+
+        var backlog = CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, captures::get, c -> List.of(), c -> null, c -> c == ClusterName.GREEN);
+        assertEquals(List.of(new Blocker(StatusCode.ROUTE_NOT_PROXY, ClusterName.BLUE), new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)), backlog);
+        assertFalse(CutoverCheck.canStartHandover(Mode.BLUE, Mode.GREEN, CaptureRoute.DIRECT, backlog));
         assertEquals(List.of(), refusals(Mode.DRAINING_TO_BLUE, captures).stream().filter(b -> b.code() != StatusCode.TRANSITION_NOT_ALLOWED).toList());
     }
 
@@ -67,7 +75,7 @@ class CutoverCheckTest {
         assertEquals(StatusCode.BACKLOG_SPILLED, CutoverCheck.spillRefusal(stats(null, 3), false));
         assertNull(CutoverCheck.spillRefusal(stats(null, 0), false));
         assertEquals(List.of(new Blocker(StatusCode.SPILL_FAULT, ClusterName.GREEN)), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, captures::get, c -> List.of(),
-                c -> c == ClusterName.GREEN ? CutoverCheck.spillRefusal(faulted, false) : null));
+                c -> c == ClusterName.GREEN ? CutoverCheck.spillRefusal(faulted, false) : null, c -> false));
     }
 
     private static TargetStats stats(TargetStats.SpillFault fault, long spilled) {

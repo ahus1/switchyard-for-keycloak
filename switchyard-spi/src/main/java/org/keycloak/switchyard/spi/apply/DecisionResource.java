@@ -12,7 +12,7 @@ import org.keycloak.switchyard.spi.store.StateStore;
 /**
  * Commits or copies the controller's routing decision in this cluster's database before the controller publishes it (R-PRX-157), and reads the
  * stored decision fresh, so an uncertain commit can be resolved (R-PRX-161). The commit is stored in a transaction of its own that ends before
- * the answer. Staged until T-432.
+ * the answer.
  */
 final class DecisionResource {
 

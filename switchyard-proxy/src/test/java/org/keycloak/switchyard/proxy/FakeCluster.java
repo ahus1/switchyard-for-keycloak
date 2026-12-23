@@ -12,7 +12,7 @@ import io.vertx.core.http.HttpServer;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
-/** A stub cluster with a capture endpoint like the SPI's (R-WIRE-12) that the test can start late and stop. */
+/** A stub cluster with a capture endpoint and a decision route like the SPI's (R-WIRE-12, R-PRX-157) that the test can start late and stop. */
 public final class FakeCluster {
 
     private final Vertx vertx;
@@ -37,6 +37,9 @@ public final class FakeCluster {
     public volatile int applyStatus = 404;
     public final java.util.concurrent.atomic.AtomicInteger applies = new java.util.concurrent.atomic.AtomicInteger();
     public final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
+    /** The decision route; a stored cluster starts with {@link FakeDecisions#seed} toward BLUE in its capture state. */
+    public final FakeDecisions decisions;
+    public final FakeCut cut = new FakeCut();
     public volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
 
     /** A request to the resync endpoint of the extension (R-RSY-8). */
@@ -52,6 +55,17 @@ public final class FakeCluster {
         this.port = port;
         this.state = state;
         this.stored = stored;
+        this.decisions = new FakeDecisions(decision -> {
+            posts.add(decision.captureState());
+            routePosts.add(decision.route().wireValue());
+            this.state = decision.captureState();
+            this.stored = true;
+            this.route = decision.route().wireValue();
+        });
+        decisions.accepts = () -> acceptsCapture;
+        if (stored) {
+            decisions.store(FakeDecisions.seed(ClusterName.BLUE, state));
+        }
     }
 
     public void start() throws Exception {
@@ -69,6 +83,18 @@ public final class FakeCluster {
                             request.response().setStatusCode(answer.status()).end(answer.body());
                         }
                     });
+                    return;
+                }
+                if (cut.handle(request)) {
+                    return;
+                }
+                if (request.path().equals(FakeDecisions.PATH)) {
+                    if (request.method().name().equals("POST")) {
+                        postsArrived.incrementAndGet();
+                        postHold.thenRun(() -> decisions.handle(request, body));
+                    } else {
+                        hold.thenRun(() -> decisions.handle(request, body));
+                    }
                     return;
                 }
                 if (request.method().name().equals("POST") && request.path().equals("/realms/master/switchyard/apply")) {

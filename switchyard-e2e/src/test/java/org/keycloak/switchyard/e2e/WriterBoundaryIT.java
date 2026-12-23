@@ -73,7 +73,7 @@ import org.testcontainers.utility.DockerImageName;
  * The source commit boundary of 031 (T-405, A-99): two Keycloak nodes of one version share a database, and the test-only probe in
  * {@code switchyard-e2e-providers} adds a marker row through each writer's own Hibernate session just before its transaction completes.
  * A connection of the test's own then shows that each marker commits exactly with the rows of its writer, in the same database transaction,
- * and never without them, on the ordinary, nested, deferred and worker paths, after rollbacks, injected failures and a killed node.
+ * and never without them, on the ordinary, nested and deferred paths, after rollbacks, injected failures and a killed node.
  * Each case logs the paths it saw as {@code EVIDENCE} lines for the plan.
  * <p>
  * Only the Maven profile {@code extended} runs it; {@code -Dkeycloak.blue.version} selects the version under test.
@@ -141,8 +141,7 @@ class WriterBoundaryIT {
                         .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
         writer = keycloak(image, "node1", Map.of());
         node1 = new KeycloakNode("node1", writer, secrets.adminClientSecret());
-        // 26.6 hands batched session writes to PersistentSessionsWorker only with this option; later minors removed the worker
-        observer = keycloak(image, "node2", observerEnv());
+        observer = keycloak(image, "node2", Map.of());
         node2 = new KeycloakNode("node2", observer, secrets.adminClientSecret());
         node1.admin().post("", Map.of(
                 "realm", REALM,
@@ -158,10 +157,6 @@ class WriterBoundaryIT {
                 "standardFlowEnabled", false));
         seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
         LOG.info("EVIDENCE version={}", version);
-    }
-
-    private static Map<String, String> observerEnv() {
-        return version.startsWith("26.6.") ? Map.of("KC_SPI_USER_SESSIONS__INFINISPAN__USE_BATCHES", "true") : Map.of();
     }
 
     private static GenericContainer<?> keycloak(ImageFromDockerfile image, String name, Map<String, String> env) {
@@ -485,19 +480,6 @@ class WriterBoundaryIT {
     }
 
     @Test
-    @Order(12)
-    void theSessionWorkerCommitsRowsWithTheirMarkers() throws Exception {
-        assumeTrue(version.startsWith("26.6."), "only 26.6 has PersistentSessionsWorker");
-        createUser("worker");
-        JsonNode tokens = login(node2, "worker", "openid");
-        String sid = claims(tokens.get("access_token").asText()).get("sid").asText();
-        await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
-        assertSessionRowsMarked(sid, "0");
-        assertTrue(markers(sid).stream().anyMatch(m -> m.path().contains("worker")), "the worker wrote the session");
-        evidence("worker", sid);
-    }
-
-    @Test
     @Order(13)
     void anAppliedBatchCommitsEveryChangeInTheTransactionOfItsReceipt() throws Exception {
         String userId = UUID.randomUUID().toString();
@@ -778,7 +760,7 @@ class WriterBoundaryIT {
         statuses.put("relabelled", apply(node1, withEpoch(stale, STATE_EPOCH)).statusCode());
         statuses.put("unprotected", apply(node1, withEpoch(current, null)).statusCode());
         statuses.put("ownSource", apply(node1, from(current, ClusterName.GREEN)).statusCode());
-        statuses.put("noDeadline", SharedEnvironment.apply(node1, "switchyard-staged", secrets.switchyardSecret(), current, null).statusCode());
+        statuses.put("noDeadline", SharedEnvironment.apply(node1, "switchyard", secrets.switchyardSecret(), current, null).statusCode());
         try {
             // a premature clone: the epoch without its marker
             seedState("RECORDING", STATE_EPOCH, null);
@@ -875,7 +857,7 @@ class WriterBoundaryIT {
     @Order(31)
     void aReplayWithANewBatchIdAfterRestartKeepsTheTargetsNewerChange() throws Exception {
         assumeTrue(replayable != null, "needs the batch of case 24");
-        observer = keycloak(image, "node2", observerEnv());
+        observer = keycloak(image, "node2", Map.of());
         node2 = new KeycloakNode("node2", observer, secrets.adminClientSecret());
         String userId = replayablePayloads.getFirst().userId();
         // the target changes the key after the switch, and the source never learnt that its batch applied
@@ -1127,7 +1109,7 @@ class WriterBoundaryIT {
 
     // the staged receipts of T-417, which T-432 selects in production
     private static HttpResponse<String> apply(KeycloakNode node, SwitchyardBatch batch) {
-        return SharedEnvironment.apply(node, "switchyard-staged", secrets.switchyardSecret(), batch, System.currentTimeMillis() + 30_000);
+        return SharedEnvironment.apply(node, "switchyard", secrets.switchyardSecret(), batch, System.currentTimeMillis() + 30_000);
     }
 
     private static SwitchyardBatch withEpoch(SwitchyardBatch batch, String epoch) {

@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
@@ -41,7 +42,7 @@ final class PeerProbe {
 
     Result probe() {
         if (url == null) {
-            return new Result(false, clock.getAsLong());
+            return new Result(false, clock.getAsLong(), null);
         }
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
@@ -50,14 +51,14 @@ final class PeerProbe {
                 .build();
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            boolean reachable = response.statusCode() == 200
-                    && MAPPER.readValue(response.body(), CaptureReport.class).cluster() == peer;
-            return new Result(reachable, clock.getAsLong());
+            CaptureReport report = response.statusCode() == 200 ? MAPPER.readValue(response.body(), CaptureReport.class) : null;
+            boolean reachable = report != null && report.cluster() == peer;
+            return new Result(reachable, clock.getAsLong(), reachable && report.stored() ? report.record() : null);
         } catch (IOException e) {
-            return new Result(false, clock.getAsLong());
+            return new Result(false, clock.getAsLong(), null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Result(false, clock.getAsLong());
+            return new Result(false, clock.getAsLong(), null);
         }
     }
 
@@ -65,6 +66,7 @@ final class PeerProbe {
         return cluster == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
     }
 
-    record Result(boolean reachable, long checkedAt) {
+    /** The probe's answer; {@code record} is the other cluster's stored decision, {@code null} when it did not answer or has none stored. */
+    record Result(boolean reachable, long checkedAt, CaptureRecord record) {
     }
 }

@@ -29,12 +29,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
 import org.awaitility.Awaitility;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
@@ -42,7 +45,9 @@ import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.Refusals;
+import org.keycloak.switchyard.proxy.TestIngest;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.Mode;
@@ -60,11 +65,24 @@ import org.keycloak.switchyard.proxy.queue.QueueMetricsTest;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 @QuarkusTest
+@TestProfile(IngestionTest.Profile.class)
 class IngestionTest {
+
+    private static final int BLUE_PORT = 19121;
+    private static final int GREEN_PORT = 19122;
+
+    /** A controller of its own, so that it establishes the recording epoch of the stub clusters, whatever decision other tests left (R-ING-7). */
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of("switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT, "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT);
+        }
+    }
 
     private static final String SECRET = "Bearer test-secret-at-least-32-bytes-long";
 
@@ -95,10 +113,24 @@ class IngestionTest {
     @Inject
     Tracing tracing;
 
+    @Inject
+    RoutingDecisions decisions;
+
+    @Inject
+    ReadinessMonitor readiness;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
+    private String epoch;
+
+    @BeforeEach
+    void epochEstablished() throws Exception {
+        epoch = TestIngest.establish(decisions, readiness, BLUE_PORT, GREEN_PORT);
+    }
+
     private HttpResponse<String> post(String authorization, String body) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+        var source = java.util.regex.Pattern.compile("\"sourceCluster\":\"GREEN\"").matcher(body).find() ? ClusterName.GREEN : ClusterName.BLUE;
+        var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, source)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
@@ -113,7 +145,7 @@ class IngestionTest {
 
     private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), resync, null, null, null));
+                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), resync, null, epoch, null));
     }
 
     private long pending(ClusterName target) {
@@ -147,7 +179,7 @@ class IngestionTest {
     @Test
     void recordsNoSpanWhileTracingIsDisabled() throws Exception {
         spans.reset();
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+        var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.BLUE)
                 .header("Content-Type", "application/json")
                 .header("Authorization", SECRET)
                 .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
@@ -156,6 +188,32 @@ class IngestionTest {
         assertEquals(202, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
 
         assertTrue(spans.getFinishedSpanItems().isEmpty());
+    }
+
+    @Test
+    void refusesABatchOfAnotherEpochAWrongDeadlineOrAnotherQueueBeforeQueueingIt() throws Exception {
+        long before = pending(ClusterName.GREEN);
+        String queueId = store.queueId(ClusterName.GREEN);
+        String url = "http://localhost:" + controllerPort + "/q/switchyard/events";
+        String otherEpoch = envelope(ClusterName.BLUE).replace(epoch, "epoch-other");
+        String valid = envelope(ClusterName.BLUE);
+        var refusals = Map.of(
+                StatusCode.EPOCH_MISMATCH, TestIngest.admitted(HttpRequest.newBuilder(URI.create(url)), store, ClusterName.BLUE)
+                        .POST(HttpRequest.BodyPublishers.ofString(otherEpoch)),
+                StatusCode.ACCEPT_BY_PASSED, HttpRequest.newBuilder(URI.create(url)).header(WireHeaders.ACCEPT_BY, String.valueOf(System.currentTimeMillis() - 1))
+                        .header(WireHeaders.QUEUE_ID, queueId).POST(HttpRequest.BodyPublishers.ofString(valid)),
+                StatusCode.QUEUE_CHANGED, HttpRequest.newBuilder(URI.create(url)).header(WireHeaders.ACCEPT_BY, String.valueOf(System.currentTimeMillis() + 60_000))
+                        .header(WireHeaders.QUEUE_ID, "another-queue").POST(HttpRequest.BodyPublishers.ofString(valid)));
+        for (var refusal : refusals.entrySet()) {
+            var response = http.send(refusal.getValue().header("Content-Type", "application/json").header("Authorization", SECRET).build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            assertEquals(409, response.statusCode(), refusal.getKey() + " " + response.body());
+            var body = mapper.readTree(response.body());
+            assertEquals(refusal.getKey().name(), body.path("code").asText());
+            assertEquals(queueId, body.path("queueId").asText(), "the extension refreshes its expected queue from the answer (R-ING-10)");
+        }
+        assertEquals(before, pending(ClusterName.GREEN), "a refused batch is not queued");
     }
 
     @Test
@@ -313,8 +371,7 @@ class IngestionTest {
             readiness.update(ClusterName.BLUE, true);
             readiness.update(ClusterName.GREEN, true);
             QueueMetrics metrics = QueueMetricsTest.create(registry, config, own);
-            deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics,
-                    new org.keycloak.switchyard.proxy.queue.ParkedKeyResync(vertx, config, own, readiness, mapper));
+            deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics);
             Predicate<ClusterName> gate = deliverable == null ? readiness::isReady : deliverable;
             worker = new DeliveryWorker(vertx, config, own, readiness, deliverer, gate);
             worker.start();

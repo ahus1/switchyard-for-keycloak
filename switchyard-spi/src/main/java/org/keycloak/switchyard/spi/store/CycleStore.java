@@ -19,8 +19,7 @@ import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
 /**
  * Keeps the outbox to the local source's running cycle: turns the work a clone copied from the other source into receipts, and removes the
  * work, dead letters, cuts and receipts of cycles that the stored state shows have ended (R-SPI-85, R-SPI-87, R-SPI-105, R-CAP-28).
- * Every method runs in the caller's transaction. Staged until T-432 runs the isolation at startup before apply accepts batches, and the
- * cleanup on sleep, at startup and periodically.
+ * Every method runs in the caller's transaction; {@link Cycles} runs it in transactions of their own.
  */
 public final class CycleStore {
 

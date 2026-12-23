@@ -40,7 +40,12 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
+            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge) {
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+                boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, clockDiffers, false);
+        }
+
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight, boolean resyncRunning) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, false);
@@ -84,17 +89,22 @@ public final class Advice {
      * {@code waitingForFreeze} is the number of proxies a pending recording start waits for, {@code waitingForReturn} those that have not applied the return from a drain,
      * and {@code lostContactDelaying} those that lost contact and hold something back; none of them is proven stopped.
      */
-    record ControllerInput(boolean pendingStart, long waitingForFreeze, long waitingForReturn, long lostContactDelaying) {
+    record ControllerInput(boolean pendingStart, long waitingForFreeze, long waitingForReturn, long lostContactDelaying, Boolean cloneReady,
+            boolean closingUnsettled) {
 
-        static ControllerInput of(ControllerStatus.View view) {
+        /**
+         * @param cloneReady       whether the recording epoch's active source may be cloned, {@code null} while no epoch is established (R-STA-42)
+         * @param closingUnsettled whether the closing step's check of the drained-from cluster holds it (R-PRX-159)
+         */
+        static ControllerInput of(ControllerStatus.View view, Boolean cloneReady, boolean closingUnsettled) {
             if (view == null) {
-                return null;
+                return cloneReady == null && !closingUnsettled ? null : new ControllerInput(false, 0, 0, 0, cloneReady, closingUnsettled);
             }
             boolean start = view.pendingCapture() != null && view.pendingCapture().target() == CaptureState.RECORDING;
             long lost = view.proxies().stream().filter(p -> p.connection() == ControllerStatus.Connection.LOST_CONTACT
                     && p.delays().stream().anyMatch(d -> d != ControllerStatus.Delay.RULES)).count();
             return new ControllerInput(start, start ? view.pendingCapture().waitingFor().size() : 0,
-                    view.returnBarrier() == null ? 0 : view.returnBarrier().waitingFor().size(), lost);
+                    view.returnBarrier() == null ? 0 : view.returnBarrier().waitingFor().size(), lost, cloneReady, closingUnsettled);
         }
     }
 
@@ -164,10 +174,8 @@ public final class Advice {
                 if (servedInput.stats().pending() + servedInput.stats().inFlight() > 0) {
                     waits.add(new Blocker(StatusCode.PENDING_BATCHES, served));
                 }
-                for (ClusterName cluster : ClusterName.values()) {
-                    if (clusters.get(cluster).observed().outboxNotEmpty()) {
-                        waits.add(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, cluster));
-                    }
+                if (controller != null && controller.closingUnsettled()) {
+                    waits.add(new Blocker(StatusCode.OUTBOX_UNSETTLED, origin));
                 }
             }
             steps.add(new Step(StatusCode.FINISH_SWITCH, served, closing ? null : cutover(finish, "0s"), List.copyOf(waits), null));
@@ -189,6 +197,9 @@ public final class Advice {
             }
             if (servedInput.nodes().stream().anyMatch(CacheClusterSummary::split)) {
                 cloneBlockers.add(new Blocker(StatusCode.SPLIT_VIEW, served));
+            }
+            if (controller != null && Boolean.FALSE.equals(controller.cloneReady())) {
+                cloneBlockers.add(new Blocker(StatusCode.CLONE_NOT_READY, served));
             }
             steps.add(new Step(StatusCode.CLONE_DATABASE, served, null, List.copyOf(cloneBlockers), notBefore));
         }
@@ -217,7 +228,8 @@ public final class Advice {
     /** The reasons the proxy refuses the request for {@code requested} now. */
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats(), clusters.get(c).resyncRunning()));
+                c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats(), clusters.get(c).resyncRunning()),
+                c -> clusters.get(c).backlogTooLarge());
     }
 
     /** An extension of another Switchyard version (R-STA-10) or a node whose clock differs from the proxy's (R-PRE-17) blocks a wake and the start of a cutover. */
@@ -279,9 +291,11 @@ public final class Advice {
                         : "batches are queued for " + name;
                 case BACKLOG_SPILLED -> "the queue or the parked keys of " + name + " are spilled to disk";
                 case SPILL_FAULT -> "the spill of " + name + " cannot be read until the controller restarts";
-                case OUTBOX_NOT_EMPTY -> "the outbox of " + name + " has entries";
+                case BACKLOG_TOO_LARGE -> "the outbox of " + name + " holds more entries than switchyard.drain.max-backlog";
+                case OUTBOX_UNSETTLED -> "the controller has not accepted every outbox entry of " + name;
                 case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
                 case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
+                case CLONE_NOT_READY -> "Switchyard has not marked the database of " + name + " ready to clone";
                 case FAILED_BATCHES -> "batches for " + name + " failed";
                 case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
                 case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;

@@ -19,7 +19,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 
 /**
  * The seams of {@link GroupDispatch} in Keycloak: transactions of their own, which suspend a surrounding JTA transaction, and the race guard
- * with the snapshots read under its locks (R-SPI-32, R-SPI-73). Staged: nothing in production calls it yet (T-432).
+ * with the snapshots read under its locks (R-SPI-32, R-SPI-73).
  */
 public final class KeycloakDispatch {
 

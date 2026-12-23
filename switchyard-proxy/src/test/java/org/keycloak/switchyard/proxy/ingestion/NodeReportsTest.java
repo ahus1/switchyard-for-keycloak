@@ -602,15 +602,16 @@ class NodeReportsTest {
     void storesAReportWithTheSecret() throws Exception {
         var response = post(mapper.writeValueAsString(report(ClusterName.BLUE, "http-ok", 1, CaptureState.RECORDING)), SECRET);
 
-        assertEquals(204, response.statusCode());
+        assertEquals(200, response.statusCode());
         assertTrue(stored("http-ok"));
+        assertFalse(mapper.readTree(response.body()).path("queueId").asText().isEmpty(), "the reply names the queue the node dispatches to (R-ING-8)");
     }
 
     @Test
     void departureRequiresAuthenticationAndAProcessIncarnation() throws Exception {
         var node = "http-departure";
         var normal = counting(ClusterName.BLUE, node, UUID.randomUUID(), 1, 0, 0);
-        assertEquals(204, post(mapper.writeValueAsString(normal), SECRET).statusCode());
+        assertEquals(200, post(mapper.writeValueAsString(normal), SECRET).statusCode());
         var departure = mapper.writeValueAsString(normal.asDeparture());
 
         assertEquals(401, post(departure, null).statusCode());

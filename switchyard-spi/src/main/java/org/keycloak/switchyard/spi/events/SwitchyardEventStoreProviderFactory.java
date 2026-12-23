@@ -10,7 +10,7 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.provider.ProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.Wrapping;
-import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.WriterCapture;
 import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 
 /**
@@ -26,11 +26,11 @@ public final class SwitchyardEventStoreProviderFactory implements EventStoreProv
     public EventStoreProvider create(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
         String id = delegateId(factory);
-        Dispatcher dispatcher = SwitchyardSingleUseObjectProviderFactory.dispatcher(factory);
-        if (dispatcher == null) {
+        WriterCapture writer = SwitchyardSingleUseObjectProviderFactory.writer(factory);
+        if (writer == null) {
             return session.getProvider(EventStoreProvider.class, id);
         }
-        StoredEvents capture = new StoredEvents(session, dispatcher);
+        StoredEvents capture = new StoredEvents(session, writer);
         // JpaEventStoreProviderFactory.invalidate casts the session's store to its class to clear expired admin events (KF-14)
         if (JPA.equals(id)) {
             return new SwitchyardJpaEventStoreProvider(session, session.getProvider(JpaConnectionProvider.class).getEntityManager(), capture);

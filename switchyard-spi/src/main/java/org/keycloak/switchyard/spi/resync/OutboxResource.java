@@ -142,9 +142,6 @@ public final class OutboxResource {
         if (outbox.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
         }
-        if (!outbox.get().durable()) {
-            return error(409, "no_outbox", "this Keycloak version has no outbox table; the extension logs what it cannot send instead");
-        }
         return null;
     }
 

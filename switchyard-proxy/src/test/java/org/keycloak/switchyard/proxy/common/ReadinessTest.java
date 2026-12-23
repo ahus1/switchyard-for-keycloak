@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -28,7 +27,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
-import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 
 /** A cluster is ready exactly while its capture report answers 200 with a report (R-DLV-1, R-DLV-11). */
 class ReadinessTest {
@@ -69,7 +67,7 @@ class ReadinessTest {
         }).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         readiness = new ReadinessMonitor();
         versions = new ClusterVersions();
-        monitor = new CaptureMonitor(vertx, config(Map.of()), new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, new ObjectMapper(),
+        monitor = new CaptureMonitor(vertx, config(Map.of()), readiness, new ObjectMapper(),
                 versions);
     }
 
@@ -156,8 +154,7 @@ class ReadinessTest {
         };
         java.util.logging.Logger logger = java.util.logging.Logger.getLogger(CaptureMonitor.class.getName());
         logger.addHandler(handler);
-        CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of()),
-                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(), new ObjectMapper(), new ClusterVersions());
+        CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of()), new ReadinessMonitor(), new ObjectMapper(), new ClusterVersions());
         try {
             withOption.start();
         } finally {

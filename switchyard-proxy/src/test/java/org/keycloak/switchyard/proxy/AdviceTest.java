@@ -351,27 +351,25 @@ class AdviceTest {
                 Advice.sentence(waiting, c -> 0, NOW));
     }
 
-    // R-PRX-112
+    // R-PRX-156, R-PRX-159, R-PRX-162
     @Test
-    void aCutoverAndTheClosingStepWaitForEmptyOutboxesOfBothClusters() {
-        var dead = withOutbox(new OutboxSummary(0, 1, 1L));
-        assertEquals(List.of(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.GREEN)),
-                CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> c == ClusterName.GREEN ? dead : healthy().observed(), c -> List.of()));
-        assertEquals(List.of(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.BLUE)),
-                CutoverCheck.refusals(Mode.GREEN, Mode.BLUE, c -> true, c -> c == ClusterName.BLUE ? withOutbox(new OutboxSummary(2, 0, 1L)) : healthy().observed(), c -> List.of()));
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> withOutbox(OutboxSummary.EMPTY), c -> List.of()));
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> List.of()), "no outbox reported blocks nothing");
-        var unreachable = new ObservedCapture(dead.report(), false, "down");
-        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN), new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.GREEN)),
-                CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> c != ClusterName.GREEN, c -> c == ClusterName.GREEN ? unreachable : healthy().observed(), c -> List.of()).stream()
-                        .filter(b -> b.code() != StatusCode.CLUSTER_NOT_RECORDING).toList());
+    void anOutboxWithEntriesBlocksNothingButABacklogAboveTheLimitAndAnUnsettledClosingStepDo() {
+        var dead = withOutbox(new OutboxSummary(2, 1, 1L));
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of()));
+        assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)),
+                CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of(), c -> null, c -> c == ClusterName.GREEN));
+        var large = new Advice.ClusterInput(true, dead, healthy().stats(), 0, List.of(), false, 0, false, false, true);
+        var blocked = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), large), StatusCode.SWITCH);
+        assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)), blocked.blockedBy());
+        assertTrue(Advice.sentence(blocked, c -> 0, NOW).contains("the outbox of GREEN holds more entries than switchyard.drain.max-backlog"));
 
         var base = state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
         var closing = new StateStore.State(base.mode(), base.capture(), base.changedAt(), base.changedBy(), base.captureChangedAt(), NOW.minusSeconds(1), base.timeline());
         var blue = new Advice.ClusterInput(true, dead, healthy().stats(), 0);
-        var waiting = step(advice(closing, blue, healthy()), StatusCode.FINISH_SWITCH);
-        assertEquals(List.of(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.BLUE)), waiting.blockedBy());
-        assertTrue(Advice.sentence(waiting, c -> 0, NOW).contains("Not yet: the outbox of BLUE has entries."));
+        assertEquals(List.of(), step(advice(closing, blue, healthy()), StatusCode.FINISH_SWITCH).blockedBy());
+        var waiting = step(Advice.of(closing, clusters(blue, healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0, null, true)), StatusCode.FINISH_SWITCH);
+        assertEquals(List.of(new Blocker(StatusCode.OUTBOX_UNSETTLED, ClusterName.BLUE)), waiting.blockedBy());
+        assertTrue(Advice.sentence(waiting, c -> 0, NOW).contains("Not yet: the controller has not accepted every outbox entry of BLUE."));
     }
 
     @Test
@@ -386,7 +384,7 @@ class AdviceTest {
 
     @Test
     void aPendingStartOffersCancellingAndBlocksAnotherWakeUntilTheProxiesApplied() {
-        var controller = new Advice.ControllerInput(true, 2, 0, 0);
+        var controller = new Advice.ControllerInput(true, 2, 0, 0, null, false);
         var steps = Advice.of(state(Mode.BLUE, CaptureState.SLEEPING, null), clusters(healthy(), healthy()), NOW, controller);
 
         assertEquals(List.of(StatusCode.CANCEL_WAKE, StatusCode.WAKE), codes(steps));
@@ -404,18 +402,18 @@ class AdviceTest {
         var switched = new Timeline.Entry(NOW.minus(Duration.ofHours(1)), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null);
         var state = state(Mode.GREEN, CaptureState.RECORDING, woke, new Timeline(List.of(switched), 0));
 
-        var waiting = step(Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 0)), StatusCode.SLEEP);
+        var waiting = step(Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 0, null, false)), StatusCode.SLEEP);
         assertEquals(List.of(new Blocker(StatusCode.PROXY_NOT_APPLIED, null)), waiting.blockedBy());
         assertTrue(waiting.command().contains("{\"state\":\"SLEEPING\"}"), "the controller still refuses it, the blocker says why");
 
-        var quiet = Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0));
+        var quiet = Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0, null, false));
         assertEquals(codes(advice(state, healthy(), healthy())), codes(quiet));
         assertTrue(step(quiet, StatusCode.SLEEP).blockedBy().isEmpty());
     }
 
     @Test
     void aProxyThatLostContactAndDelaysAStepIsToBeCheckedAndFencedFirstNeverAssumedStopped() {
-        var steps = Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 1));
+        var steps = Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 1, null, false));
 
         var check = step(steps, StatusCode.CHECK_PROXY);
         assertEquals(StatusCode.CHECK_PROXY, steps.get(steps.size() - 1).code());
@@ -424,7 +422,7 @@ class AdviceTest {
         String sentence = Advice.sentence(check, c -> 0, NOW);
         assertTrue(sentence.contains("fence it outside Switchyard"), sentence);
         assertTrue(sentence.contains("a timeout does not show that it stopped"), sentence);
-        assertNull(step(Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0)),
+        assertNull(step(Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0, null, false)),
                 StatusCode.CHECK_PROXY));
     }
 

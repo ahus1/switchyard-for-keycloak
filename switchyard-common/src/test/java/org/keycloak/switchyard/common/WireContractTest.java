@@ -392,6 +392,7 @@ class WireContractTest {
         UUID attempt = UUID.randomUUID();
         assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", UUID.randomUUID()))));
         assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem(null, null))));
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, null, null, protectedItem("o1", UUID.randomUUID()))), "an echo");
     }
 
     @Test
@@ -400,7 +401,8 @@ class WireContractTest {
         SwitchyardItem protectedItem = protectedItem("o1", UUID.randomUUID());
         assertEquals(List.of("missing recordingEpoch"), WireValidation.strict(protectedBatch(null, attempt, null, protectedItem)));
         assertEquals(List.of("recordingEpoch is not a UUID"), WireValidation.strict(protectedBatch("epoch-1", attempt, null, protectedItem)));
-        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, null, protectedItem)));
+        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, Boolean.TRUE, protectedItem(null, null))));
+        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, null)));
         assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem(null, UUID.randomUUID()))).size());
         assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", null))).size());
         assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem("o1", null))).size());

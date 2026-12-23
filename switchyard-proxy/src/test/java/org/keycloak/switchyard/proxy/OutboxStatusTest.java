@@ -22,18 +22,16 @@ class OutboxStatusTest {
     // R-STA-31, R-STA-33
     @Test
     void anEmptyOutboxIsNotUnavailableAndAnUnsupportedOneIsNotEmpty() {
-        assertEquals(State.REPORTED, OutboxStatus.of(observed(true, OutboxSummary.EMPTY), "26.7.0").state());
-        assertEquals(State.REPORTED, OutboxStatus.of(observed(true, new OutboxSummary(1, 0, 5L)), null).state());
-        assertEquals(State.UNAVAILABLE, OutboxStatus.of(observed(true, null), "26.7.0").state(), "26.7 and later has an outbox that no node has counted yet");
-        assertEquals(State.UNAVAILABLE, OutboxStatus.of(observed(true, null), null).state(), "an unknown release is not known to have none");
-        assertEquals(State.UNAVAILABLE, OutboxStatus.of(new ObservedCapture(null, false, "no answer"), "26.8.1").state());
-        assertEquals(State.UNSUPPORTED, OutboxStatus.of(observed(true, null), "26.6.4").state());
-        assertNull(OutboxStatus.of(observed(true, null), "26.6.4").counts());
+        assertEquals(State.REPORTED, OutboxStatus.of(observed(true, OutboxSummary.EMPTY)).state());
+        assertEquals(State.REPORTED, OutboxStatus.of(observed(true, new OutboxSummary(1, 0, 5L))).state());
+        assertEquals(State.UNAVAILABLE, OutboxStatus.of(observed(true, null)).state(), "an outbox that no node has counted yet");
+        assertEquals(State.UNAVAILABLE, OutboxStatus.of(new ObservedCapture(null, false, "no answer")).state());
+        assertNull(OutboxStatus.of(observed(true, null)).counts());
     }
 
     @Test
     void aClusterThatStopsAnsweringKeepsItsLastCountsAsStaleNotCurrent() {
-        var stale = OutboxStatus.of(observed(false, new OutboxSummary(2, 1, 5L)), "26.7.0");
+        var stale = OutboxStatus.of(observed(false, new OutboxSummary(2, 1, 5L)));
         assertEquals(State.STALE, stale.state());
         assertEquals(2, stale.counts().pending());
     }

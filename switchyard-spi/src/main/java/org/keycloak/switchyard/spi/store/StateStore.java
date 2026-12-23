@@ -18,7 +18,7 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 /**
  * Reads and conditionally commits the cluster's routing and capture decision in {@code SWITCHYARD_STATE} (R-CAP-1, R-CAP-27, R-CAP-30, R-PRX-157).
  * A decision never sets the clone-ready marker; only the marker barrier on the active source does, through {@link CloneBarrier} (R-CAP-26).
- * Every method runs in the caller's transaction. Staged next to {@code CaptureSwitch}'s capture record until T-432 wires it into production.
+ * Every method runs in the caller's transaction.
  */
 public final class StateStore {
 

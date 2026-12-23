@@ -72,30 +72,27 @@ class OperatingIT {
         assertEquals("SLEEPING", slept.get("capture").asText());
         awaitState(environment.blueNode(), "SLEEPING");
         awaitState(environment.greenNode(), "SLEEPING");
+        // R-CAP-28: the sleep is a decision of its own, stored on the serving cluster and copied to the other, and it ends the epoch
         JsonNode asleep = report(environment.blueNode());
-        assertFalse(asleep.get("stored").asBoolean(), "a sleeping cluster reports no record");
-        assertTrue(asleep.path("ageMillis").isNull() || asleep.path("ageMillis").isMissingNode(), "and no age");
-        assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "sleeping removes the capture record");
-        // a SLEEPING record that an earlier release stored counts as asleep, and the next change removes it
-        environment.queryBlueDatabase("INSERT INTO server_config (server_config_key, value, version) VALUES ('switchyard.capture', "
-                + "'{\"state\":\"SLEEPING\",\"storedAt\":1}', 0)");
-        JsonNode old = report(environment.blueNode(), "{\"state\":\"SLEEPING\"}");
-        assertFalse(old.get("stored").asBoolean());
-        assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "the record of an earlier release is removed");
+        assertTrue(asleep.get("stored").asBoolean(), "the sleep is stored as a decision");
+        assertFalse(asleep.get("record").hasNonNull("recordingEpoch"), () -> "the sleep ends the recording epoch: " + asleep);
+        assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "no capture record in SERVER_CONFIG");
         long toGreen = accepted("GREEN");
         long toBlue = accepted("BLUE");
         new Browser(proxy.publicUrl(), proxy.publicUrl()).login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
         assertEquals(toGreen, accepted("GREEN"), "no batch for GREEN while asleep");
         assertEquals(toBlue, accepted("BLUE"), "no batch for BLUE while asleep");
 
+        // R-CAP-25, R-CAP-27: a wake records only on the serving cluster; the running GREEN stays asleep until a clone replaces it
         proxy.capture("RECORDING");
         awaitState(environment.blueNode(), "RECORDING");
-        awaitState(environment.greenNode(), "RECORDING");
+        assertEquals("SLEEPING", report(environment.greenNode()).get("record").get("state").asText(), "the wake does not reach GREEN");
 
         // Step 3: GREEN does not run, and its database is a fresh clone; awake, a login is queued for GREEN before it completes (R-E2E-1 steps 1 to 4).
         awaitDelivered();
         environment.stopGreen();
         Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
+        environment.awaitCloneReady();
         environment.cloneBlueDatabase();
         JsonNode tokens = browser.login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
@@ -199,6 +196,10 @@ class OperatingIT {
         JsonNode status = proxy.status();
         if (!"RECORDING".equals(status.path("capture").asText())) {
             proxy.capture("RECORDING");
+            // a new epoch needs a new clone (R-CAP-28)
+            if (environment.greenNode() != null) {
+                environment.stopGreen();
+            }
         }
         switch (status.get("mode").asText()) {
             case "GREEN", "DRAINING_TO_GREEN", "DRAINING_TO_BLUE" -> proxy.cutover("BLUE");
@@ -206,6 +207,7 @@ class OperatingIT {
             }
         }
         if (environment.greenNode() == null) {
+            environment.awaitCloneReady();
             environment.cloneBlueDatabase();
             environment.startGreen();
         }

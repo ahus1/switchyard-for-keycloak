@@ -63,12 +63,11 @@ class RouteHandoverTest {
     }
 
     @Test
-    void anUnreachableCaptureCannotProveItsRouteOrOutboxIsSafe() {
+    void anUnreachableCaptureCannotProveItsRoute() {
         var captures = Map.of(ClusterName.BLUE, unreachable(ClusterName.BLUE), ClusterName.GREEN, proxy(ClusterName.GREEN));
         var nodes = Map.of(ClusterName.BLUE, List.of(node(ClusterName.BLUE, "b1", false)), ClusterName.GREEN, List.of(node(ClusterName.GREEN, "g1", false)));
         var unmet = unmet(captures, nodes);
-        assertEquals(List.of("the capture report of cluster BLUE is not reachable, so its route and outbox are unknown"), unmet.routes());
-        assertTrue(unmet.outboxes().isEmpty());
+        assertEquals(List.of("the capture report of cluster BLUE is not reachable, so its route is unknown"), unmet.routes());
     }
 
     @Test

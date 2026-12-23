@@ -183,7 +183,6 @@ class DeliveryTest {
     private ReadinessMonitor readiness;
     private CaptureMonitor captureMonitor;
     private Deliverer deliverer;
-    private ParkedKeyResync outbox;
     private DeliveryWorker worker;
     private Ingestion ingestion;
     private InMemorySpanExporter spans;
@@ -217,7 +216,6 @@ class DeliveryTest {
         worker.close();
         captureMonitor.close();
         deliverer.close();
-        outbox.close();
         start(extra);
     }
 
@@ -237,17 +235,15 @@ class DeliveryTest {
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), spillDirectory, MAPPER);
         readiness = new ReadinessMonitor();
-        captureMonitor = new CaptureMonitor(vertx, config, new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, MAPPER, new ClusterVersions());
+        captureMonitor = new CaptureMonitor(vertx, config, readiness, MAPPER, new ClusterVersions());
         spans = InMemorySpanExporter.create();
         tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
         registry = new SimpleMeterRegistry();
         metrics = QueueMetricsTest.create(registry, config, store);
-        outbox = new ParkedKeyResync(vertx, config, store, readiness, MAPPER);
-        outbox.start();
-        deliverer = new Deliverer(vertx, config, recording(store), MAPPER, new ClusterVersions(), tracing, metrics, outbox);
-        worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
+        deliverer = new Deliverer(vertx, config, recording(store), MAPPER, new ClusterVersions(), tracing, metrics);
+        worker = new DeliveryWorker(vertx, config, store, readiness, deliverer, readiness::isReady);
+        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF, readiness::isReady);
         captureMonitor.start();
         worker.start();
     }
@@ -259,7 +255,6 @@ class DeliveryTest {
         worker.close();
         captureMonitor.close();
         deliverer.close();
-        outbox.close();
         blueStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         greenStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
@@ -434,8 +429,8 @@ class DeliveryTest {
         SwitchyardConfig config = ConfigTest.map(properties);
         // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
         InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
-        Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off, metrics, outbox);
-        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off, metrics, SPILL_OFF);
+        Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off, metrics);
+        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off, metrics, SPILL_OFF, readiness::isReady);
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
@@ -453,7 +448,7 @@ class DeliveryTest {
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.memory-size", "200");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
+        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF, readiness::isReady);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -611,15 +606,15 @@ class DeliveryTest {
     }
 
     @Test
-    void logsTheResyncBodyOfARejectedBatchAndKeepsItInTheStatus() throws Exception {
+    void logsARejectedBatchWithoutItsContentAndKeepsItInTheStatus() throws Exception {
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         greenStub.auto = label -> 422;
         assertEquals(DeliveryOutcome.FAILED, get(toGreen("the-user", "the-session")).outcome());
 
         String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"the-session\",\"userId\":\"the-user\"}]}"));
-        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.contains(": item 1: nope; to resync, send ")
-                && l.endsWith(expected)), LOG_LINES.toString());
+        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.endsWith(": item 1: nope")), LOG_LINES.toString());
+        assertTrue(LOG_LINES.stream().noneMatch(l -> l.contains("the-session")), "no IDs of users or sessions in the log: " + LOG_LINES);
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ")), "a rejected batch needs a manual resync: " + ERROR_LINES);
         FailedBatch failed = store.failed(ClusterName.GREEN).get(0);
         assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(failed.resync()));
@@ -710,7 +705,7 @@ class DeliveryTest {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         Ingestion idle = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
-                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, SPILL_OFF);
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, SPILL_OFF, readiness::isReady);
         assertEquals(DeliveryOutcome.QUEUED, get(idle.ingest(batch(ClusterName.BLUE, "b", "b1"), 100)).outcome());
         await("the queued batch", () -> lag("false").count() == 1);
         assertEquals(1, lag("true").count());
@@ -826,19 +821,17 @@ class DeliveryTest {
         toGreen("a", "a2");
 
         await("a1 given up", () -> store.stats(ClusterName.GREEN).failed() == 1);
+        // the give-up is counted before it is logged
+        await("the give-up logged", () -> ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")));
         await("a2 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
         assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
         String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"a1\",\"userId\":\"a\"}]}"));
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
-                && l.contains("HTTP 500") && l.endsWith(expected)), LOG_LINES.toString());
+                && l.contains("HTTP 500") && !l.contains("a1")), LOG_LINES.toString());
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")), ERROR_LINES.toString());
         assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(store.failed(ClusterName.GREEN).get(0).resync()));
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
-        // R-DLV-20: the source's extension is asked to write outbox entries
-        await("the outbox request", () -> blueStub.resyncBodies.size() == 1);
-        assertEquals(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"a1\",\"userId\":\"a\"}],\"outbox\":true}"),
-                MAPPER.readTree(blueStub.resyncBodies.getFirst()));
-        assertTrue(greenStub.resyncBodies.isEmpty());
+        assertTrue(blueStub.resyncBodies.isEmpty() && greenStub.resyncBodies.isEmpty(), "R-DLV-20 is withdrawn: no resync is asked for");
         assertTrue(greenStub.arrivals.indexOf("a2") > greenStub.arrivals.lastIndexOf("a1"));
     }
 
@@ -898,14 +891,14 @@ class DeliveryTest {
     }
 
     @Test
-    void answersAtTheHandOffAndLogsTheResyncBodyOfABatchWhoseWriteFails() throws Exception {
+    void answersAtTheHandOffAndLogsABatchWhoseWriteFails() throws Exception {
         store.channelWrite = (channel, buffer, position) -> {
             throw new java.io.IOException("No space left on device");
         };
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.memory-size", "150");
         Ingestion spilling = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
-                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024));
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024), readiness::isReady);
         blueStub.ready = true;
         greenStub.ready = false;
 
@@ -914,12 +907,10 @@ class DeliveryTest {
 
         await("the failed write", () -> store.stats(ClusterName.GREEN).failed() == 1);
         await("the line", () -> LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")
-                && l.contains("for cluster GREEN: the write to the spill failed: ") && l.contains("; to resync, send ") && l.contains("b1")));
+                && l.contains("for cluster GREEN: the write to the spill failed: ") && !l.contains("b1")));
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")), ERROR_LINES.toString());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"));
         assertEquals(100, store.stats(ClusterName.GREEN).openBytes());
-        // R-DLV-20
-        await("the outbox request", () -> blueStub.resyncBodies.size() == 1);
-        assertTrue(blueStub.resyncBodies.getFirst().contains("b1") && blueStub.resyncBodies.getFirst().contains("\"outbox\":true"));
+        assertTrue(blueStub.resyncBodies.isEmpty(), "R-DLV-20 is withdrawn: no resync is asked for");
     }
 }

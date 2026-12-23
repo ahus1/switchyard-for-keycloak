@@ -76,7 +76,7 @@ class FederatedUsersIT {
 
     /**
      * R-SPI-24, D-112, R-APL-24: a write to federated storage of a user without import sends a {@code FEDERATED_USER_UPSERT}, which GREEN applies.
-     * That a login alone sends no user item is covered by {@code CaptureContextTest} and step 6.
+     * That a login alone sends no user item is covered by {@code FederatedStorageProxyTest.reportsNoRead} and step 6.
      */
     @Test
     void writeToFederatedStorageReachesGreen() {
@@ -324,10 +324,11 @@ class FederatedUsersIT {
 
     /**
      * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
-     * proxy's log; a graceful shutdown counts the batches it discards (R-DLV-9), and a resync of the user by its ID heals GREEN. ItemCipherTest shows that the item's body hides it.
+     * proxy's log; a graceful shutdown counts the batches it discards (R-DLV-9), and BLUE sends the discarded change again without a resync
+     * (R-SPI-103, R-SPI-104, R-TST-31). ItemCipherTest shows that the item's body hides it.
      */
     @Test
-    void queuedBatchShowsNoCredentialMaterialAndItsShutdownLineStillHeals() {
+    void queuedBatchShowsNoCredentialMaterialAndItsDiscardedChangeComesBack() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
@@ -359,14 +360,14 @@ class FederatedUsersIT {
             assertFalse(line.contains(user.id()), "the line names no user: " + line);
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
-            awaitDelivered();
-            assertThrows(IllegalStateException.class, () -> new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password,
-                    environment.secrets().clientSecret()), "GREEN missed the discarded batch");
-
-            HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + user.id() + "\"]}");
-            assertEquals(202, response.statusCode(), response.body());
-            awaitDelivered();
-            new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password, environment.secrets().clientSecret());
+            Await.until(SharedEnvironment.TIMEOUT, "the discarded password change on GREEN", () -> {
+                try {
+                    new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password, environment.secrets().clientSecret());
+                    return true;
+                } catch (IllegalStateException e) {
+                    return false;
+                }
+            });
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         } finally {
@@ -391,7 +392,7 @@ class FederatedUsersIT {
         byte[] other = new byte[32];
         new java.security.SecureRandom().nextBytes(other);
         String otherKey = java.util.Base64.getEncoder().encodeToString(other);
-        SwitchyardBatch foreign = Sealing.batch(otherKey, ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
+        SwitchyardBatch foreign = Sealing.batch(otherKey, SharedEnvironment.epoch(), ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
 
         HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), foreign);
         assertEquals(422, response.statusCode(), response.body());
@@ -402,9 +403,11 @@ class FederatedUsersIT {
         SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
         SwitchyardItem moved = sealed.items().get(1);
         List<SwitchyardItem> tampered = List.of(sealed.items().get(0),
-                new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body(), null, null));
+                new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body(), moved.obligationId(),
+                        moved.groupId()));
         SwitchyardBatch movedBatch = new SwitchyardBatch(sealed.schemaVersion(), sealed.batchId(), sealed.sourceCluster(), sealed.sourceVersion(),
-                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null, null, null);
+                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null,
+                sealed.recordingEpoch(), sealed.attemptId());
         response = apply(green, environment.secrets().switchyardSecret(), movedBatch);
         assertEquals(422, response.statusCode(), response.body());
         assertTrue(response.body().contains("\"item\":1"), response.body());

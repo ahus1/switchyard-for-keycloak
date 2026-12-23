@@ -6,24 +6,28 @@ import java.time.Clock;
 import java.util.List;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.vertx.core.Vertx;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.Sequencer;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.RulesDistribution;
 import org.keycloak.switchyard.proxy.freeze.RulesFile;
-import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.queue.OutcomeCallbacks;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.routing.DesiredStates;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
@@ -51,8 +55,30 @@ class StateBeans {
 
     @Produces
     @ApplicationScoped
-    SwitchyardEventStore eventStore(Sequencer sequencer, Clock clock, SpillDirectory spill, ObjectMapper mapper) {
-        return new InMemoryEventStore(sequencer, clock, spill.enabled() ? spill.directory() : null, mapper);
+    SwitchyardEventStore eventStore(Sequencer sequencer, Clock clock, SpillDirectory spill, ObjectMapper mapper, OutcomeLedger ledger) {
+        InMemoryEventStore store = new InMemoryEventStore(sequencer, clock, spill.enabled() ? spill.directory() : null, mapper);
+        store.trackOutcomes(ledger);
+        return store;
+    }
+
+    /** What became of the protected items of each dispatch attempt, within the sending window of each direction (R-DLV-30, R-DLV-31). */
+    @Produces
+    @Singleton
+    OutcomeLedger outcomeLedger() {
+        return new OutcomeLedger();
+    }
+
+    /** Reports the settled outcomes to their source clusters (R-DLV-25, R-DLV-28, R-DLV-32). */
+    @Produces
+    @Singleton
+    OutcomeCallbacks outcomeCallbacks(Vertx vertx, SwitchyardConfig config, OutcomeLedger ledger, ReadinessMonitor readiness, ObjectMapper mapper) {
+        OutcomeCallbacks callbacks = new OutcomeCallbacks(vertx, config, ledger, readiness, mapper);
+        callbacks.start();
+        return callbacks;
+    }
+
+    void closeOutcomeCallbacks(@Disposes OutcomeCallbacks callbacks) {
+        callbacks.close();
     }
 
     void closeEventStore(@Disposes SwitchyardEventStore store) {
@@ -101,9 +127,10 @@ class StateBeans {
     /** The barrier that makes every known proxy apply the freeze before a cluster records (R-CAP-23). */
     @Produces
     @Singleton
-    CaptureBarrier captureBarrier(StateStore store, ProxyMembership membership, RulesDistribution rules, RulesFile file, CaptureMonitor captures, Clock clock) {
-        return new CaptureBarrier(store, membership, rules::rulesRevision, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null),
-                () -> captures.pushAllConfirmed().toCompletionStage(), clock);
+    CaptureBarrier captureBarrier(StateStore store, ProxyMembership membership, RulesDistribution rules, RulesFile file, RoutingDecisions decisions,
+            Clock clock) {
+        return new CaptureBarrier(store, membership, rules::rulesRevision, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null), decisions::pass,
+                decisions::commitCapture, clock);
     }
 
     /** The status of the known proxies, with what the capture barrier, the return barrier and the closing step wait for (R-STA-38). */

@@ -30,7 +30,7 @@ import org.switchyardforkeycloak.spi.store.Buckets;
  * freed slot at once and scanning periodically for lost signals and restarts. It admits a candidate only while a slot is free and none of its
  * owners is busy on another worker, skipping busy ones so they cannot hide unrelated work; excess work stays in the database. Each worker runs
  * one attempt in transactions of its own; the database claim stays authoritative, and a refused or cancelled group is deferred rather than
- * waited for. Staged: nothing in production calls it yet (T-432).
+ * waited for.
  */
 public final class DirectDelivery implements AutoCloseable {
 

@@ -103,7 +103,7 @@ class NodeDepartureIT {
             assertEquals(blueAccepted, SharedEnvironment.accepted("BLUE"), "no imported changes were sent to BLUE");
             assertEquals(greenAccepted, SharedEnvironment.accepted("GREEN"), "no imported changes were sent to GREEN");
         } finally {
-            environment.proxy().capture("RECORDING");
+            environment.recordAgain();
             awaitCapture("RECORDING");
         }
         try {

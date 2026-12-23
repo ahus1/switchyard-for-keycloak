@@ -154,6 +154,10 @@ public interface SwitchyardConfig {
         /** How long a drain lasts before it ends through the closing step, unless a cutover request names its own time (R-PRX-42). */
         @WithDefault("60s")
         Duration time();
+
+        /** The outstanding obligations of the epoch above which a source refuses a cutover or rollback (R-PRX-162). */
+        @WithDefault("100000")
+        long maxBacklog();
     }
 
     interface Connection {

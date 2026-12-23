@@ -27,6 +27,9 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.TestIngest;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 
 /** The ingestion span of a batch that arrives with a {@code traceparent}, with Quarkus' tracing enabled (R-TRC-2). */
 @QuarkusTest
@@ -52,13 +55,23 @@ class TracingTest {
     @Inject
     ObjectMapper mapper;
 
+    @Inject
+    RoutingDecisions decisions;
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    @Inject
+    SwitchyardEventStore store;
+
     @Test
     void recordsTheIngestSpanUnderTheReceivedTraceparent() throws Exception {
+        String epoch = TestIngest.establish(decisions, readiness, 18081, 18082);
         spans.reset();
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
-                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, null, null);
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, epoch, null);
 
-        var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+        var response = HttpClient.newHttpClient().send(TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.BLUE)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .header("traceparent", "00-" + TRACE_ID + "-" + CALLER_SPAN_ID + "-01")

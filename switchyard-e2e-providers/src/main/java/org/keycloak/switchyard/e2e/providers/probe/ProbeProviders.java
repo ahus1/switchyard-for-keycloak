@@ -40,8 +40,8 @@ final class ProbeProviders {
      */
     static final int ORDER = 50;
 
-    /** Above Keycloak's JPA persister, order 100, which the extension does not wrap, so the session persister Keycloak selects is the probe. */
-    static final int PERSISTER_ORDER = 150;
+    /** Between Keycloak's JPA persister, order 100, and the extension's persister wrapper, order 150, so the extension wraps the probe. */
+    static final int PERSISTER_ORDER = 125;
 
     /** The ID of the Switchyard extension's wrappers, which the probe never wraps, as they wrap the probe. */
     private static final String SWITCHYARD = "switchyard";

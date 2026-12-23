@@ -4,7 +4,6 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
@@ -32,9 +31,9 @@ import org.keycloak.switchyard.e2e.Jaeger.Trace;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
- * The outbox of Keycloak 26.7 and later (T-301): what a cluster cannot send waits in its database, the relay sends it once the proxy answers,
- * an administrator requeues and removes dead letters, and sleeping or a clone of the other cluster's database purges entries.
- * Keycloak 26.6 has no outbox table and only logs.
+ * The outbox on every supported version: what a cluster cannot send waits in its database, the relay sends it once the proxy answers, an
+ * administrator requeues and removes dead letters, sleeping removes the ended cycle's entries, and a clone turns the other cluster's entries
+ * into receipts (R-SPI-85, R-SPI-103, R-SPI-105, R-SPI-113).
  */
 class OutboxIT {
 
@@ -52,24 +51,14 @@ class OutboxIT {
 
     @AfterEach
     void restore() {
-        ProxyNode proxy = environment.proxy();
-        if (!"RECORDING".equals(proxy.status().path("capture").asText())) {
-            proxy.capture("RECORDING");
-        }
-        if (environment.greenNode() == null) {
-            environment.restartGreen();
-        }
-        if (E2eSettings.atLeast(E2eSettings.load().greenVersion(), "26.7.0")) {
-            environment.greenNode().admin().send("DELETE", OUTBOX + "?all=true", "");
-        }
+        environment.recordAgain();
+        environment.greenNode().admin().send("DELETE", OUTBOX + "?all=true", "");
         awaitCapture("RECORDING");
         awaitDelivered();
     }
 
     @Test
     void pausedProxyLeavesEntriesThatTheRelaySends() {
-        assumeTrue(E2eSettings.atLeast(E2eSettings.load().greenVersion(), "26.7.0"), "GREEN has an outbox from Keycloak 26.7 on");
-        boolean blueOutbox = E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0");
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         String clientSecret = environment.secrets().clientSecret();
@@ -86,14 +75,7 @@ class OutboxIT {
             blueSid = sid(new Browser(environment.publicUrl(), blueNode.baseUrl()).login(onBlue.username(), onBlue.password(), clientSecret));
 
             assertTrue(entities(greenNode.admin().get(OUTBOX).get("pending")).contains("session:" + greenSid), "the login's session waits on GREEN");
-            HttpResponse<String> blueList = blueNode.admin().send("GET", OUTBOX, "");
-            if (blueOutbox) {
-                assertEquals(200, blueList.statusCode(), blueList.body());
-            } else {
-                assertEquals(409, blueList.statusCode(), blueList.body());
-                assertTrue(blueList.body().contains("no_outbox"), blueList.body());
-                assertTrue(blueNode.logs().contains("Dispatch failed for batch"), "Keycloak 26.6 logs what it cannot send");
-            }
+            assertTrue(entities(blueNode.admin().get(OUTBOX).get("pending")).contains("session:" + blueSid), "the login's session waits on BLUE");
         } finally {
             environment.proxy().unpause();
             environment.proxy().awaitClockAgreement();
@@ -101,10 +83,8 @@ class OutboxIT {
 
         awaitNoEntries(greenNode, "session:" + greenSid);
         Await.until(TIMEOUT, "GREEN's session on BLUE", () -> session(blueNode, onGreen.id(), greenSid) != null);
-        if (blueOutbox) {
-            awaitNoEntries(blueNode, "session:" + blueSid);
-            Await.until(TIMEOUT, "BLUE's session on GREEN", () -> session(greenNode, onBlue.id(), blueSid) != null);
-        }
+        awaitNoEntries(blueNode, "session:" + blueSid);
+        Await.until(TIMEOUT, "BLUE's session on GREEN", () -> session(greenNode, onBlue.id(), blueSid) != null);
 
         Jaeger jaeger = new Jaeger(environment);
         AtomicReference<String> linked = new AtomicReference<>();
@@ -129,7 +109,6 @@ class OutboxIT {
 
     @Test
     void deadLettersAreRequeuedRemovedAndPurgedWhileLaterChangesGoThrough() {
-        assumeTrue(E2eSettings.atLeast(E2eSettings.load().greenVersion(), "26.7.0"), "GREEN has an outbox from Keycloak 26.7 on");
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         String clientSecret = environment.secrets().clientSecret();
@@ -147,15 +126,15 @@ class OutboxIT {
             }
             for (String sid : sids) {
                 // an entry the relay cannot read, as a payload of another release or a damaged row would be
-                environment.queryGreenDatabase("UPDATE outbox_entry SET payload = 'x' || payload WHERE entry_kind = 'switchyard:GREEN' AND owner_id = '"
-                        + "session:" + sid + "'");
+                environment.queryGreenDatabase("UPDATE switchyard_outbox SET sealed_item = 'x' || sealed_item WHERE source_cluster = 'GREEN'"
+                        + " AND owner_key = 'session:" + sid + "'");
             }
         } finally {
             environment.proxy().unpause();
             environment.proxy().awaitClockAgreement();
         }
 
-        // each login leaves two entries of its session: the login's, and the token's that waits behind it
+        // the relay cannot read a group with a damaged entry, so the whole group becomes a dead letter (R-SPI-113)
         List<String> sessions = sids.stream().map(sid -> "session:" + sid).toList();
         Await.until(TIMEOUT, "the three sessions dead letters on GREEN", () -> {
             JsonNode listed = greenNode.admin().get(OUTBOX);
@@ -172,7 +151,8 @@ class OutboxIT {
         // requeue the second after repairing it, remove the third, and leave the first for the sleep
         List<String> repaired = deadLetterIds(greenNode, sids.get(1));
         for (String id : repaired) {
-            environment.queryGreenDatabase("UPDATE outbox_entry SET payload = substr(payload, 2) WHERE id = '" + id + "'");
+            environment.queryGreenDatabase("UPDATE switchyard_outbox SET sealed_item = substr(sealed_item, 2) WHERE obligation_id = '" + id
+                    + "' AND sealed_item LIKE 'x%'");
         }
         HttpResponse<String> requeued = greenNode.admin().send("POST", OUTBOX + "/requeue?" + query(repaired), "");
         assertEquals(200, requeued.statusCode(), requeued.body());
@@ -188,26 +168,35 @@ class OutboxIT {
         environment.proxy().capture("SLEEPING");
         awaitCapture("SLEEPING");
         awaitOutboxEmpty(greenNode);
-        Await.until(TIMEOUT, "GREEN's log of the purge", () -> greenNode.logs().contains("outbox entries, as it sleeps now"));
+        // R-SPI-85: sleeping ends the cycle, whose entries, dead letters included, the extension removes
+        Await.until(TIMEOUT, "GREEN's entries removed",
+                () -> "0".equals(environment.queryGreenDatabase("SELECT count(*) FROM switchyard_outbox WHERE source_cluster = 'GREEN'").strip()));
     }
 
+    // R-SPI-105: a node starting on a database that holds the other cluster's entries turns them into receipts before it accepts batches
     @Test
-    void cloneOfTheOtherClusterDropsItsEntries() {
-        assumeTrue(E2eSettings.atLeast(E2eSettings.load().greenVersion(), "26.7.0"), "GREEN has an outbox from Keycloak 26.7 on");
+    void cloneOfTheOtherClusterTurnsItsEntriesIntoReceipts() {
         KeycloakNode greenNode = environment.greenNode();
         String realmId = greenNode.admin().get(REALM_PATH).get("id").asText();
-        String id = UUID.randomUUID().toString();
+        String epoch = environment.queryGreenDatabase("SELECT epoch FROM switchyard_state WHERE epoch IS NOT NULL").strip();
+        String obligation = UUID.randomUUID().toString();
+        String group = UUID.randomUUID().toString();
         // an entry BLUE wrote before the clone; the restart sees it as a GREEN node starting on the cloned database does
-        environment.queryGreenDatabase("INSERT INTO outbox_entry (id, entry_kind, realm_id, owner_id, correlation_id, entry_type, payload, status, attempts,"
-                + " next_attempt_at, created_at) VALUES ('" + id + "', 'switchyard:BLUE', '" + realmId + "', 'user:" + UUID.randomUUID() + "', '"
-                + UUID.randomUUID() + "', 'snapshot', '{}', 'PENDING', 0, now(), now())");
-        assertEquals("1", environment.queryGreenDatabase("SELECT count(*) FROM outbox_entry WHERE id = '" + id + "'").strip());
+        environment.queryGreenDatabase("INSERT INTO switchyard_dispatch (group_id, source_cluster, epoch, bucket, state, version) VALUES ('" + group
+                + "', 'BLUE', '" + epoch + "', 0, 'PENDING', 0)");
+        environment.queryGreenDatabase("INSERT INTO switchyard_outbox (obligation_id, source_cluster, epoch, realm_id, group_id, group_position, bucket,"
+                + " kind, owner_key, sealed_item, created_at) VALUES ('" + obligation + "', 'BLUE', '" + epoch + "', '" + realmId + "', '" + group
+                + "', 0, 0, 'USER_UPSERT', 'user:" + UUID.randomUUID() + "', '{}', 0)");
+        assertEquals("1", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_outbox WHERE obligation_id = '" + obligation + "'").strip());
 
         KeycloakNode restarted = environment.restartGreen();
 
-        assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM outbox_entry WHERE id = '" + id + "'").strip());
-        assertTrue(restarted.logs().contains("Switchyard deleted 1 outbox entries of the other cluster, which this database inherited"),
-                "GREEN logs the purge");
+        assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_outbox WHERE obligation_id = '" + obligation + "'").strip());
+        assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_dispatch WHERE group_id = '" + group + "'").strip());
+        assertEquals("1", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id = '" + obligation
+                + "' AND source_cluster = 'BLUE'").strip(), "the receipt of BLUE's entry");
+        assertTrue(restarted.logs().contains("Switchyard turned 1 outbox entries of the other cluster, which this database inherited, into receipts"),
+                "GREEN logs the isolation");
     }
 
     private static String sid(JsonNode tokens) {
