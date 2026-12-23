@@ -104,6 +104,7 @@ Operators plan around a constraint or do extra work.
   - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not closed by the outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only for a send that fails; revisit with an outbox entry for every change (roadmap).
 - **L-32** After a forced cutover, a batch that the controller delivers to the new active cluster after the switch can overwrite a change that this cluster made to the same user since.
   The forced cutover logs the users and sessions of the pending batches, so the operator can purge the queue and resync them instead (`R-PRX-46`).
+  The same holds for the obligations of the entry cuts that a forced switch does not wait for, which the source's outbox delivers later (`R-PRX-162`).
   Under [draft 031](specs/031-recoverable-recording-and-replication/spec.md), purging alone would allow replay; inspect the logged source outbox IDs, remove only obsolete obligations and reconcile after queued and in-flight copies settle (`R-DOC-66`, `R-LOG-14`).
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, the price of the emergency path; not planned.
 - **L-33** Two controllers that overlap each write the whole state file, so one can drop the other's timeline entry (`R-PRX-51`).
