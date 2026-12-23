@@ -132,7 +132,6 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the contro
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`; purge only as the [operations guide](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) says, for example for a `GREEN` that is down before you type `rebuild-green`.
   The controller refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 - `dev/outbox.sh <cluster> list|requeue|remove [id...]` lists, requeues or removes the [outbox entries](reference.md#endpoints-of-the-extension) of `BLUE` or `GREEN` in the sandbox's realm, logging in as the sandbox's administrator; without IDs, `requeue` and `remove` take every dead letter, and `OUTBOX_REALM` names another realm.
-  Keycloak 26.6 has no outbox table, so the calls answer `409` with `no_outbox` there.
 - `dev/reload-rules.sh` reloads the controller's rules file, `dev/.generated/rules/switchyard-rules.yaml`, after you edit it; the [operations guide](operations.md) describes the rules, which classify writes to the endpoints of your own extensions as open or frozen while Switchyard records.
   The sandbox writes the file from a commented example with no active rules when it is missing, and keeps your edits across restarts.
   When the controller refuses the file, the script prints the rule and the error and exits with an error, and the rules in use stay.
@@ -179,7 +178,7 @@ A change that the other cluster refuses to apply becomes a dead letter in the ou
 2. Break the freeze on purpose: in `GREEN`'s admin console, opened directly at `http://localhost:8082/admin/` and not through the proxy, add the realm role `only-on-green` in the realm `switchyard`, and assign it to `TEST_USERNAME`.
    `GREEN` sends the user to `BLUE`, which answers `422`, because the role does not exist there.
 3. Run `dev/outbox.sh GREEN list`: the user's entry is a dead letter, with the reason that `BLUE` gave; `GREEN`'s log has the line `The outbox entry … is a dead letter: …`, and `dev/status.sh` shows `deadLetters` `1` in `GREEN`'s `capture.outbox`.
-4. Run `dev/cutover.sh BLUE 0s`: after waiting up to 10 seconds for the outboxes to empty, the controller refuses with `409` and `OUTBOX_NOT_EMPTY`, naming `GREEN` and its dead letter, and the nodes keep the route `direct`.
+4. Run `dev/cutover.sh BLUE 0s`: after waiting up to 10 seconds for its queue to accept the outbox entries, the controller refuses with `409` and `OUTBOX_NOT_ACCEPTED`, naming `GREEN` and its dead letter, and the nodes return to the route `direct`.
 5. Fix the cause: add the realm role `only-on-green` in `BLUE`'s admin console, opened directly at `http://localhost:8081/admin/`.
 6. Run `dev/outbox.sh GREEN requeue`: `GREEN` sends the user again, `BLUE` applies it, and `dev/outbox.sh GREEN list` shows no entries.
    Instead of requeueing, `dev/outbox.sh GREEN remove` drops the dead letter; `BLUE` then lacks the role assignment until the user changes again on `GREEN`.

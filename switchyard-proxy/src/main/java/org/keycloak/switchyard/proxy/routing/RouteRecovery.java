@@ -18,7 +18,7 @@ import org.keycloak.switchyard.proxy.state.StateStore;
  * Decides at the controller's start which route is authoritative, from the state file and fresh reads of the clusters' stored decisions,
  * never from the configured colour or a queue (R-PRX-28, R-PRX-29, R-PRX-158, R-PRX-160).
  * Until a verdict is ready the controller publishes only the freeze: an established proxy keeps its last route and a new one stays unready
- * (R-PRX-100). Staged until T-432, which runs it at startup and executes the verdict through the {@link DecisionWriter}.
+ * (R-PRX-100). The controller runs it at startup and executes the verdict through the {@link DecisionWriter}.
  */
 public final class RouteRecovery {
 

@@ -72,7 +72,7 @@ public class Preflight {
     static final long CLOCK_TOLERANCE_MILLIS = 2_000;
 
     /** The provider IDs that Keycloak ships for the SPIs the extension wraps, and the extension's own; any other ID is a custom provider. */
-    private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "switchyard");
+    private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "disabled", "switchyard");
     /** Reported for the custom endpoints (R-PRE-13), not wrapped, so the check of custom providers leaves them out. */
     static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
     private static final String REALM_RESOURCE_SPI = "realm-restapi-extension";
@@ -540,7 +540,7 @@ public class Preflight {
     }
 
     /**
-     * R-PRE-18: whether each cluster writes outbox entries (Keycloak 26.7 and later) or only logs a change it cannot send.
+     * R-PRE-18: whether each cluster writes outbox entries, which the extension does on every supported Keycloak version.
      * Informational: the entry is {@code OK} with a detail and no next step, so the status page leaves it out; a cluster without a known version has none.
      */
     private static List<Check> outbox(Inputs in) {
@@ -557,19 +557,10 @@ public class Preflight {
             if (minor == null) {
                 continue;
             }
-            String detail = hasOutbox(minor)
-                    ? cluster + " runs Keycloak " + version + ": a change that a node cannot send waits in Keycloak's outbox table"
-                    : cluster + " runs Keycloak " + version + ", which has no outbox table: a change that a node cannot send is only logged with its resync request";
-            checks.add(new Check(StatusCode.OUTBOX, Status.OK, cluster, detail, null));
+            checks.add(new Check(StatusCode.OUTBOX, Status.OK, cluster,
+                    cluster + " runs Keycloak " + version + ": a change that a node has not yet sent waits in the extension's outbox", null));
         }
         return checks.isEmpty() ? List.of(new Check(StatusCode.OUTBOX, Status.OK, null, null, null)) : checks;
-    }
-
-    static boolean hasOutbox(String minor) {
-        String[] parts = minor.split("\\.");
-        int major = Integer.parseInt(parts[0]);
-        int minorNumber = Integer.parseInt(parts[1]);
-        return major > 26 || major == 26 && minorNumber >= 7;
     }
 
     private static List<Check> dispatchTimeouts(Inputs in) {

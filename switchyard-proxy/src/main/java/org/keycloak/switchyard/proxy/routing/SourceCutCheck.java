@@ -16,8 +16,7 @@ import org.keycloak.switchyard.common.CutPage.Blocker;
  * outbox, never from the counts in node reports (R-TST-38). A blocker in flight whose exact attempt the pinned queue admitted joins the
  * delivery wait, even when the source missed the {@code queued} reply, and the walk continues past it to find other blockers (R-TST-43).
  * Anything else blocks: a group not yet sent, a dead letter, a group in another queue, another attempt or one the queue did not admit. A
- * closed cut, a failed read or a walk longer than its page limit never counts as clear. Staged until T-432 wires it to the
- * switch through {@link SwitchEntry}.
+ * closed cut, a failed read or a walk longer than its page limit never counts as clear.
  */
 public final class SourceCutCheck {
 

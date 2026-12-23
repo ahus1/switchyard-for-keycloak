@@ -240,7 +240,7 @@ public final class CutoverCoordination {
      * A completed switch, forced or not, ends the drain's holds without waiting for their batches (R-PRX-140); the monolith does not call this until T-339.
      * Once the bound after the drain's deadline is reached, a nonzero count of a valid closing sample no longer holds the step, and a completed switch warns with
      * the counts it ignored; a missing or stale sample still holds it (D-320).
-     * {@code switchMode} writes the state, so it runs under the controller's state-change boundary and never waits on the network.
+     * {@code switchMode} writes the state, so it runs under the controller's state-change boundary; it first commits the routing decision on the target and waits for that commit only (R-PRX-157).
      */
     public boolean finishIfReady(StateStore.State state, long localInFlight, boolean knownProxies, BooleanSupplier switchMode) {
         Evaluation[] decided = new Evaluation[1];

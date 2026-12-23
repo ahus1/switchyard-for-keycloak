@@ -24,7 +24,7 @@ public final class SwitchyardRevokedTokenProviderFactory implements RevokedToken
     public SwitchyardRevokedTokenProvider create(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
         return new SwitchyardRevokedTokenProvider(session, session.getProvider(RevokedTokenProvider.class, delegateId(factory)),
-                SwitchyardSingleUseObjectProviderFactory.dispatcher(factory));
+                SwitchyardSingleUseObjectProviderFactory.writer(factory));
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

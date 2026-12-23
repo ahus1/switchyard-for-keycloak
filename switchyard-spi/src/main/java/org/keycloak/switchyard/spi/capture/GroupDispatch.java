@@ -24,6 +24,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
@@ -46,7 +47,6 @@ import org.keycloak.switchyard.spi.store.DispatchStore;
  * One attempt of the common dispatch path for a recorded group, live after its commit or by the relay: reserve the group with the due groups
  * that share an owner, recheck and mark the attempt in flight under the race guard, read the snapshots, send, and record the outcome for this
  * attempt only (R-SPI-76, R-SPI-77, R-SPI-89, R-SPI-90, R-SPI-102, R-SPI-109, R-SPI-110, R-SPI-111).
- * Staged: nothing in production calls it yet (T-432).
  */
 public final class GroupDispatch {
 
@@ -116,7 +116,8 @@ public final class GroupDispatch {
      * route, as does {@code expectedQueue} into {@code Switchyard-Queue-Id}; never throws.
      */
     public interface Sender {
-        Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue);
+        Answer send(Origin origin, CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue,
+                List<String> traceparents);
     }
 
     /** The controller's target queue as the last node report named it (R-SPI-115). */
@@ -274,7 +275,7 @@ public final class GroupDispatch {
         if (claimed.refusal() != null) {
             return Started.of(new Result(Kind.REFUSED, claimed.refusal(), null, List.of(groupId), claimed.refusal().name()));
         }
-        return new Started(new Attempt(claimed.claim(), route, epoch, incarnation, budget, start, lockDeadline), null);
+        return new Started(new Attempt(claimed.claim(), origin, route, epoch, incarnation, budget, start, lockDeadline), null);
     }
 
     private enum Part {
@@ -290,6 +291,7 @@ public final class GroupDispatch {
     private final class Attempt {
 
         private final DispatchStore.Claim reserved;
+        private final Origin origin;
         private final CaptureRoute route;
         private final String epoch;
         private final String incarnation;
@@ -304,9 +306,10 @@ public final class GroupDispatch {
         private Set<String> dependencies = Set.of();
         private List<Parsed> parsed = List.of();
 
-        private Attempt(DispatchStore.Claim reserved, CaptureRoute route, String epoch, String incarnation, Budget budget, long start,
+        private Attempt(DispatchStore.Claim reserved, Origin origin, CaptureRoute route, String epoch, String incarnation, Budget budget, long start,
                 long lockDeadline) {
             this.reserved = reserved;
+            this.origin = origin;
             this.claim = reserved;
             this.route = route;
             this.epoch = epoch;
@@ -359,7 +362,11 @@ public final class GroupDispatch {
                     }
                     SwitchyardBatch batch = batch(snapshots, realm.getValue());
                     answer[0] = batch.items().isEmpty() ? null
-                            : sender.send(route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()), incarnation);
+                            : sender.send(origin, route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()), incarnation,
+                                    traceparents(realm.getValue()));
+                    if (answer[0] != null && delivered(answer[0])) {
+                        LOG.debugf("Dispatched %s", BatchSummary.of(batch.batchId(), batch.realm(), batch.items()));
+                    }
                     barrier.at(Point.ANSWERED);
                 });
                 if (cancelled[0] != null) {
@@ -606,7 +613,7 @@ public final class GroupDispatch {
                 }
             }
             for (Parsed part : parts) {
-                if (part.part() != Part.SEALED || deleted.contains(part.payload().userId()) && OutboxRelay.needsUser(part.payload())) {
+                if (part.part() != Part.SEALED || deleted.contains(part.payload().userId()) && BatchItems.needsUser(part.payload())) {
                     continue;
                 }
                 WriterCapture.SealedHeader header = part.header();
@@ -628,8 +635,8 @@ public final class GroupDispatch {
                 add(items, payloads, part, snapshots.session(snapshot.sessionId(), snapshot.userId(), offline), realmName);
             }
             return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), settings.source(), settings.sourceVersion(), cipher.keyId(),
-                    realmName, clock.getAsLong(), CaptureContext.userIds(payloads), CaptureContext.sessionIds(payloads),
-                    CaptureContext.singleUseKeys(payloads), items, null, null, epoch, UUID.fromString(claim.attemptId()));
+                    realmName, clock.getAsLong(), BatchItems.userIds(payloads), BatchItems.sessionIds(payloads),
+                    BatchItems.singleUseKeys(payloads), items, null, null, epoch, UUID.fromString(claim.attemptId()));
         }
 
         private void add(List<SwitchyardItem> items, List<SwitchyardPayload> payloads, Parsed part, SwitchyardPayload payload, String realmName) {
@@ -659,6 +666,15 @@ public final class GroupDispatch {
             }
             SwitchyardPayload payload = cipher.open(header.schemaVersion(), header.keyId(), header.realm(), header.sourceVersion(), epoch, item);
             return new Parsed(member, Part.SEALED, null, item, header, payload);
+        }
+
+        // R-TRC-9: the traces of the requests that wrote the parts, in recording order
+        private static List<String> traceparents(List<Parsed> parts) {
+            return parts.stream()
+                    .map(part -> part.snapshot() != null ? part.snapshot().traceparent() : part.header() != null ? part.header().traceparent() : null)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
         }
 
         private static Set<String> users(List<Parsed> parts) {

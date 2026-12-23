@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxEntryView;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.spi.store.DispatchStore.Claim;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
 import org.keycloak.switchyard.spi.store.DispatchStore.Disposition;
@@ -304,6 +305,23 @@ class DispatchStoreTest {
             assertNull(entry.dueAt());
         }
         assertEquals(List.of(), inTransaction(em -> DispatchStore.due(em, SOURCE, EPOCH, 0, Long.MAX_VALUE - 1, 10)));
+    }
+
+    // R-SPI-93: the capture report counts the current epoch's obligations of this source by state
+    @Test
+    void theSummaryCountsPendingAndDeadLetteredObligationsOfTheEpoch() {
+        String dead = UUID.randomUUID().toString();
+        inTransaction(em -> {
+            DispatchStore.record(em, SOURCE, EPOCH, dead, List.of(obligation("user:u1", null), obligation("session:s1", "user:u1")), NOW - 20, NOW);
+            DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(obligation("user:u2", null)), NOW - 10, NOW);
+            DispatchStore.record(em, SOURCE, "epoch-0", UUID.randomUUID().toString(), List.of(obligation("user:u3", null)), NOW - 30, NOW);
+            DispatchStore.record(em, ClusterName.GREEN, EPOCH, UUID.randomUUID().toString(), List.of(obligation("user:u4", null)), NOW - 40, NOW);
+            return null;
+        });
+        assertEquals(1, count(settle(claim(dead).claim(), Map.of(dead, Disposition.deadLetter("not_applicable")), NOW + 10)));
+
+        assertEquals(new OutboxSummary(1, 2, NOW - 20, NOW - 10), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)));
+        assertEquals(OutboxSummary.EMPTY, inTransaction(em -> DispatchStore.summary(em, SOURCE, "epoch-2")));
     }
 
     @Test

@@ -94,14 +94,14 @@ class WriterCaptureTest {
     void anInboundApplyCollectsNothing() {
         view.set(RECORDING);
         KeycloakSession applying = session(true, new AtomicBoolean());
-        CaptureContext.applying(applying);
+        Applying.mark(applying);
         try (EntityManager em = factory.createEntityManager()) {
             em.getTransaction().begin();
             capture.sessionRow(source(em), "realm", "user", "session", false);
             assertEquals(0, capture.open());
             em.getTransaction().rollback();
         } finally {
-            CaptureContext.closed(applying);
+            Applying.closed(applying);
         }
     }
 

@@ -130,37 +130,36 @@ class ProxyHaIT {
         Await.until(Duration.ofSeconds(30), "the returned proxy applies the return",
                 () -> !first.status().path("controller").path("returnBarrier").path("waitingFor").toString().contains(SECOND));
         first.capture("SLEEPING");
-        first.capture("RECORDING");
+        environment.recordAgain();
     }
 
     @Test
     @Order(4)
     void closingUsesTheBoundForAReportedInFlightRequest() throws Exception {
         ProxyNode first = environment.proxy();
-        ProxyNode second = environment.secondProxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
-        Browser browser = new Browser(first.publicUrl(), second.publicUrl());
-        browser.openLoginForm();
-        boolean paused = false;
+        AdminClient adminViaProxy = new AdminClient(first.publicUrl(), environment.secrets().adminClientSecret());
+        CompletableFuture<String> lock = null;
         try {
             first.cutover("GREEN", Duration.ofSeconds(30));
-            String code = Browser.codeOf(browser.submitLoginForm(user.username(), user.password()));
-            environment.blueNode().pause();
-            paused = true;
-            CompletableFuture<JsonNode> redeemed = CompletableFuture.supplyAsync(
-                    () -> new Browser(first.publicUrl(), second.publicUrl()).redeem(code, environment.secrets().clientSecret()));
+            // BLUE keeps answering the controller, as closing needs its fixed cut, while the update through the proxy waits for the user's row
+            lock = holdInDatabase(environment::queryBlueDatabase, "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR UPDATE", "13");
+            CompletableFuture<HttpResponse<String>> updated = CompletableFuture.supplyAsync(
+                    () -> adminViaProxy.send("PUT", SharedEnvironment.REALM_PATH + "/users/" + user.id(), "{\"firstName\":\"Bounded\"}"));
+            Await.until(Duration.ofSeconds(10), "the update waits for the row on BLUE", () -> !environment.queryBlueDatabase(
+                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%user_entity%' AND pid <> pg_backend_pid()").isBlank());
             Await.until(Duration.ofSeconds(10), "a request reported in flight to BLUE",
                     () -> first.status().path("cutover").path("requestsInFlight").asLong() >= 1);
             first.cutover("GREEN", Duration.ZERO);
             first.awaitMode("GREEN");
-            assertTrue(!redeemed.isDone(), "the switch used the bound while the request was still running");
-            environment.blueNode().unpause();
-            paused = false;
-            assertNotNull(redeemed.get(20, TimeUnit.SECONDS).path("refresh_token").asText(null));
+            assertTrue(!updated.isDone(), "the switch used the bound while the request was still running");
+            releaseInDatabase(environment::queryBlueDatabase, "13", lock);
+            lock = null;
+            assertEquals(204, updated.get(20, TimeUnit.SECONDS).statusCode());
         } finally {
-            if (paused) {
-                environment.blueNode().unpause();
+            if (lock != null) {
+                releaseInDatabase(environment::queryBlueDatabase, "13", lock);
             }
             awaitDelivered(environment);
             first.cutover("BLUE");
@@ -231,7 +230,7 @@ class ProxyHaIT {
 
     @Test
     @Order(7)
-    void aRestartShowsTheLostQueueAndResyncHealsIt() {
+    void aRestartShowsTheLostQueueAndTheSourceResendsIt() {
         ProxyNode first = environment.proxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
@@ -252,11 +251,7 @@ class ProxyHaIT {
             environment.greenNode().unpause();
             paused = false;
             awaitDelivered(environment);
-            assertTrue(!"Lost".equals(environment.greenNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).path("lastName").asText()));
-            var response = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync",
-                    "{\"users\":[\"" + user.id() + "\"]}");
-            assertEquals(202, response.statusCode(), response.body());
-            awaitDelivered(environment);
+            // the source resends the groups accepted into the lost queue once the node report shows the new queue (QueueRecovery)
             assertEquals("Lost", environment.greenNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).path("lastName").asText());
         } finally {
             if (paused) {

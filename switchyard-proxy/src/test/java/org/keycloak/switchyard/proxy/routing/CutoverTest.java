@@ -40,6 +40,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,8 @@ import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.FakeCut;
+import org.keycloak.switchyard.proxy.FakeDecisions;
 import org.keycloak.switchyard.proxy.Refusals;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
@@ -94,10 +97,22 @@ class CutoverTest {
         volatile Promise<Void> preflightGate;
         volatile Runnable onPreflight;
         final AtomicInteger preflights = new AtomicInteger();
+        final FakeCut cut = new FakeCut();
+        final FakeDecisions decisions = new FakeDecisions(decision -> capture = decision.captureState())
+                .store(FakeDecisions.seed(ClusterName.GREEN, CaptureState.RECORDING));
 
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
             this.name = name;
+            decisions.accepts = () -> acceptsCapture;
             vertx.createHttpServer().requestHandler(request -> {
+                if (cut.handle(request)) {
+                    return;
+                }
+                if (request.path().equals(FakeDecisions.PATH)) {
+                    // the stored decision answers also while the capture endpoint is not ready, so the route is established before each test
+                    request.body().onSuccess(body -> decisions.handle(request, body));
+                    return;
+                }
                 if (!ready && request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
                     return;
@@ -160,6 +175,9 @@ class CutoverTest {
 
     @Inject
     CutoverRun cutoverRun;
+
+    @Inject
+    RoutingDecisions decisions;
 
     @Inject
     ProxyMembership membership;
@@ -244,6 +262,11 @@ class CutoverTest {
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @BeforeEach
+    void routeEstablished() {
+        await(decisions::established);
     }
 
     private void setMode(Mode mode) {
@@ -826,22 +849,24 @@ class CutoverTest {
         assertEquals(200, cutover(Mode.BLUE).statusCode());
     }
 
-    // R-PRX-112: the refusal names the cluster, the counts and the calls; a report without an outbox, as on Keycloak 26.6, blocks nothing
+    // R-PRX-156, R-PRX-162: an outbox with entries refuses nothing; a reported backlog above the limit refuses unless forced
     @Test
-    void rejectsTheStartOfACutoverWhileAnOutboxHasAnEntryAndAcceptsItOnceItIsEmpty() throws Exception {
+    void rejectsTheStartOfACutoverOnlyWhileAReportedBacklogExceedsTheLimit() throws Exception {
         setReady(true, true);
         setMode(Mode.BLUE);
         try {
-            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
-            await(() -> captures.observed(ClusterName.BLUE).outbox() != null && !captures.observed(ClusterName.BLUE).outboxNotEmpty());
             STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}";
-            assertFalse(captures.observed(ClusterName.BLUE).outboxNotEmpty(), "the observed report is still empty before the cutover request");
-            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster BLUE has 0 pending entries and 1 dead letter",
-                    "POST /admin/realms/<realm>/switchyard/outbox/requeue");
+            await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            assertEquals(200, cutover(Mode.GREEN).statusCode());
+
+            setMode(Mode.BLUE);
+            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":100000,\"deadLetters\":1,\"oldestCreatedAt\":1}";
+            await(() -> captures.observed(ClusterName.BLUE).outbox().pending() == 100_000);
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG_TOO_LARGE,
+                    "cluster BLUE has 100001 outstanding entries in its outbox, more than switchyard.drain.max-backlog of", "switchyard.drain.max-backlog");
             assertEquals(Mode.BLUE, modes.current().mode());
 
-            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
-            assertEquals(200, cutover(Mode.GREEN).statusCode());
+            assertEquals(200, cutoverBody("{\"mode\":\"GREEN\",\"force\":true}").statusCode());
         } finally {
             STUBS.get(ClusterName.BLUE).outbox = "";
         }

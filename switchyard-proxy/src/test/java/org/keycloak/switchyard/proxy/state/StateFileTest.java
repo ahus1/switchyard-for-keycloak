@@ -4,7 +4,6 @@ package org.keycloak.switchyard.proxy.state;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -30,8 +29,11 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.proxy.FakeDecisions;
 import org.keycloak.switchyard.proxy.Refusals;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
@@ -39,8 +41,9 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 
 /**
  * Starts the Quarkus application with the state file enabled in a directory that an earlier start left behind (R-PRX-28, R-PRX-31, R-PRX-32).
- * The profile seeds the directory with a format 2 file, as an earlier release leaves it, so the new application must migrate it and keep that mode
- * and not take {@code switchyard.initial-mode}; the test then shows that a cutover is persisted and a failed write answers {@code 503}.
+ * The profile seeds the directory with a format 2 file, as an earlier release leaves it while Switchyard sleeps and no drain runs, so the new
+ * application must migrate it, keep that mode and not take {@code switchyard.initial-mode}, and commit it as the first routing decision; the test
+ * then shows that a wake is persisted and a failed write answers {@code 503} (R-PRX-157).
  */
 @QuarkusTest
 @TestProfile(StateFileTest.Profile.class)
@@ -49,6 +52,8 @@ class StateFileTest {
     private static final int PORT = 19093;
     private static final Path DIRECTORY = Path.of("target", "state-file-test").toAbsolutePath();
     private static Vertx vertx;
+    private static final FakeDecisions DECISIONS = new FakeDecisions(decision -> {
+    });
 
     public static class Profile implements QuarkusTestProfile {
         @Override
@@ -58,7 +63,7 @@ class StateFileTest {
                 // A format 2 file, as the release before this one left it: the application must migrate it
                 Files.createDirectories(DIRECTORY);
                 Files.writeString(DIRECTORY.resolve("switchyard-state.json"),
-                        "{\"formatVersion\":2,\"mode\":\"DRAINING_TO_GREEN\",\"capture\":null,\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"cutover\","
+                        "{\"formatVersion\":2,\"mode\":\"GREEN\",\"capture\":\"SLEEPING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"cutover\","
                                 + "\"running\":false,\"route\":\"proxy\",\"timeline\":{\"entries\":[],\"dropped\":0}}");
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
@@ -100,9 +105,14 @@ class StateFileTest {
     @BeforeAll
     static void startStub() throws Exception {
         vertx = Vertx.vertx();
-        vertx.createHttpServer().requestHandler(r -> r.response().putHeader("Content-Type", "application/json").end(
-                "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
-                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}"))
+        vertx.createHttpServer().requestHandler(r -> r.body().onSuccess(body -> {
+            if (DECISIONS.handle(r, body)) {
+                return;
+            }
+            var stored = DECISIONS.stored();
+            r.response().putHeader("Content-Type", "application/json").end("{\"cluster\":\"GREEN\",\"record\":{\"state\":\""
+                    + (stored == null ? "SLEEPING" : stored.captureState()) + "\",\"storedAt\":1},\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
+        }))
                 .listen(PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
@@ -111,10 +121,15 @@ class StateFileTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/cutover"))
+    @BeforeEach
+    void firstDecisionCommitted() {
+        await("the file's route committed").pollInterval(Duration.ofMillis(5)).until(() -> state.decisions().committed() != null);
+    }
+
+    private HttpResponse<String> capture(CaptureState capture) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/capture"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\"}")).build();
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + capture + "\"}")).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
@@ -127,29 +142,30 @@ class StateFileTest {
     void keepsRunningTrueInTheStateFileWhileTheProxyRuns() throws Exception {
         var json = new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile());
         assertTrue(json.path("running").asBoolean());
-        assertEquals(3, json.path("formatVersion").asInt(), "the format 2 file is migrated at the start");
+        assertEquals(4, json.path("formatVersion").asInt(), "the format 2 file is migrated at the start and holds the first routing decision");
     }
 
     @Test
-    void keepsTheModeOfTheEarlierStartAndPersistsEachCutover() throws Exception {
-        assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
-        assertNotNull(state.current().drainDeadline(), "a drain from an earlier start without a deadline gets one");
+    void keepsTheModeOfTheEarlierStartCommitsItAndPersistsAWake() throws Exception {
+        assertEquals(Mode.GREEN, state.current().mode());
+        await("the file's route committed on GREEN").pollInterval(Duration.ofMillis(5)).until(() -> DECISIONS.stored() != null);
+        assertEquals(ClusterName.GREEN, DECISIONS.stored().destination());
+        assertEquals(CaptureState.SLEEPING, DECISIONS.stored().captureState());
         await("green to be ready").pollInterval(Duration.ofMillis(5)).until(() -> readiness.isReady(ClusterName.GREEN));
 
         assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
         try {
-            HttpResponse<String> response = cutover(Mode.GREEN, "0s");
+            HttpResponse<String> response = capture(CaptureState.RECORDING);
             Refusals.assertRefusal(response, 503, StatusCode.STATE_FILE_NOT_WRITABLE, "switchyard-state.json", "make the state directory writable");
         } finally {
             DIRECTORY.toFile().setWritable(true);
         }
-        assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
-        assertEquals(Mode.DRAINING_TO_GREEN, modeInFile());
+        assertEquals(CaptureState.SLEEPING, state.current().capture());
 
-        assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
-        await("the closing step to switch").pollInterval(Duration.ofMillis(5)).until(() -> state.current().mode() == Mode.GREEN);
+        assertEquals(200, capture(CaptureState.RECORDING).statusCode());
+        assertEquals(CaptureState.RECORDING, DECISIONS.stored().captureState());
+        assertEquals("RECORDING", new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("capture").asText());
         assertEquals(Mode.GREEN, modeInFile());
-        assertEquals("cutover", state.current().changedBy());
     }
 
     // D-312
@@ -166,7 +182,7 @@ class StateFileTest {
             assertTrue(state.compareAndSetController(empty, next));
             try {
                 assertEquals(next, state.current().controller());
-                assertEquals(3, assertDoesNotThrow(() -> mapper.readTree(DIRECTORY.resolve("switchyard-state.json").toFile())).get("formatVersion").asInt());
+                assertEquals(4, assertDoesNotThrow(() -> mapper.readTree(DIRECTORY.resolve("switchyard-state.json").toFile())).get("formatVersion").asInt());
                 assertEquals(next, assertDoesNotThrow(() -> FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC())).current().controller());
             } finally {
                 assertTrue(state.compareAndSetController(next, empty), "the test member must not delay other tests");

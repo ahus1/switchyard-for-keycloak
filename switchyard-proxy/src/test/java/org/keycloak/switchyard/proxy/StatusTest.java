@@ -278,6 +278,29 @@ class StatusTest {
         }
     }
 
+    // R-STA-47: the test profile sets switchyard.drain.max-backlog to 10, and pending entries and dead letters count together
+    @Test
+    void aBacklogAboveTheLimitIsFlaggedWithItsCountAndTheLimit() throws Exception {
+        try {
+            blue.outbox = ",\"outbox\":{\"pending\":8,\"deadLetters\":2}";
+            awaitOutbox(ClusterName.BLUE, "REPORTED");
+            await("the counts at the limit").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status().get("targets").get("BLUE").get("capture").get("outbox").get("pending").asLong() == 8);
+            JsonNode atLimit = status().get("targets").get("BLUE");
+            assertFalse(strings(atLimit.get("codes")).contains("BACKLOG_TOO_LARGE"), "the limit itself does not refuse");
+            assertEquals(10, atLimit.get("capture").get("outbox").get("maxBacklog").asLong());
+
+            blue.outbox = ",\"outbox\":{\"pending\":8,\"deadLetters\":3}";
+            JsonNode above = await("above the limit").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("BACKLOG_TOO_LARGE"));
+            assertEquals("PROBLEM", above.get("verdict").asText());
+            assertTrue(page().contains("<strong class=\"Problem\">Problem</strong>: 11 outstanding entries in the outbox, more than switchyard.drain.max-backlog of 10,"
+                    + " refuse a switch"), page());
+        } finally {
+            resetBlueOutbox();
+        }
+    }
+
     // R-STA-31
     @Test
     void aClusterWithoutCountsIsUnavailableNotEmptyAndRaisesNoOutboxCode() throws Exception {
@@ -343,7 +366,7 @@ class StatusTest {
         assertFalse(silent.get("reachable").asBoolean());
         assertEquals("UNAVAILABLE", silent.get("outboxState").asText());
         assertEquals(2, silent.size());
-        assertTrue(root.path("capture").isMissingNode(), "the desired state is unknown while a cluster is silent and none records");
+        assertEquals("SLEEPING", root.path("capture").asText(), "the original source alone establishes its sleeping route (R-PRX-29)");
     }
 
     @Test

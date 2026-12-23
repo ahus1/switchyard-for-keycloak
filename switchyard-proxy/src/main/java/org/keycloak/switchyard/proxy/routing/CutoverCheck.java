@@ -19,7 +19,7 @@ import org.keycloak.switchyard.proxy.queue.TargetStats;
 
 /**
  * Why a request for a mode is refused now (R-PRX-11, R-PRX-12): the checks of a request that starts a cutover (not the queue toward the target, which the entry step waits for, R-DLV-12), and for a request during the drain
- * only that the cluster it routes to is ready, since the closing step waits for the queue and the outboxes (R-PRX-112); the cutover endpoint answers with the first refusal,
+ * only that the cluster it routes to is ready, since the closing step waits for the queue and the drained-from source (R-PRX-159); the cutover endpoint answers with the first refusal,
  * and the advice of the status names all of them as what blocks a step (R-CAP-18, D-174), so the two never disagree.
  */
 public final class CutoverCheck {
@@ -41,7 +41,7 @@ public final class CutoverCheck {
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes) {
-        return refusals(current, requested, ready, captures, nodes, c -> null);
+        return refusals(current, requested, ready, captures, nodes, c -> null, c -> false);
     }
 
     /**
@@ -63,13 +63,18 @@ public final class CutoverCheck {
     /** A direct-route cutover performs this handover itself, before checking the route and outboxes again. */
     public static boolean canStartHandover(Mode current, Mode requested, CaptureRoute chosenRoute, List<Blocker> refusals) {
         return !current.draining() && ALLOWED.getOrDefault(current, Set.of()).contains(requested) && chosenRoute == CaptureRoute.DIRECT
-                && refusals.stream().allMatch(b -> b.code() == StatusCode.ROUTE_NOT_PROXY || b.code() == StatusCode.OUTBOX_NOT_EMPTY);
+                && refusals.stream().allMatch(b -> b.code() == StatusCode.ROUTE_NOT_PROXY);
     }
 
-    /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
+    /**
+     * The refusals in the order the endpoint checks them, each once; empty when the request would succeed.
+     * The outboxes need not be empty: the entry step checks that the controller accepted what they held (R-PRX-156).
+     *
+     * @param backlogTooLarge whether the nodes of a source report more outstanding obligations than the limit, which a forced request skips (R-PRX-162)
+     */
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
-            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal) {
+            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal, Predicate<ClusterName> backlogTooLarge) {
         var refusals = new ArrayList<Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
             return List.of(new Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
@@ -103,8 +108,8 @@ public final class CutoverCheck {
                 }
             }
             for (ClusterName cluster : ClusterName.values()) {
-                if (captures.apply(cluster).outboxNotEmpty()) {
-                    refusals.add(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, cluster));
+                if (backlogTooLarge.test(cluster)) {
+                    refusals.add(new Blocker(StatusCode.BACKLOG_TOO_LARGE, cluster));
                 }
             }
         }

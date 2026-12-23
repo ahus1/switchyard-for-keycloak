@@ -75,10 +75,7 @@ class MetricsIT {
      * and an unknown write that is forwarded counts while it sleeps. The capture state is back at recording afterwards.
      */
     private static void causeWrites() {
-        if (!"RECORDING".equals(proxy.status().path("capture").asText())) {
-            proxy.capture("RECORDING");
-        }
-        awaitCapture("RECORDING");
+        environment.recordAgain();
         TestUser user = createUser(blue);
         awaitDelivered();
         String unknown = REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName";
@@ -89,8 +86,7 @@ class MetricsIT {
             awaitCapture("SLEEPING");
             assertEquals(204, adminViaProxy.send("PUT", unknown, "Forwarded").statusCode());
         } finally {
-            proxy.capture("RECORDING");
-            awaitCapture("RECORDING");
+            environment.recordAgain();
         }
     }
 

@@ -14,6 +14,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -244,65 +245,50 @@ class DrainingIT {
         }
     }
 
-    // scenario step 7: a delivery that keeps failing while GREEN is ready holds the closing step until the maximum retry time drops the batch (R-DLV-5, R-PRX-45); the outbox entry it leaves does not (R-PRX-112)
+    // scenario step 7: a delivery that keeps failing while GREEN is ready ends in a dead letter on the source (R-DLV-5, R-DLV-32, R-SPI-113), which
+    // keeps the closing step waiting (R-PRX-159, R-PRX-45) until an administrator requeues it and it is delivered
     @Test
-    void aBatchThatKeepsFailingIsDroppedAndEndsTheWaitOfTheClosingStep() throws Exception {
+    void aBatchThatKeepsFailingHoldsTheClosingStepUntilItsDeadLetterIsRequeued() throws Exception {
         ProxyNode proxy = environment.proxy();
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
         long failedBefore = proxy.status().get("targets").get("GREEN").get("failed").asLong();
 
         proxy.cutover("GREEN", Duration.ofMinutes(10));
-        boolean hasOutbox = E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0");
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.5");
-        CompletableFuture<String> sourceLock = null;
         try {
-            environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Dropped"));
-            if (hasOutbox) {
-                // Keep the relay from consuming the entry before the cutover refusal is observed.
-                sourceLock = holdInDatabase(environment::queryBlueDatabase,
-                        "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.6");
-            }
+            environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Retried"));
             Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> proxy.status().get("targets").get("GREEN").get("pending").asLong()
                     + proxy.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
 
             proxy.cutover("GREEN", Duration.ZERO);
             Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
-            assertTrue(proxy.status().get("cutover").get("codes").toString().contains("PENDING_BATCHES"), proxy.status().get("cutover").toString());
-            assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the batch");
 
-            proxy.awaitMode("GREEN");
+            Await.until(Duration.ofSeconds(20), "the controller gives up on the batch",
+                    () -> proxy.status().get("targets").get("GREEN").get("failed").asLong() > failedBefore);
             JsonNode green = proxy.status().get("targets").get("GREEN");
-            assertEquals(failedBefore + 1, green.get("failed").asLong());
             JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
-            assertTrue(dropped.get("resync").toString().contains(user.id()), dropped.toString());
             assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())),
                     "the ERROR line");
-            if (hasOutbox) {
-                // R-DLV-20, R-PRX-112: the source keeps the dropped change in its outbox; the closing step did not wait for it, but a new cutover does.
-                String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
-                Await.until(Duration.ofSeconds(10), "BLUE's outbox entry for the dropped batch",
-                        () -> environment.blueNode().admin().get(outbox).get("pending").toString().contains(user.id()));
-                assertEquals("GREEN", proxy.status().get("mode").asText(), "the closing step finished with the outbox entry pending");
-                HttpResponse<String> refused = proxy.requestCutover("BLUE");
-                assertEquals(409, refused.statusCode(), refused.body());
-                assertTrue(refused.body().contains("OUTBOX_NOT_EMPTY"), refused.body());
-                releaseInDatabase(environment::queryBlueDatabase, "30.6", sourceLock);
-                sourceLock = null;
-                releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
-                Await.until(Duration.ofSeconds(30), "BLUE's outbox empty", () -> environment.blueNode().admin().get(outbox).get("pending").isEmpty());
-                proxy.cutover("BLUE");
-            } else {
-                proxy.cutover("BLUE");
-                HttpResponse<String> resync = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync", dropped.get("resync").toString());
-                assertEquals(202, resync.statusCode(), resync.body());
-            }
+            assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the failed change still holds the closing step");
+            assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the change");
+
+            String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
+            Await.until(Duration.ofSeconds(20), "the dead letter on BLUE", () -> environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
+                    .anyMatch(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())));
+            List<String> ids = environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
+                    .filter(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())).map(entry -> "id=" + entry.get("id").asText()).toList();
+            assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the dead letter holds the closing step");
+
+            releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
+            HttpResponse<String> requeued = environment.blueNode().admin().send("POST", outbox + "/requeue?" + String.join("&", ids), "");
+            assertEquals(200, requeued.statusCode(), requeued.body());
+            proxy.awaitMode("GREEN");
+            assertEquals("Retried", environment.greenNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).get("firstName").asText(),
+                    "the requeued change");
         } finally {
-            if (sourceLock != null) {
-                releaseInDatabase(environment::queryBlueDatabase, "30.6", sourceLock);
-            }
             releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             awaitDelivered();
             if (!"BLUE".equals(proxy.status().get("mode").asText())) {

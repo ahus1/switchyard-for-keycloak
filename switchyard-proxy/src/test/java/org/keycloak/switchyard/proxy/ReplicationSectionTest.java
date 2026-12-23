@@ -94,7 +94,6 @@ class ReplicationSectionTest {
         assertTrue(row(render(cluster(List.of(), new OutboxStatus(State.REPORTED, new OutboxSummary(2, 1, 95_000L)))), header[0]).contains("<td>2</td><td>1</td><td>5 s</td>"));
         assertTrue(row(render(cluster(List.of(), new OutboxStatus(State.REPORTED, new OutboxSummary(2, 0, null)))), header[0]).contains("<td>2</td><td>0</td><td>unknown</td>"));
         assertTrue(row(render(cluster(List.of(), UNAVAILABLE)), header[0]).contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"));
-        assertTrue(row(render(cluster(List.of(), new OutboxStatus(State.UNSUPPORTED, null))), header[0]).contains("<td>not supported</td><td>not supported</td><td>not supported</td>"));
         String stale = row(render(cluster(List.of(), new OutboxStatus(State.STALE, new OutboxSummary(2, 1, 95_000L)))), header[0]);
         assertTrue(stale.contains("<td>unavailable, last reported 2</td><td>unavailable, last reported 1</td><td>unavailable, last reported 5 s</td>"), stale);
         String staleEmpty = row(render(cluster(List.of(), new OutboxStatus(State.STALE, OutboxSummary.EMPTY))), header[0]);

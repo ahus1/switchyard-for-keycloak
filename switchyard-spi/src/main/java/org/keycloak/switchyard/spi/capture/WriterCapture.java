@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -37,10 +38,12 @@ import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore;
@@ -54,7 +57,6 @@ import org.keycloak.utils.KeycloakSessionUtil;
  * they commit or roll back with the rows; a failure fails the commit (R-SPI-108).
  * A single-use write survives the rollback of its transaction in the cache, so after a rollback it is recorded in a transaction of its own
  * (R-SPI-44).
- * Staged until T-432 selects it in production.
  */
 public final class WriterCapture {
 
@@ -65,10 +67,11 @@ public final class WriterCapture {
     }
 
     /** The header fields that the authenticated data of a sealed item binds, stored next to it so the relay can open it (R-SPI-75). */
-    public record SealedHeader(int schemaVersion, String realm, String sourceVersion, String keyId, long capturedAt) {
+    public record SealedHeader(int schemaVersion, String realm, String sourceVersion, String keyId, long capturedAt, String traceparent) {
     }
 
     private static final Logger LOG = Logger.getLogger(WriterCapture.class);
+    private static final String COMMITTED = WriterCapture.class.getName() + ".committed";
     private static final ObjectMapper MAPPER = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
     private final ClusterName source;
@@ -81,6 +84,9 @@ public final class WriterCapture {
     private final Map<SharedSessionContractImplementor, Collector> collectors = Collections.synchronizedMap(new IdentityHashMap<>());
     private volatile Runnable committed = () -> {
     };
+    private volatile Consumer<KeycloakSession> proxyBinding = session -> {
+    };
+    private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
 
     public WriterCapture(ClusterName source, ItemCipher cipher, Supplier<CaptureRecord> view, RecordingDrain drain, LongSupplier clock,
             long proxyGraceMillis) {
@@ -111,24 +117,48 @@ public final class WriterCapture {
         this.committed = committed;
     }
 
+    /** Set once in the listener factory's {@code postInit}, when Keycloak's registry is in place (D-215). */
+    public void metrics(SwitchyardMetrics metrics) {
+        this.metrics = metrics;
+    }
+
+    /**
+     * Binds the live dispatch of the proxy route to the Keycloak session of a transaction that starts to record on it, before that transaction
+     * commits; once it commits, {@link #takeCommitted} returns its groups (C-3, R-SPI-10).
+     */
+    public void onProxyRecording(Consumer<KeycloakSession> binding) {
+        this.proxyBinding = binding;
+    }
+
+    /** Removes and returns the groups that the session's transactions committed on the proxy route, in the order of their commits. */
+    @SuppressWarnings("unchecked")
+    public static List<String> takeCommitted(KeycloakSession session) {
+        List<String> committed = (List<String>) session.getAttribute(COMMITTED);
+        if (committed == null) {
+            return List.of();
+        }
+        session.removeAttribute(COMMITTED);
+        return committed;
+    }
+
     /** A user whose rows the transaction wrote; the realm is looked up when unknown. */
     public void user(KeycloakSession session, String realmId, String userId) {
         if (userId != null && !mirrored(session)) {
-            collector(source(session)).snapshot(UserUpsert.TYPE, realmId, userId, null, null);
+            collector(source(session), session).snapshot(UserUpsert.TYPE, realmId, userId, null, null);
         }
     }
 
     /** A user of a federation whose federated storage the transaction wrote. */
     public void federatedUser(KeycloakSession session, String realmId, String userId) {
         if (userId != null && !mirrored(session)) {
-            collector(source(session)).snapshot(FederatedUserUpsert.TYPE, realmId, userId, null, null);
+            collector(source(session), session).snapshot(FederatedUserUpsert.TYPE, realmId, userId, null, null);
         }
     }
 
     /** A removed user, whose removal is terminal and replaces the snapshot of the user in the same transaction. */
     public void userRemoved(KeycloakSession session, String realmId, String userId) {
         if (userId != null && !mirrored(session)) {
-            Collector collector = collector(source(session));
+            Collector collector = collector(source(session), session);
             collector.removed.add(userId);
             collector.sealed(realmId, new UserDelete(userId), false);
         }
@@ -140,7 +170,7 @@ public final class WriterCapture {
      */
     public void sessionRow(SharedSessionContractImplementor source, String realmId, String userId, String sessionId, boolean offline) {
         if (sessionId != null && !mirrored(null)) {
-            collector(source).snapshot(SessionSync.TYPE, realmId, userId, sessionId, offline);
+            collector(source, null).snapshot(SessionSync.TYPE, realmId, userId, sessionId, offline);
         }
     }
 
@@ -149,7 +179,7 @@ public final class WriterCapture {
         if (mirrored(session)) {
             return;
         }
-        Collector collector = collector(source(session));
+        Collector collector = collector(source(session), session);
         for (String sessionId : sessionIds) {
             collector.snapshot(SessionSync.TYPE, realmId, null, sessionId, offline);
         }
@@ -158,24 +188,24 @@ public final class WriterCapture {
     /** An item that cannot be read again, sealed before it is stored, such as a stored event or a revoked token. */
     public void sealed(KeycloakSession session, String realmId, SwitchyardPayload payload) {
         if (!mirrored(session)) {
-            collector(source(session)).sealed(realmId, payload, false);
+            collector(source(session), session).sealed(realmId, payload, false);
         }
     }
 
     /** A sealed item that the writer's own row event names, such as a stored event inserted in a nested transaction. */
     public void sealed(SharedSessionContractImplementor source, String realmId, SwitchyardPayload payload) {
         if (!mirrored(null)) {
-            collector(source).sealed(realmId, payload, false);
+            collector(source, null).sealed(realmId, payload, false);
         }
     }
 
     /** A single-use write, which Keycloak applies to its cache at once and does not roll back (R-SPI-44). */
     public void singleUse(KeycloakSession session, String realmId, SwitchyardPayload payload) {
-        if (!(payload instanceof SingleUsePut || payload instanceof SingleUseRemove)) {
+        if (!(payload instanceof SingleUsePut || payload instanceof SingleUseRemove || payload instanceof TokenRevoke)) {
             throw new IllegalArgumentException("not a single-use write: " + SwitchyardItem.typeOf(payload));
         }
         if (!mirrored(session)) {
-            Collector collector = collector(source(session));
+            Collector collector = collector(source(session), session);
             collector.factory = session.getKeycloakSessionFactory();
             collector.sealed(realmId, payload, true);
         }
@@ -202,7 +232,7 @@ public final class WriterCapture {
     }
 
     private static boolean mirrored(KeycloakSession session) {
-        if (CaptureContext.applyingOnThread()) {
+        if (Applying.onThread()) {
             return true;
         }
         KeycloakSession current = session != null ? session : KeycloakSessionUtil.getKeycloakSession();
@@ -215,6 +245,11 @@ public final class WriterCapture {
 
     // R-CAP-31: the transaction enters the drain before it reads the view and leaves it once it records or completes
     Collector collector(SharedSessionContractImplementor source) {
+        return collector(source, null);
+    }
+
+    // the row listeners name no Keycloak session, so the thread's current one owns the transaction
+    private Collector collector(SharedSessionContractImplementor source, KeycloakSession session) {
         Collector existing = collectors.get(source);
         if (existing != null) {
             return existing;
@@ -226,6 +261,9 @@ public final class WriterCapture {
             Collector collector = new Collector(ticket, recording ? current.recordingEpoch() : null, recording ? current.route() : null);
             ticket.decided(recording);
             collectors.put(source, collector);
+            if (recording && current.route() == CaptureRoute.PROXY) {
+                bindLive(collector, session != null ? session : KeycloakSessionUtil.getKeycloakSession());
+            }
             TransactionCompletionCallbacks callbacks = source.getTransactionCompletionCallbacks();
             callbacks.registerCallback((TransactionCompletionCallbacks.BeforeCompletionCallback) s -> beforeCompletion(s, collector));
             callbacks.registerCallback((TransactionCompletionCallbacks.AfterCompletionCallback) (success, s) -> afterCompletion(success, s, collector));
@@ -234,6 +272,19 @@ public final class WriterCapture {
             collectors.remove(source);
             ticket.close();
             throw e;
+        }
+    }
+
+    // without a binding the relay sends the work once its grace period has passed
+    private void bindLive(Collector collector, KeycloakSession session) {
+        if (session == null) {
+            return;
+        }
+        try {
+            proxyBinding.accept(session);
+            collector.owner = session;
+        } catch (RuntimeException e) {
+            LOG.debugf("Cannot bind the live dispatch, the relay sends the work: %s", e.toString());
         }
     }
 
@@ -256,7 +307,11 @@ public final class WriterCapture {
         collectors.remove(source);
         collector.ticket.close();
         if (success && collector.recorded) {
+            counted(collector);
             signal(collector);
+            if (collector.route == CaptureRoute.PROXY && collector.owner != null) {
+                committed(collector.owner).addAll(collector.groups.values().stream().map(UUID::toString).toList());
+            }
         }
         if (success || collector.epoch == null || collector.factory == null || !collector.hasSingleUse()) {
             return;
@@ -269,6 +324,8 @@ public final class WriterCapture {
                 Collector survivors = collector.survivors();
                 List<DispatchStore.NewObligation> obligations = survivors.obligations(em, true, now);
                 record(em, survivors, obligations, now);
+                survivors.recorded = true;
+                counted(survivors);
             });
             signal(collector);
         } catch (RuntimeException e) {
@@ -282,8 +339,16 @@ public final class WriterCapture {
         for (DispatchStore.NewObligation obligation : obligations) {
             byRealm.computeIfAbsent(obligation.realmId(), k -> new ArrayList<>()).add(obligation);
         }
+        obligations.forEach(obligation -> collector.types.merge(obligation.kind(), 1, Integer::sum));
         byRealm.forEach((realmId, members) -> DispatchStore.record(em, this.source, collector.epoch, collector.groupOf(realmId).toString(), members, now,
                 dueAt(collector, now)));
+    }
+
+    // R-MET-3, R-MET-27: what a committed transaction recorded, per wire type
+    private void counted(Collector collector) {
+        SwitchyardMetrics current = metrics;
+        collector.types.forEach((type, count) -> current.items(type, CaptureState.RECORDING, count));
+        current.outboxWritten(collector.types.values().stream().mapToInt(Integer::intValue).sum());
     }
 
     private void signal(Collector collector) {
@@ -296,6 +361,16 @@ public final class WriterCapture {
             // the periodic scan finds the work without the signal
             LOG.warnf("Cannot signal the direct delivery: %s", e.toString());
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> committed(KeycloakSession session) {
+        List<String> committed = (List<String>) session.getAttribute(COMMITTED);
+        if (committed == null) {
+            committed = new ArrayList<>();
+            session.setAttribute(COMMITTED, committed);
+        }
+        return committed;
     }
 
     private long dueAt(Collector collector, long now) {
@@ -317,7 +392,9 @@ public final class WriterCapture {
         private final Map<String, Snapshot> snapshots = new LinkedHashMap<>();
         private final List<Sealed> sealed = new ArrayList<>();
         private final Set<String> removed = new LinkedHashSet<>();
+        private final Map<String, Integer> types = new HashMap<>();
         private volatile KeycloakSessionFactory factory;
+        private KeycloakSession owner;
         private boolean recorded;
 
         private Collector(RecordingDrain.Ticket ticket, String epoch, CaptureRoute route) {
@@ -372,6 +449,8 @@ public final class WriterCapture {
         private List<DispatchStore.NewObligation> obligations(EntityManager em, boolean sealedOnly, long now) {
             List<DispatchStore.NewObligation> users = new ArrayList<>();
             List<DispatchStore.NewObligation> sessions = new ArrayList<>();
+            // R-TRC-9: the request's trace, which the relay's span links to
+            String traceparent = Tracing.traceparent();
             if (!sealedOnly) {
                 for (Snapshot snapshot : snapshots.values()) {
                     Snapshot resolved = resolve(em, snapshot);
@@ -381,10 +460,10 @@ public final class WriterCapture {
                     String obligationId = UUID.randomUUID().toString();
                     if (resolved.sessionId() == null) {
                         users.add(new DispatchStore.NewObligation(obligationId, resolved.realmId(), resolved.kind(), OwnerKeys.user(resolved.userId()), null,
-                                json(new OutboxEntries.Snapshot(resolved.userId(), null, null)), null));
+                                json(new OutboxEntries.Snapshot(resolved.userId(), null, null, traceparent)), null));
                     } else {
                         sessions.add(new DispatchStore.NewObligation(obligationId, resolved.realmId(), resolved.kind(), OwnerKeys.session(resolved.sessionId()),
-                                OwnerKeys.user(resolved.userId()), json(new OutboxEntries.Snapshot(resolved.userId(), resolved.sessionId(), resolved.offline())),
+                                OwnerKeys.user(resolved.userId()), json(new OutboxEntries.Snapshot(resolved.userId(), resolved.sessionId(), resolved.offline(), traceparent)),
                                 null));
                     }
                 }
@@ -398,7 +477,7 @@ public final class WriterCapture {
                 SwitchyardItem sealedItem = sealer.seal(realmName, epoch, obligationId, groupOf(item.realmId()), item.payload());
                 OutboxEntries.Owner owner = OutboxEntries.owner(item.payload());
                 all.add(new DispatchStore.NewObligation(obligationId, item.realmId(), sealedItem.type(), owner.key(), owner.container(), json(sealedItem),
-                        json(new SealedHeader(SwitchyardBatch.SCHEMA_VERSION, realmName, Version.VERSION, keyId, now))));
+                        json(new SealedHeader(SwitchyardBatch.SCHEMA_VERSION, realmName, Version.VERSION, keyId, now, traceparent))));
             }
             return all;
         }

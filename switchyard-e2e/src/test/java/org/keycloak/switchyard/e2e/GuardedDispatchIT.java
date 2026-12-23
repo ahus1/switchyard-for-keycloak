@@ -399,7 +399,8 @@ class GuardedDispatchIT {
         private final Set<String> removed = new HashSet<>();
         private final List<String> violations = new ArrayList<>();
 
-        GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue) {
+        GroupDispatch.Answer send(GroupDispatch.Origin origin, CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue,
+                List<String> traceparents) {
             ThreadLocalRandom random = ThreadLocalRandom.current();
             int roll = faults.get() ? random.nextInt(100) : 99;
             if (batch.items().size() > 1 && batch.items().stream().anyMatch(item -> UserUpsert.TYPE.equals(item.type()))
@@ -502,7 +503,7 @@ class GuardedDispatchIT {
 
     private static NewObligation snapshot(String owner, String container, String type, String userId, String sessionId) {
         return new NewObligation(UUID.randomUUID().toString(), REALM_ID, type, owner, container,
-                json(new OutboxEntries.Snapshot(userId, sessionId, sessionId == null ? null : false)), null);
+                json(new OutboxEntries.Snapshot(userId, sessionId, sessionId == null ? null : false, null)), null);
     }
 
     private NewObligation sealed(String group, SwitchyardPayload payload, long now) {
@@ -510,7 +511,7 @@ class GuardedDispatchIT {
         SwitchyardItem item = cipher.seal(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, EPOCH, obligation, UUID.fromString(group), payload);
         OutboxEntries.Owner owner = OutboxEntries.owner(payload);
         return new NewObligation(obligation, REALM_ID, item.type(), owner.key(), owner.container(), json(item),
-                json(new WriterCapture.SealedHeader(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, cipher.keyId(), now)));
+                json(new WriterCapture.SealedHeader(SwitchyardBatch.SCHEMA_VERSION, REALM, VERSION, cipher.keyId(), now, null)));
     }
 
     private static String first(EntityManager em, String sql, Object parameter) {

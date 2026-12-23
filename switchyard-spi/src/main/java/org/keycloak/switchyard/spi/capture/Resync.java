@@ -4,7 +4,6 @@ package org.keycloak.switchyard.spi.capture;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -31,18 +30,20 @@ import org.keycloak.models.UserSessionModel;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.StoredEventRef;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
-import org.keycloak.switchyard.spi.outbox.OutboxEntries;
-import org.keycloak.switchyard.spi.outbox.OutboxEntry;
+import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.spi.events.StoredEvents;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 
@@ -134,27 +135,6 @@ public final class Resync {
         }
     }
 
-    /**
-     * Writes an outbox entry for each user and session that the request names instead of sending them, which the relay sends with their
-     * state then; a validated request that names only users and sessions is expected (R-RSY-11).
-     */
-    public static Outcome outbox(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
-        if (!tokens(request).isEmpty() || !events(request).isEmpty() || !adminEvents(request).isEmpty()) {
-            return error(400, "invalid_request", "a resync into the outbox names only users and sessions");
-        }
-        List<OutboxEntry.New> entries = OutboxEntries.snapshots(realm.getId(), request.users() == null ? List.of() : request.users(),
-                request.sessions() == null ? List.of() : request.sessions(), new OutboxEntries.Metadata(Tracing.traceparent(), "resync into the outbox"),
-                Instant.ofEpochMilli(Time.currentTimeMillis()));
-        dispatcher.outbox().write(session, entries);
-        dispatcher.metrics().outboxWritten(entries.size());
-        LOG.infof("Resync in realm %s into the outbox: %d entries", realm.getName(), entries.size());
-        try {
-            return new Outcome(202, "application/json", MAPPER.writeValueAsString(Map.of("outcome", "outbox", "entries", entries.size())));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     private static Outcome guardAndSend(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
         List<String> users = request.users() == null ? List.of() : request.users();
         List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
@@ -189,7 +169,7 @@ public final class Resync {
                 items.addAll(storedEvents(session.getProvider(EventStoreProvider.class), realm.getId(), request));
             }
             UUID batchId = UUID.randomUUID();
-            SwitchyardBatch batch = CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows);
+            SwitchyardBatch batch = batch(batchId, dispatcher, realm, items, withoutRows);
             byte[] body = MAPPER.writeValueAsBytes(batch);
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), batch.items());
             ClusterName source = dispatcher.config().cluster();
@@ -197,8 +177,7 @@ public final class Resync {
             if (withoutRows) {
                 dispatcher.sentWithoutRows(summary);
             }
-            // R-SPI-115: T-432 sends the expected queue that a node report names
-            HttpResponse<String> response = dispatcher.resync(realm.getName(), body, null);
+            HttpResponse<String> response = dispatcher.resync(realm.getName(), body, dispatcher.expectedQueue());
             LOG.infof("Resync of %s: the destination responded %d", summary, response.statusCode());
             return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
         } catch (JsonProcessingException e) {
@@ -211,6 +190,23 @@ public final class Resync {
             Thread.currentThread().interrupt();
             return error(502, "dispatch_failed", "interrupted while waiting for the destination");
         }
+    }
+
+    // R-WIRE-17: a resync carries the epoch the node records in, and its items no obligation, as the source keeps none for them
+    private static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, boolean unguarded) {
+        CaptureRecord view = dispatcher.capture().view();
+        return batch(batchId, dispatcher.cipher(), dispatcher.config().cluster(), view == null ? null : view.recordingEpoch(), realm.getName(), items, unguarded);
+    }
+
+    /** A resync batch whose items authenticate with the recording epoch that it names. */
+    static SwitchyardBatch batch(UUID batchId, ItemCipher cipher, ClusterName source, String epoch, String realmName, List<SwitchyardPayload> items,
+            boolean unguarded) {
+        List<SwitchyardItem> sealed = items.stream()
+                .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realmName, Version.VERSION, epoch, null, null, item))
+                .toList();
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, source, Version.VERSION, cipher.keyId(), realmName,
+                Time.currentTimeMillis(), BatchItems.userIds(items), BatchItems.sessionIds(items), BatchItems.singleUseKeys(items), sealed, Boolean.TRUE,
+                unguarded ? Boolean.TRUE : null, epoch, UUID.randomUUID());
     }
 
     // R-RSY-1: users with all their sessions first, then each session in both forms, a session's user ahead of its first SESSION_SYNC
@@ -265,12 +261,12 @@ public final class Resync {
         for (StoredEventRef ref : events(request)) {
             store.createQuery().realm(realmId).fromDate(ref.time()).toDate(ref.time()).getResultStream()
                     .filter(event -> ref.id().equals(event.getId())).findFirst()
-                    .ifPresent(event -> items.add(CaptureContext.stored(event)));
+                    .ifPresent(event -> items.add(StoredEvents.stored(event)));
         }
         for (StoredEventRef ref : adminEvents(request)) {
             store.createAdminQuery().realm(realmId).fromTime(ref.time()).toTime(ref.time()).getResultStream()
                     .filter(event -> ref.id().equals(event.getId())).findFirst()
-                    .ifPresent(event -> items.add(CaptureContext.stored(event, event.getRepresentation() != null)));
+                    .ifPresent(event -> items.add(StoredEvents.stored(event, event.getRepresentation() != null)));
         }
         return items;
     }

@@ -150,6 +150,9 @@ class SchemaIT {
             steps.put("seeded", new Step(rows(), changesets(), null));
             steps.put("restart", step(extension, "restart"));
             steps.put("keycloak-upgrade", step(greenExtension, "keycloak-upgrade"));
+            sleep();
+            // the running extension removes the ended cycle after the sleep, before the operator upgrades it
+            steps.put("sleep", step(greenExtension, "sleep"));
             steps.put("extension-upgrade", step(upgradedExtension, "extension-upgrade"));
             steps.put("restart-after-upgrade", step(upgradedExtension, "restart-after-upgrade"));
             return steps;
@@ -165,20 +168,30 @@ class SchemaIT {
         return new Step(rows(), changesets(), entities);
     }
 
-    /** One row in every table, with the sleeping generation and destination in the state, as a previous version left them. */
+    /**
+     * One row in every table, with the generation and destination in the state, as a previous version left them; the cycle still records and its
+     * group is a dead letter, so neither the removal of ended cycles at startup (R-SPI-85) nor the dispatch worker changes a row.
+     */
     private static void seed() throws SQLException {
         try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement()) {
             statement.execute("INSERT INTO switchyard_state (id, generation, destination, capture_mode, route, decided_at, active_source, epoch,"
-                    + " clone_marker, clone_marked_at, clone_verified, version) VALUES ('switchyard', 7, 'GREEN', 'SLEEPING', 'PROXY', 1700000000000, 'BLUE', '" + EPOCH + "', '" + CUT + "', 1700000000000, true, 3)");
+                    + " clone_marker, clone_marked_at, clone_verified, version) VALUES ('switchyard', 7, 'GREEN', 'RECORDING', 'PROXY', 1700000000000, 'BLUE', '" + EPOCH + "', '" + CUT + "', 1700000000000, true, 3)");
             statement.execute("INSERT INTO switchyard_outbox (obligation_id, source_cluster, epoch, realm_id, group_id, group_position, bucket, kind, owner_key,"
                     + " sealed_item, sealed_header, created_at) VALUES ('" + OBLIGATION + "', 'BLUE', '" + EPOCH + "', 'realm', '" + GROUP
                     + "', 0, 5, 'USER_UPSERT', 'u:user', 'item', 'header', 1700000000000)");
-            statement.execute("INSERT INTO switchyard_dispatch (group_id, source_cluster, epoch, bucket, state, route, due_at, version)"
-                    + " VALUES ('" + GROUP + "', 'BLUE', '" + EPOCH + "', 5, 'PENDING', 'PROXY', 1700000000000, 0)");
+            statement.execute("INSERT INTO switchyard_dispatch (group_id, source_cluster, epoch, bucket, state, route, reason, version)"
+                    + " VALUES ('" + GROUP + "', 'BLUE', '" + EPOCH + "', 5, 'DEAD_LETTER', 'PROXY', 'seeded', 0)");
             statement.execute("INSERT INTO switchyard_receipt (epoch, source_cluster, realm_id, obligation_id) VALUES ('" + EPOCH + "', 'GREEN', 'realm', '" + GROUP + "')");
             statement.execute("INSERT INTO switchyard_cut (cut_id, source_cluster, epoch, state, created_at) VALUES ('" + CUT + "', 'BLUE', '" + EPOCH + "', 'OPEN', 1700000000000)");
             statement.execute("INSERT INTO switchyard_cut_member (cut_id, obligation_id) VALUES ('" + CUT + "', '" + OBLIGATION + "')");
             statement.execute("INSERT INTO switchyard_owner (owner_key, obligation_id) VALUES ('u:user', '" + OBLIGATION + "')");
+        }
+    }
+
+    /** Sleeps as the controller does before an extension upgrade, which ends the seeded cycle. */
+    private static void sleep() throws SQLException {
+        try (Connection connection = connect(UPGRADE); Statement statement = connection.createStatement()) {
+            statement.execute("UPDATE switchyard_state SET capture_mode = 'SLEEPING', version = version + 1");
         }
     }
 
@@ -301,7 +314,7 @@ class SchemaIT {
     void durableStateSurvivesRestartsAndUpgrades() throws Exception {
         Map<String, Step> steps = upgrades.get();
         Step seeded = steps.get("seeded");
-        assertEquals(8, seeded.changesets().size(), seeded.changesets().toString());
+        assertEquals(9, seeded.changesets().size(), seeded.changesets().toString());
         assertTrue(seeded.rows().values().stream().allMatch(rows -> !rows.isEmpty()), seeded.rows().toString());
         for (String name : List.of("restart", "keycloak-upgrade")) {
             Step step = steps.get(name);
@@ -312,8 +325,15 @@ class SchemaIT {
         }
         List<String> upgraded = new ArrayList<>(seeded.changesets());
         upgraded.add("switchyard-test-recreate-outbox switchyard META-INF/switchyard-changelog-upgrade.xml");
-        Map<String, List<String>> recreated = new TreeMap<>(seeded.rows());
-        recreated.put("switchyard_outbox", List.of());
+        // R-SPI-85: the sleep ends the cycle, whose rows go; the state and the stripes stay
+        Map<String, List<String>> recreated = new TreeMap<>();
+        seeded.rows().forEach((table, rows) -> recreated.put(table, List.of()));
+        recreated.put("switchyard_epoch_guard", seeded.rows().get("switchyard_epoch_guard"));
+        recreated.put("switchyard_state", seeded.rows().get("switchyard_state").stream()
+                .map(row -> row.replace("capture_mode=RECORDING", "capture_mode=SLEEPING").replace("version=3", "version=4")).toList());
+        Step slept = steps.get("sleep");
+        assertEquals(seeded.changesets(), slept.changesets(), "sleep: no changeset repeats");
+        assertEquals(recreated, slept.rows(), "sleep: the ended cycle is removed, the state stays");
         for (String name : List.of("extension-upgrade", "restart-after-upgrade")) {
             Step step = steps.get(name);
             assertEquals(upgraded, step.changesets(), name + ": only the new changeset runs, once");
@@ -356,7 +376,7 @@ class SchemaIT {
     private static void assertSwitchyardSchema(String name) throws SQLException {
         try (Connection connection = connect(name); Statement statement = connection.createStatement()) {
             assertEquals(8, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
-            assertEquals(8, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
+            assertEquals(9, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
             // a large object outlives its deleted row and is not supported by every PostgreSQL-compatible database (keycloak/keycloak#55605)
             assertEquals(0, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'oid' AND table_name LIKE '%switchyard%'"));
             assertEquals(2, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'switchyard_outbox' AND data_type = 'text'"));

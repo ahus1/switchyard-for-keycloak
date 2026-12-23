@@ -32,8 +32,8 @@ public class DeliveryWorker {
 
     @Inject
     public DeliveryWorker(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ReadinessMonitor readiness,
-            Deliverer deliverer) {
-        this(vertx, config, store, readiness, deliverer, readiness::isReady);
+            Deliverer deliverer, Deliverable deliverable) {
+        this(vertx, config, store, readiness, deliverer, (Predicate<ClusterName>) deliverable);
     }
 
     /** @param deliverable whether the worker may deliver to a target, such as an {@code EpochGate} that also requires the target's epoch (R-ING-6) */

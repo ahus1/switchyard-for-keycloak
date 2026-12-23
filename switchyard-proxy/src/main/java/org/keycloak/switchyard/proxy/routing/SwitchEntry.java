@@ -31,8 +31,7 @@ import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
  * it is clear, all within one monotonic deadline that a retake does not restart. A cut that the source invalidates is taken again, and the cuts of a
  * refused entry are invalidated. With {@code force} the limit and the wait for blockers are skipped, and the blockers left in the cuts are logged; the
  * epoch, the sources' answers and negative outcomes are never skipped (R-PRX-154, R-DLV-32). The cuts are taken after the sources acknowledged the
- * handover from the direct route, so they also hold the work that the direct route committed before (R-CAP-11). Staged until T-432 wires it to the
- * switch.
+ * handover from the direct route, so they also hold the work that the direct route committed before (R-CAP-11).
  */
 public final class SwitchEntry {
 
@@ -129,7 +128,7 @@ public final class SwitchEntry {
             return refusal == null;
         }
 
-        static Entry refused(Refusal refusal, ClusterName source, Long count, Long limit, Blocker blocker, String reason) {
+        public static Entry refused(Refusal refusal, ClusterName source, Long count, Long limit, Blocker blocker, String reason) {
             return new Entry(Objects.requireNonNull(refusal), source, count, limit, blocker, reason, Map.of(), Map.of());
         }
     }
@@ -187,7 +186,11 @@ public final class SwitchEntry {
      * @param reported the outstanding obligations that the nodes of each source reported, if known
      */
     public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, boolean force) {
-        long deadline = nanoTime.getAsLong() + budget.toNanos();
+        return enter(epoch, reported, force, nanoTime.getAsLong() + budget.toNanos());
+    }
+
+    /** As above, within the deadline of an entry step that began earlier, by {@link System#nanoTime()}, so the handover and the cuts share one deadline. */
+    public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, boolean force, long deadline) {
         for (ClusterName source : ClusterName.values()) {
             int negative = queues.negativePending(source);
             if (negative > 0) {
@@ -246,8 +249,17 @@ public final class SwitchEntry {
      * walking them again (R-PRX-154).
      */
     public CompletionStage<Entry> recheck(Entry entry) {
-        if (!entry.entered()) {
+        Entry checked = recheckNow(entry);
+        if (checked == entry) {
             return CompletableFuture.completedFuture(entry);
+        }
+        return close(entry.cuts(), false).thenApply(closed -> checked);
+    }
+
+    /** As {@link #recheck}, without closing the cuts of a refusal, so the switch can decide under its lock and invalidate them afterwards with {@link #close}. */
+    public Entry recheckNow(Entry entry) {
+        if (!entry.entered()) {
+            return entry;
         }
         Entry refused = null;
         for (Map.Entry<ClusterName, Cut> cut : entry.cuts().entrySet()) {
@@ -262,11 +274,7 @@ public final class SwitchEntry {
                 refused = Entry.refused(Refusal.NEGATIVE_PENDING, source, (long) negative, null, null, null);
             }
         }
-        if (refused == null) {
-            return CompletableFuture.completedFuture(entry);
-        }
-        Entry answer = refused;
-        return close(entry.cuts(), false).thenApply(closed -> answer);
+        return refused == null ? entry : refused;
     }
 
     /** Completes the cuts of a committed switch, or invalidates them for an abandoned or replaced one; a failure leaves them to the cleanup. */
@@ -390,7 +398,10 @@ public final class SwitchEntry {
         }).thenCompose(stage -> stage);
     }
 
-    /** Runs {@code next} after the pause unless the deadline passed or the other source refused; then the source ends with {@code refused}. */
+    /**
+     * Runs {@code next} after the pause unless the deadline passed, also during the pause, or the other source refused; then the source ends with
+     * {@code refused}, so a call that the deadline would cut short does not replace what held the entry with a timeout.
+     */
     private CompletionStage<Side> again(ClusterName source, Cut cut, long deadline, AtomicBoolean abandoned, Entry refused,
             Supplier<CompletionStage<Side>> next) {
         if (abandoned.get()) {
@@ -401,8 +412,13 @@ public final class SwitchEntry {
             abandoned.set(true);
             return CompletableFuture.completedFuture(new Side(source, cut, refused, null));
         }
-        Duration pause = Duration.ofNanos(Math.min(left, retry.toNanos()));
-        return delay.after(pause).thenCompose(waited -> next.get());
+        return delay.after(Duration.ofNanos(Math.min(left, retry.toNanos()))).thenCompose(waited -> {
+            if (deadline - nanoTime.getAsLong() <= 0) {
+                abandoned.set(true);
+                return CompletableFuture.completedFuture(new Side(source, cut, refused, null));
+            }
+            return next.get();
+        });
     }
 
     /** The source's answer, failed once the deadline passes; a cut that the source takes after that is left to the cleanup. */

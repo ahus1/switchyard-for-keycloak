@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,11 +20,10 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.services.resources.admin.fgap.UserPermissionEvaluator;
+import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.OutboxEntryView.Status;
-import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
-import org.keycloak.switchyard.spi.outbox.Outbox;
-import org.keycloak.switchyard.spi.outbox.OutboxEntry;
+import org.keycloak.switchyard.spi.outbox.OutboxAdministration;
 
 // R-APL-33
 class OutboxResourceTest {
@@ -99,11 +97,7 @@ class OutboxResourceTest {
     }
 
     @Test
-    void withoutAnOutboxTableTheCallsRefuse() {
-        outbox.durable = false;
-
-        assertEquals("no_outbox", resource(true).listed(null).body().get("error"));
-        assertEquals(409, resource(true).requeued(null, true).status());
+    void withoutAConfigurationTheCallsRefuse() {
         assertEquals(503, new OutboxResource(null, realm(), auth(true), Optional.empty(), SwitchyardMetrics.NONE).removed(null, true).status());
         assertEquals(0, outbox.calls);
     }
@@ -112,9 +106,9 @@ class OutboxResourceTest {
         return new OutboxResource(null, realm(), auth(manager), Optional.of(outbox), SwitchyardMetrics.NONE);
     }
 
-    private static OutboxEntry entry(String id, Status status) {
-        return new OutboxEntry(id, "realm-id", "user:u", null, Outbox.SNAPSHOT, "secret-payload", null, status, 3,
-                status == Status.DEAD_LETTER ? "unreachable" : null, Instant.ofEpochMilli(1000), status == Status.DEAD_LETTER ? null : Instant.ofEpochMilli(2000));
+    private static OutboxEntryView entry(String id, Status status) {
+        return new OutboxEntryView(id, "group-1", "realm", "user:u", "USER_UPSERT", status, 3, status == Status.DEAD_LETTER ? "unreachable" : null, 1000L,
+                status == Status.DEAD_LETTER ? null : 2000L);
     }
 
     private static RealmModel realm() {
@@ -149,22 +143,16 @@ class OutboxResourceTest {
     private static final class Forbidden extends RuntimeException {
     }
 
-    private static final class FakeOutbox implements Outbox {
+    private static final class FakeOutbox implements OutboxAdministration {
 
-        final List<OutboxEntry> entries = new ArrayList<>();
-        boolean durable = true;
+        final List<OutboxEntryView> entries = new ArrayList<>();
         int calls;
         int max;
         String realmId;
         Collection<String> ids;
 
         @Override
-        public boolean durable() {
-            return durable;
-        }
-
-        @Override
-        public List<OutboxEntry> list(KeycloakSession session, String realmId, int max) {
+        public List<OutboxEntryView> entries(KeycloakSession session, String realmId, int max) {
             calls++;
             this.max = max;
             this.realmId = realmId;
@@ -185,51 +173,6 @@ class OutboxResourceTest {
             this.realmId = realmId;
             this.ids = ids;
             return ids == null ? 0 : ids.size();
-        }
-
-        @Override
-        public void write(KeycloakSession session, List<OutboxEntry.New> entries) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Set<String> pendingOwners(KeycloakSession session, Collection<String> ownerKeys) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public List<OutboxEntry> claim(KeycloakSession session, Instant now) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void complete(KeycloakSession session, Collection<String> ids) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void retryLater(KeycloakSession session, Collection<String> ids, Instant nextAttemptAt, String error) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void deadLetter(KeycloakSession session, Collection<String> ids, String reason) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public OutboxSummary summary(KeycloakSession session) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public int purge(KeycloakSession session) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public int purgeOtherClusters(KeycloakSession session) {
-            throw new UnsupportedOperationException();
         }
     }
 }

@@ -49,6 +49,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserProvider;
+import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.provider.Provider;
 import org.keycloak.provider.ProviderFactory;
@@ -57,6 +58,7 @@ import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.NodeReply;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.RateLimit;
@@ -77,7 +79,8 @@ public final class NodeReporter implements AutoCloseable {
     static final Duration SHUTDOWN_GRACE = Duration.ofSeconds(1);
     // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
     private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
-            EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider");
+            EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider",
+            UserSessionPersisterProvider.class.getName());
     // reported, not wrapped, so the preflight check finds custom endpoints (R-PRE-13)
     private static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
     private static final Logger LOG = Logger.getLogger(NodeReporter.class);
@@ -103,6 +106,7 @@ public final class NodeReporter implements AutoCloseable {
     private volatile boolean failing;
     private boolean closing;
     private NodeReport lastReport;
+    private volatile QueueRecovery queue;
 
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
         this.factory = factory;
@@ -166,7 +170,7 @@ public final class NodeReporter implements AutoCloseable {
         NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
         if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
             PeerProbe.Result probe = peerProbe.probe();
-            dispatcher.peerReached(probe.reachable());
+            dispatcher.peerProbed(probe.reachable(), probe.record());
             report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
             peerCheckedRoute = report.route();
         }
@@ -182,9 +186,11 @@ public final class NodeReporter implements AutoCloseable {
         Membership membership = membership(session, this);
         List<NodeReport.CacheCluster> shared = sharedDatabase(membership);
         CaptureRecord record = dispatcher.capture().report().record();
+        // R-CAP-31: the confirmation reads the view before the open transactions
+        NodeReport.Recording recording = dispatcher.capture().drain().confirmation(dispatcher.capture().view());
         return new NodeReport(config.cluster(), membership.nodeName(), record.state(), record.route(), config.peerUrl() != null, null, null,
                 dispatcher.capture().refreshIntervalMillis(), membership.cacheCluster(), membership.view(), shared,
-                facts(session.getKeycloakSessionFactory(), config), Time.currentTimeMillis());
+                facts(session.getKeycloakSessionFactory(), config), Time.currentTimeMillis()).withRecording(recording);
     }
 
     record Membership(String nodeName, String cacheCluster, NodeReport.View view) {
@@ -323,7 +329,14 @@ public final class NodeReporter implements AutoCloseable {
         return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, keyId, dispatchTimeoutMillis, providers, bypassed, directApplyWindowMillis);
     }
 
+    /** Polls the groups that the controller's queue holds before each report and acts on the reply (R-SPI-107, R-SPI-117). */
+    public void queue(QueueRecovery queue) {
+        this.queue = queue;
+    }
+
     private void send(NodeReport built) {
+        QueueRecovery recovery = Boolean.TRUE.equals(built.departing()) ? null : queue;
+        QueueRecovery.Poll poll = recovery == null ? null : recovery.beforeReport();
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
         NodeReport report = built.withSentAt(Time.currentTimeMillis()).withDirectSends(dispatcher.directSends());
         HttpRequest request = HttpRequest.newBuilder(url)
@@ -335,12 +348,15 @@ public final class NodeReporter implements AutoCloseable {
                 .POST(HttpRequest.BodyPublishers.ofString(json(report)))
                 .build();
         try {
-            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
-            // R-SPI-80: any answer shows the proxy reachable for the outbox relay
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            // R-SPI-80: any answer shows the proxy reachable for the relay
             dispatcher.reached(true);
             if (response.statusCode() / 100 != 2) {
                 failed("the proxy responded " + response.statusCode());
                 return;
+            }
+            if (poll != null) {
+                recovery.answered(poll, reply(response.body()));
             }
         } catch (IOException e) {
             dispatcher.reached(false);
@@ -365,6 +381,19 @@ public final class NodeReporter implements AutoCloseable {
         }
     }
 
+    // a controller that names no queue leaves the recovery as it is
+    private static NodeReply reply(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(body, NodeReply.class);
+        } catch (IOException e) {
+            LOG.debugf("The controller's reply to the node report cannot be read: %s", e.toString());
+            return null;
+        }
+    }
+
     private void failed(String reason) {
         failing = true;
         if (warnings.allow("report")) {
@@ -382,13 +411,9 @@ public final class NodeReporter implements AutoCloseable {
         }
     }
 
+    /** Stops the worker, waits at most its grace period, and sends the cached departure. */
     @Override
     public void close() {
-        close(null);
-    }
-
-    /** Stops both workers, waits at most one shared grace period, and sends the cached departure. */
-    public void close(OutboxRelay relay) {
         NodeReport departure;
         synchronized (lifecycle) {
             if (closing) {
@@ -398,16 +423,10 @@ public final class NodeReporter implements AutoCloseable {
             departure = lastReport;
             executor.shutdown();
         }
-        if (relay != null) {
-            relay.stop();
-        }
         long deadline = System.nanoTime() + SHUTDOWN_GRACE.toNanos();
         boolean interrupted = false;
         try {
             awaitStopped(Math.max(0, deadline - System.nanoTime()));
-            if (relay != null) {
-                relay.awaitStopped(Math.max(0, deadline - System.nanoTime()));
-            }
         } catch (InterruptedException e) {
             interrupted = true;
         }

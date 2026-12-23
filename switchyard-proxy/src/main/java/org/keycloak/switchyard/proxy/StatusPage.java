@@ -342,7 +342,6 @@ final class StatusPage {
         var outbox = c.replication().outbox();
         var cells = ReplicationSection.outboxCells(outbox, now.toEpochMilli());
         return switch (outbox.state()) {
-            case UNSUPPORTED -> "not supported";
             case UNAVAILABLE -> "unavailable";
             case REPORTED -> cells.get(0) + " pending, " + cells.get(1) + " dead letters"
                     + (outbox.counts().isEmpty() ? "" : ", oldest " + cells.get(2));

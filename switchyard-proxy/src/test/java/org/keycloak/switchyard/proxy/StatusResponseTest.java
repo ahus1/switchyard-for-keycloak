@@ -91,7 +91,7 @@ class StatusResponseTest {
                 answers.put(cluster, store.current().capture());
             }
             return CompletableFuture.completedFuture(answers);
-        }, CLOCK);
+        }, state -> true, CLOCK);
         var coordination = new CutoverCoordination(store, membership, new InMemoryEventStore(new InMemorySequencer(), CLOCK)::stats, cluster -> true);
         var status = new ControllerStatus(store, membership, hash::get, barrier::blockers, barrier::releaseWarnings,
                 state -> state.closing(CLOCK.instant()) ? coordination.proxiesWaiting(Routing.defaultCluster(state.mode()).peer()) : List.of());

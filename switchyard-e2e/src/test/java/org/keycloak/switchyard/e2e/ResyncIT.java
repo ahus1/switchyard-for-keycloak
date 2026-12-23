@@ -6,9 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
@@ -29,9 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -52,8 +47,6 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 class ResyncIT {
 
     private static final String RESYNC = REALM_PATH + "/switchyard/resync";
-    private static final Pattern RESYNC_BODY = Pattern.compile("Dispatch failed for .*; to resync, send (\\{.*})");
-
     private static SwitchyardEnvironment environment;
 
     @RegisterExtension
@@ -64,10 +57,9 @@ class ResyncIT {
         environment = SharedEnvironment.get();
     }
 
+    // D-85: the administrator sends the resync to the cluster that holds the current state, not through the proxy
     @Test
-    void resyncFromTheLogHealsALostProfileUpdate() {
-        assumeTrue(!E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0"),
-                "from Keycloak 26.7 on a failed dispatch writes an outbox entry instead of the log's resync request, as OutboxIT shows");
+    void resyncHealsALostProfileUpdate() {
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         TestUser user = createUser(blueNode);
@@ -77,25 +69,15 @@ class ResyncIT {
 
         ObjectNode representation = (ObjectNode) blueNode.admin().get(path);
         representation.put("firstName", "Healed");
-        String body;
-        environment.proxy().pause();
-        try {
-            blueNode.admin().put(path, representation);
-            body = resyncBody(blueNode, user.id());
-        } finally {
-            environment.proxy().unpause();
-            environment.proxy().awaitClockAgreement();
-        }
-        assertEquals("{\"users\":[\"" + user.id() + "\"],\"sessions\":[]}", body);
+        blueNode.admin().put(path, representation);
         awaitDelivered();
-        // The proxy may still read the timed-out request after the pause, so put GREEN back to the state that missed the update.
+        // GREEN loses the update, as a restored backup or a removed dead letter would lose it
         apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null,
                 List.of(new UserUpsert(user.id(), null, null, null, "Test", null, null, null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null)), null, null));
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 
-        // D-85: the administrator sends the resync to the cluster that sent the batch, not through the proxy.
-        HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, body);
+        HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"],\"sessions\":[]}");
         assertEquals(202, response.statusCode(), response.body());
         awaitDelivered();
         assertEquals("Healed", greenNode.admin().get(path).get("firstName").asText());
@@ -283,22 +265,5 @@ class ResyncIT {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
-    }
-
-    // R-SPI-25: the ERROR line of the failed dispatch names the request body
-    private static String resyncBody(KeycloakNode node, String userId) {
-        AtomicReference<String> body = new AtomicReference<>();
-        Await.until(TIMEOUT, "the ERROR line of the failed dispatch for " + userId, () -> {
-            for (String line : node.logs().split("\\R")) {
-                Matcher matcher = RESYNC_BODY.matcher(line);
-                if (line.contains("ERROR") && line.contains("USER_UPSERT " + userId) && matcher.find()) {
-                    body.set(matcher.group(1));
-                    return true;
-                }
-            }
-            return false;
-        });
-        assertNotNull(body.get());
-        return body.get();
     }
 }

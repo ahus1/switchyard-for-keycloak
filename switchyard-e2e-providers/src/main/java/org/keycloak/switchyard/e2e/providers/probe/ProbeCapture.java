@@ -12,9 +12,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.event.spi.EventType;
+import org.hibernate.event.spi.PostDeleteEvent;
+import org.hibernate.event.spi.PostDeleteEventListener;
 import org.hibernate.event.spi.PostInsertEvent;
 import org.hibernate.event.spi.PostInsertEventListener;
+import org.hibernate.event.spi.PostUpdateEvent;
+import org.hibernate.event.spi.PostUpdateEventListener;
 import org.hibernate.persister.entity.EntityPersister;
 import org.keycloak.common.Version;
 import org.keycloak.events.jpa.EventEntity;
@@ -22,6 +27,8 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
+import org.keycloak.models.jpa.session.PersistentClientSessionEntity;
+import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
@@ -33,11 +40,11 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.capture.RecordingDrain;
 import org.keycloak.switchyard.spi.capture.WriterCapture;
-import org.keycloak.switchyard.spi.capture.WriterRowListener;
 
 /**
- * Drives the extension's staged writer capture (T-416) from the probe's wrappers and row listeners, until T-432 wires it into the extension.
- * It records only while a test sets a recording view through {@link ProbeResource}; without one it collects nothing.
+ * Drives a second writer capture (T-416) from the probe's wrappers and row listeners, beside the extension's own, so that a test chooses its
+ * epoch and can make sealing fail. It records only while a test sets a recording view through {@link ProbeResource}; without one it collects
+ * nothing.
  */
 final class ProbeCapture {
 
@@ -59,8 +66,13 @@ final class ProbeCapture {
         };
         capture = new WriterCapture(ClusterName.valueOf(System.getenv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER")), cipher.keyId(), sealer,
                 VIEW::get, new RecordingDrain(System::currentTimeMillis), System::currentTimeMillis, 5_000);
-        WriterRowListener.register(emf, capture);
-        emf.unwrap(SessionFactoryImplementor.class).getEventEngine().getListenerRegistry().appendListeners(EventType.POST_INSERT, new Events());
+        var registry = emf.unwrap(SessionFactoryImplementor.class).getEventEngine().getListenerRegistry();
+        // Hibernate refuses a second listener of a class it has, and the extension registers its WriterRowListener
+        Rows rows = new Rows();
+        registry.appendListeners(EventType.POST_INSERT, rows);
+        registry.appendListeners(EventType.POST_UPDATE, rows);
+        registry.appendListeners(EventType.POST_DELETE, rows);
+        registry.appendListeners(EventType.POST_INSERT, new Events());
     }
 
     static WriterCapture capture() {
@@ -126,6 +138,43 @@ final class ProbeCapture {
     }
 
     /** A stored event cannot be read again once its writer committed, so it is sealed from the inserted row (R-SPI-108). */
+    /** The probe's copy of the extension's WriterRowListener, which records into the probe's capture. */
+    private static final class Rows implements PostInsertEventListener, PostUpdateEventListener, PostDeleteEventListener {
+        @Override
+        public void onPostInsert(PostInsertEvent event) {
+            row(event.getSession(), event.getEntity());
+        }
+
+        @Override
+        public void onPostUpdate(PostUpdateEvent event) {
+            row(event.getSession(), event.getEntity());
+        }
+
+        @Override
+        public void onPostDelete(PostDeleteEvent event) {
+            row(event.getSession(), event.getEntity());
+        }
+
+        @Override
+        public boolean requiresPostCommitHandling(EntityPersister persister) {
+            return false;
+        }
+
+        private static void row(SharedSessionContractImplementor source, Object entity) {
+            if (capture == null) {
+                return;
+            }
+            switch (entity) {
+                case PersistentUserSessionEntity row -> capture.sessionRow(source, row.getRealmId(), row.getUserId(), row.getUserSessionId(),
+                        "1".equals(row.getOffline()));
+                case PersistentClientSessionEntity row -> capture.sessionRow(source, row.getRealmId(), null, row.getUserSessionId(),
+                        "1".equals(row.getOffline()));
+                default -> {
+                }
+            }
+        }
+    }
+
     private static final class Events implements PostInsertEventListener {
         @Override
         public void onPostInsert(PostInsertEvent event) {

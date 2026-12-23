@@ -350,6 +350,62 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
             return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean();
         });
+        awaitCloneReady();
+    }
+
+    /**
+     * Records on both clusters with {@code BLUE} serving, as after a test let Switchyard sleep: wakes it through the proxy unless it records, which
+     * starts a new recording epoch on {@code BLUE} only (R-CAP-25), and unless {@code GREEN} records the same epoch replaces it by a node on a new
+     * clone taken after the mark, which inherits the epoch (R-CAP-27, R-CAP-28); returns once both clusters report {@code RECORDING} to the proxy.
+     */
+    public void recordAgain() {
+        if (!"RECORDING".equals(proxy.status().path("capture").asText())) {
+            proxy.capture("RECORDING");
+        }
+        Await.until(Duration.ofMinutes(1), "BLUE reports a stored RECORDING record to the proxy", () -> {
+            JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
+            return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean() && recordingEpoch(blueNode) != null;
+        });
+        if (greenNode == null || !recordingEpoch(blueNode).equals(recordingEpoch(greenNode))) {
+            stopGreen();
+            awaitCloneReady();
+            cloneBlueDatabase();
+            startGreen();
+        }
+        Await.until(Duration.ofMinutes(2), "both clusters RECORDING", () -> {
+            JsonNode targets = proxy.status().path("targets");
+            return "RECORDING".equals(targets.path("BLUE").path("capture").path("state").asText())
+                    && "RECORDING".equals(targets.path("GREEN").path("capture").path("state").asText());
+        });
+    }
+
+    /** The recording epoch in the node's capture report; null while it does not record. */
+    private String recordingEpoch(KeycloakNode node) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/master/switchyard/capture"))
+                .header("Authorization", "Bearer " + secrets.switchyardSecret()).timeout(Duration.ofSeconds(10)).GET().build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            JsonNode epoch = MAPPER.readTree(response.body()).path("record").path("recordingEpoch");
+            return response.statusCode() == 200 && epoch.isTextual() ? epoch.asText() : null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Waits until the controller has marked the serving cluster's database ready to clone for the current recording epoch, as an operator waits
+     * for {@code cloneReady} before cloning (R-CAP-26, R-STA-42); a clone taken before the mark does not receive deliveries.
+     */
+    public void awaitCloneReady() {
+        try {
+            Await.until(Duration.ofMinutes(2), "the controller marks the serving cluster ready to clone",
+                    () -> proxy.status().path("cloneReady").asBoolean());
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + "; the clone readiness: " + proxy.status().path("cloneReadiness"), e);
+        }
     }
 
     /**

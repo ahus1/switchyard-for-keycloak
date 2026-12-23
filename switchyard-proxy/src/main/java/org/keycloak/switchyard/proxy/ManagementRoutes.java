@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -12,7 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -58,8 +62,11 @@ import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
 import org.keycloak.switchyard.proxy.freeze.RulesFile;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
+import org.keycloak.switchyard.proxy.ingestion.AdmissionFence;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.EpochProof;
 import org.keycloak.switchyard.proxy.ingestion.Ingestion;
+import org.keycloak.switchyard.proxy.ingestion.NodeReplies;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
 import org.keycloak.switchyard.proxy.ingestion.RouteHandover;
@@ -69,6 +76,8 @@ import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
+import org.keycloak.switchyard.proxy.routing.SwitchEntry;
 import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.CaptureChange;
 import org.keycloak.switchyard.proxy.state.ControllerProtocol;
@@ -120,6 +129,15 @@ public class ManagementRoutes {
 
     @Inject
     CaptureMonitor captures;
+
+    @Inject
+    RoutingDecisions decisions;
+
+    @Inject
+    Clock clock;
+
+    @Inject
+    EpochProof epochProof;
 
     @Inject
     NodeReports nodeReports;
@@ -243,7 +261,12 @@ public class ManagementRoutes {
         }
         Long started = ctx.get(RECEIVE_STARTED);
         nodeReports.put(report, started == null ? 0 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
-        ctx.response().setStatusCode(204).end();
+        try {
+            ctx.response().setStatusCode(200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate()).reply(report)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
     }
 
     private void ingest(RoutingContext ctx) {
@@ -283,7 +306,10 @@ public class ManagementRoutes {
                     + ", then resync from the Keycloak log");
             return;
         }
-        ingestion.ingest(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader)).onSuccess(response -> {
+        var admission = new AdmissionFence(decisions::establishedEpoch, clock).admission(batch, ctx.request().getHeader(WireHeaders.ACCEPT_BY),
+                ctx.request().getHeader(WireHeaders.QUEUE_ID));
+        ClusterName source = batch.sourceCluster();
+        ingestion.admit(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader), admission).onSuccess(response -> {
             if (response == null) {
                 ctx.response().setStatusCode(204).end();
                 return;
@@ -296,7 +322,9 @@ public class ManagementRoutes {
                 ctx.fail(e);
             }
         }).onFailure(e -> {
-            if (e instanceof Ingestion.QueueFullException) {
+            if (e instanceof Ingestion.AdmissionRefusedException refused) {
+                refuseAdmission(ctx, source, refused);
+            } else if (e instanceof Ingestion.QueueFullException) {
                 refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue, then resync from the Keycloak log");
             } else {
                 ctx.fail(e);
@@ -336,7 +364,7 @@ public class ManagementRoutes {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.route(), state.capture(),
                             state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes(),
-                            controller)));
+                            controller, epochProof.cloneReady(), epochProof.cloneReadiness())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -363,9 +391,10 @@ public class ManagementRoutes {
         var clockOff = blocking.stream().filter(c -> c.code() == StatusCode.CLOCK_DIFFERS).map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster)));
+                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster),
+                    backlogTooLarge(cluster)));
         }
-        return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view()));
+        return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
     }
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): one of two views that the query selects, a fixed template, every value escaped, no version, error or control. */
@@ -392,7 +421,7 @@ public class ManagementRoutes {
             clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
                     nodeReports.summary(cluster), parkedKeyResync.running(cluster),
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
-                            OutboxStatus.of(observed, versions.keycloak(cluster)), nodeReports.directTotals(cluster))));
+                            OutboxStatus.of(observed), nodeReports.directTotals(cluster))));
         }
         var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,
                 clusters, advice(current, now), preflight.last(), now, pending);
@@ -461,7 +490,7 @@ public class ManagementRoutes {
         }
         boolean needed = current.capture() == CaptureState.RECORDING || current.mode().draining() || current.mode().name().equals(cluster.name());
         // evaluated before any readiness return, so a dead letter or an entry never disappears behind another condition
-        OutboxStatus outbox = OutboxStatus.of(observed, versions.keycloak(cluster));
+        OutboxStatus outbox = OutboxStatus.of(observed);
         if (!readiness.isReady(cluster)) {
             if (!needed) {
                 level = outboxConditions(outbox, codes, reasons, level);
@@ -503,6 +532,12 @@ public class ManagementRoutes {
             reasons.add("the nodes of a cache cluster report different views");
             level = level == Level.OK ? Level.Attention : level;
         }
+        if (cluster == epochProof.activeSource() && Boolean.FALSE.equals(epochProof.cloneReady()) && !readiness.isReady(cluster.peer())) {
+            var clone = epochProof.cloneReadiness();
+            codes.add(StatusCode.CLONE_NOT_READY);
+            reasons.add("its database cannot be cloned yet" + (clone == null || clone.reasons().isEmpty() ? "" : ": " + clone.reasons().get(0)));
+            level = level == Level.OK ? Level.Attention : level;
+        }
         if (pending > 0) {
             codes.add(StatusCode.PENDING_BATCHES);
             reasons.add(pending + (pending == 1 ? " batch" : " batches") + " pending");
@@ -512,8 +547,17 @@ public class ManagementRoutes {
         return new Verdict(level, codes, reasons.isEmpty() ? "" : reasons.get(0));
     }
 
-    /** Adds the dead letters, a problem, and the pending entries, a reason for attention, of the last counts that the cluster reported (R-STA-8); it returns the worse level. */
-    private static Level outboxConditions(OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
+    /**
+     * Adds a backlog above the limit and the dead letters, both problems, and the pending entries, a reason for attention, of the last counts that the cluster reported
+     * (R-STA-8, R-STA-47); it returns the worse level.
+     */
+    private Level outboxConditions(OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
+        long limit = config.drain().maxBacklog();
+        if (outbox.counts() != null && outstanding(outbox.counts()) > limit) {
+            codes.add(StatusCode.BACKLOG_TOO_LARGE);
+            reasons.add(outstanding(outbox.counts()) + " outstanding entries in the outbox, more than switchyard.drain.max-backlog of " + limit + ", refuse a switch");
+            level = Level.Problem;
+        }
         if (outbox.deadLetters()) {
             long count = outbox.counts().deadLetters();
             codes.add(StatusCode.OUTBOX_DEAD_LETTERS);
@@ -647,6 +691,11 @@ public class ManagementRoutes {
 
     /** @param entered the mode the request saw when it entered the entry step, or {@code null} for a request that did not wait; a request that waited applies only to that mode, checks the refusals again and skips the entry step */
     private void changeMode(RoutingContext ctx, Mode entered) {
+        changeMode(ctx, entered, null);
+    }
+
+    /** @param entry the entry that the request passed, whose forced outbox entries a forced cutover records, or null */
+    private void changeMode(RoutingContext ctx, Mode entered, SwitchEntry.Entry entry) {
         Instant requestedAt = cutoverRun.now();
         String caller = caller(ctx);
         CutoverRequest request;
@@ -685,7 +734,7 @@ public class ManagementRoutes {
         }
         Preflight.Result preflightResult = checksCutover ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
-                c -> CutoverCheck.spillRefusal(store.stats(c), parkedKeyResync.running(c)));
+                c -> CutoverCheck.spillRefusal(store.stats(c), parkedKeyResync.running(c)), c -> !force && backlogTooLarge(c));
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
@@ -710,14 +759,7 @@ public class ManagementRoutes {
                             + " parked keys" + (parkedKeyResync.running(cluster) ? ", and a resync of them is in progress" : ""),
                             "wait until the status shows no spill, no parked keys and no resync running for " + cluster + ", then request again");
                 }
-                case OUTBOX_NOT_EMPTY -> {
-                    OutboxSummary outbox = captures.observed(cluster).outbox();
-                    refusal.conflict(StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster " + cluster + " has " + outbox.pending() + " pending "
-                            + (outbox.pending() == 1 ? "entry" : "entries") + " and " + outbox.deadLetters() + " dead " + (outbox.deadLetters() == 1 ? "letter" : "letters"),
-                            "wait until the pending entries are sent; list them with GET /admin/realms/<realm>/switchyard/outbox on cluster " + cluster
-                            + ", and requeue a dead letter with POST /admin/realms/<realm>/switchyard/outbox/requeue?id=<id> or remove it with DELETE /admin/realms/<realm>/switchyard/outbox?id=<id>"
-                            + " (all=true takes all), then request again");
-                }
+                case BACKLOG_TOO_LARGE -> refusal.conflict(StatusCode.BACKLOG_TOO_LARGE, backlogReason(cluster, reportedOutstanding(cluster)), BACKLOG_NEXT);
                 case ROUTE_NOT_PROXY -> refusal.conflict(StatusCode.ROUTE_NOT_PROXY, "the capture record of cluster " + cluster + " names the route "
                         + captures.observed(cluster).report().record().route().wireValue() + ", not proxy",
                         "wait one capture refresh interval, or choose the route proxy with POST /q/switchyard/route, then request again");
@@ -729,7 +771,8 @@ public class ManagementRoutes {
             }
             return;
         }
-        if (starts && entered == null && (handover || !force) && enterEntryStep(ctx, refusal, caller, current, next, requestedAt, handover, !force)) {
+        if (starts && entered == null) {
+            enterEntryStep(ctx, refusal, caller, current, next, requestedAt, handover, force);
             return;
         }
         Mode result;
@@ -739,16 +782,29 @@ public class ManagementRoutes {
         Long forcedPending = forcedBatches == null ? null : (long) forcedBatches.size();
         try {
             boolean done;
+            Optional<String> uncommitted;
             if (starts) {
                 result = Mode.valueOf("DRAINING_TO_" + next.name());
                 deadline = cutoverRun.deadlineIn(drain);
-                done = modes.compareAndSet(current, result, "cutover", caller, cutoverRun.counters(), deadline, forcedPending);
+                uncommitted = decisions.commit(result, CaptureState.RECORDING, deadline, false);
             } else if (Routing.defaultCluster(current).name().equals(next.name())) {
                 result = current;
                 deadline = cutoverRun.deadlineIn(drain);
-                done = modes.moveDrainDeadline(current, deadline, "cutover", caller, forcedPending);
+                uncommitted = decisions.commit(current, CaptureState.RECORDING, deadline, false);
             } else {
                 result = next;
+                uncommitted = decisions.commit(next, CaptureState.RECORDING, null, false);
+            }
+            if (uncommitted.isPresent()) {
+                LOG.warnf("Cutover by %s refused: %s -> %s: %s; the previous mode stays", caller, current, next, uncommitted.get());
+                refuse(ctx, 503, StatusCode.DECISION_NOT_COMMITTED, uncommitted.get(), "check that the cluster is ready and reachable from the controller, then request again");
+                return;
+            }
+            if (starts) {
+                done = modes.compareAndSet(current, result, "cutover", caller, cutoverRun.counters(), deadline, forcedPending);
+            } else if (Routing.defaultCluster(current).name().equals(next.name())) {
+                done = modes.moveDrainDeadline(current, deadline, "cutover", caller, forcedPending);
+            } else {
                 done = cutoverRun.coordination().returnFromDrain(current, next, caller, cutoverRun.counters());
             }
             if (!done) {
@@ -761,7 +817,7 @@ public class ManagementRoutes {
             return;
         }
         if (forcedBatches != null) {
-            cutoverRun.recordForced(caller, Routing.defaultCluster(next), forcedBatches);
+            cutoverRun.recordForced(caller, Routing.defaultCluster(next), forcedBatches, entry == null ? Map.of() : entry.forced());
         } else if (drains) {
             cutoverRun.clearForced();
         }
@@ -786,69 +842,107 @@ public class ManagementRoutes {
     }
 
     /**
-     * The entry step of a request that starts a cutover (R-DLV-12, R-DLV-13): refuses at once when a batch queued toward the target is too old,
-     * and otherwise waits without blocking until the batches queued now are applied or failed, then applies the request again.
-     * Returns whether the request is answered or waits; call it under {@link CutoverRun#stateChange()}.
+     * The entry step of a request that starts a cutover or rollback (R-PRX-111, R-PRX-153, R-PRX-156, R-DLV-12, R-DLV-13), answered without blocking:
+     * hands the nodes over to the proxy route if needed, takes and checks the entry cuts of both sources within the same deadline, waits until the
+     * batches queued toward the target then are applied or failed unless forced, and commits the switch only if the entry still holds under the lock.
+     * A forced request passes the outbox entries that the controller has not accepted and the queued batches, but never the epoch, the answers of the
+     * sources or their unacknowledged failures (R-PRX-162).
+     * Call it under {@link CutoverRun#stateChange()}.
      */
-    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode current, Mode next, Instant requestedAt,
-            boolean handover, boolean waitForQueue) {
+    private void enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode current, Mode next, Instant requestedAt,
+            boolean handover, boolean force) {
         ClusterName target = Routing.defaultCluster(next);
-        var wait = new EntryWait(waitForQueue ? queuedToward(target) : Set.of(), handover);
-        if (!handover && wait.queued.isEmpty()) {
-            return false;
+        String epoch = cutoverRun.epoch();
+        if (epoch == null) {
+            refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "no recording epoch is established",
+                    "wake Switchyard and wait until the status shows both clusters RECORDING, then request again");
+            return;
         }
-        if (!wait.queued.isEmpty() && cutoverRun.hasTooOldBatch(target, requestedAt)) {
-            refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, wait.queued.size(), "a batch queued for " + target
-                    + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + wait.queued.size() + " batches are pending",
+        Set<Long> queuedNow = force ? Set.of() : queuedToward(target);
+        if (!queuedNow.isEmpty() && cutoverRun.hasTooOldBatch(target, requestedAt)) {
+            refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queuedNow.size(), "a batch queued for " + target
+                    + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queuedNow.size() + " batches are pending",
                     "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
-            return true;
+            return;
         }
         cutoverRun.beginEntry(target);
         if (handover) {
-            captures.pushAll();
+            decisions.pass();
         }
+        var wait = new EntryWait(handover);
         long deadline = System.nanoTime() + cutoverRun.entryLimit().toNanos();
+        if (!handover) {
+            wait.cuts = enterCuts(epoch, force, deadline);
+        }
         vertx.setPeriodic(ENTRY_POLL_MILLIS, timer -> {
             boolean gone = ctx.response().closed();
             if (!gone && wait.handover) {
                 wait.unmet = RouteHandover.unmet(captures::observed, nodeReports::reports);
                 if (wait.unmet.isEmpty()) {
                     wait.handover = false;
-                    wait.queued = waitForQueue ? queuedToward(target) : Set.of();
+                    wait.cuts = enterCuts(epoch, force, deadline);
                 }
             }
             boolean handingOver = !gone && wait.handover;
+            if (!gone && !handingOver && wait.entry == null) {
+                var cuts = wait.cuts.toCompletableFuture();
+                if (!cuts.isDone()) {
+                    return;
+                }
+                wait.entry = cuts.join();
+                wait.queued = wait.entry.entered() && !force ? queuedToward(target) : Set.of();
+            }
             RouteHandover.Unmet unmet = wait.unmet;
+            SwitchEntry.Entry entry = wait.entry;
             Set<Long> queued = wait.queued;
-            long remaining = gone || handingOver ? 0 : cutoverRun.stillOpen(target, queued);
+            boolean entered = entry != null && entry.entered();
+            long remaining = gone || !entered ? 0 : cutoverRun.stillOpen(target, queued);
             if ((remaining > 0 || handingOver) && System.nanoTime() < deadline) {
                 return;
             }
             vertx.cancelTimer(timer);
             vertx.<Void>executeBlocking(() -> {
-                synchronized (cutoverRun.stateChange()) {
-                    if (gone) {
-                        cutoverRun.endEntry();
-                        LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
-                    } else if (handingOver) {
-                        cutoverRun.endEntry();
-                        boolean nodes = !unmet.routes().isEmpty();
-                        refuseEntry(refusal, caller, next, nodes ? StatusCode.ROUTE_NOT_PROXY : StatusCode.OUTBOX_NOT_EMPTY, queuedToward(target).size(),
-                                "the route was not confirmed on every capture record and live node, or the outboxes did not empty within "
-                                        + cutoverRun.entryLimit().toSeconds() + " seconds: " + unmet.describe(),
-                                nodes ? "check that both capture endpoints and their nodes are reachable, wait until each live node reports the route proxy, then request again"
-                                        : "wait until the pending entries are sent, requeue or remove the dead letters of the outbox, then request again");
-                    } else if (remaining > 0) {
-                        cutoverRun.endEntry();
-                        refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
-                                + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
-                                "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
-                    } else {
-                        try {
-                            changeMode(ctx, current);
-                        } finally {
+                boolean committed = false;
+                SwitchEntry.Entry held = entry;
+                try {
+                    synchronized (cutoverRun.stateChange()) {
+                        if (gone) {
                             cutoverRun.endEntry();
+                            LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
+                            if (held == null && wait.cuts != null) {
+                                wait.cuts.thenCompose(late -> cutoverRun.switchEntry().close(late, false));
+                            }
+                        } else if (handingOver) {
+                            cutoverRun.endEntry();
+                            refuseEntry(refusal, caller, next, StatusCode.ROUTE_NOT_PROXY, queuedToward(target).size(),
+                                    "the route was not confirmed on every capture record and live node within " + cutoverRun.entryLimit().toSeconds()
+                                            + " seconds: " + unmet.describe(),
+                                    "check that both capture endpoints and their nodes are reachable, wait until each live node reports the route proxy, then request again");
+                        } else if (!entered) {
+                            cutoverRun.endEntry();
+                            refuseEntered(refusal, caller, next, entry);
+                        } else if (remaining > 0) {
+                            cutoverRun.endEntry();
+                            refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
+                                    + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
+                                    "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
+                        } else {
+                            SwitchEntry.Entry checked = cutoverRun.switchEntry().recheckNow(entry);
+                            try {
+                                if (!checked.entered()) {
+                                    refuseEntered(refusal, caller, next, checked);
+                                } else {
+                                    changeMode(ctx, current, entry);
+                                    committed = modes.current().mode() != current;
+                                }
+                            } finally {
+                                cutoverRun.endEntry();
+                            }
                         }
+                    }
+                } finally {
+                    if (held != null && held.entered()) {
+                        cutoverRun.switchEntry().close(held, committed);
                     }
                 }
                 return null;
@@ -859,21 +953,73 @@ public class ManagementRoutes {
                 }
             });
         });
-        return true;
+    }
+
+    private CompletionStage<SwitchEntry.Entry> enterCuts(String epoch, boolean force, long deadline) {
+        var reported = new EnumMap<ClusterName, Long>(ClusterName.class);
+        for (ClusterName source : ClusterName.values()) {
+            Long count = reportedOutstanding(source);
+            if (count != null) {
+                reported.put(source, count);
+            }
+        }
+        CompletionStage<SwitchEntry.Entry> stage;
+        try {
+            stage = cutoverRun.switchEntry().enter(epoch, reported, force, deadline);
+        } catch (RuntimeException e) {
+            stage = CompletableFuture.failedFuture(e);
+        }
+        return stage.exceptionally(e -> SwitchEntry.Entry.refused(SwitchEntry.Refusal.UNAVAILABLE, null, null, null, null, String.valueOf(e)));
+    }
+
+    private static final String BACKLOG_NEXT = "wait until the status shows the outbox of that cluster below the limit, or raise switchyard.drain.max-backlog,"
+            + " then request again, or force the cutover with \"force\": true";
+
+    private String backlogReason(ClusterName cluster, Long count) {
+        return "cluster " + cluster + " has " + count + " outstanding entries in its outbox, more than switchyard.drain.max-backlog of " + config.drain().maxBacklog();
+    }
+
+    /** Refuses a request whose entry the sources or the controller's queues refused (R-PRX-153, R-PRX-154, R-PRX-162); traffic stays unchanged. */
+    private void refuseEntered(Refusal refusal, String caller, Mode next, SwitchEntry.Entry entry) {
+        ClusterName source = entry.source();
+        ClusterName target = Routing.defaultCluster(next);
+        long pending = queuedToward(target).size();
+        switch (entry.refusal()) {
+            case BACKLOG_TOO_LARGE -> refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_LARGE, pending, backlogReason(source, entry.count()), BACKLOG_NEXT);
+            case NEGATIVE_PENDING -> refuseEntry(refusal, caller, next, StatusCode.FAILURE_NOT_ACKNOWLEDGED, pending, "cluster " + source + " has " + entry.count()
+                    + " failed deliveries that it has not acknowledged yet",
+                    "wait until cluster " + source + " sends them again, check the controller's logs for why they failed, then request again");
+            case EPOCH -> refuseEntry(refusal, caller, next, StatusCode.CLUSTER_NOT_RECORDING, pending, "cluster " + source + " does not record the established epoch",
+                    "wake Switchyard on cluster " + source + " and wait until its nodes report RECORDING, then request again");
+            case BLOCKED, INCOMPLETE -> refuseEntry(refusal, caller, next, StatusCode.OUTBOX_NOT_ACCEPTED, pending,
+                    entry.blocker() == null ? "cluster " + source + " has more outstanding outbox entries than the entry reads within "
+                            + cutoverRun.entryLimit().toSeconds() + " seconds"
+                            : "the outbox entry " + LogValues.quote(entry.blocker().obligationId(), 64) + " of realm " + LogValues.quote(entry.blocker().realmId(), 64)
+                                    + " on cluster " + source + " has not reached the controller (" + entry.blocker().state() + ") within "
+                                    + cutoverRun.entryLimit().toSeconds() + " seconds",
+                    "wait while cluster " + source + " sends it again, check its logs and its connection to the controller, then request again,"
+                            + " or force the cutover with \"force\": true and resync what it passes");
+            case UNAVAILABLE -> refuseEntry(refusal, caller, next, StatusCode.CLUSTER_NOT_READY, pending, (source == null ? "a cluster" : "cluster " + source)
+                    + " did not answer the entry: " + LogValues.quote(String.valueOf(entry.reason()), 256),
+                    "make " + (source == null ? "both clusters" : "cluster " + source) + " reachable and ready for the controller, then request again");
+            case REPLACED -> refuseEntry(refusal, caller, next, StatusCode.QUEUE_CHANGED, pending, "the queue toward " + source.peer()
+                    + " was replaced during the entry", "read the status, then request again");
+        }
     }
 
     private Set<Long> queuedToward(ClusterName target) {
         return cutoverRun.pendingBatches(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet());
     }
 
-    /** What the polling of an entry step waits for: the handover to the proxy route first, then the batches queued when it ended. */
+    /** What the polling of an entry step waits for: the handover to the proxy route first, then the entry cuts, then the batches queued when they cleared. */
     private static final class EntryWait {
-        volatile Set<Long> queued;
+        volatile Set<Long> queued = Set.of();
         volatile boolean handover;
-        volatile RouteHandover.Unmet unmet = new RouteHandover.Unmet(List.of(), List.of());
+        volatile RouteHandover.Unmet unmet = new RouteHandover.Unmet(List.of());
+        volatile CompletionStage<SwitchEntry.Entry> cuts;
+        volatile SwitchEntry.Entry entry;
 
-        EntryWait(Set<Long> queued, boolean handover) {
-            this.queued = queued;
+        EntryWait(boolean handover) {
             this.handover = handover;
         }
     }
@@ -903,13 +1049,29 @@ public class ManagementRoutes {
         }
     }
 
+    /** The source's outstanding obligations of the epoch, pending and dead letters, which the backlog limit counts (R-PRX-162). */
+    static long outstanding(OutboxSummary counts) {
+        return counts.pending() + counts.deadLetters();
+    }
+
+    /** The outstanding obligations that the nodes of the cluster reported last, or null when unknown. */
+    private Long reportedOutstanding(ClusterName cluster) {
+        OutboxSummary outbox = captures.observed(cluster).outbox();
+        return outbox == null ? null : outstanding(outbox);
+    }
+
+    private boolean backlogTooLarge(ClusterName cluster) {
+        Long count = reportedOutstanding(cluster);
+        return count != null && count > config.drain().maxBacklog();
+    }
+
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
         ObservedCapture observed = captures.observed(cluster);
         CaptureReport report = observed.report();
-        OutboxStatus status = OutboxStatus.of(observed, versions.keycloak(cluster));
+        OutboxStatus status = OutboxStatus.of(observed);
         OutboxSummary outbox = status.counts();
         var counts = outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
-                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()));
+                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()), config.drain().maxBacklog());
         if (report == null || !observed.reachable()) {
             return new StatusResponse.Capture(false, null, null, null, null, counts, status.state());
         }
@@ -1129,14 +1291,9 @@ public class ManagementRoutes {
         }
     }
 
+    /** Commits the route in use and reads both clusters; call it under {@link CutoverRun#stateChange()}. */
     private void pushAndWait() {
-        try {
-            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
-        }
+        decisions.passNow();
     }
 
     /**
@@ -1356,6 +1513,33 @@ public class ManagementRoutes {
     }
 
     /** Answers a refusal with its code, the reason and the next step (R-STA-14, R-STA-15). */
+    /** Answers a batch that failed admission with the target queue's current ID, from which the extension refreshes its expectation (R-ING-10). */
+    private static void refuseAdmission(RoutingContext ctx, ClusterName source, Ingestion.AdmissionRefusedException refused) {
+        StatusCode code;
+        String reason;
+        String next;
+        switch (refused.reason()) {
+            case EPOCH -> {
+                code = StatusCode.EPOCH_MISMATCH;
+                reason = "the batch from " + source + " does not belong to the controller's established recording epoch";
+                next = "the extension sends it again once it records the controller's epoch";
+            }
+            case DEADLINE -> {
+                code = StatusCode.ACCEPT_BY_PASSED;
+                reason = "the batch from " + source + " has no valid Switchyard-Accept-By deadline or arrived after it";
+                next = "the extension sends it again with a new deadline; check that the clocks of the nodes and the controller agree";
+            }
+            case QUEUE_ID -> {
+                code = StatusCode.QUEUE_CHANGED;
+                reason = "the batch from " + source + " expected another queue of " + source.peer() + " than the current one";
+                next = "the extension sends it again to the current queue";
+            }
+            default -> throw new IllegalStateException("not an admission refusal: " + refused.reason());
+        }
+        ctx.response().setStatusCode(409).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                .end(new JsonObject().put("code", code.name()).put("reason", reason).put("next", next).put("queueId", refused.queueId()).encode());
+    }
+
     private static void refuse(RoutingContext ctx, int status, StatusCode code, String reason, String next) {
         if (code.kind() == StatusCode.Kind.ADVICE || code.kind() == StatusCode.Kind.CHECK) {
             throw new IllegalArgumentException(code + " is not a refusal code");

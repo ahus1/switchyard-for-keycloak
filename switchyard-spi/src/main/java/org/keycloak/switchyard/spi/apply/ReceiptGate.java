@@ -33,9 +33,8 @@ import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
  * transaction, so a repeated delivery applies nothing twice (R-APL-1, R-APL-36, R-APL-38).
  * Each apply locks the epoch guard stripes of its groups, which a wake or sleep locks all of before it changes the epoch, so no apply that
  * checked the old epoch is still running when a new one starts.
- * Staged until T-432 selects it in production.
  */
-final class ReceiptGate implements Admission {
+final class ReceiptGate {
 
     static final ReceiptGate INSTANCE = new ReceiptGate();
 
@@ -49,7 +48,7 @@ final class ReceiptGate implements Admission {
         }
     }
 
-    @Override
+    /** The violations of the request before anything opens or applies, empty for a valid one. */
     public List<String> violations(SwitchyardBatch batch, ClusterName self, Long applyBy) {
         List<String> violations = new ArrayList<>(WireValidation.strict(batch));
         if (batch.sourceCluster() == null) {
@@ -63,7 +62,12 @@ final class ReceiptGate implements Admission {
         return violations;
     }
 
-    @Override
+    /**
+     * Admits the batch in the apply's transaction, after the guard's row locks and before any effect; returns the positions of the items whose
+     * effects to skip.
+     *
+     * @throws NotActive when the local cycle does not accept the batch
+     */
     public Set<Integer> admit(EntityManager em, String realmId, SwitchyardBatch batch) {
         lockStripes(em, stripes(batch));
         String refusal = refusal(StateStore.read(em).orElse(null), batch.recordingEpoch());

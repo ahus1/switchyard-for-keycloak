@@ -5,15 +5,11 @@ import java.util.Objects;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.LongSupplier;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jboss.logging.Logger;
 import org.keycloak.cluster.ClusterProvider;
 import org.keycloak.connections.jpa.JpaConnectionProvider;
-import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.cache.infinispan.ClearCacheEvent;
-import org.keycloak.storage.configuration.ServerConfigStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureRoute;
@@ -21,40 +17,35 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
-import org.keycloak.switchyard.spi.outbox.Outbox;
+import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.StateStore;
 
 /**
- * The node's capture state, which its cluster shares as a capture record in {@code SERVER_CONFIG} (R-CAP-1 … R-CAP-5, D-74, D-75).
+ * The node's capture state, which its cluster shares as the decision stored in {@code SWITCHYARD_STATE} (R-CAP-1 … R-CAP-5, R-CAP-27, D-74, D-75).
  */
 public final class CaptureSwitch {
 
-    /** The key of the capture record in {@code SERVER_CONFIG}. */
-    public static final String KEY = "switchyard.capture";
     /** The task key of the cluster notification that makes the other nodes read the record again (D-74). */
     public static final String TASK_KEY = "switchyard-capture";
 
     private static final Logger LOG = Logger.getLogger(CaptureSwitch.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ClusterName cluster;
     private final long refreshIntervalMillis;
     private final LongSupplier clock;
-    private final Outbox outbox;
     private final RecordingDrain drain;
     private final ReentrantReadWriteLock directGate = new ReentrantReadWriteLock();
-    // null while the node sleeps without a committed generation: the database has no record, or a SLEEPING record of an earlier release
-    // (R-CAP-1, R-CAP-4); a sleeping state from SWITCHYARD_STATE keeps its generation and destination (R-CAP-30)
+    // null while the node sleeps without a committed generation (R-CAP-1, R-CAP-4); a sleeping state keeps its generation and destination
+    // (R-CAP-30)
     private volatile CaptureRecord record;
     private volatile boolean recording;
     private volatile Runnable onChange = () -> {
     };
 
-    CaptureSwitch(SwitchyardConfig config, LongSupplier clock, Outbox outbox) {
+    CaptureSwitch(SwitchyardConfig config, LongSupplier clock) {
         this.cluster = config.cluster();
         this.refreshIntervalMillis = config.captureRefreshInterval().toMillis();
         this.clock = clock;
-        this.outbox = outbox;
         this.drain = new RecordingDrain(clock);
     }
 
@@ -65,10 +56,9 @@ public final class CaptureSwitch {
 
     /**
      * Reads the state in {@code SWITCHYARD_STATE} in the session's transaction, as inherited by a clone, without adding a marker or epoch
-     * the database does not hold (R-CAP-27); a failed read logs a {@code WARN} and keeps the previous state.
-     * Staged until T-432 replaces {@link #read(KeycloakSession)} with it.
+     * the database does not hold (R-CAP-27); a failed read logs a {@code WARN} and keeps the previous state (R-CAP-2).
      */
-    public void readState(KeycloakSession session) {
+    public void read(KeycloakSession session) {
         try {
             update(StateStore.read(session.getProvider(JpaConnectionProvider.class).getEntityManager()).orElse(null));
         } catch (RuntimeException e) {
@@ -129,75 +119,28 @@ public final class CaptureSwitch {
         return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null, null, null, null, null, null), false, null, refreshIntervalMillis);
     }
 
-    /** Adds the outbox counts read in the current request's transaction (R-SPI-93). */
+    /** Adds the counts of the recorded obligations read in the current request's transaction (R-SPI-93). */
     public CaptureReport report(KeycloakSession session, CaptureReport report) {
-        OutboxSummary summary = outbox.durable() ? outbox.summary(session) : null;
+        OutboxSummary summary = summary(session);
         return new CaptureReport(report.cluster(), report.record(), report.stored(), report.ageMillis(), report.refreshIntervalMillis(), summary, report.protection());
     }
 
-    /** Reads the record in the session's transaction; a failed read logs a {@code WARN} and keeps the previous state (R-CAP-2). */
-    public void read(KeycloakSession session) {
-        try {
-            update(parse(session.getProvider(ServerConfigStorageProvider.class).find(KEY).orElse(null)));
-        } catch (RuntimeException e) {
-            LOG.warnf("Cannot read the capture record %s, the node stays %s: %s", KEY, recording ? CaptureState.RECORDING : CaptureState.SLEEPING,
-                    e.toString());
+    /** The counts of the cluster's obligations of the current recording epoch, none without one (R-SPI-93, R-MET-27). */
+    public OutboxSummary summary(KeycloakSession session) {
+        CaptureRecord current = record;
+        if (current == null || current.recordingEpoch() == null) {
+            return OutboxSummary.EMPTY;
         }
+        return DispatchStore.summary(session.getProvider(JpaConnectionProvider.class).getEntityManager(), cluster, current.recordingEpoch());
     }
 
     /**
-     * Stores {@code RECORDING} as the capture record, or removes the record for {@code SLEEPING}, if that changes the database, and after
-     * the commit acts on it and notifies the other nodes of the cluster (R-CAP-1); returns the report of the record that the node will act
-     * on. {@code SLEEPING} also deletes the cluster's outbox entries in the same transaction, so a clone made while Switchyard sleeps
-     * carries none (R-SPI-85).
+     * Acts on a decision this node committed or copied in a transaction that has ended, and notifies the other nodes of the cluster, which read
+     * it from the database (R-CAP-1, D-74).
      */
-    public CaptureReport store(KeycloakSession session, CaptureState state) {
-        return store(session, state, null);
-    }
-
-    /** Stores the route with the capture state, or keeps the stored route when {@code route} is {@code null}. */
-    public CaptureReport store(KeycloakSession session, CaptureState state, CaptureRoute route) {
-        if (state == CaptureState.SLEEPING) {
-            int purged = outbox.purge(session);
-            if (purged > 0) {
-                LOG.infof("Switchyard on %s deleted %d outbox entries, as it sleeps now", cluster, purged);
-            }
-        }
-        ServerConfigStorageProvider storage = session.getProvider(ServerConfigStorageProvider.class);
-        String raw = storage.find(KEY).orElse(null);
-        CaptureRecord stored;
-        try {
-            stored = parse(raw);
-        } catch (RuntimeException e) {
-            LOG.warnf("Replacing the capture record %s that cannot be read: %s", KEY, e.toString());
-            stored = null;
-        }
-        CaptureRoute nextRoute = route == null ? stored == null ? CaptureRoute.PROXY : stored.route() : route;
-        boolean unchanged = state == CaptureState.RECORDING
-                ? stored != null && stored.state() == CaptureState.RECORDING && stored.route() == nextRoute
-                : raw == null;
-        if (unchanged) {
-            update(stored);
-            return report();
-        }
-        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong(), nextRoute, null, null, null, null) : null;
-        if (next == null) {
-            storage.remove(KEY);
-        } else {
-            storage.store(KEY, format(next));
-        }
-        session.getTransactionManager().enlistAfterCompletion(new AbstractKeycloakTransaction() {
-            @Override
-            protected void commitImpl() {
-                update(next);
-                session.getProvider(ClusterProvider.class).notify(TASK_KEY, ClearCacheEvent.getInstance(), true);
-            }
-
-            @Override
-            protected void rollbackImpl() {
-            }
-        });
-        return next == null ? sleeping() : new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis);
+    public void decided(KeycloakSession session, CaptureRecord state) {
+        update(state);
+        session.getProvider(ClusterProvider.class).notify(TASK_KEY, ClearCacheEvent.getInstance(), true);
     }
 
     void update(CaptureRecord next) {
@@ -225,29 +168,5 @@ public final class CaptureSwitch {
         if (stateChanged || routeChanged || !Objects.equals(previous, record)) {
             onChange.run();
         }
-    }
-
-    static String format(CaptureRecord value) {
-        try {
-            return MAPPER.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    static CaptureRecord parse(String value) {
-        if (value == null) {
-            return null;
-        }
-        CaptureRecord parsed;
-        try {
-            parsed = MAPPER.readValue(value, CaptureRecord.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("not a capture record: " + value, e);
-        }
-        if (parsed == null || parsed.state() == null || parsed.storedAt() == null) {
-            throw new IllegalArgumentException("not a capture record: " + value);
-        }
-        return parsed;
     }
 }

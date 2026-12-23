@@ -28,11 +28,6 @@ public final class SwitchyardRealmResourceProviderFactory implements RealmResour
         return new ApplyResource(session, config, dispatcher);
     }
 
-    /** The endpoints with the staged receipts of T-417, for the test-only provider that selects them until T-432 does in production. */
-    public static RealmResourceProvider withReceipts(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher) {
-        return new ApplyResource(session, config, dispatcher, ReceiptGate.INSTANCE);
-    }
-
     @Override
     public void init(Config.Scope scope) {
     }

@@ -28,8 +28,11 @@ import org.keycloak.switchyard.proxy.freeze.RulesDistribution;
 import org.keycloak.switchyard.proxy.freeze.RulesFile;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.EpochProof;
 import org.keycloak.switchyard.proxy.ingestion.IngestionMetrics;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
+import org.keycloak.switchyard.proxy.queue.OutcomeCallbacks;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
 import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
 import org.keycloak.switchyard.proxy.queue.ShutdownReport;
@@ -38,6 +41,7 @@ import org.keycloak.switchyard.proxy.routing.ControllerHoldCaller;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.routing.DesiredStates;
 import org.keycloak.switchyard.proxy.routing.RequestHold;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 import org.keycloak.switchyard.proxy.routing.RoutingMetrics;
 import org.keycloak.switchyard.proxy.state.ControllerClient;
 import org.keycloak.switchyard.proxy.state.ControllerMetrics;
@@ -99,11 +103,19 @@ class RoleStartup {
     @Inject
     Instance<ParkedKeyResync> parkedKeyResync;
     @Inject
+    Instance<OutcomeLedger> outcomeLedger;
+    @Inject
+    Instance<OutcomeCallbacks> outcomeCallbacks;
+    @Inject
     Instance<StateMetrics> stateMetrics;
     @Inject
     Instance<CutoverRun> cutover;
     @Inject
     Instance<CaptureOperations> captureOperations;
+    @Inject
+    Instance<RoutingDecisions> routingDecisions;
+    @Inject
+    Instance<EpochProof> epochProof;
     @Inject
     Instance<AutomaticPreflight> automaticPreflight;
     @Inject
@@ -131,6 +143,15 @@ class RoleStartup {
             throw new IllegalStateException("switchyard.controller.url must be an http or https URL with a host, not " + url);
         }
         return url;
+    }
+
+    /** The backlog limit of a switch, which the controller role needs (R-PRX-162). */
+    static long maxBacklog(SwitchyardConfig config) {
+        long limit = config.drain().maxBacklog();
+        if (limit < 0) {
+            throw new IllegalStateException("switchyard.drain.max-backlog must be 0 or more, not " + limit);
+        }
+        return limit;
     }
 
     /** The identity of this proxy instance, which the proxy role needs (R-PRX-127). */
@@ -184,13 +205,16 @@ class RoleStartup {
 
     private void startController() {
         LOG.infof("Starting in the controller role, version %s", version);
+        maxBacklog(config);
         create(spill);
         create(state).current();
         create(rulesFile);
         create(operatorRules);
         create(distribution);
         create(desiredStates);
-        create(delivery);
+        // a freed slot of the sending window lets the attempts of its direction claim delivery again (R-DLV-31)
+        create(outcomeLedger).onSlotFreed(create(delivery)::wake);
+        create(outcomeCallbacks);
         // Before the capture monitor, whose first tick may already turn a cluster ready
         create(automaticPreflight).start();
         create(captureMonitor);
@@ -200,6 +224,9 @@ class RoleStartup {
         create(stateMetrics);
         ControllerMetrics.register(registry, create(membership));
         create(cutover).start();
+        // before the capture operations, whose wake and sleep commit their routing decisions
+        create(epochProof).follow();
+        create(routingDecisions).start();
         create(captureOperations).start();
         create(lifecycle).onStart();
         create(gate).validate();

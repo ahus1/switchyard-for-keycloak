@@ -57,8 +57,10 @@ class GuardIT {
         assertNotNull(session(environment.greenNode(), user.id(), sid), "the session on GREEN");
     }
 
+    // R-SPI-103, R-SPI-104: an attempt whose guard times out stays in the dispatch store, and the relay sends it once the lock is free,
+    // on every version, without asking an operator for a resync
     @Test
-    void lockHeldPastTheTimeoutLogsTheRequiredRecovery() {
+    void lockHeldPastTheTimeoutLeavesTheChangeToTheRelay() {
         KeycloakNode blue = environment.blueNode();
         TestUser user = createUser(blue);
         awaitDelivered();
@@ -72,19 +74,8 @@ class GuardIT {
         }
         awaitDelivered();
 
-        if (E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0")) {
-            // R-SPI-72: from Keycloak 26.7 on the batch waits in the outbox, which the relay sends once the lock is free
-            List<String> outboxed = blue.logs().lines().filter(line -> line.contains("Guard timed out") && line.contains(sid)).toList();
-            assertFalse(outboxed.isEmpty(), "the line of the timed-out guard");
-            assertTrue(outboxed.stream().allMatch(line -> line.contains("writing it to the outbox")), "the batch in the outbox: " + outboxed);
-            assertNotNull(session(environment.greenNode(), user.id(), sid), "the relayed batch reaches GREEN");
-            return;
-        }
-        List<String> errors = guardLines(blue, user).stream().filter(line -> line.contains("Guard timed out")).toList();
-        assertFalse(errors.isEmpty(), "the ERROR line of the unguarded send");
-        assertTrue(errors.stream().allMatch(line -> line.contains("ERROR") && line.contains("to resync, send {\"users\":[],\"sessions\":[{\"id\":\"" + sid + "\",\"userId\":\"" + user.id() + "\"}]}")),
-                "the ERROR line names the resync request: " + errors);
-        assertNotNull(session(environment.greenNode(), user.id(), sid), "the unguarded batch reaches GREEN");
+        assertNotNull(session(environment.greenNode(), user.id(), sid), "the relayed batch reaches GREEN");
+        assertFalse(blue.logs().lines().anyMatch(line -> line.contains(sid) && line.contains("to resync, send")), "no resync request");
     }
 
     /** D-116: for a user without import, the guard waits for the user's federated user row as for a row in USER_ENTITY. */

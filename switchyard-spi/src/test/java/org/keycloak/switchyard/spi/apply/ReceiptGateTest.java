@@ -154,7 +154,6 @@ class ReceiptGateTest {
         assertEquals(List.of("missing header Switchyard-Apply-By"), GATE.violations(valid, ClusterName.GREEN, null));
         List<String> unprotected = GATE.violations(batch(null, new SwitchyardItem("USER_UPSERT", null, null, null, null, null)), ClusterName.GREEN, 1L);
         assertTrue(unprotected.contains("missing recordingEpoch") && unprotected.contains("item 0 has no obligationId or groupId"), unprotected.toString());
-        assertEquals(List.of(), Admission.UNPROTECTED.violations(batch(null), ClusterName.BLUE, null));
     }
 
     private void assertRefused(SwitchyardBatch batch, String reason) {

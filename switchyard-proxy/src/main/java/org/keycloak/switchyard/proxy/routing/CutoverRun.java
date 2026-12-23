@@ -9,18 +9,22 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
+import io.vertx.core.Vertx;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -36,6 +40,7 @@ import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
@@ -46,6 +51,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * The state machine of a cutover (D-173, R-PRX-42 … R-PRX-45).
  * Only the drain is a mode that the state file keeps, with its deadline; the closing step follows from the deadline, so a restarted proxy resumes
  * the drain, or the closing step if the deadline passed.
+ * The closing step completes only once the check of the drained-from cluster is clear (R-PRX-159); a return or a moved deadline invalidates its cut.
  * In the closing step the proxy routes nothing to the drained-from cluster, and the mode becomes the target's once the requests in flight
  * to the drained-from cluster have finished and the target's queue is empty.
  * Keycloak answers a request only after the extension's dispatch (A-63, D-176), so a request that has finished has its batches in the queue.
@@ -92,6 +98,18 @@ public class CutoverRun {
     @Inject
     Clock clock;
 
+    @Inject
+    Vertx vertx;
+
+    @Inject
+    ObjectMapper mapper;
+
+    @Inject
+    OutcomeLedger ledger;
+
+    /** The pause before an entry or closing cut that a blocker holds is walked again. */
+    static final Duration CUT_RETRY = Duration.ofMillis(200);
+
     /** Serializes the changes of state, so a disk write never blocks the event loop and two changes never interleave. */
     private final Object stateChange = new Object();
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
@@ -103,8 +121,15 @@ public class CutoverRun {
     private volatile Runnable pushCaptures = () -> {
     };
     private volatile Function<CaptureRoute, List<String>> routeReports = route -> List.of();
+    private volatile DecisionCommit decisionCommit = (mode, deadline, closing) -> Optional.of("the controller has not started its routing decisions");
     private final Object switching = new Object();
     private volatile RouteSwitch routeSwitch = RouteSwitch.OFF;
+    private volatile Supplier<String> epoch = () -> null;
+    private SwitchEntry.Sources cutSources;
+    private CutClient cutClient;
+    private SwitchEntry switchEntry;
+    private ClosingCheck closingCheck;
+    private volatile ClosingCheck.Verdict closingVerdict;
     private volatile boolean routeChangeWaiting;
     private ScheduledExecutorService ticker;
 
@@ -132,6 +157,75 @@ public class CutoverRun {
         if (ticker != null) {
             ticker.shutdownNow();
         }
+        synchronized (this) {
+            if (cutClient != null) {
+                cutClient.close();
+            }
+        }
+    }
+
+    /** Tells the switch the established recording epoch, without depending on the routing decisions; null while none is established. */
+    public void observeEpoch(Supplier<String> established) {
+        epoch = established;
+    }
+
+    /** The established recording epoch, whose obligations the entry and closing cuts hold, or null. */
+    public String epoch() {
+        return epoch.get();
+    }
+
+    /** Replaces the cut routes of the sources, for tests without clusters. */
+    synchronized void useCutSources(SwitchEntry.Sources sources) {
+        cutSources = sources;
+        switchEntry = null;
+        closingCheck = null;
+    }
+
+    private synchronized SwitchEntry.Sources cutSources() {
+        if (cutSources == null) {
+            cutClient = new CutClient(vertx, config, mapper, ENTRY_LIMIT);
+            cutSources = cutClient;
+        }
+        return cutSources;
+    }
+
+    private SwitchEntry.Queues cutQueues() {
+        return SwitchEntry.queues(store::queueId, ledger);
+    }
+
+    /** The entry of a cutover or rollback, which checks the backlog of both sources against the controller's queues (R-PRX-156, R-PRX-162). */
+    public synchronized SwitchEntry switchEntry() {
+        if (switchEntry == null) {
+            switchEntry = new SwitchEntry(cutSources(), cutQueues(),
+                    delay -> CompletableFuture.runAsync(() -> {
+                    }, CompletableFuture.delayedExecutor(Math.max(1, delay.toNanos()), TimeUnit.NANOSECONDS)),
+                    System::nanoTime, config.drain().maxBacklog(), entryLimit, CUT_RETRY);
+        }
+        return switchEntry;
+    }
+
+    private synchronized ClosingCheck closingCheck() {
+        if (closingCheck == null) {
+            closingCheck = new ClosingCheck(cutSources(), cutQueues(), System::nanoTime, CUT_RETRY, ENTRY_LIMIT);
+        }
+        return closingCheck;
+    }
+
+    private synchronized void cancelClosingCheck() {
+        if (closingCheck != null && closingVerdict != null) {
+            closingCheck.cancel();
+        }
+        closingVerdict = null;
+    }
+
+    /** Whether the check of the drained-from cluster holds the closing step of {@code state} now, beyond the requests in flight (R-PRX-159). */
+    public boolean closingUnsettled(StateStore.State state, Instant now) {
+        ClosingCheck.Verdict verdict = closingVerdict;
+        return state.closing(now) && unsettled(verdict);
+    }
+
+    private static boolean unsettled(ClosingCheck.Verdict verdict) {
+        return verdict != null && !verdict.clear() && verdict.waiting() != ClosingCheck.Waiting.REQUESTS;
     }
 
     private CutoverCoordination coordination;
@@ -186,10 +280,10 @@ public class CutoverRun {
     }
 
     /** Keeps the forced cutover for the status and logs the resync body of its pending batches; call it under {@link #stateChange()} once the request succeeded. */
-    public void recordForced(String by, ClusterName target, List<QueuedBatch> pending) {
+    public void recordForced(String by, ClusterName target, List<QueuedBatch> pending, Map<ClusterName, SwitchEntry.Forced> outbox) {
         var items = pending.stream().flatMap(queued -> queued.batch().items().stream()).toList();
         ResyncRequest resync = BatchSummary.of(null, null, items).resync();
-        forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), resync);
+        forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), resync, outbox);
         String body = resyncBody(resync);
         if (pending.isEmpty()) {
             LOG.infof("Forced cutover by %s to %s with no pending batches", by, target);
@@ -410,6 +504,17 @@ public class CutoverRun {
         pushCaptures = push;
     }
 
+    /** Commits the routing of a state before the cutover writes it; empty when committed, otherwise why not (R-PRX-157). */
+    @FunctionalInterface
+    public interface DecisionCommit {
+        Optional<String> commit(Mode mode, Instant drainDeadline, boolean closing);
+    }
+
+    /** Tells the closing step how to commit its routing decisions, without depending on them (R-PRX-157). */
+    public void observeDecisionCommit(DecisionCommit commit) {
+        decisionCommit = commit;
+    }
+
     /** Tells the switch how to read what keeps the nodes from reporting a route, without depending on the ingestion layer (R-PRX-114). */
     public void observeRouteReports(Function<CaptureRoute, List<String>> unmet) {
         routeReports = unmet;
@@ -436,14 +541,30 @@ public class CutoverRun {
         var codes = new ArrayList<StatusCode>();
         long requests = inFlight(target.peer());
         TargetStats stats = store.stats(target);
+        ClosingCheck.Verdict verdict = closing ? closingVerdict : null;
         if (closing) {
             codes.add(StatusCode.CLOSING);
             codes.addAll(waitingFor(state));
+            if (unsettled(verdict)) {
+                codes.add(StatusCode.OUTBOX_UNSETTLED);
+            }
         } else {
             codes.add(StatusCode.DRAINING);
         }
         return new Cutover(target.peer(), target, closing ? "CLOSING" : "DRAIN", deadline,
-                deadline == null || closing ? null : Duration.between(now, deadline).toMillis(), requests, stats.pending() + stats.inFlight(), codes);
+                deadline == null || closing ? null : Duration.between(now, deadline).toMillis(), requests, stats.pending() + stats.inFlight(), codes,
+                verdict == null ? null : Cutover.ClosingStatus.of(verdict, target.peer()));
+    }
+
+    /** Commits the completion on the drain's target, then writes it; under the state-change boundary and the membership (R-PRX-157). */
+    private boolean completion(Mode drain, ClusterName target) {
+        Mode steady = Mode.valueOf(target.name());
+        Optional<String> uncommitted = decisionCommit.commit(steady, null, false);
+        if (uncommitted.isPresent()) {
+            failures.warn("completion", "The switch to %s waits: %s; it tries again", steady, uncommitted.get());
+            return false;
+        }
+        return modes.compareAndSet(drain, steady, "cutover", "drain", counters());
     }
 
     private void tick() {
@@ -455,15 +576,22 @@ public class CutoverRun {
                 coordination().settleReturn();
             }
             if (!modes.current().closing(clock.instant())) {
+                cancelClosingCheck();
                 return;
             }
             synchronized (stateChange) {
                 StateStore.State state = modes.current();
                 if (!state.closing(clock.instant())) {
+                    cancelClosingCheck();
                     return;
                 }
                 Mode drain = state.mode();
                 ClusterName target = Routing.defaultCluster(drain);
+                Optional<String> uncommitted = decisionCommit.commit(drain, state.drainDeadline(), true);
+                if (uncommitted.isPresent()) {
+                    failures.warn("closing", "The closing step of %s waits: %s; it tries again", drain, uncommitted.get());
+                    return;
+                }
                 if (modes.recordClosing(drain, "drain")) {
                     LOG.infof("The drain %s ended: the closing step sends nothing to %s and waits for its requests in flight and the queue of %s",
                             drain, target.peer(), target);
@@ -471,8 +599,14 @@ public class CutoverRun {
                 CutoverCoordination coordination = coordination();
                 StateStore.State closing = modes.current();
                 coordination.beginClosing(closing, clock.instant());
-                if (coordination.finishIfReady(closing, 0, true,
-                        () -> modes.compareAndSet(drain, Mode.valueOf(target.name()), "cutover", "drain", counters()))) {
+                String recording = epoch.get();
+                ClosingCheck.Verdict verdict = recording == null ? ClosingCheck.Verdict.of(ClosingCheck.Waiting.EPOCH, target.peer())
+                        : closingCheck().poll(target.peer(), recording, coordination.waitingFor(closing, 0, true));
+                closingVerdict = verdict;
+                if (verdict.clear() && coordination.finishIfReady(closing, 0, true,
+                        () -> completion(drain, target))) {
+                    closingCheck().complete();
+                    closingVerdict = null;
                     LOG.infof("Cutover finished: %s -> %s", drain, target);
                 }
             }

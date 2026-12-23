@@ -44,12 +44,12 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.proxy.FakeCluster;
+import org.keycloak.switchyard.proxy.FakeCut;
 import org.keycloak.switchyard.proxy.Refusals;
 import org.keycloak.switchyard.proxy.ReportClock;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
-import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
@@ -119,9 +119,6 @@ class CutoverRunTest {
     @Inject
     CutoverRun cutoverRun;
 
-    @Inject
-    CaptureMonitor captures;
-
     private final HttpClient http = HttpClient.newHttpClient();
 
     @AfterEach
@@ -136,6 +133,7 @@ class CutoverRunTest {
             cluster.route = "proxy";
             cluster.outbox = EMPTY;
             cluster.routePosts.clear();
+            cluster.cut.reset();
         }
         nodes(CaptureRoute.PROXY);
     }
@@ -148,6 +146,10 @@ class CutoverRunTest {
 
     private CompletableFuture<HttpResponse<String>> cutover(String drain) {
         return http.sendAsync(request("cutover", "{\"mode\":\"GREEN\",\"drain\":\"" + drain + "\"}").build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private CompletableFuture<HttpResponse<String>> request(String body) {
+        return http.sendAsync(request("cutover", body).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private void nodes(CaptureRoute route) {
@@ -188,41 +190,21 @@ class CutoverRunTest {
         assertEquals(CaptureRoute.DIRECT, modes.current().route());
     }
 
+    // R-PRX-156: an outbox with entries does not hold the entry, an entry of its cut that the controller has not accepted does
     @Test
-    void anOlderDirectWriteInFlightCannotApplyAfterTheProxyWrite() throws Exception {
-        chooseDirect();
-        blue.routePosts.clear();
-        var release = new CompletableFuture<Void>();
-        blue.postHold = release;
-        int arrived = blue.postsArrived.get();
-        captures.pushAll();
-        await("the older direct write reaches BLUE").until(() -> blue.postsArrived.get() > arrived);
-        blue.postHold = CompletableFuture.completedFuture(null);
-
-        var response = cutover("1h");
-        await("the proxy write waits for the older one").during(Duration.ofMillis(500))
-                .until(() -> blue.postsArrived.get() == arrived + 1 && !response.isDone());
-        release.complete(null);
-        await("proxy written after the older direct write").until(() -> blue.route.equals("proxy") && green.route.equals("proxy"));
-
-        nodes(CaptureRoute.PROXY);
-        assertEquals(200, response.get(10, TimeUnit.SECONDS).statusCode());
-        await("direct does not return during the drain").during(Duration.ofMillis(300)).until(() -> blue.route.equals("proxy") && green.route.equals("proxy"));
-        assertEquals("proxy", blue.routePosts.get(blue.routePosts.size() - 1));
-    }
-
-    @Test
-    void theEntryStepWaitsForTheOutboxesToEmpty() throws Exception {
+    void theEntryWaitsUntilTheControllerAcceptedEveryEntryOfTheCut() throws Exception {
         chooseDirect();
         blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":0,\"oldestCreatedAt\":1}";
+        blue.cut.blockers = List.of(FakeCut.pending("o1"));
         nodes(CaptureRoute.PROXY);
 
         var response = cutover("1h");
-        await("the outbox of BLUE has entries").during(Duration.ofMillis(300)).until(() -> !response.isDone() && modes.current().mode() == Mode.BLUE);
+        await("the entry of BLUE's cut is not accepted").during(Duration.ofMillis(300)).until(() -> !response.isDone() && modes.current().mode() == Mode.BLUE);
 
-        blue.outbox = EMPTY;
+        blue.cut.blockers = List.of();
         assertEquals(200, response.get(10, TimeUnit.SECONDS).statusCode());
         assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+        await("the cuts of both sources completed").until(() -> blue.cut.completed.get() == 1 && green.cut.completed.get() == 1);
     }
 
     @Test
@@ -238,16 +220,78 @@ class CutoverRunTest {
         await("the chosen route restored").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
     }
 
+    // R-PRX-153, R-PRX-156: a blocker that remains at the deadline refuses with traffic unchanged and invalidates the cuts
     @Test
-    void refusesWithTheOutboxEntriesItWaitedForWhenTheBoundExpires() throws Exception {
-        chooseDirect();
-        nodes(CaptureRoute.PROXY);
-        green.outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}";
+    void refusesWithTheOutboxEntryItWaitedForWhenTheBoundExpires() throws Exception {
+        green.cut.blockers = List.of(FakeCut.pending("o1"));
         cutoverRun.entryLimit(Duration.ofMillis(400));
 
         var response = cutover("1h").get(10, TimeUnit.SECONDS);
-        Refusals.assertRefusal(response, 409, StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster GREEN has 0 pending entries and 1 dead letter", "dead letters");
+        Refusals.assertRefusal(response, 409, StatusCode.OUTBOX_NOT_ACCEPTED, "on cluster GREEN has not reached the controller (PENDING)", "\"force\": true");
+        assertTrue(response.body().contains("o1"), response.body());
         assertEquals(Mode.BLUE, modes.current().mode());
+        assertNull(cutoverRun.entering());
+        await("the cuts invalidated").until(() -> blue.cut.invalidated.get() == 1 && green.cut.invalidated.get() == 1);
+        assertEquals(0, green.cut.completed.get());
+    }
+
+    // R-PRX-153: a source that refuses the cut for the epoch refuses the switch
+    @Test
+    void refusesWhenASourceDoesNotRecordTheEpoch() throws Exception {
+        blue.cut.refusal = org.keycloak.switchyard.common.CutTaken.Refusal.EPOCH;
+
+        var response = cutover("1h").get(10, TimeUnit.SECONDS);
+        Refusals.assertRefusal(response, 409, StatusCode.CLUSTER_NOT_RECORDING, "cluster BLUE does not record the established epoch", "wake Switchyard");
+        assertEquals(Mode.BLUE, modes.current().mode());
+    }
+
+    // R-PRX-162, R-LOG-14: force passes the blockers, which the forced cutover keeps
+    @Test
+    void forcePassesTheOutboxEntriesAndKeepsThem() throws Exception {
+        green.cut.blockers = List.of(FakeCut.pending("o1"), FakeCut.pending("o2"));
+
+        var response = request("{\"mode\":\"GREEN\",\"drain\":\"1h\",\"force\":true}").get(10, TimeUnit.SECONDS);
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+        var forced = cutoverRun.forcedCutover().outbox();
+        assertEquals(List.of("o1", "o2"), forced.get(ClusterName.GREEN).blockers().stream().map(b -> b.obligationId()).toList());
+        assertEquals(0, forced.get(ClusterName.GREEN).omitted());
+        assertTrue(forced.get(ClusterName.BLUE) == null || forced.get(ClusterName.BLUE).blockers().isEmpty(), forced.toString());
+    }
+
+    // R-PRX-159: the closing step waits for an entry of the drained-from cluster that the controller has not accepted, and completes once it is
+    @Test
+    void theClosingStepWaitsForAnEntryTheControllerHasNotAccepted() throws Exception {
+        assertEquals(200, cutover("1h").get(10, TimeUnit.SECONDS).statusCode());
+        blue.cut.blockers = List.of(FakeCut.pending("late"));
+        assertTrue(modes.moveDrainDeadline(Mode.DRAINING_TO_GREEN, Instant.now().minusSeconds(1), "test", "test"));
+
+        await("the closing step waits for the outbox of BLUE").until(() -> {
+            var view = cutoverRun.view(modes.current(), Instant.now());
+            return view != null && view.codes().contains(StatusCode.OUTBOX_UNSETTLED) && view.closingCheck() != null
+                    && view.closingCheck().waiting() == ClosingCheck.Waiting.BLOCKED && view.closingCheck().next().contains("late");
+        });
+        assertTrue(cutoverRun.closingUnsettled(modes.current(), Instant.now()));
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+
+        blue.cut.blockers = List.of();
+        await("the cutover finished").atMost(Duration.ofSeconds(10)).until(() -> modes.current().mode() == Mode.GREEN);
+        await("the closing cut completed").until(() -> blue.cut.completed.get() >= 2);
+        assertEquals(0, green.cut.takes.get() - 1, "only the entry takes a cut of GREEN");
+    }
+
+    // R-PRX-161: a return during the closing step invalidates its cut
+    @Test
+    void aReturnDuringTheClosingStepInvalidatesItsCut() throws Exception {
+        assertEquals(200, cutover("1h").get(10, TimeUnit.SECONDS).statusCode());
+        blue.cut.blockers = List.of(FakeCut.pending("late"));
+        assertTrue(modes.moveDrainDeadline(Mode.DRAINING_TO_GREEN, Instant.now().minusSeconds(1), "test", "test"));
+        await("the closing step waits").until(() -> cutoverRun.closingUnsettled(modes.current(), Instant.now()));
+
+        var back = request("{\"mode\":\"BLUE\"}").get(10, TimeUnit.SECONDS);
+        assertEquals(200, back.statusCode(), back.body());
+        assertEquals(Mode.BLUE, modes.current().mode());
+        await("the closing cut invalidated").until(() -> blue.cut.invalidated.get() == 1);
     }
 
     @Test
@@ -732,7 +776,7 @@ class CutoverRunTest {
         long a = join(r, "a");
         r.store().setCapture(CaptureState.RECORDING, "test");
         var barrier = new CaptureBarrier(r.store(), r.membership(), () -> 0, () -> null,
-                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), CLOCK);
+                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), state -> true, CLOCK);
         assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
         long returned = version(r);
 
@@ -860,9 +904,10 @@ class CutoverRunTest {
         var batch = org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE);
         logger.addHandler(handler);
         try {
-            run.recordForced("ops", ClusterName.GREEN, List.of());
+            run.recordForced("ops", ClusterName.GREEN, List.of(), Map.of());
             run.recordForced("ops", ClusterName.GREEN,
-                    List.of(new org.keycloak.switchyard.proxy.common.QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), CLOCK.instant(), true, false, 0)));
+                    List.of(new org.keycloak.switchyard.proxy.common.QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), CLOCK.instant(), true, false, 0)),
+                    Map.of());
         } finally {
             logger.removeHandler(handler);
         }
@@ -891,7 +936,7 @@ class CutoverRunTest {
 
         r.store().setCapture(CaptureState.RECORDING, "test");
         var barrier = new CaptureBarrier(r.store(), r.membership(), () -> 0, () -> null,
-                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), CLOCK);
+                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), state -> true, CLOCK);
         assertTrue(run.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
         assertEquals(CaptureBarrier.Kind.RETURN_PENDING, barrier.requestStop("op").kind(), "the barrier sees the return the run persisted");
     }

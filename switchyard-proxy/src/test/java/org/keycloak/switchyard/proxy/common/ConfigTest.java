@@ -53,6 +53,7 @@ public class ConfigTest {
         assertEquals(Duration.ofMinutes(2), config.connection().maxLifetime());
         assertEquals(Duration.ofSeconds(2), config.hold().timeout());
         assertEquals(1000, config.hold().maxRequests());
+        assertEquals(100_000, config.drain().maxBacklog());
         assertEquals(URI.create("http://blue:8080"), config.clusters().blueCluster().url());
         assertEquals(URI.create("http://green:8080"), config.clusters().greenCluster().url());
         assertTrue(config.trustedProxies().isEmpty());
@@ -102,6 +103,7 @@ public class ConfigTest {
         properties.put("switchyard.token-body-limit", "16K");
         properties.put("switchyard.hold.timeout", "500ms");
         properties.put("switchyard.hold.max-requests", "10");
+        properties.put("switchyard.drain.max-backlog", "5000");
         properties.put("switchyard.trusted-proxies", "10.0.0.1,fd00::/8");
         properties.put("switchyard.proxy-headers", "xforwarded");
         SwitchyardConfig config = map(properties);
@@ -111,6 +113,7 @@ public class ConfigTest {
         assertEquals(16 * 1024, config.tokenBodyLimit().asLongValue());
         assertEquals(Duration.ofMillis(500), config.hold().timeout());
         assertEquals(10, config.hold().maxRequests());
+        assertEquals(5000, config.drain().maxBacklog());
         assertEquals(java.util.List.of("10.0.0.1", "fd00::/8"), config.trustedProxies().orElseThrow());
         assertEquals(SwitchyardConfig.ProxyHeaders.XFORWARDED, config.proxyHeaders());
     }

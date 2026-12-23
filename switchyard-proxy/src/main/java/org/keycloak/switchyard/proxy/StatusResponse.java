@@ -17,6 +17,7 @@ import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.freeze.WriteRules;
+import org.keycloak.switchyard.proxy.ingestion.CloneBarrier;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.routing.Cutover;
 import org.keycloak.switchyard.proxy.routing.ForcedCutover;
@@ -34,13 +35,16 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code writes} counts the writes that the proxies did not know, and shows the operator's rules (R-STA-18).
  * {@code controller} shows the known proxies, the pending capture operation, the freeze and the return barrier; it is absent while no proxy was ever known and nothing is pending (R-STA-35, R-STA-38).
+ * {@code cloneReady} tells whether the database of the recording epoch's active source may be cloned for the standby, and {@code cloneReadiness} how far it is from that,
+ * with the members that confirm the epoch, the reasons it waits and the database wait; both are absent while Switchyard does not record (R-STA-42, R-CAP-26).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
         @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
         List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes,
-        @JsonInclude(JsonInclude.Include.NON_NULL) ControllerStatus.View controller) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) ControllerStatus.View controller, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean cloneReady,
+        @JsonInclude(JsonInclude.Include.NON_NULL) CloneBarrier.Readiness cloneReadiness) {
 
     public static final int SCHEMA_VERSION = 2;
 
@@ -79,10 +83,11 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     }
 
     /**
-     * The counts of a cluster's outbox, up to 10 seconds old (R-STA-28); {@code oldestAgeMillis} is the age of the oldest entry by the proxy's clock, absent while there is none.
+     * The counts of a cluster's outbox, up to 10 seconds old (R-STA-28); {@code oldestAgeMillis} is the age of the oldest entry by the proxy's clock, absent while there is none;
+     * {@code maxBacklog} is the limit of {@code pending} and {@code deadLetters} together above which the cluster refuses a switch (R-STA-47).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis) {
+    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis, long maxBacklog) {
     }
 
     /**

@@ -57,6 +57,8 @@ import org.keycloak.switchyard.proxy.freeze.WriteRules;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.routing.RoutingDecisions;
 import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
@@ -164,34 +166,24 @@ class PreflightTest {
     }
 
     @Test
-    void theOutboxIsReportedPerClusterByItsKeycloakVersion() {
-        // R-PRE-18
+    void theOutboxIsReportedPerClusterWithItsKeycloakVersion() {
+        // R-PRE-18: the extension keeps an outbox on every supported version
         var old = new ClusterFacts(true, null, PROXY, "26.6.4", healthy(ClusterName.BLUE, "blue-1").nodes(), List.of(), null);
         var current = new ClusterFacts(true, null, PROXY, "26.8.2", healthy(ClusterName.GREEN, "green-1").nodes(), List.of(), null);
         var found = of(evaluate(old, current), StatusCode.OUTBOX);
         assertEquals(2, found.size(), found.toString());
         assertEquals(ClusterName.BLUE, found.get(0).cluster());
         assertEquals(Status.OK, found.get(0).status());
-        assertTrue(found.get(0).detail().contains("26.6.4") && found.get(0).detail().contains("no outbox table") && found.get(0).detail().contains("only logged"), found.get(0).detail());
+        assertTrue(found.get(0).detail().contains("26.6.4") && found.get(0).detail().contains("waits in the extension's outbox"), found.get(0).detail());
         assertEquals(ClusterName.GREEN, found.get(1).cluster());
-        assertEquals(Status.OK, found.get(1).status());
-        assertTrue(found.get(1).detail().contains("26.8.2") && found.get(1).detail().contains("waits in Keycloak's outbox table"), found.get(1).detail());
+        assertTrue(found.get(1).detail().contains("26.8.2") && found.get(1).detail().contains("waits in the extension's outbox"), found.get(1).detail());
         assertEquals(null, found.get(1).next());
-    }
 
-    @Test
-    void theOutboxStartsWithKeycloak26_7AndSaysNothingWithoutAVersion() {
-        // R-PRE-18
-        for (var entry : Map.of("26.7.0", true, "26.10.1", true, "27.0.0", true, "26.6.9", false).entrySet()) {
-            var cluster = new ClusterFacts(true, null, PROXY, entry.getKey(), List.of(), List.of(), null);
-            var detail = of(evaluate(cluster, cluster), StatusCode.OUTBOX).get(0).detail();
-            assertEquals(entry.getValue(), detail.contains("waits in Keycloak's outbox table"), entry.getKey() + ": " + detail);
-        }
         var unknown = new ClusterFacts(false, "it does not answer", null, null, List.of(), List.of(), null);
-        var found = of(evaluate(unknown, unknown), StatusCode.OUTBOX);
-        assertEquals(1, found.size(), found.toString());
-        assertEquals(null, found.get(0).cluster());
-        assertEquals(null, found.get(0).detail());
+        var none = of(evaluate(unknown, unknown), StatusCode.OUTBOX);
+        assertEquals(1, none.size(), none.toString());
+        assertEquals(null, none.get(0).cluster());
+        assertEquals(null, none.get(0).detail());
     }
 
     @Test
@@ -389,11 +381,12 @@ class PreflightTest {
 
     @Test
     void customProvidersOfAWrappedSpiWarn() {
-        var custom = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "ldap-sync", "switchyard"), "eventsStore", List.of("jpa")), List.of());
+        var custom = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "ldap-sync", "switchyard"), "eventsStore", List.of("jpa"),
+                "userSessionPersister", List.of("jpa", "disabled")), List.of());
         var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), custom, NOW.toEpochMilli(), 0)));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.CUSTOM_PROVIDER, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
-        assertTrue(check.detail().contains("user: ldap-sync") && !check.detail().contains("jpa"), check.detail());
+        assertTrue(check.detail().contains("user: ldap-sync") && !check.detail().contains("jpa") && !check.detail().contains("disabled"), check.detail());
     }
 
     @Test
@@ -561,9 +554,17 @@ class PreflightTest {
         volatile String version = PROXY;
 
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
+            var decisions = new FakeDecisions(decision -> {
+            }).store(FakeDecisions.seed(ClusterName.BLUE, CaptureState.RECORDING));
+            var cut = new FakeCut();
             vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
+                if (cut.handle(request)) {
+                    return;
+                }
                 var response = request.response().putHeader("Switchyard-Version", version).putHeader("Content-Type", "application/json");
-                if (request.path().equals("/realms/master/switchyard/capture")) {
+                if (request.path().equals(FakeDecisions.PATH)) {
+                    decisions.handle(request, body);
+                } else if (request.path().equals("/realms/master/switchyard/capture")) {
                     response.end("{\"cluster\":\"" + name + "\",\"record\":{\"state\":\"RECORDING\",\"storedAt\":1},\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
                 } else if (request.path().equals("/realms/master/switchyard/preflight")) {
                     response.end("{\"databaseVendor\":\"PostgreSQL\",\"databaseVersion\":\"17\",\"realms\":[{\"name\":\"people\",\"userManagedAccess\":false,"
@@ -587,6 +588,12 @@ class PreflightTest {
 
     @Inject
     StateStore modes;
+
+    @Inject
+    RoutingDecisions decisions;
+
+    @Inject
+    SwitchyardEventStore store;
 
     @Inject
     ReadinessMonitor readiness;
@@ -657,11 +664,11 @@ class PreflightTest {
 
     private SwitchyardBatch batch() {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "pf-realm", 1L,
-                List.of("pf-user"), List.of("pf-session"), null, List.of(SwitchyardItem.of(new SessionLogout("pf-session", "pf-user"), NONCE, BODY, null, null)), null, null, null, null);
+                List.of("pf-user"), List.of("pf-session"), null, List.of(SwitchyardItem.of(new SessionLogout("pf-session", "pf-user"), NONCE, BODY, null, null)), null, null, TestIngest.epoch(decisions), null);
     }
 
     private HttpResponse<String> ingest(String switchyardVersion) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
+        var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.GREEN)
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch())));
         if (switchyardVersion != null) {

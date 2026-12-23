@@ -120,10 +120,8 @@ class FreezeIT {
 
     @BeforeEach
     void recording() {
-        if (!"RECORDING".equals(proxy.status().path("capture").asText())) {
-            proxy.capture("RECORDING");
-        }
-        awaitCapture("RECORDING");
+        environment.recordAgain();
+        green = environment.greenNode();
     }
 
     @Test
@@ -282,8 +280,8 @@ class FreezeIT {
                     "the preflight warns of the unknown write: " + warning);
         } finally {
             proxy.replaceRules(ProxyNode.EMPTY_RULES);
-            proxy.capture("RECORDING");
-            awaitCapture("RECORDING");
+            environment.recordAgain();
+            green = environment.greenNode();
             cleanup.forEach(Runnable::run);
         }
     }

@@ -31,7 +31,7 @@ import org.keycloak.switchyard.proxy.state.StateStore;
  * An uncertain commit keeps the proposal and blocks every later transition but a cancellation until {@link #resolve()} settles or abandons it by
  * a fresh read of its site; a cancellation commits above even the uncertain generation on the return cluster (R-PRX-161).
  * No lock is held over a remote call, and an answer whose proposal has been replaced since changes nothing (R-PRX-158).
- * Staged until T-432, which wires it to the controller's transitions and the extension's decision route.
+ * A refusal raises the attempted generation to the one the site holds, so the next proposal can outrank it.
  */
 public final class DecisionWriter {
 
@@ -194,6 +194,24 @@ public final class DecisionWriter {
         return propose(Kind.DRAIN, target, decision);
     }
 
+    /** Changes the route or the serving cluster outside a wake, a drain, a cancellation and a sleep, on the serving cluster (R-PRX-111). */
+    public CompletionStage<Result> route(ClusterName serving, LongFunction<RoutingDecision> decision) {
+        return propose(Kind.ROUTE, serving, decision);
+    }
+
+    /**
+     * Records a decision that restart recovery adopted from the clusters as settled, without committing it again (R-PRX-158, R-PRX-160); returns
+     * whether it did, which it does only while the controller knows no decision.
+     */
+    public synchronized boolean adopt(RoutingDecision decision, ClusterName site) {
+        DecisionRecord before = store.decisions();
+        if (before.committed() != null || before.proposal() != null) {
+            return false;
+        }
+        return store.compareAndSetDecisions(before,
+                new DecisionRecord(decision, site, Math.max(before.attempted(), decision.generation()), null));
+    }
+
     /** Ends recording on the serving cluster, naming the ended epoch so a delayed sleep cannot end a later cycle (R-CAP-28). */
     public CompletionStage<Result> sleep(ClusterName serving, CaptureRoute route, String endedEpoch) {
         return propose(Kind.SLEEP, serving,
@@ -278,7 +296,11 @@ public final class DecisionWriter {
             if (!answer.outcome().stored()) {
                 LOG.warnf("%s refused routing generation %d as %s; it holds generation %s", proposal.site(), proposal.decision().generation(),
                         answer.outcome(), answer.state() == null ? null : answer.state().generation());
-                store.compareAndSetDecisions(before, before.abandon());
+                DecisionRecord abandoned = before.abandon();
+                if (answer.state() != null && answer.state().generation() != null && answer.state().generation() > abandoned.attempted()) {
+                    abandoned = new DecisionRecord(abandoned.committed(), abandoned.committedAt(), answer.state().generation(), null);
+                }
+                store.compareAndSetDecisions(before, abandoned);
                 return new Result(Status.REFUSED, proposal.decision(), answer.state());
             }
             store.compareAndSetDecisions(before, before.settle(proposal));

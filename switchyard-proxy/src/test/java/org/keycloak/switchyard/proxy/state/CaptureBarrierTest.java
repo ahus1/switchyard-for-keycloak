@@ -67,7 +67,7 @@ class CaptureBarrierTest {
                 answer.complete(all(seen));
             }
             return answer;
-        }, CLOCK));
+        }, state -> true, CLOCK));
     }
 
     private static Map<ClusterName, CaptureState> all(CaptureState state) {
@@ -610,7 +610,7 @@ class CaptureBarrierTest {
         ProxyMembership membership = c.membership();
         var failing = new CaptureBarrier(c.store(), membership, rulesRevision::get, () -> "hash", () -> {
             throw new IllegalStateException("no monitor");
-        }, CLOCK);
+        }, state -> true, CLOCK);
 
         var stop = failing.requestStop("op");
 

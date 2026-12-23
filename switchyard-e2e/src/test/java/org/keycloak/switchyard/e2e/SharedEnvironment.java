@@ -27,6 +27,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
 
@@ -176,11 +177,10 @@ final class SharedEnvironment {
     }
 
     /**
-     * Waits until both clusters of an environment are ready, its proxy has no pending or in-flight batches, and no cluster of Keycloak 26.7
-     * or later has a pending outbox entry in its database; dead letters wait for an administrator and count as handled.
+     * Waits until both clusters of an environment are ready, its proxy has no pending or in-flight batches, and no cluster has a pending outbox
+     * entry in its database, as the direct route sends from there; dead letters wait for an administrator and count as handled.
      */
     static void awaitDelivered(SwitchyardEnvironment environment) {
-        E2eSettings settings = E2eSettings.load();
         Await.until(TIMEOUT, "no pending or in-flight batches and no pending outbox entries", () -> {
             JsonNode targets = environment.proxy().status().get("targets");
             for (String target : new String[] {"BLUE", "GREEN"}) {
@@ -189,8 +189,7 @@ final class SharedEnvironment {
                     return false;
                 }
             }
-            return (!E2eSettings.atLeast(settings.blueVersion(), "26.7.0") || noPendingEntries(environment.blueNode()))
-                    && (!E2eSettings.atLeast(settings.greenVersion(), "26.7.0") || noPendingEntries(environment.greenNode()));
+            return noPendingEntries(environment.blueNode()) && (environment.greenNode() == null || noPendingEntries(environment.greenNode()));
         });
     }
 
@@ -231,9 +230,39 @@ final class SharedEnvironment {
         return null;
     }
 
-    /** POSTs a batch to the SPI apply endpoint of a node, as the proxy does. */
+    /** POSTs a batch to the SPI apply endpoint of a node, as the proxy does, to apply within 30 seconds. */
     static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch) {
-        return apply(node, secret, batch, null);
+        return apply(node, secret, batch, System.currentTimeMillis() + 30_000);
+    }
+
+    /**
+     * The batch as the controller delivers it, from the peer of the node's cluster; the source is outside the sealed data, so tests build one batch
+     * for either cluster.
+     */
+    private static SwitchyardBatch fromPeer(KeycloakNode node, SwitchyardBatch batch) {
+        ClusterName source = batch.sourceCluster();
+        if (source == null || !node.name().startsWith(source.name())) {
+            return batch;
+        }
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), source.peer(), batch.sourceVersion(), batch.keyId(), batch.realm(),
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(),
+                batch.recordingEpoch(), batch.attemptId());
+    }
+
+    /** The recording epoch of the shared environment, from the capture report of {@code BLUE}, which serves when tests start. */
+    static String epoch() {
+        SwitchyardEnvironment shared = get();
+        return epoch(shared.blueNode(), shared.secrets().switchyardSecret());
+    }
+
+    /** The recording epoch that the node reports in its capture report; null while it does not record. */
+    static String epoch(KeycloakNode node, String secret) {
+        try {
+            JsonNode epoch = JSON.readTree(capture(node, "master", secret, null).body()).path("record").path("recordingEpoch");
+            return epoch.isTextual() ? epoch.asText() : null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** POSTs a batch to the SPI apply endpoint of a node with the time after which it must not apply, as the proxy does (R-DLV-18). */
@@ -244,7 +273,7 @@ final class SharedEnvironment {
     /** POSTs a batch to the apply endpoint of the named realm resource of a node, such as the staged one of a test provider. */
     static HttpResponse<String> apply(KeycloakNode node, String resource, String secret, SwitchyardBatch batch, Long applyBy) {
         try {
-            return post(node, resource, secret, JSON.writeValueAsString(batch), applyBy);
+            return post(node, resource, secret, JSON.writeValueAsString(fromPeer(node, batch)), applyBy);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -252,7 +281,7 @@ final class SharedEnvironment {
 
     /** POSTs a raw body to the SPI apply endpoint of a node. */
     static HttpResponse<String> post(KeycloakNode node, String secret, String body) {
-        return post(node, "switchyard", secret, body, null);
+        return post(node, "switchyard", secret, body, System.currentTimeMillis() + 30_000);
     }
 
     private static HttpResponse<String> post(KeycloakNode node, String resource, String secret, String body, Long applyBy) {
