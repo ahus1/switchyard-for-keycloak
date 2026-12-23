@@ -18,6 +18,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -55,9 +56,9 @@ import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
- * The preflight check (R-PRE-1 … R-PRE-9, D-172, DV-2): what the nodes' reports and the clusters' preflight endpoints say about how the deployment fits Switchyard.
+ * The preflight check (R-PRE-1 … R-PRE-9, R-PRE-19, R-PRE-20, D-172, DV-2): what the nodes' reports and the clusters' preflight endpoints say about how the deployment fits Switchyard.
  * Each check has a code, a status and, unless it is {@code OK}, the next step.
- * Only {@link StatusCode#VERSION_MISMATCH}, {@link StatusCode#CLOCK_DIFFERS} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns or, like {@link StatusCode#OUTBOX}, only informs, and blocks nothing.
+ * Only {@link StatusCode#VERSION_MISMATCH}, {@link StatusCode#CLOCK_DIFFERS}, {@link StatusCode#SESSIONS_IN_BATCHES} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns or, like {@link StatusCode#OUTBOX}, only informs, and blocks nothing.
  * The next step names the cluster at most, so the status page can show it; the detail names nodes, realms, workflows and versions, and only the status JSON shows it.
  */
 @ApplicationScoped
@@ -247,7 +248,7 @@ public class Preflight {
         }
     }
 
-    /** The version mismatches and the clock differences of both clusters from what the proxy already knows, without reading the preflight endpoints. */
+    /** The version mismatches, the clock differences and the batched session writes of both clusters from what the proxy already knows, without reading the preflight endpoints. */
     List<Check> blockingChecks() {
         var clusters = new EnumMap<ClusterName, ClusterFacts>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
@@ -255,7 +256,7 @@ public class Preflight {
         }
         var current = states.current();
         var in = new Inputs(proxyVersion, current.capture(), config.forwardTimeout(), testedMinors, Instant.now(), clusters, Map.of(), List.of(), null, current.route());
-        return Stream.concat(versionChecks(in).stream(), clocks(in).stream()).filter(c -> c.status() == Status.ERROR).toList();
+        return Stream.of(versionChecks(in), clocks(in), sessionsInBatches(in)).flatMap(List::stream).filter(c -> c.status() == Status.ERROR).toList();
     }
 
     private static long count(Result result, Status status) {
@@ -317,12 +318,14 @@ public class Preflight {
         checks.addAll(keyIds(in));
         checks.addAll(sharedMembers(in));
         checks.addAll(clocks(in));
+        checks.addAll(sessionsInBatches(in));
         checks.addAll(testedVersions(in));
         checks.addAll(dispatchTimeouts(in));
         checks.addAll(providers(in));
         checks.addAll(customEndpoints(in));
         checks.addAll(unknownWrites(in));
         checks.addAll(bypassedWrappers(in));
+        checks.addAll(sessionsInMemory(in));
         checks.addAll(databases(in));
         checks.addAll(userManagedAccess(in));
         checks.addAll(workflows(in));
@@ -618,6 +621,42 @@ public class Preflight {
             }
         }
         return outcome(StatusCode.WRAPPER_BYPASSED, problems);
+    }
+
+    /** R-PRE-20: Keycloak's batch worker writes session rows outside the change's transaction, so the capture would lose or echo them; refuses a wake and a cutover. */
+    private static List<Check> sessionsInBatches(Inputs in) {
+        var problems = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            var nodes = reporting(in, cluster, facts -> Boolean.TRUE.equals(facts.sessionBatches()));
+            if (!nodes.isEmpty()) {
+                problems.add(problem(StatusCode.SESSIONS_IN_BATCHES, Status.ERROR, cluster, "nodes that write user sessions in batches: " + names(nodes),
+                        "on " + cluster + " remove the option spi-user-sessions--infinispan--use-batches and restart those nodes"));
+            }
+        }
+        return outcome(StatusCode.SESSIONS_IN_BATCHES, problems);
+    }
+
+    /** R-PRE-19: online sessions kept only in memory write no rows, so they do not replicate; a node that does not report the feature raises nothing. */
+    private static List<Check> sessionsInMemory(Inputs in) {
+        var problems = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            var nodes = reporting(in, cluster, facts -> Boolean.FALSE.equals(facts.persistentUserSessions()));
+            if (!nodes.isEmpty()) {
+                problems.add(problem(StatusCode.SESSIONS_IN_MEMORY, Status.WARN, cluster, "nodes that keep online user sessions only in memory: " + names(nodes),
+                        "on " + cluster + " enable the feature persistent-user-sessions, or accept that users with online sessions sign in again after a switch"));
+            }
+        }
+        return outcome(StatusCode.SESSIONS_IN_MEMORY, problems);
+    }
+
+    private static Set<String> reporting(Inputs in, ClusterName cluster, Predicate<NodeReport.Facts> test) {
+        var nodes = new TreeSet<String>();
+        for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
+            if (entry.report().facts() != null && test.test(entry.report().facts())) {
+                nodes.add(entry.report().nodeName());
+            }
+        }
+        return nodes;
     }
 
     private static List<Check> databases(Inputs in) {

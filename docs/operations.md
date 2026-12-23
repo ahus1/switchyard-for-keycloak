@@ -256,9 +256,13 @@ Check the heap with the JVM's metrics while the queue is full in memory, for exa
 
 Keycloak 26 stores online user sessions in its database by default (the `persistent-user-sessions` feature).
 Keep it that way during the migration window.
-With online sessions only in memory, a clone of the database holds none of them: the other cluster has only the sessions that started or changed after you woke Switchyard, and every other user has to log in again after the switch.
-Offline sessions are always in the database, so the clone holds them.
-Also, with sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
+Switchyard replicates a session when Keycloak writes it to the database, so online sessions kept only in memory don't replicate at all: every user with an online session has to log in again after the switch.
+Offline sessions are always in the database, and users replicate either way.
+The [preflight check](#the-preflight-check) warns with `SESSIONS_IN_MEMORY` about a cluster that has a node with the feature disabled.
+
+On Keycloak 26.6, don't set `--spi-user-sessions--infinispan--use-batches`.
+With it, Keycloak writes sessions in batches in the background, apart from the change they belong to, so Switchyard would lose some session changes and send others back to the cluster they came from.
+The controller refuses a wake and the start of a cutover with `SESSIONS_IN_BATCHES` while a node runs with it; remove the option and restart the node.
 
 ### Clusters far from the controller
 
@@ -663,7 +667,7 @@ The controller refuses a request that starts a switch while either cluster does 
 The preflight check reads what both clusters report, and what the extension reads from each database, and lists what could surprise you during the upgrade.
 The proxy runs it before every wake and before every request that starts a switch, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
 The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
-Three findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, and, for a cutover, a node that does not record.
+Four findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, a node that writes user sessions in batches, see [Keep online sessions in the database](#keep-online-sessions-in-the-database), and, for a cutover, a node that does not record.
 The clock check uses the latest accepted node report.
 A report delayed by a controller pause can briefly cause `CLOCK_DIFFERS` even when the clocks agree; wait for the next fresh node report, run preflight again, and retry the operation once the finding clears.
 If it persists, synchronize the clocks before retrying.
@@ -1638,7 +1642,7 @@ What you may notice:
 If the lock stays taken for the whole dispatch timeout, for example during a long write to the same user or a send from the [outbox](#the-outbox), the node leaves the change in the outbox, which sends it later under the lock, and logs this only at `DEBUG`, with `the race guard's lock was not taken in time`.
 
 For a user of a user federation without import, the guard locks the row that Keycloak keeps for the user's local data.
-A batch without any stored row to lock, for example for such a user without local data whose sessions are kept only in memory, is sent without the lock.
+A batch without any stored row to lock, for example for such a user without local data, is sent without the lock.
 If two nodes change such a user at the same moment, resync the user.
 For the same reason, a node can send a change of such a user or session while another node writes an outbox entry for it, and the older state can arrive last, until the next change or the outbox sends it again. <!-- L-48 -->
 
@@ -2023,6 +2027,8 @@ Delivery and switching:
 
 Logins and email links:
 
+- With online sessions kept only in memory, Switchyard does not replicate them, so their users sign in again after a switch, in either direction. <!-- L-54 -->
+  Keep [sessions in the database](#keep-online-sessions-in-the-database); offline sessions and users replicate either way.
 - With online sessions kept only in memory, a SAML single logout through the browser, the front channel, that is still open when draining ends fails at the next application, because only the cluster that started it knows how far it got. <!-- L-34 -->
   With [sessions in the database](#keep-online-sessions-in-the-database), Switchyard replicates the logout's progress, so the other cluster continues the logout and asks the applications not yet reached once more.
   While draining, the proxy sends each step of the logout to the cluster where it started, so only a logout that takes longer than the whole drain is affected.
@@ -2066,8 +2072,8 @@ Users:
 - A sign-out of all of a user's sessions that waits in the [outbox](#the-outbox) can reach the other cluster after newer changes of the user, and then also ends the sessions the user started since. <!-- L-46 -->
   It happens on the other cluster when the race guard's lock was not taken in time, and on the cluster that made the sign-out while the controller drains.
   Users are signed out of sessions they still use and sign in again; no session outlives the sign-out, so it does not weaken security.
-- A user of a user federation without import and without local data, and a session kept only in memory, have no stored row for the [race guard](#the-race-guard) to lock. <!-- L-48 -->
-  So a node can send a change of such a user or session while another node writes an outbox entry for it, and the older state can arrive last on the other cluster, until the next change or the outbox sends it again; if you notice it, resync the user.
+- A user of a user federation without import and without local data has no stored row for the [race guard](#the-race-guard) to lock. <!-- L-48 -->
+  So a node can send a change of such a user while another node writes an outbox entry for it, and the older state can arrive last on the other cluster, until the next change or the outbox sends it again; if you notice it, resync the user.
 
 Changes that need a resync:
 

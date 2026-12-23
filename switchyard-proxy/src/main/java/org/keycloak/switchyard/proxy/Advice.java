@@ -40,7 +40,12 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge) {
+            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches) {
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+                boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, clockDiffers, backlogTooLarge, false);
+        }
+
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, clockDiffers, false);
@@ -232,11 +237,12 @@ public final class Advice {
                 c -> clusters.get(c).backlogTooLarge());
     }
 
-    /** An extension of another Switchyard version (R-STA-10) or a node whose clock differs from the proxy's (R-PRE-17) blocks a wake and the start of a cutover. */
+    /** An extension of another Switchyard version (R-STA-10), a node whose clock differs from the proxy's (R-PRE-17) or one that writes sessions in batches (R-PRE-20) blocks a wake and the start of a cutover. */
     private static List<Blocker> versionBlockers(Map<ClusterName, ClusterInput> clusters) {
         var blockers = new ArrayList<Blocker>();
         Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).versionMismatch()).forEach(c -> blockers.add(new Blocker(StatusCode.VERSION_MISMATCH, c)));
         Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).clockDiffers()).forEach(c -> blockers.add(new Blocker(StatusCode.CLOCK_DIFFERS, c)));
+        Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).sessionsInBatches()).forEach(c -> blockers.add(new Blocker(StatusCode.SESSIONS_IN_BATCHES, c)));
         return blockers;
     }
 
@@ -304,6 +310,7 @@ public final class Advice {
                 case PROXY_NOT_APPLIED -> "known proxies have not applied the latest state";
                 case ROUTE_NOT_PROXY -> name + " has not switched to proxy replication yet";
                 case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
+                case SESSIONS_IN_BATCHES -> "a node of " + name + " writes user sessions in batches";
                 default -> "the controller refuses it (" + blocker.code().name() + ")";
             });
         }

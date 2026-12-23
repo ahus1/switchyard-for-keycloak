@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.keycloak.common.Version;
+import org.keycloak.provider.ProviderFactory;
+import org.keycloak.provider.ServerInfoAwareProviderFactory;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
@@ -152,11 +155,27 @@ class NodeReporterTest {
     // R-STA-9, R-STA-10: the proxy refuses a node of another release by this version
     @Test
     void theFactsCarryTheVersionOfTheExtensionsBuild() {
-        NodeReport.Facts facts = NodeReporter.facts("key", 300, Map.of(), List.of(), 5_000);
+        NodeReport.Facts facts = NodeReporter.facts("key", 300, Map.of(), List.of(), 5_000, true, false);
 
         assertEquals(System.getProperty("switchyard.build-version"), facts.switchyardVersion());
         assertEquals(Version.VERSION, facts.keycloakVersion());
         assertEquals(5_000, facts.directApplyWindowMillis());
+        assertEquals(Boolean.TRUE, facts.persistentUserSessions());
+        assertEquals(Boolean.FALSE, facts.sessionBatches());
+    }
+
+    // R-PRE-20: 26.6's user-session factory reports the effective use-batches option; later versions and other factories report none
+    @Test
+    void readsBatchedSessionWritesFromTheFactorysOperationalInfo() {
+        assertTrue(NodeReporter.sessionBatches(operational(Map.of("useBatches", "true"))));
+        assertFalse(NodeReporter.sessionBatches(operational(Map.of("useBatches", "false"))));
+        assertFalse(NodeReporter.sessionBatches(operational(Map.of("useCaches", "true"))));
+        assertFalse(NodeReporter.sessionBatches(null));
+    }
+
+    private static ProviderFactory<?> operational(Map<String, String> info) {
+        return (ProviderFactory<?>) Proxy.newProxyInstance(NodeReporterTest.class.getClassLoader(),
+                new Class<?>[] { ProviderFactory.class, ServerInfoAwareProviderFactory.class }, (proxy, method, args) -> "getOperationalInfo".equals(method.getName()) ? info : null);
     }
 
     @Test

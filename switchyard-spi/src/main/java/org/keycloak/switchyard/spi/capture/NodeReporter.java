@@ -40,6 +40,7 @@ import org.infinispan.notifications.cachemanagerlistener.event.ViewChangedEvent;
 import org.infinispan.remoting.transport.Transport;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.MultiSiteUtils;
 import org.keycloak.common.util.Time;
 import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
 import org.keycloak.connections.jpa.JpaConnectionProvider;
@@ -49,10 +50,12 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserProvider;
+import org.keycloak.models.UserSessionProvider;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.provider.Provider;
 import org.keycloak.provider.ProviderFactory;
+import org.keycloak.provider.ServerInfoAwareProviderFactory;
 import org.keycloak.provider.Spi;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
@@ -82,6 +85,8 @@ public final class NodeReporter implements AutoCloseable {
             EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider",
             UserSessionPersisterProvider.class.getName());
     // reported, not wrapped, so the preflight check finds custom endpoints (R-PRE-13)
+    private static final String INFINISPAN_SESSIONS = "infinispan";
+    private static final String USE_BATCHES = "useBatches";
     private static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
     private static final Logger LOG = Logger.getLogger(NodeReporter.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -320,13 +325,27 @@ public final class NodeReporter implements AutoCloseable {
             }
         }
         return facts(dispatcher.cipher().keyId(), config.dispatchTimeout().toMillis(), providers, bypassed,
-                config.directApplyWindow().toMillis());
+                config.directApplyWindow().toMillis(), MultiSiteUtils.isPersistentSessionsEnabled(),
+                sessionBatches(sessionFactory.getProviderFactory(UserSessionProvider.class, INFINISPAN_SESSIONS)));
     }
 
     // R-STA-9: the versions of the extension's build and of Keycloak, which the proxy's preflight compares (R-STA-10)
     static NodeReport.Facts facts(String keyId, long dispatchTimeoutMillis, Map<String, List<String>> providers, List<String> bypassed,
-            long directApplyWindowMillis) {
-        return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, keyId, dispatchTimeoutMillis, providers, bypassed, directApplyWindowMillis);
+            long directApplyWindowMillis, boolean persistentUserSessions, boolean sessionBatches) {
+        return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, keyId, dispatchTimeoutMillis, providers, bypassed, directApplyWindowMillis,
+                persistentUserSessions, sessionBatches);
+    }
+
+    /**
+     * R-PRE-20: whether 26.6's {@code spi-user-sessions--infinispan--use-batches} is in effect; its factory reports the effective value, which already requires
+     * persistent sessions, and 26.7 and later report no such entry.
+     */
+    static boolean sessionBatches(ProviderFactory<?> factory) {
+        if (factory instanceof ServerInfoAwareProviderFactory info) {
+            Map<String, String> operational = info.getOperationalInfo();
+            return operational != null && Boolean.parseBoolean(operational.get(USE_BATCHES));
+        }
+        return false;
     }
 
     /** Polls the groups that the controller's queue holds before each report and acts on the reply (R-SPI-107, R-SPI-117). */

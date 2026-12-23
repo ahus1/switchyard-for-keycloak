@@ -389,10 +389,11 @@ public class ManagementRoutes {
         var blocking = preflight.blockingChecks();
         var mismatched = blocking.stream().filter(c -> c.code() == StatusCode.VERSION_MISMATCH).map(Preflight.Check::cluster).collect(Collectors.toSet());
         var clockOff = blocking.stream().filter(c -> c.code() == StatusCode.CLOCK_DIFFERS).map(Preflight.Check::cluster).collect(Collectors.toSet());
+        var batched = blocking.stream().filter(c -> c.code() == StatusCode.SESSIONS_IN_BATCHES).map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
                     nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster),
-                    backlogTooLarge(cluster)));
+                    backlogTooLarge(cluster), batched.contains(cluster)));
         }
         return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
     }
@@ -1034,7 +1035,10 @@ public class ManagementRoutes {
         refusal.conflict(code, reason, nextStep);
     }
 
-    /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10) or a node's clock differs from the proxy's (R-PRE-17); the other checks block nothing (DV-2, D-276). */
+    /**
+     * Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10), a node's clock differs from the proxy's
+     * (R-PRE-17) or a node writes user sessions in batches (R-PRE-20); the other checks block nothing (DV-2, D-276).
+     */
     private static boolean refuseBlockingChecks(Refusal refusal, Preflight.Result result) {
         var blocking = CaptureOperations.blocking(result);
         blocking.ifPresent(b -> refusal.conflict(b.code(), b.reason(), b.next()));

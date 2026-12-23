@@ -136,10 +136,13 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
      * @param providers             the loaded provider IDs of each SPI the extension wraps and of the realm and admin realm resource SPIs, by SPI ID
      * @param bypassedWrappers      the wrappers that an option bypasses (R-PRE-6)
      * @param directApplyWindowMillis the window within which a peer must apply a change on the direct route; 0 when the node does not report it (R-PRE-18)
+     * @param persistentUserSessions whether Keycloak keeps online user sessions in its database, or {@code null} when the node does not report it (R-PRE-19)
+     * @param sessionBatches         whether Keycloak writes user sessions in batches outside the change's transaction, or {@code null} when the node does not report it (R-PRE-20)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Facts(String switchyardVersion, String keycloakVersion, String keyId, long dispatchTimeoutMillis,
-            Map<String, List<String>> providers, List<String> bypassedWrappers, long directApplyWindowMillis) {
+            Map<String, List<String>> providers, List<String> bypassedWrappers, long directApplyWindowMillis,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean persistentUserSessions, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean sessionBatches) {
 
         public Facts {
             providers = providers == null ? Map.of() : Map.copyOf(providers);
@@ -149,7 +152,7 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
         /** Facts from a node that does not report its direct apply window. */
         public Facts(String switchyardVersion, String keycloakVersion, String keyId, long dispatchTimeoutMillis,
                 Map<String, List<String>> providers, List<String> bypassedWrappers) {
-            this(switchyardVersion, keycloakVersion, keyId, dispatchTimeoutMillis, providers, bypassedWrappers, 0);
+            this(switchyardVersion, keycloakVersion, keyId, dispatchTimeoutMillis, providers, bypassedWrappers, 0, null, null);
         }
     }
 }

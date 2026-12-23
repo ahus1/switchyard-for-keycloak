@@ -778,6 +778,25 @@ The controller still logs resync bodies for a forced cutover, a batch answered a
 
 Results: the full verify passes in 12:35 min, above the 7:30 budget the maintainer waived for 031: the extension 21 s, the controller 3:15 min with 1,336 tests, the end-to-end module 8:51 min, of which `ApplyIT` and `SandboxIT` take 1:44 min each and `RecoveryIT` 33 s; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Session storage facts (T-441)
+
+The node reports two more facts, both `null` from a node that does not report them: `persistentUserSessions` from `MultiSiteUtils.isPersistentSessionsEnabled()`, the same test Keycloak's session factory uses on 26.6.4, 26.7.5 and 26.8.3, and `sessionBatches` from the `useBatches` entry of the `infinispan` user-session factory's operational info, which is the effective value, already combined with persistent sessions, and which 26.7 and later no longer report.
+The preflight check warns with `SESSIONS_IN_MEMORY` (`R-PRE-19`) and fails with `SESSIONS_IN_BATCHES` (`R-PRE-20`), each naming the cluster's nodes; `SESSIONS_IN_BATCHES` joins `VERSION_MISMATCH` and `CLOCK_DIFFERS` in the blocking checks, so a wake and the start of a cutover are refused with `409` and the advice names it as a blocker (`R-PRE-2`).
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest=NodeReporterTest
+./mvnw -B -o test -pl switchyard-proxy -Dtest='PreflightTest,CutoverTest,AdviceTest,ReferencePageTest,CutoverRunTest'
+./mvnw -B verify
+```
+
+- `NodeReporterTest` reads the use-batches option from a factory's operational info, and finds none without the entry or the factory.
+- `PreflightTest` names only the nodes with sessions in memory or written in batches in a cluster of mixed nodes, raises nothing for a node that reports neither, refuses a wake and a cutover with `SESSIONS_IN_BATCHES`, shows it as the advice's blocker and clears it once the node reports no batches.
+- `CutoverTest` refuses the start of a cutover while a node writes sessions in batches and accepts it once the node does not.
+
+Results: `NodeReporterTest`, `PreflightTest` 42, `CutoverTest` 34, `CutoverRunTest` 52, `AdviceTest` 23 and `ReferencePageTest` 2 pass, and the full verify passes in 12:32 min.
+
+The operations guide adds `L-54` to its limitations and no longer names a session kept only in memory under `L-48`, as such a session does not replicate at all.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

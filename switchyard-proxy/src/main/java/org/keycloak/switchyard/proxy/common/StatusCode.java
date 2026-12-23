@@ -12,6 +12,8 @@ public enum StatusCode {
     VERSION_MISMATCH(Kind.STATE),
     /** A node's clock differs from the proxy's by more than the tolerance, which refuses a wake and the start of a cutover (R-PRE-17). */
     CLOCK_DIFFERS(Kind.REFUSAL),
+    /** A node writes user sessions in batches outside the change's transaction, which refuses a wake and the start of a cutover (R-PRE-20). */
+    SESSIONS_IN_BATCHES(Kind.REFUSAL),
     /** The cluster does not answer on its capture endpoint while Switchyard needs it. */
     NOT_READY(Kind.STATE),
     /** The cluster could not apply one or more batches. */
@@ -162,6 +164,8 @@ public enum StatusCode {
     CUSTOM_PROVIDER(Kind.CHECK),
     /** An option bypasses a wrapper of the extension. */
     WRAPPER_BYPASSED(Kind.CHECK),
+    /** A node keeps online user sessions only in memory, so they do not replicate (R-PRE-19). */
+    SESSIONS_IN_MEMORY(Kind.CHECK),
     /** A cluster's database is not PostgreSQL, on which Switchyard's tests run. */
     DATABASE_NOT_TESTED(Kind.CHECK),
     /** A cluster's dispatch timeout does not exceed the proxy's forward timeout. */
