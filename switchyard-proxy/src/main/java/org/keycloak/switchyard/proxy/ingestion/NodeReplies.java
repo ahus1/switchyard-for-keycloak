@@ -11,8 +11,7 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 /**
  * The controller's answer to a node report: the current incarnation of the queue toward the reporter's peer, whether the peer accepts batches of the
  * reporter's epoch, and whether that incarnation has settled everything of the reporter's direction (R-ING-8, R-ING-11). A source retries the work it
- * holds as queued only on a fresh answer that says both, so the answer only ever says idle for the direction it was sampled for. Staged: the report
- * route answers with it from T-432.
+ * holds as queued only on a fresh answer that says both, so the answer only ever says idle for the direction it was sampled for.
  */
 public final class NodeReplies {
 

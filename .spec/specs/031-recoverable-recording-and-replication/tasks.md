@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-432, activate the coordinated protocol, which wires `SwitchEntry` and `CutClient` into `CutoverRun` and `ManagementRoutes` in place of the count of `CutoverCheck`, `ClosingCheck` into the closing tick, its status and the cancellation, runs `R-TST-46`'s closing in both directions in `RecoveryIT`, adds `switchyard.drain.max-backlog` and `BACKLOG_TOO_LARGE`, keeps a forced entry's identifiers in `forcedCutover`, pauses `DirectDelivery` at the handover, schedules the cut cleanup, flags a source above the limit in the status (`R-STA-47`), documents them, states `L-55` in the operations guide and wires `NodeReplies` into the node-report route, feeds the replies to `QueueRecovery`, passes the expected queue to `Resync`, attaches `OutcomeLedger` and `OutcomeCallbacks`, documents the ingest answers `202 QUEUED`/`APPLIED` and the `503` for a full window, and wires `DecisionWriter` with an HTTP committer to the decision route, its startup initialization, `RouteRecovery` with its conditional sleeps and the transitions, with the instruction to upgrade the controller while Switchyard sleeps and no drain runs, and calls the controller's `CloneBarrier.step` from the capture loop with an HTTP client for the `clone-barrier` and `clone-marker` routes, adopts a stored marker at startup, shows the readiness of `R-STA-42`, checks `CloneEvidence.peerEligible` on both routes and explains the wait before cloning, its age in the status and the check on other databases in the operator checklist.
+Next: T-441, report how nodes store user sessions, then T-433, which replaces the controller's remaining resync bodies: `ManagementRoutes`' next steps "then resync from the Keycloak log", `Ingestion`'s "the SPI logs each with its resync body", the forced cutover's and the route switch's bodies in `CutoverRun`, `FailedBatch.resync`, the unreadable key file's line in `InMemoryEventStore` and `ShutdownReport`'s recording line. `R-TST-46`'s closing in both directions runs in T-437.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -234,7 +234,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-430.
   Outcome: both sources keep capturing through the drain without new code; the controller's staged `ClosingCheck` takes the drained-from cut after the requests in flight end, without a limit, and allows completion only after a clear walk begun while nothing else held closing, against the current queue and with no failed attempt unacknowledged; it reports the source, blocker and next action, and cancellation invalidates the cut; wiring it and `R-TST-46`'s end-to-end runs move to T-432.
 
-- [ ] **T-432 Activate the coordinated protocol across all modules.**
+- [x] **T-432 Activate the coordinated protocol across all modules.**
   Wire the tested components into production factories and routes together, remove the temporary selector, old outbox selection and legacy schema emission, and update interoperating fixtures, startup, cloning and sandbox helpers.
   Publish the sleeping upgrade and controller-file instructions and exercise the strict validator against missing fields through production endpoints.
   Retire legacy failure replay and log-body paths as part of activation; never emit sensitive diagnostics while awaiting T-433.
@@ -242,6 +242,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Replace the event-based session capture by T-416's `WriterRowListener` and remove the use-batches option from node2 of `WriterBoundaryIT` on 26.6.
   Done when: the packaged extension and controller run the scenario without test-only bypasses, all supported minors require the new contract and no legacy fallback remains.
   Prerequisites: T-431.
+  Outcome: the controller and the extension run the coordinated protocol in production on every supported minor: writer capture, the dispatch store, receipts, stored decisions, the clone mark, fixed cuts at entry and closing, outcomes and the queue's recovery; the legacy outbox, the failure replay and the Keycloak log's resync bodies are gone; `RecoveryIT` runs `R-TST-31` in `verify`, and `R-TST-46` moves to T-437.
 
 - [ ] **T-441 Report how nodes store user sessions.**
   Split from T-432, as the preflight facts don't depend on the new contract and their tests stand alone; it follows the activation because online sessions only in memory stop replicating there (`D-369`).

@@ -51,7 +51,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         dispatcher = config.map(Dispatcher::new).orElse(null);
         if (dispatcher != null) {
             CaptureSwitch capture = dispatcher.capture();
-            // R-CFG-17: a direct group waits for the direct apply window before the delivery takes it over
+            // R-CFG-17: a proxy-route group waits for the direct apply window before the delivery takes it over
             writer = new WriterCapture(config.orElseThrow().cluster(), dispatcher.cipher(), capture::view, capture.drain(), Time::currentTimeMillis,
                     config.orElseThrow().directApplyWindow().toMillis());
         }

@@ -19,7 +19,7 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
  * The sample is never a snapshot's {@code xmax}, which lies below a running transaction that took its ID later (T-407).
  * Other databases store the marker unverified, for the operator to check (R-DOC-66). A standby never creates a marker: it is not the epoch's
  * active source (R-CAP-27). Every method runs in the caller's transaction; the controller confirms the nodes before it polls and again before it
- * marks. Staged until T-432 wires the controller's {@code CloneBarrier} to these steps.
+ * marks.
  */
 public final class CloneBarrier {
 

@@ -24,7 +24,7 @@ import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
  * Elapsed time never substitutes for a missing or stale report of a known member, a missing cache cluster, a conflicting view or a node that
  * does not record the epoch; only the no-view fallback waits for time, one capture refresh interval from wake (R-CAP-13, R-CAP-17).
  * A new epoch resets everything. The marker is a fresh UUID per epoch that every retry of its write reuses, so a retry is identical.
- * Staged until T-432, which calls {@link #step} from the controller's capture loop and shows the {@link Readiness} in the status (R-STA-42).
+ * The controller's capture loop calls {@link #step}, and the status shows the {@link Readiness} (R-STA-42).
  */
 public final class CloneBarrier {
 
