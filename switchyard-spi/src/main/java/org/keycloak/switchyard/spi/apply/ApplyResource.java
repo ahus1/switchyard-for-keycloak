@@ -165,17 +165,17 @@ final class ApplyResource implements RealmResourceProvider {
                 (epoch, settlements, now) -> {
                     DispatchStore.Settled result = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
                     EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
-                    int settled = 0;
-                    int confirmed = 0;
+                    DispatchStore.Settled settled = DispatchStore.Settled.NONE;
                     for (OutcomeResource.Settlement settlement : settlements) {
-                        DispatchStore.Settled outcome = DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now);
-                        settled += outcome.groups();
-                        confirmed += outcome.confirmed();
+                        settled = settled.plus(DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now));
                     }
-                    return new DispatchStore.Settled(settled, confirmed);
+                    return settled;
                     });
-                    // R-STA-45: counted once its transaction committed
-                    dispatcher.ifPresent(d -> d.obligations().confirmed(epoch, result.confirmed()));
+                    // R-STA-45, R-MET-27: counted once its transaction committed
+                    dispatcher.ifPresent(d -> {
+                        d.obligations().confirmed(epoch, result.confirmed());
+                        d.obligations().deadLettered(result.deadLettered());
+                    });
                     return result.groups();
                 });
         return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));

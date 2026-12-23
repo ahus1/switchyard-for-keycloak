@@ -86,7 +86,7 @@ class SwitchyardMetricsTest {
     void outboxMeters() {
         MeterRegistry registry = new SimpleMeterRegistry();
         SwitchyardMetrics metrics = SwitchyardMetrics.of(registry);
-        for (String name : List.of(SwitchyardMetrics.OUTBOX_WRITTEN, SwitchyardMetrics.OUTBOX_SENT, SwitchyardMetrics.OUTBOX_DEAD_LETTERED,
+        for (String name : List.of(SwitchyardMetrics.OUTBOX_WRITTEN, SwitchyardMetrics.OUTBOX_CONFIRMED, SwitchyardMetrics.OUTBOX_DEAD_LETTERED,
                 SwitchyardMetrics.OUTBOX_REMOVED)) {
             assertEquals(0, registry.get(name).counter().count(), name);
         }
@@ -107,11 +107,11 @@ class SwitchyardMetricsTest {
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
 
         metrics.outboxWritten(4);
-        metrics.outboxSent(3);
+        metrics.outboxConfirmed(3);
         metrics.outboxDeadLettered(1);
         metrics.outboxRemoved(2);
         assertEquals(4, registry.get(SwitchyardMetrics.OUTBOX_WRITTEN).counter().count());
-        assertEquals(3, registry.get(SwitchyardMetrics.OUTBOX_SENT).counter().count());
+        assertEquals(3, registry.get(SwitchyardMetrics.OUTBOX_CONFIRMED).counter().count());
         assertEquals(1, registry.get(SwitchyardMetrics.OUTBOX_DEAD_LETTERED).counter().count());
         assertEquals(2, registry.get(SwitchyardMetrics.OUTBOX_REMOVED).counter().count());
     }

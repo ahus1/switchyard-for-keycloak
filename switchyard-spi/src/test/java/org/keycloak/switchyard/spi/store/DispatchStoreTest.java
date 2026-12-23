@@ -383,7 +383,7 @@ class DispatchStoreTest {
         assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW).groups()));
         assertEquals(3, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
 
-        assertEquals(new DispatchStore.Settled(2, 3), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(), NOW)),
+        assertEquals(new DispatchStore.Settled(2, 3, 0), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(), NOW)),
                 "an attempt in flight, before the sender recorded the queue, confirms each obligation of its groups once");
         assertStoreEmpty();
         assertEquals(0, count(settle(claim, Map.of(), NOW)), "a repeated confirmation changes nothing");
@@ -397,7 +397,9 @@ class DispatchStoreTest {
         String applied = group(List.of(obligation("user:u1", null)), NOW);
         Claim claim = claim(failing).claim();
 
-        assertEquals(2, count(settle(claim, Map.of(failing, Disposition.deadLetter("no resync")), NOW)));
+        assertEquals(new DispatchStore.Settled(2, 1, 1),
+                inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(failing, Disposition.deadLetter("no resync")), NOW)),
+                "R-MET-27: the dead letter counts its obligations");
 
         inTransaction(em -> {
             assertNull(em.find(SwitchyardDispatchEntity.class, applied));

@@ -130,9 +130,9 @@ tests:
         values: "0+120x10"
       - series: 'switchyard_outbox_written_total{cluster="GREEN", instance="green-1"}'
         values: "7x10"
-      - series: 'switchyard_outbox_sent_total{cluster="BLUE", instance="blue-1"}'
+      - series: 'switchyard_outbox_confirmed_total{cluster="BLUE", instance="blue-1"}'
         values: "0+30x10"
-      - series: 'switchyard_outbox_sent_total{cluster="BLUE", instance="blue-2"}'
+      - series: 'switchyard_outbox_confirmed_total{cluster="BLUE", instance="blue-2"}'
         values: "0+30x10"
       - series: 'switchyard_outbox_dead_lettered_total{cluster="BLUE", instance="blue-1"}'
         values: "0+6x10"
@@ -156,7 +156,7 @@ tests:
             value: 3
           - labels: '{cluster="GREEN"}'
             value: 0
-      - expr: sum by (cluster)(rate(switchyard_outbox_sent_total[5m]))
+      - expr: sum by (cluster)(rate(switchyard_outbox_confirmed_total[5m]))
         eval_time: 8m
         exp_samples:
           - labels: '{cluster="BLUE"}'

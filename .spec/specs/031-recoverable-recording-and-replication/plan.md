@@ -820,6 +820,33 @@ Removing entries after a forced cutover does not stop the controller delivering 
 
 Results: `WireContractTest`, the targeted controller tests, the extension's 250 tests and `DrainingIT` (8 tests, 1:55 min) pass; the controller's module verify passes 1,343 tests in 3:08 min; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Recovery without recounting (T-434)
+
+A refresh counts the outbox only up to one more than `switchyard.drain.max-backlog`, which the controller sends with the capture poll: the entries on their own index, the dead letters per dead-lettered group and the oldest pending entry with one probe per bucket, in one query (`R-STA-43`, `D-378`).
+The status marks a capped count with `capture.outbox.capped`, the page shows it as "at least", and a refusal says "more than" the limit; the preflight check counts exactly and warns with `BACKLOG_TOO_LARGE` (`R-PRE-21`).
+On PostgreSQL with 1,000 dead letters, a refresh takes 27 to 31 ms at 100,000, 1 million and 10 million entries, with fresh or stale statistics; the exact count of the preflight takes up to 990 ms at 10 million (`SourceCutIT`).
+
+Each node counts, per process and recording epoch, the obligations its committed transactions recorded and those they retired as confirmed, after commit; retries, queue copies, dead letters, administrative removals and cleanup count nothing (`R-STA-45`).
+The controller compares the counts of each node over `max(60 s, 4 × refresh interval)` from a common start, sums the rates over the members, and shows the trend, the rates and the interval in `capture.progress` and the page's Replication diagnostics, with a flag for outstanding work without confirmations (`D-379`).
+A restart, another epoch, a lower count, a missed report, a silent, missing or unsupported member, or too short a span makes the trend unknown with its reasons, never zero progress; the trend never decides readiness.
+
+The extension's counter `switchyard_outbox_sent_total` is now `switchyard_outbox_confirmed_total`, fed by the same confirmations, and `switchyard_outbox_dead_lettered_total` counts the obligations of every dead letter, rejected, unreadable, expired or settled as failed, once its transaction committed (`R-MET-27`).
+The gauges and the dashboard describe the same semantics on every supported version, with no zero for Keycloak 26.6, and say that counts stop at one more than the limit (`R-MET-28`, `R-MET-29`).
+
+```shell
+./mvnw -B -o test -pl switchyard-spi -Dtest='SwitchyardMetricsTest,DispatchStoreTest,GroupDispatchTest,ObligationCounterTest,ApplyResourceTest,DispatcherTest'
+./mvnw -B -o test -pl switchyard-proxy -Dtest='NodeReportsTest,ReplicationSectionTest,StatusPageViewTest,StatusTest,PreflightTest,CutoverTest'
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=MetricsIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `DispatchStoreTest` counts up to one more than the limit, the dead letters per group and the oldest pending entry per bucket, and counts the obligations of a dead letter that a settlement makes.
+- `NodeReportsTest` distinguishes shrinking, growing, steady and idle work, flags work without confirmations, and reports too few samples, a restart, another epoch, a reset count, a missed report, a silent node and an unsupported node as unknown, recovering once the change leaves the window; the rates of the nodes add up (`R-TST-45`).
+- `GroupDispatchTest` counts each confirmed obligation once and neither retries nor dead letters as confirmations, and counts the obligation of a dead letter in the metric (`R-TST-38`).
+- `PreflightTest` and `CutoverTest` warn and refuse with the exact count or "more than" the limit; `StatusTest` and the page tests show capped counts and the unknown trend.
+- `MetricsIT` finds every outbox name that the dashboard and the rules use in a real scrape of each cluster.
+
+Results: the extension's 252 tests, the targeted controller tests and `MetricsIT` (5 tests, 1:36 min) pass; the controller's module verify ran in 3:06 min with `StatusTest` its only failure, which passes since its expectation of the silent capture was updated; `dev/ci.sh lint docs`, including the promtool tests of the rules, and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

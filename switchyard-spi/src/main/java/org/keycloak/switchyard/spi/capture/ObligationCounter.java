@@ -6,15 +6,18 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.keycloak.switchyard.common.ObligationCounts;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
  * The obligations this process committed and saw confirmed, per recording epoch, each counted once after its transaction committed (R-STA-45).
  * Retries, queue copies, dead letters and removals by an administrator or cleanup count nothing.
+ * It also feeds the node's confirmed and dead-lettered outbox counters (R-MET-27).
  */
 public final class ObligationCounter {
 
     private final UUID incarnation;
     private final Map<String, long[]> byEpoch = new HashMap<>();
+    private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
 
     public ObligationCounter(UUID incarnation) {
         this.incarnation = incarnation;
@@ -28,6 +31,20 @@ public final class ObligationCounter {
     /** Counts obligations that a committed transaction retired as applied by the other cluster. */
     public synchronized void confirmed(String epoch, long count) {
         add(epoch, 1, count);
+        if (count > 0) {
+            metrics.outboxConfirmed(count);
+        }
+    }
+
+    /** Counts obligations that a committed transaction made dead letters, for the metrics only. */
+    public void deadLettered(long count) {
+        if (count > 0) {
+            metrics.outboxDeadLettered(count);
+        }
+    }
+
+    public void metrics(SwitchyardMetrics metrics) {
+        this.metrics = metrics;
     }
 
     private void add(String epoch, int index, long count) {

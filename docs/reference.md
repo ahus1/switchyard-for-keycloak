@@ -493,11 +493,11 @@ Each node counts for itself, so sum over the nodes of a cluster, except the gaug
 | `switchyard_guard_lock_wait_seconds` | summary | seconds | | The wait for the race guard's lock, until taken or given up. |
 | `switchyard_apply_batches_total` | counter | batches | `outcome` | Batches the proxy delivered to this node: `applied` or `rejected`. |
 | `switchyard_apply_skipped_events_total` | counter | events | `kind` | Stored events of a type this Keycloak does not know, which the apply skipped, by `kind` `user` or `admin`. |
-| `switchyard_outbox_entries` | gauge | entries | `status`, `scope` | The entries of the cluster's outbox, by `status` `pending` or `dead_letter`, as the node read them at most ten seconds ago; `scope` is `cluster`, as every node reads the same table, so take one node's value or the maximum, not the sum. |
+| `switchyard_outbox_entries` | gauge | entries | `status`, `scope` | The entries of the cluster's outbox, by `status` `pending` or `dead_letter`, as the node read them at most ten seconds ago, counted up to one more than `switchyard.drain.max-backlog`; `scope` is `cluster`, as every node reads the same table, so take one node's value or the maximum, not the sum. |
 | `switchyard_outbox_oldest_age_seconds` | gauge | seconds | `scope` | The age of the oldest entry of the cluster's outbox, pending or dead letter, `0` without one; `scope` as above. |
 | `switchyard_outbox_oldest_pending_age_seconds` | gauge | seconds | `scope` | The age of the oldest pending entry of the cluster's outbox, `0` without one and before the first count; `scope` as above. |
 | `switchyard_outbox_written_total` | counter | entries | | Entries this node wrote to the outbox. |
-| `switchyard_outbox_sent_total` | counter | entries | | Entries this node sent from the outbox and the proxy acknowledged. |
+| `switchyard_outbox_confirmed_total` | counter | entries | | Entries of this node that the other cluster confirmed as applied, on either route; a queue's acceptance does not count. |
 | `switchyard_outbox_dead_lettered_total` | counter | entries | | Entries this node made dead letters. |
 | `switchyard_outbox_removed_total` | counter | entries | | Entries an administrator removed through this node. |
 
