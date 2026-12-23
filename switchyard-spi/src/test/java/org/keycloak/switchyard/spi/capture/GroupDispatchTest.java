@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -79,6 +80,9 @@ class GroupDispatchTest {
     private final AtomicLong clock = new AtomicLong(NOW);
     private final AtomicReference<CaptureRecord> view = new AtomicReference<>(recording(CaptureRoute.DIRECT));
     private final AtomicReference<String> queue = new AtomicReference<>();
+    private final AtomicBoolean gateHeld = new AtomicBoolean();
+    private final List<Boolean> gateHeldAtSend = new ArrayList<>();
+    private final List<String> claimedUnderGate = new ArrayList<>();
     private final List<String> refreshed = new ArrayList<>();
     private final AtomicLong readySince = new AtomicLong(0);
     private final Map<String, SwitchyardPayload> users = new HashMap<>();
@@ -128,6 +132,13 @@ class GroupDispatchTest {
                     if (point == crashAt) {
                         throw new Crash(point);
                     }
+                }, () -> {
+                    gateHeld.set(true);
+                    return () -> {
+                        claimedUnderGate.addAll(inTransaction(em -> em.createQuery("SELECT d.groupId FROM SwitchyardDispatchEntity d"
+                                + " WHERE d.state = :reserved", String.class).setParameter("reserved", DispatchState.RESERVED).getResultList()));
+                        gateHeld.set(false);
+                    };
                 });
         users.put("u1", OutboxRelayTest.upsert("u1", "alice"));
         sessions.add("s1");
@@ -160,6 +171,17 @@ class GroupDispatchTest {
         assertEquals(obligations, batch.items().stream().map(SwitchyardItem::obligationId).toList(), "one item per obligation");
         assertTrue(batch.items().stream().allMatch(item -> group.equals(item.groupId().toString())));
         assertEquals(0L, rows());
+    }
+
+    @Test
+    void claimsUnderTheDirectGateAndSendsAfterReleasingIt() {
+        String group = record(NOW, user("u1"));
+
+        assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(group, GroupDispatch.Origin.LIVE).kind());
+
+        assertEquals(List.of(group), claimedUnderGate);
+        assertEquals(List.of(false), gateHeldAtSend);
+        assertFalse(gateHeld.get());
     }
 
     @Test
@@ -665,6 +687,7 @@ class GroupDispatchTest {
     }
 
     private GroupDispatch.Answer send(CaptureRoute route, SwitchyardBatch batch, long deadline, long timeout, String expectedQueue) {
+        gateHeldAtSend.add(gateHeld.get());
         sent.add(new Sent(route, batch, deadline, timeout, clock.get(), expectedQueue));
         return destination.apply(batch);
     }

@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
@@ -176,6 +177,23 @@ class DispatcherTest {
                 URI.create("http://127.0.0.1:" + peerPort), applyWindow));
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, route, null, null, null, null));
         return dispatcher;
+    }
+
+    @Test
+    void leavingTheDirectRouteWaitsForASendThatStartedOnItAndANewSendStartsOnTheProxyRoute() throws Exception {
+        CaptureSwitch capture = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(1)).capture();
+        CompletableFuture<Void> leaving;
+        try (GroupDispatch.Held held = capture.initiating()) {
+            leaving = CompletableFuture.runAsync(() -> capture.update(new CaptureRecord(CaptureState.RECORDING, 1L, CaptureRoute.PROXY, null, null,
+                    null, null)));
+            Thread.sleep(200);
+            assertFalse(leaving.isDone());
+            assertEquals(CaptureRoute.DIRECT, capture.route());
+        }
+        leaving.get(5, TimeUnit.SECONDS);
+        try (GroupDispatch.Held held = capture.initiating()) {
+            assertEquals(CaptureRoute.PROXY, capture.route());
+        }
     }
 
     @Test

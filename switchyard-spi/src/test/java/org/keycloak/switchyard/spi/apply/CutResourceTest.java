@@ -14,7 +14,7 @@ class CutResourceTest {
 
     private static final CutResource.Store FAILING = new CutResource.Store() {
         @Override
-        public CutTaken take(String epoch, String cutId) {
+        public CutTaken take(String epoch, String cutId, Long maxBacklog) {
             throw new IllegalStateException("database unavailable");
         }
 
@@ -33,14 +33,15 @@ class CutResourceTest {
     void everyRouteAnswersUnavailableWhenItCannotReadTheOutbox() {
         Answer unavailable = Answer.error(503, "outbox_unavailable", "cannot read the outbox");
 
-        assertEquals(unavailable, CutResource.take("epoch-1", FAILING));
+        assertEquals(unavailable, CutResource.take("epoch-1", null, FAILING));
         assertEquals(unavailable, CutResource.page("cut-1", "queue-1", null, null, FAILING));
         assertEquals(unavailable, CutResource.close("cut-1", "complete", FAILING));
     }
 
     @Test
     void refusesARequestItCannotServeBeforeReadingTheOutbox() {
-        assertEquals(400, CutResource.take(" ", FAILING).status());
+        assertEquals(400, CutResource.take(" ", null, FAILING).status());
+        assertEquals(400, CutResource.take("epoch-1", -1L, FAILING).status());
         assertEquals(400, CutResource.page("cut-1", null, null, null, FAILING).status());
         assertEquals(400, CutResource.page("cut-1", "queue-1", null, CutResource.MAX_PAGE + 1, FAILING).status());
         assertEquals(400, CutResource.close("cut-1", "abandon", FAILING).status());
@@ -50,8 +51,8 @@ class CutResourceTest {
     void answersARefusedTakeAndAClosedCutWithAConflict() {
         CutResource.Store store = new CutResource.Store() {
             @Override
-            public CutTaken take(String epoch, String cutId) {
-                return new CutTaken(null, null, null);
+            public CutTaken take(String epoch, String cutId, Long maxBacklog) {
+                return new CutTaken(null, 120_000L, null, CutTaken.Refusal.BACKLOG);
             }
 
             @Override
@@ -66,7 +67,7 @@ class CutResourceTest {
             }
         };
 
-        assertEquals(409, CutResource.take("epoch-1", store).status());
+        assertEquals(409, CutResource.take("epoch-1", 100_000L, store).status());
         assertEquals(Answer.of(200, new CutPage(true, List.of(), null)), CutResource.page("cut-1", "queue-1", null, null, store));
         assertEquals(409, CutResource.close("cut-1", "invalidate", store).status());
     }

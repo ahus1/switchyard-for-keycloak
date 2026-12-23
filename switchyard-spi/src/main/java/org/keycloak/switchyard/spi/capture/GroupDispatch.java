@@ -161,6 +161,17 @@ public final class GroupDispatch {
         ANSWERED
     }
 
+    /** A held direct gate, released once. */
+    public interface Held extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /** The node's direct gate, held while an attempt reads the route and claims its group (R-PRX-111, T-430). */
+    public interface Gate {
+        Held hold();
+    }
+
     public interface Barrier {
         void at(Point point);
     }
@@ -198,9 +209,10 @@ public final class GroupDispatch {
     private final Sender sender;
     private final LongSupplier clock;
     private final Barrier barrier;
+    private final Gate gate;
 
     public GroupDispatch(Settings settings, ItemCipher cipher, Supplier<CaptureRecord> view, QueueView queue, Readiness readiness,
-            Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier) {
+            Transactions transactions, Guarded guarded, Sender sender, LongSupplier clock, Barrier barrier, Gate gate) {
         this.settings = settings;
         this.cipher = cipher;
         this.view = view;
@@ -211,13 +223,37 @@ public final class GroupDispatch {
         this.sender = sender;
         this.clock = clock;
         this.barrier = barrier;
+        this.gate = gate;
     }
 
-    /** Attempts the group; a crash barrier's exception passes through, leaving what the store holds at that point. */
+    /**
+     * Attempts the group; a crash barrier's exception passes through, leaving what the store holds at that point. It reads the route and
+     * claims the group under the node's direct gate, so a direct attempt either holds its durable fence before the node leaves the direct
+     * route or starts on the proxy route.
+     */
     public Result attempt(String groupId, Origin origin) {
+        Started started;
+        try (Held held = gate.hold()) {
+            started = claim(groupId, origin);
+        }
+        if (started.ended() != null) {
+            return started.ended();
+        }
+        barrier.at(Point.RESERVED);
+        return started.attempt().run();
+    }
+
+    /** A claim's result: the attempt that holds the group, or why none started. */
+    private record Started(Attempt attempt, Result ended) {
+        static Started of(Result ended) {
+            return new Started(null, ended);
+        }
+    }
+
+    private Started claim(String groupId, Origin origin) {
         CaptureRecord record = view.get();
         if (record == null || record.state() != CaptureState.RECORDING || record.recordingEpoch() == null) {
-            return new Result(Kind.IDLE, null, null, List.of(groupId), "not recording");
+            return Started.of(new Result(Kind.IDLE, null, null, List.of(groupId), "not recording"));
         }
         CaptureRoute route = record.route();
         String epoch = record.recordingEpoch();
@@ -225,7 +261,7 @@ public final class GroupDispatch {
         String incarnation = route == CaptureRoute.PROXY ? queue.current() : null;
         if (route == CaptureRoute.PROXY && incarnation == null) {
             queue.refresh(null);
-            return new Result(Kind.NO_QUEUE, null, null, List.of(groupId), "no node report named the controller's queue yet");
+            return Started.of(new Result(Kind.NO_QUEUE, null, null, List.of(groupId), "no node report named the controller's queue yet"));
         }
         Budget budget = origin == Origin.LIVE ? settings.live() : settings.relay();
         long start = clock.getAsLong();
@@ -236,10 +272,9 @@ public final class GroupDispatch {
         DispatchStore.ClaimResult claimed = transactions.call(em -> DispatchStore.claim(em, groupId, settings.source(), epoch, start,
                 reservationFence, route, incarnation, settings.claimLimit(), origin == Origin.LIVE));
         if (claimed.refusal() != null) {
-            return new Result(Kind.REFUSED, claimed.refusal(), null, List.of(groupId), claimed.refusal().name());
+            return Started.of(new Result(Kind.REFUSED, claimed.refusal(), null, List.of(groupId), claimed.refusal().name()));
         }
-        barrier.at(Point.RESERVED);
-        return new Attempt(claimed.claim(), route, epoch, incarnation, budget, start, lockDeadline).run();
+        return new Started(new Attempt(claimed.claim(), route, epoch, incarnation, budget, start, lockDeadline), null);
     }
 
     private enum Part {

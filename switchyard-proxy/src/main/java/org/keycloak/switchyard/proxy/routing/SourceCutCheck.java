@@ -16,8 +16,8 @@ import org.keycloak.switchyard.common.CutPage.Blocker;
  * outbox, never from the counts in node reports (R-TST-38). A blocker in flight whose exact attempt the pinned queue admitted joins the
  * delivery wait, even when the source missed the {@code queued} reply, and the walk continues past it to find other blockers (R-TST-43).
  * Anything else blocks: a group not yet sent, a dead letter, a group in another queue, another attempt or one the queue did not admit. A
- * closed cut, a failed read or a walk longer than its page limit never counts as clear. Staged until T-430 and T-432 wire it to the
- * switch, with the source's routes as {@link Pages} and the outcome ledger as {@link Admissions}.
+ * closed cut, a failed read or a walk longer than its page limit never counts as clear. Staged until T-432 wires it to the
+ * switch through {@link SwitchEntry}.
  */
 public final class SourceCutCheck {
 
@@ -27,7 +27,7 @@ public final class SourceCutCheck {
     /** The pages of one cut, read from its source with the pinned queue; a failed stage is an unavailable source. */
     @FunctionalInterface
     public interface Pages {
-        CompletionStage<CutPage> after(String obligationId);
+        CompletionStage<CutPage> after(String groupId);
     }
 
     /** The controller's admission records for the pinned queue. */
@@ -102,7 +102,7 @@ public final class SourceCutCheck {
         }).thenCompose(stage -> stage);
     }
 
-    private static boolean admitted(ClusterName source, String epoch, Blocker blocker, Admissions admissions) {
+    static boolean admitted(ClusterName source, String epoch, Blocker blocker, Admissions admissions) {
         if (blocker.state() != CutPage.State.IN_FLIGHT || blocker.attemptId() == null) {
             return false;
         }

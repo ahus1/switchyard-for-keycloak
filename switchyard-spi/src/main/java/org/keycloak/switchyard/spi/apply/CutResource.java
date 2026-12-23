@@ -34,19 +34,20 @@ final class CutResource {
 
     /** The outbox, each call in a transaction of its own. */
     interface Store {
-        CutTaken take(String epoch, String cutId);
+        CutTaken take(String epoch, String cutId, Long maxBacklog);
 
         CutPage page(String cutId, String incarnation, String after, int limit);
 
         boolean close(String cutId, boolean complete);
     }
 
-    static Answer take(String epoch, Store store) {
-        if (epoch == null || epoch.isBlank()) {
-            return Answer.error(400, "invalid_request", "the epoch is missing");
+    /** Takes a cut, refused with 409 when the source does not record the epoch or holds more than {@code maxBacklog} obligations of it. */
+    static Answer take(String epoch, Long maxBacklog, Store store) {
+        if (epoch == null || epoch.isBlank() || maxBacklog != null && maxBacklog < 0) {
+            return Answer.error(400, "invalid_request", "the epoch is missing or the backlog limit is negative");
         }
         return reading("take a cut", () -> {
-            CutTaken taken = store.take(epoch, UUID.randomUUID().toString());
+            CutTaken taken = store.take(epoch, UUID.randomUUID().toString(), maxBacklog);
             return Answer.of(taken.taken() ? 200 : 409, taken);
         });
     }

@@ -9,8 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import jakarta.persistence.EntityManager;
 import liquibase.Liquibase;
@@ -74,6 +78,39 @@ class SourceCutTest {
     }
 
     @Test
+    void refusesABacklogAboveTheLimitWithItsCountAndKeepsNoCut() {
+        record(EPOCH);
+        group("o-1", SOURCE, EPOCH);
+        group("o-2", SOURCE, EPOCH);
+        group("o-green", ClusterName.GREEN, EPOCH);
+
+        CutTaken refused = inTransaction(em -> SourceCut.take(em, SOURCE, EPOCH, "cut-1", NOW, 1L));
+        CutTaken taken = inTransaction(em -> SourceCut.take(em, SOURCE, EPOCH, "cut-2", NOW, 2L));
+
+        assertFalse(refused.taken());
+        assertEquals(CutTaken.Refusal.BACKLOG, refused.refusal());
+        assertEquals(2L, refused.members());
+        assertEquals(EPOCH, refused.state().recordingEpoch());
+        assertFalse(page("cut-1", null, 10).open());
+        assertTrue(taken.taken());
+        assertEquals(2L, taken.members());
+    }
+
+    @Test
+    void aBacklogThatGrewPastTheLimitAfterItsCountRemovesTheCutItTook() {
+        record(EPOCH);
+        group("o-1", SOURCE, EPOCH);
+        group("o-2", SOURCE, EPOCH);
+
+        CutTaken refused = inTransaction(em -> SourceCut.takeCounted(em, SOURCE, EPOCH, "cut-1", NOW, 1L));
+
+        assertEquals(CutTaken.Refusal.BACKLOG, refused.refusal());
+        assertEquals(2L, refused.members());
+        assertEquals(0L, (long) inTransaction(em -> em.createQuery("SELECT COUNT(m) FROM SwitchyardCutMemberEntity m", Long.class).getSingleResult()));
+        assertEquals(0L, (long) inTransaction(em -> em.createQuery("SELECT COUNT(c) FROM SwitchyardCutEntity c", Long.class).getSingleResult()));
+    }
+
+    @Test
     void holdsTheSourcesOutstandingObligationsOfTheEpochAndNothingCommittedLater() {
         record(EPOCH);
         String a = group("o-a", SOURCE, EPOCH);
@@ -85,8 +122,8 @@ class SourceCutTest {
         group("o-late", SOURCE, EPOCH);
 
         assertEquals(2L, cut.members());
-        assertEquals(List.of("o-a", "o-b"), ids(page("cut-1", null, 10)));
-        assertEquals(List.of(a, b), page("cut-1", null, 10).blockers().stream().map(Blocker::groupId).toList());
+        assertEquals(Set.of("o-a", "o-b"), Set.copyOf(ids(page("cut-1", null, 10))));
+        assertEquals(Set.of(a, b), page("cut-1", null, 10).blockers().stream().map(Blocker::groupId).collect(Collectors.toSet()));
     }
 
     @Test
@@ -121,10 +158,11 @@ class SourceCutTest {
 
         List<Blocker> blockers = page("cut-1", null, 10).blockers();
 
-        assertEquals(List.of(new Blocker("o-2", other, "realm", CutPage.State.QUEUED, "a-2", "queue-0", null),
+        assertEquals(Set.of(new Blocker("o-2", other, "realm", CutPage.State.QUEUED, "a-2", "queue-0", null),
                 new Blocker("o-3", dead, "realm", CutPage.State.DEAD_LETTER, "a-3", null, "refused"),
                 new Blocker("o-4", flight, "realm", CutPage.State.IN_FLIGHT, "a-4", null, null),
-                new Blocker("o-5", reserved, "realm", CutPage.State.RESERVED, "a-5", null, null)), blockers);
+                new Blocker("o-5", reserved, "realm", CutPage.State.RESERVED, "a-5", null, null)), Set.copyOf(blockers));
+        assertEquals(blockers.stream().map(Blocker::groupId).sorted().toList(), blockers.stream().map(Blocker::groupId).toList());
     }
 
     @Test
@@ -143,21 +181,40 @@ class SourceCutTest {
     }
 
     @Test
-    void pagesTheBlockersInObligationOrder() {
+    void pagesTheBlockersByGroup() {
         record(EPOCH);
+        Map<String, String> obligations = new TreeMap<>();
         for (String id : List.of("o-3", "o-1", "o-5", "o-2", "o-4")) {
-            group(id, SOURCE, EPOCH);
+            obligations.put(group(id, SOURCE, EPOCH), id);
         }
         take("cut-1");
+        List<String> inGroupOrder = List.copyOf(obligations.values());
 
         CutPage first = page("cut-1", null, 2);
         CutPage second = page("cut-1", first.next(), 2);
         CutPage last = page("cut-1", second.next(), 2);
 
-        assertEquals(List.of("o-1", "o-2"), ids(first));
-        assertEquals(List.of("o-3", "o-4"), ids(second));
-        assertEquals(List.of("o-5"), ids(last));
+        assertEquals(inGroupOrder.subList(0, 2), ids(first));
+        assertEquals(inGroupOrder.subList(2, 4), ids(second));
+        assertEquals(inGroupOrder.subList(4, 5), ids(last));
         assertNull(last.next());
+    }
+
+    @Test
+    void aBlockingGroupWrittenAfterTheCutHoldsNoMemberYetThePagesContinuePastIt() {
+        record(EPOCH);
+        group("o-member", SOURCE, EPOCH, "g-2");
+        take("cut-1");
+        group("o-late", SOURCE, EPOCH, "g-1");
+
+        CutPage first = page("cut-1", null, 1);
+        CutPage second = page("cut-1", first.next(), 1);
+
+        assertTrue(first.open());
+        assertEquals(List.of(), first.blockers());
+        assertEquals("g-1", first.next());
+        assertEquals(List.of("o-member"), ids(second));
+        assertNull(second.next());
     }
 
     @Test
@@ -210,7 +267,7 @@ class SourceCutTest {
         assertEquals(new SourceCut.Pass(0, 0, false), inTransaction(em -> SourceCut.clean(em, NOW - 5, 4)));
 
         assertFalse(page("cut-old", null, 10).open());
-        assertEquals(List.of("o-1", "o-2", "o-3"), ids(page("cut-live", null, 10)));
+        assertEquals(Set.of("o-1", "o-2", "o-3"), Set.copyOf(ids(page("cut-live", null, 10))));
     }
 
     private void record(String epoch) {
@@ -235,7 +292,10 @@ class SourceCutTest {
     }
 
     private String group(String obligationId, ClusterName source, String epoch) {
-        String id = UUID.randomUUID().toString();
+        return group(obligationId, source, epoch, UUID.randomUUID().toString());
+    }
+
+    private String group(String obligationId, ClusterName source, String epoch, String id) {
         inTransaction(em -> {
             DispatchStore.record(em, source, epoch, id, List.of(obligation(obligationId)), NOW, NOW);
             return null;
