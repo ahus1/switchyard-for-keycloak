@@ -884,7 +884,7 @@ class PreflightTest {
     }
 
     private static ControllerStatus.View viewOf(ControllerStatus.Proxy... proxies) {
-        return new ControllerStatus.View(1, null, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of(proxies));
+        return new ControllerStatus.View(1, null, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of(proxies), 60_000);
     }
 
     // R-PRE-12, D-319

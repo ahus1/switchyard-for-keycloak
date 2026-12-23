@@ -118,10 +118,11 @@ public final class ControllerStatus {
      * @param disconnected   the active proxies without contact, as the gauge counts them
      * @param releasePending the proxies that have not applied the latest freeze release
      * @param sampling       how many known proxies' counts are current, stale or unavailable
+     * @param desiredAgeMillis how long ago this status first saw {@code desiredVersion}; a proxy behind a version younger than {@link #APPLYING} is still applying it
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record View(long desiredVersion, Freeze freeze, String rulesHash, Pending pendingCapture, Return returnBarrier, long disconnected,
-            List<String> releasePending, List<Warning> warnings, Sampling sampling, List<Proxy> proxies) {
+            List<String> releasePending, List<Warning> warnings, Sampling sampling, List<Proxy> proxies, long desiredAgeMillis) {
 
         public View {
             releasePending = List.copyOf(releasePending);
@@ -130,8 +131,16 @@ public final class ControllerStatus {
         }
     }
 
+    /**
+     * How long a proxy may take to acknowledge a new desired version before the status reports it as behind: the controller publishes a change within its tick,
+     * answers the held poll within its step and the proxy acknowledges with its next poll, together well below a second.
+     */
+    public static final java.time.Duration APPLYING = java.time.Duration.ofSeconds(2);
+
     private final StateStore store;
     private final ProxyMembership membership;
+    private long seenVersion = -1;
+    private long seenNanos;
     private final Supplier<String> rulesHash;
     private final Supplier<List<String>> captureBlockers;
     private final Supplier<List<String>> releasePending;
@@ -304,9 +313,14 @@ public final class ControllerStatus {
         }
 
         Freeze freeze = !frozen ? Freeze.NOT_FROZEN : freezeUnconfirmed ? Freeze.FREEZING : Freeze.FROZEN;
+        long nanos = membership.nanoTime();
+        if (controller.desiredVersion() != seenVersion) {
+            seenVersion = controller.desiredVersion();
+            seenNanos = nanos;
+        }
         return new View(controller.desiredVersion(), freeze, hash,
                 pending == null ? null : new Pending(pending.target(), pending.version(), pending.requestedAt(), pending.by(), blockers),
                 barrier == null ? null : new Return(barrier.version(), barrier.at(), barrier.by(), returnWaiting),
-                lost.size(), releaseWaiting, warnings, new Sampling(current, stale, unavailable), proxies);
+                lost.size(), releaseWaiting, warnings, new Sampling(current, stale, unavailable), proxies, Math.max(0, (nanos - seenNanos) / 1_000_000));
     }
 }

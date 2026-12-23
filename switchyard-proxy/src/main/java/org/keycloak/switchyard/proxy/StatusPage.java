@@ -88,7 +88,8 @@ final class StatusPage {
                 <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>Switchyard</title>
                 """);
         if (!refreshOff) {
-            page.append("<meta http-equiv=\"refresh\" content=\"").append(m.mode().draining() ? 2 : 10).append("\">\n");
+            int refresh = m.controller() != null && acks(m.controller()).applying() > 0 ? 1 : m.mode().draining() ? 2 : 10;
+            page.append("<meta http-equiv=\"refresh\" content=\"").append(refresh).append("\">\n");
         }
         page.append(STYLE).append("<body>\n");
         page.append("<header><a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
@@ -194,13 +195,16 @@ final class StatusPage {
         return text.append("</p>").toString();
     }
 
-    private record Acks(long active, long acknowledged, long behind, long none) {
+    /** {@code applying} are the active proxies behind a desired version younger than {@link ControllerStatus#APPLYING}, which they acknowledge with their next poll. */
+    private record Acks(long active, long acknowledged, long applying, long behind, long none) {
     }
 
     private static Acks acks(ControllerStatus.View view) {
         long active = 0;
         long acknowledged = 0;
+        long applying = 0;
         long behind = 0;
+        boolean recent = view.desiredAgeMillis() < ControllerStatus.APPLYING.toMillis();
         long none = 0;
         for (ControllerStatus.Proxy p : view.proxies()) {
             if (p.state() != ControllerState.MemberState.ACTIVE) {
@@ -211,11 +215,13 @@ final class StatusPage {
                 none++;
             } else if (p.appliedVersion() >= view.desiredVersion()) {
                 acknowledged++;
+            } else if (recent) {
+                applying++;
             } else {
                 behind++;
             }
         }
-        return new Acks(active, acknowledged, behind, none);
+        return new Acks(active, acknowledged, applying, behind, none);
     }
 
     private static String freezeText(ControllerStatus.Freeze freeze) {
@@ -231,7 +237,7 @@ final class StatusPage {
             return "<p>Write freeze: unknown</p><p>Proxies: none known</p>";
         }
         Acks a = acks(view);
-        boolean current = a.active() > 0 && a.acknowledged() == a.active() && view.disconnected() == 0
+        boolean current = a.active() > 0 && a.acknowledged() + a.applying() == a.active() && view.disconnected() == 0
                 && view.proxies().stream().filter(p -> p.state() == ControllerState.MemberState.ACTIVE)
                         .allMatch(p -> p.counters().availability() == ControllerStatus.Availability.CURRENT);
         var freeze = switch (view.freeze()) {
@@ -240,8 +246,14 @@ final class StatusPage {
             case FROZEN -> "frozen";
         };
         var html = new StringBuilder("<p>Write freeze: <strong>").append(freeze).append("</strong></p>");
-        html.append("<p>Proxies: <strong>").append(current ? a.active() + " up to date" : a.acknowledged() + " of " + a.active() + " acknowledged")
-                .append("</strong></p>");
+        String applying = a.applying() + " applying the latest change";
+        String text;
+        if (current) {
+            text = a.applying() == 0 ? a.active() + " up to date" : a.acknowledged() == 0 ? applying : a.acknowledged() + " up to date, " + applying;
+        } else {
+            text = a.acknowledged() + " of " + a.active() + " acknowledged" + (a.applying() == 0 ? "" : ", " + applying);
+        }
+        html.append("<p>Proxies: <strong>").append(text).append("</strong></p>");
         return html.toString();
     }
 
@@ -459,7 +471,9 @@ final class StatusPage {
         }
         page.append("<p>The release of the freeze is not confirmed by ").append(view.releasePending().size()).append(" proxies.</p>\n");
         page.append("<p>Active known proxies: ").append(a.active()).append("; ").append(view.disconnected()).append(" without contact; ")
-                .append(a.acknowledged()).append(" acknowledged the desired state, ").append(a.behind()).append(" are behind it and ")
+                .append(a.acknowledged()).append(" acknowledged the desired state, ")
+                .append(a.applying() == 0 ? "" : a.applying() + " are applying a change the controller published less than " + ControllerStatus.APPLYING.toSeconds() + " seconds ago, ")
+                .append(a.behind()).append(" are behind it and ")
                 .append(a.none()).append(" have not acknowledged anything since the controller started. Names and versions are in the authenticated status JSON.</p>\n");
         var delays = new EnumMap<ControllerStatus.Delay, Integer>(ControllerStatus.Delay.class);
         view.proxies().stream().filter(p -> p.state() == ControllerState.MemberState.ACTIVE)

@@ -1279,6 +1279,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `SourceCutTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
 | `R-STA-41`, `R-STA-42`, `R-STA-47`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
 | `R-PRE-2`, `R-PRE-19`, `R-PRE-20` | `PreflightTest`, `CutoverTest`: a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes; a wake and a cutover refused while a node writes in batches. |
+| `R-STA-19` | `StatusPageViewTest`, `StatusResponseTest`: a proxy behind a version younger than two seconds is applying, without a notice and with a one-second refresh, and behind once the version is older; the version's age restarts with each new version. |
 | `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |
 
 Keep the default continuation scenario in `verify`: log in, interrupt dispatch, start the clone, lose the queue, recover, switch, refresh the same session and roll back.

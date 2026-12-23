@@ -121,6 +121,11 @@ public final class ProxyMembership {
         this(store, System::nanoTime);
     }
 
+    /** The membership's monotonic clock, in nanoseconds. */
+    long nanoTime() {
+        return nanoTime.getAsLong();
+    }
+
     public ProxyMembership(StateStore store, LongSupplier nanoTime) {
         this.store = Objects.requireNonNull(store);
         this.nanoTime = Objects.requireNonNull(nanoTime);

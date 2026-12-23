@@ -162,7 +162,7 @@ class StatusPageViewTest {
                         ControllerStatus.Warning.PROXY_LOST_CONTACT),
                 new ControllerStatus.Sampling(0, 1, 1),
                 List.of(proxy("secret-proxy-a", ControllerStatus.Connection.CONNECTED, null, unavailable),
-                        proxy("secret-proxy-b", ControllerStatus.Connection.LOST_CONTACT, 4L, stale)));
+                        proxy("secret-proxy-b", ControllerStatus.Connection.LOST_CONTACT, 4L, stale)), 60_000);
         var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
                 cluster(ClusterName.GREEN, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         for (View which : View.values()) {
@@ -187,7 +187,7 @@ class StatusPageViewTest {
     void healthyProxyDetailsDoNotClutterTheOverview() {
         var counts = new ControllerStatus.Counters(ControllerStatus.Availability.CURRENT, 0L, NOW, Map.of(), Map.of(), null, Map.of());
         var view = new ControllerStatus.View(5, ControllerStatus.Freeze.FROZEN, null, null, null, 0, List.of(), List.of(),
-                new ControllerStatus.Sampling(1, 0, 0), List.of(proxy("secret-proxy", ControllerStatus.Connection.CONNECTED, 5L, counts)));
+                new ControllerStatus.Sampling(1, 0, 0), List.of(proxy("secret-proxy", ControllerStatus.Connection.CONNECTED, 5L, counts)), 60_000);
         var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("<p>Write freeze: <strong>frozen</strong></p><p>Proxies: <strong>1 up to date</strong></p>"), overview);
@@ -197,8 +197,31 @@ class StatusPageViewTest {
     }
 
     @Test
+    void aProxyBehindAJustPublishedVersionIsApplyingWithoutANoticeAndThePageRefreshesSoon() {
+        var counts = new ControllerStatus.Counters(ControllerStatus.Availability.CURRENT, 0L, NOW, Map.of(), Map.of(), null, Map.of());
+        var proxies = List.of(proxy("secret-proxy-a", ControllerStatus.Connection.CONNECTED, 6L, counts),
+                proxy("secret-proxy-b", ControllerStatus.Connection.CONNECTED, 5L, counts));
+        var fresh = new ControllerStatus.View(6, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(),
+                new ControllerStatus.Sampling(2, 0, 0), proxies, ControllerStatus.APPLYING.toMillis() - 1);
+        var model = model(fresh, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+        String overview = StatusPage.html(View.OVERVIEW, false, model);
+        assertTrue(overview.contains("<p>Proxies: <strong>1 up to date, 1 applying the latest change</strong></p>"), overview);
+        assertFalse(overview.contains("have not acknowledged"), overview);
+        assertTrue(overview.contains("<meta http-equiv=\"refresh\" content=\"1\">"), overview);
+        assertTrue(StatusPage.html(View.DIAGNOSTICS, false, model).contains("1 acknowledged the desired state, 1 are applying a change the controller published less than 2 seconds ago, 0 are behind it"));
+
+        var old = new ControllerStatus.View(6, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(),
+                new ControllerStatus.Sampling(2, 0, 0), proxies, ControllerStatus.APPLYING.toMillis());
+        String later = StatusPage.html(View.OVERVIEW, false, model(old, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY,
+                new ManagementRoutes.Verdict(ManagementRoutes.Level.OK))));
+        assertTrue(later.contains("<p>Proxies: <strong>1 of 2 acknowledged</strong></p>"), later);
+        assertTrue(later.contains("1 of 2 active proxies have not acknowledged the desired state (1 behind, 0 not since the controller started)"), later);
+        assertTrue(later.contains("<meta http-equiv=\"refresh\" content=\"10\">"), later);
+    }
+
+    @Test
     void aControllerViewWithoutActiveProxiesIsNotConfirmedRouting() {
-        var view = new ControllerStatus.View(1, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of());
+        var view = new ControllerStatus.View(1, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of(), 60_000);
         var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         for (View which : View.values()) {
             String page = StatusPage.html(which, false, model);
@@ -211,7 +234,7 @@ class StatusPageViewTest {
     void aMissingWriteReportIsNeverShownAsNoUnknownWrites() {
         var unavailable = new ControllerStatus.Counters(ControllerStatus.Availability.UNAVAILABLE, null, null, null, null, null, null);
         var view = new ControllerStatus.View(1, ControllerStatus.Freeze.NOT_FROZEN, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 1),
-                List.of(proxy("p", ControllerStatus.Connection.CONNECTED, 1L, unavailable)));
+                List.of(proxy("p", ControllerStatus.Connection.CONNECTED, 1L, unavailable)), 60_000);
         var model = model(view, null, List.of(), cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
         String overview = StatusPage.html(View.OVERVIEW, false, model);
         assertTrue(overview.contains("1 proxies have not reported"), overview);
