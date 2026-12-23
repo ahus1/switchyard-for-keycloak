@@ -721,6 +721,38 @@ The legacy `Dispatcher.send` and `relay` paths, which T-432 retires, are not gat
 
 Results: the targeted tests, the module verify (3:23 min), the reactor `test-compile`, `SourceCutIT` and `GuardedDispatchIT` pass; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Closing check (T-431)
+
+Both sources keep capturing through the drain and the closing step without new code: the extension's `WriterCapture` records by the recording state, not the mode, and `CutoverRun.routeInUse` keeps both clusters on the proxy route until the mode is stable again (`R-PRX-155`).
+The controller's staged `ClosingCheck` checks the drained-from source before completion (`R-PRX-159`, `R-PRX-44`).
+The closing step's tick polls it under the state-change boundary, so it never waits: a poll starts a take or a walk through `SwitchEntry.Sources`, bounded by a call timeout, and answers the latest verdict.
+It takes the one cut only once `CutoverCoordination` no longer waits for requests in flight, which covers the proxies' acknowledgement of the closing step and the bounded in-flight wait, and it takes it without a backlog limit (`D-377`).
+It walks the cut with `SourceCutCheck` against the current incarnation of the target's queue, after a pause when blocked or unanswered, and takes a new cut when the source invalidated it.
+A clear walk counts only if it began while nothing else held the step, against the incarnation still current and with no unacknowledged failed attempt; otherwise it is repeated before completion, which revalidates the cut (`R-PRX-154`).
+While blocked, unanswered, unrecorded or waiting for a failed attempt, it answers the source, the blocker and the next action and logs each change (`R-PRX-45`); neither `force` nor a deadline skips it.
+`cancel` invalidates the cut, also one whose take answers after the cancellation, and a closing step of the other direction or epoch replaces it; `complete` completes the cut.
+
+```shell
+./mvnw -B -o test -pl switchyard-proxy -Dtest='ClosingCheckTest'
+./mvnw -B -o verify -pl switchyard-proxy -DskipITs
+```
+
+`ClosingCheckTest`, in place of the plan's `CutoverTest` for this task:
+
+- in both directions, a change committed by a request in flight holds closing until the target's queue admits it, while the cut waits for the requests in flight, has no limit, and neither a commit after the cut nor the destination's traffic holds it;
+- in both directions, readiness lost after a clear walk makes it no longer count and stops further walks, and readiness regained repeats the walk before completion; a walk begun while not ready does not count;
+- a replaced queue makes an admission of the lost one a blocker until the new incarnation admits it, with the same cut;
+- a failed spill write, as an unacknowledged negative outcome, holds closing, and the walk after its acknowledgement finds the obligation the source must send again;
+- a lost reply does not hide a second, unsent member, and an admitted attempt still waiting for its callback does not hold closing;
+- cancellation invalidates the cut, also when its take answers afterwards;
+- an unanswered source and a source that does not record the epoch keep closing, and the source is asked again after the pause;
+- an invalidated cut is taken again.
+
+Deviations: wiring `ClosingCheck` into `CutoverRun`'s closing tick and `finishIfReady`, its verdict into the status as the affected source, blocker and next action, and `cancel` into the cancellation and the return move to T-432 with `SwitchEntry`.
+`R-TST-46`'s end-to-end closing in both directions, with a committed but undispatched change of a request in flight and an accepted drain-time batch lost on a controller restart, needs the activated protocol and runs in T-432's `RecoveryIT` or T-437.
+
+Results: `ClosingCheckTest` (10 tests) and the controller's module verify (1,333 tests, 2:53 min) pass; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
