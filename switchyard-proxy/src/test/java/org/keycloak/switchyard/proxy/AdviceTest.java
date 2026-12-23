@@ -353,14 +353,14 @@ class AdviceTest {
 
     // R-PRX-156, R-PRX-159, R-PRX-162
     @Test
-    void anOutboxWithEntriesBlocksNothingButABacklogAboveTheLimitAndAnUnsettledClosingStepDo() {
+    void anOutboxWithEntriesBlocksNothingButABacklogAboveTheLimitADeadLetterAndAnUnsettledClosingStepDo() {
         var dead = withOutbox(new OutboxSummary(2, 1, 1L));
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of()));
         assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)),
                 CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of(), c -> null, c -> c == ClusterName.GREEN));
         var large = new Advice.ClusterInput(true, dead, healthy().stats(), 0, List.of(), false, 0, false, false, true);
         var blocked = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), large), StatusCode.SWITCH);
-        assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)), blocked.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN), new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, ClusterName.GREEN)), blocked.blockedBy());
         assertTrue(Advice.sentence(blocked, c -> 0, NOW).contains("the outbox of GREEN holds more entries than switchyard.drain.max-backlog"));
 
         var base = state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
@@ -424,6 +424,61 @@ class AdviceTest {
         assertTrue(sentence.contains("a timeout does not show that it stopped"), sentence);
         assertNull(step(Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0, null, false)),
                 StatusCode.CHECK_PROXY));
+    }
+
+    private static Advice.ClusterInput reported(OutboxSummary outbox, boolean backlogTooLarge) {
+        return new Advice.ClusterInput(true, withOutbox(outbox), healthy().stats(), 0, List.of(), false, 0, false, false, backlogTooLarge);
+    }
+
+    private static Advice.NextSwitch next(StateStore.State state, Advice.ClusterInput blue, Advice.ClusterInput green) {
+        var clusters = clusters(blue, green);
+        return Advice.nextSwitch(state, clusters, Advice.of(state, clusters, NOW));
+    }
+
+    // R-STA-44: the same prerequisites as the switch, never readiness from missing evidence
+    @Test
+    void theNextSwitchIsReadyOnlyFromFreshEvidenceAndTellsCatchingUpFromBlocked() {
+        var recording = state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
+        var empty = reported(OutboxSummary.EMPTY, false);
+        assertEquals(new Advice.NextSwitch(Advice.SwitchKind.CUTOVER, ClusterName.BLUE, ClusterName.GREEN, Advice.Readiness.READY, List.of()),
+                next(recording, empty, empty));
+
+        assertEquals(Advice.Readiness.UNKNOWN, next(recording, empty, healthy()).readiness());
+
+        var large = next(recording, empty, reported(new OutboxSummary(5, 0, 1L), true));
+        assertEquals(Advice.Readiness.CATCHING_UP, large.readiness());
+        assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)), large.blockedBy());
+
+        var dead = next(recording, reported(new OutboxSummary(0, 1, 1L), false), empty);
+        assertEquals(Advice.Readiness.BLOCKED, dead.readiness());
+        assertEquals(List.of(new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, ClusterName.BLUE)), dead.blockedBy());
+
+        var failed = new Advice.ClusterInput(true, withOutbox(OutboxSummary.EMPTY), cluster(true, CaptureState.RECORDING, 0, 1, 0).stats(), 0);
+        assertEquals(Advice.Readiness.BLOCKED, next(recording, empty, failed).readiness());
+
+        var stale = new Advice.ClusterInput(true, new ObservedCapture(withOutbox(OutboxSummary.EMPTY).report(), false, "down"), healthy().stats(), 0);
+        assertEquals(Advice.Readiness.BLOCKED, next(recording, empty, stale).readiness());
+    }
+
+    // R-STA-44
+    @Test
+    void theNextSwitchIsARollbackAfterASwitchAndInProgressWhileDraining() {
+        Instant woke = NOW.minus(Duration.ofHours(2));
+        var empty = reported(OutboxSummary.EMPTY, false);
+        var switched = new Timeline(List.of(new Timeline.Entry(NOW.minus(Duration.ofHours(1)), Timeline.Kind.MODE, "BLUE", "DRAINING_TO_GREEN", "test", null, null),
+                new Timeline.Entry(NOW.minus(Duration.ofMinutes(50)), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null)), 0);
+        assertEquals(new Advice.NextSwitch(Advice.SwitchKind.ROLLBACK, ClusterName.GREEN, ClusterName.BLUE, Advice.Readiness.READY, List.of()),
+                next(state(Mode.GREEN, CaptureState.RECORDING, woke, switched), empty, empty));
+        assertEquals(Advice.SwitchKind.CUTOVER, next(state(Mode.GREEN, CaptureState.RECORDING, NOW, switched), empty, empty).kind());
+
+        var draining = next(state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, woke), empty, empty);
+        assertEquals(new Advice.NextSwitch(Advice.SwitchKind.CUTOVER, ClusterName.BLUE, ClusterName.GREEN, Advice.Readiness.IN_PROGRESS, List.of()), draining);
+        var back = new Timeline(List.of(new Timeline.Entry(NOW.minus(Duration.ofHours(1)), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null)), 0);
+        assertEquals(Advice.SwitchKind.ROLLBACK, next(state(Mode.DRAINING_TO_BLUE, CaptureState.RECORDING, woke, back), empty, empty).kind());
+
+        var asleep = next(state(Mode.BLUE, CaptureState.SLEEPING, null), empty, empty);
+        assertEquals(Advice.Readiness.BLOCKED, asleep.readiness());
+        assertTrue(asleep.blockedBy().contains(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.BLUE)), asleep.toString());
     }
 
     private static EnumMap<ClusterName, Advice.ClusterInput> clusters(Advice.ClusterInput blue, Advice.ClusterInput green) {

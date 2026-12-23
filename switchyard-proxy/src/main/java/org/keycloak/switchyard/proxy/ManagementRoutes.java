@@ -360,10 +360,11 @@ public class ManagementRoutes {
                             stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.spillFault()),
                     directSends(cluster)));
         }
+        var advice = advice(state, Instant.now());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.route(), state.capture(),
-                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes(),
+                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice.steps(), advice.next(), preflight.last(), writes(),
                             controller, epochProof.cloneReady(), epochProof.cloneReadiness())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
@@ -384,7 +385,10 @@ public class ManagementRoutes {
         return new StatusResponse.Writes(ControllerStatus.unknownWrites(controllerStatus.view()), rules);
     }
 
-    private List<Advice.Step> advice(StateStore.State state, Instant now) {
+    private record AdviceView(List<Advice.Step> steps, Advice.NextSwitch next) {
+    }
+
+    private AdviceView advice(StateStore.State state, Instant now) {
         var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
         var blocking = preflight.blockingChecks();
         var mismatched = blocking.stream().filter(c -> c.code() == StatusCode.VERSION_MISMATCH).map(Preflight.Check::cluster).collect(Collectors.toSet());
@@ -395,7 +399,8 @@ public class ManagementRoutes {
                     nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster),
                     backlogTooLarge(cluster), batched.contains(cluster)));
         }
-        return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
+        var steps = Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
+        return new AdviceView(steps, Advice.nextSwitch(state, clusters, steps));
     }
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): one of two views that the query selects, a fixed template, every value escaped, no version, error or control. */
@@ -424,8 +429,9 @@ public class ManagementRoutes {
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
                             OutboxStatus.of(observed), nodeReports.directTotals(cluster), nodeReports.progress(cluster))));
         }
+        var advice = advice(current, now);
         var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,
-                clusters, advice(current, now), preflight.last(), now, pending);
+                clusters, advice.steps(), advice.next(), epochProof.cloneReadiness(), preflight.last(), now, pending);
         var view = StatusPage.view(ctx.request().getParam("view"));
         sendPage(ctx, StatusPage.html(view, "off".equals(ctx.request().getParam("refresh")), model));
     }
@@ -536,7 +542,8 @@ public class ManagementRoutes {
         if (cluster == epochProof.activeSource() && Boolean.FALSE.equals(epochProof.cloneReady()) && !readiness.isReady(cluster.peer())) {
             var clone = epochProof.cloneReadiness();
             codes.add(StatusCode.CLONE_NOT_READY);
-            reasons.add("its database cannot be cloned yet" + (clone == null || clone.reasons().isEmpty() ? "" : ": " + clone.reasons().get(0)));
+            // the reasons name members and cache clusters, which the page must not show (R-STA-13); the status JSON keeps them in cloneReadiness
+            reasons.add("its database cannot be cloned yet" + (clone == null ? "" : ": " + StatusPage.cloneProgress(cluster, clone)));
             level = level == Level.OK ? Level.Attention : level;
         }
         if (pending > 0) {

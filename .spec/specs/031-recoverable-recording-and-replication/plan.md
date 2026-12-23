@@ -847,6 +847,25 @@ The gauges and the dashboard describe the same semantics on every supported vers
 
 Results: the extension's 252 tests, the targeted controller tests and `MetricsIT` (5 tests, 1:36 min) pass; the controller's module verify ran in 3:06 min with `StatusTest` its only failure, which passes since its expectation of the silent capture was updated; `dev/ci.sh lint docs`, including the promtool tests of the rules, and `CheckIds` pass.
 
+### The next safe action (T-435)
+
+The status JSON's `nextSwitch` and the overview's first line name the cluster that serves users, the next cutover or rollback and whether it can be requested now: `READY`, `CATCHING_UP`, `BLOCKED`, `UNKNOWN`, or `IN_PROGRESS` while a switch drains (`R-STA-44`).
+It reuses the blockers of the advice's switch step, which are the cutover request's own checks, and adds `OUTBOX_DEAD_LETTERS` for a cluster with dead letters, which hold the entry step; only a backlog above the limit or a spilled queue counts as catching up, and missing or stale outbox counts never read as ready, while the trend never decides.
+A switch is a rollback when its destination served users when Switchyard last woke and a switch has completed since.
+The overview shows the clone progress as counts and phase, and the cluster verdict's `CLONE_NOT_READY` reason no longer quotes the barrier's reasons, which name members and cache clusters; the status JSON keeps them in `cloneReadiness` (`R-STA-42`, `R-STA-46`).
+A request still checks fresh evidence: `CutoverTest` shows a status with `READY`, makes the target unready and gets `CLUSTER_NOT_READY` with the traffic unchanged (`R-TST-45`).
+
+```shell
+./mvnw -B -o test -pl switchyard-proxy -Dtest='AdviceTest,StatusPageViewTest,StatusPageSecretTest,StatusTest,CutoverTest'
+./mvnw -B -o verify -pl switchyard-proxy
+```
+
+- `AdviceTest` covers ready, catching up, blocked by dead letters, failed batches or an unreachable cluster, unknown from missing counts, the rollback after a switch, the switch in progress in both directions and the sleeping state.
+- `StatusPageViewTest` renders each readiness, the switch in progress, the evidence link that keeps the refresh setting, clone progress with known and unknown membership, the no-view and database waits, and no member or cache-cluster name.
+- `StatusPageSecretTest` keeps the restricted page free of the new lines.
+
+Results: the controller's module verify, 1,360 tests, ran in 3:11 min; `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

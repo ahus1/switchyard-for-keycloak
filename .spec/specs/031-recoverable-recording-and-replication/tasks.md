@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-435, the next safe action before diagnostic detail (`R-STA-42`, `R-STA-44`, `R-STA-46`). `R-TST-46`'s closing in both directions runs in T-437.
+Next: T-436, measure recovery cost and direct throughput (`D-358`, `D-359`, `D-362`, `D-363`, `D-364`). `R-TST-46`'s closing in both directions runs in T-437.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -265,10 +265,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-433.
   Outcome: a refresh counts the outbox only up to one more than the backlog limit, the preflight counts exactly, the status shows whether each outbox shrinks, stays or grows, and the metrics count confirmations and every dead letter.
 
-- [ ] **T-435 Show the next safe action before diagnostic detail.**
+- [x] **T-435 Show the next safe action before diagnostic detail.**
   Use the shared recovery predicate in status JSON, overview and linked diagnostics (`R-STA-42`, `R-STA-44`, `R-STA-46`).
   Done when: page tests cover clone progress, unknown membership, blocking and rollback advice, stale evidence, refresh links, restricted mode and no private identifiers in HTML; a request still checks fresh evidence (`R-TST-45`).
   Prerequisites: T-434.
+  Outcome: the overview starts with the serving cluster and whether the next switch or rollback can be requested now, the status JSON shows the same as `nextSwitch`, the clone progress names no node, and the request still checks again.
 
 - [ ] **T-436 Measure recovery cost and direct throughput.**
   Run the plan's extended PostgreSQL fixtures with millions of rows, one versus 64 buckets, independent timestamp indexes and one, two and four worker slots (`D-358`, `D-359`, `D-362`, `D-363`, `D-364`).

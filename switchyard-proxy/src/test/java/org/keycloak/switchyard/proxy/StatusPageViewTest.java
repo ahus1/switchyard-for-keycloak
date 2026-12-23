@@ -20,6 +20,7 @@ import org.keycloak.switchyard.proxy.StatusPage.View;
 import org.keycloak.switchyard.proxy.common.Blocker;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.ingestion.CloneBarrier;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.state.ControllerState;
@@ -45,8 +46,64 @@ class StatusPageViewTest {
     private static final OutboxStatus EMPTY = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 0, null));
 
     private static StatusPage.Model model(ControllerStatus.View controller, Preflight.Result preflight, List<Advice.Step> advice, StatusPage.Cluster... clusters) {
-        return new StatusPage.Model(Mode.BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, null, controller, ManagementRoutes.Level.OK, List.of(clusters), advice, preflight, NOW,
-                Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L));
+        return new StatusPage.Model(Mode.BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, null, controller, ManagementRoutes.Level.OK, List.of(clusters), advice, null, null,
+                preflight, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L));
+    }
+
+    private static StatusPage.Model next(Advice.NextSwitch next, CloneBarrier.Readiness clone, List<Advice.Step> advice) {
+        var ok = new ManagementRoutes.Verdict(ManagementRoutes.Level.OK);
+        return new StatusPage.Model(Mode.GREEN, CaptureState.RECORDING, CaptureRoute.PROXY, null, null, ManagementRoutes.Level.OK,
+                List.of(cluster(ClusterName.BLUE, stats(0, 0, false), EMPTY, ok), cluster(ClusterName.GREEN, stats(0, 0, false), EMPTY, ok)), advice, next, clone,
+                null, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L));
+    }
+
+    // R-STA-44, R-STA-46
+    @Test
+    void theOverviewLeadsWithTheServingClusterAndWhetherTheNextSwitchCanBeRequested() {
+        String ready = StatusPage.html(View.OVERVIEW, true, next(new Advice.NextSwitch(Advice.SwitchKind.ROLLBACK, ClusterName.GREEN, ClusterName.BLUE,
+                Advice.Readiness.READY, List.of()), null, List.of()));
+        assertTrue(ready.contains("<strong>GREEN serves users. Rollback to BLUE: ready to request.</strong> The request checks again before it switches."
+                + " <a href=\"/?view=diagnostics&amp;refresh=off#replication\">Evidence</a>"), ready);
+
+        String blocked = StatusPage.html(View.OVERVIEW, false, next(new Advice.NextSwitch(Advice.SwitchKind.ROLLBACK, ClusterName.GREEN, ClusterName.BLUE,
+                Advice.Readiness.BLOCKED, List.of(new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, ClusterName.GREEN))), null, List.of()));
+        assertTrue(blocked.contains("Rollback to BLUE: blocked.</strong> The outbox of GREEN has dead letters, entries that failed for good."), blocked);
+        assertFalse(blocked.contains("checks again"), blocked);
+
+        String catchingUp = StatusPage.html(View.OVERVIEW, false, next(new Advice.NextSwitch(Advice.SwitchKind.CUTOVER, ClusterName.GREEN, ClusterName.BLUE,
+                Advice.Readiness.CATCHING_UP, List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN))), null, List.of()));
+        assertTrue(catchingUp.contains("Switch to BLUE: catching up.</strong> The outbox of GREEN holds more entries than switchyard.drain.max-backlog."), catchingUp);
+
+        String unknown = StatusPage.html(View.OVERVIEW, false, next(new Advice.NextSwitch(Advice.SwitchKind.ROLLBACK, ClusterName.GREEN, ClusterName.BLUE,
+                Advice.Readiness.UNKNOWN, List.of()), null, List.of()));
+        assertTrue(unknown.contains("Rollback to BLUE: unknown.</strong> The outbox of a cluster has not been reported recently"), unknown);
+
+        String draining = StatusPage.html(View.OVERVIEW, false, next(new Advice.NextSwitch(Advice.SwitchKind.CUTOVER, ClusterName.BLUE, ClusterName.GREEN,
+                Advice.Readiness.IN_PROGRESS, List.of()), null, List.of()));
+        assertTrue(draining.contains("<strong>Switch from BLUE to GREEN in progress.</strong>"), draining);
+        assertFalse(draining.contains("serves users"), draining);
+    }
+
+    // R-STA-42, R-STA-13
+    @Test
+    void theCloneProgressShowsCountsAndPhaseButNoMemberOrCacheClusterName() {
+        var clone = List.of(new Advice.Step(StatusCode.CLONE_DATABASE, ClusterName.BLUE, null, List.of(new Blocker(StatusCode.CLONE_NOT_READY, ClusterName.BLUE)), null));
+        var blocked = new Advice.NextSwitch(Advice.SwitchKind.CUTOVER, ClusterName.BLUE, ClusterName.GREEN, Advice.Readiness.BLOCKED,
+                List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)));
+        var members = new CloneBarrier.Readiness(CloneBarrier.Phase.WAITING_FOR_MEMBERS, 2, 3, List.of("member blue-1 does not report", "cache cluster ISPN-secret"),
+                false, null, null, null);
+        String page = StatusPage.html(View.OVERVIEW, false, next(blocked, members, clone));
+        assertTrue(page.contains("Clone: 2 of 3 nodes of BLUE confirm that they record."), page);
+        assertFalse(page.contains("blue-1"), page);
+        assertFalse(page.contains("ISPN-secret"), page);
+
+        var unknown = new CloneBarrier.Readiness(CloneBarrier.Phase.WAITING_FOR_MEMBERS, 1, null, List.of("member blue-1"), false, null, null, null);
+        assertTrue(StatusPage.html(View.OVERVIEW, false, next(blocked, unknown, clone)).contains("the membership of BLUE is unknown"));
+        var noView = new CloneBarrier.Readiness(CloneBarrier.Phase.WAITING_FOR_NO_VIEW_INTERVAL, 2, 2, List.of(), true, null, null, null);
+        assertTrue(StatusPage.html(View.OVERVIEW, false, next(blocked, noView, clone)).contains("waits one capture refresh interval after the wake"));
+        var database = new CloneBarrier.Readiness(CloneBarrier.Phase.WAITING_FOR_DATABASE, 2, 2, List.of(), false, null, 4_000L, 90_000L);
+        assertTrue(StatusPage.html(View.OVERVIEW, false, next(blocked, database, clone)).contains("from before the wake to end; the oldest is 90 s old"));
+        assertFalse(StatusPage.html(View.OVERVIEW, false, next(blocked, members, List.of())).contains("Clone:"));
     }
 
     private static StatusPage.Model healthy() {
