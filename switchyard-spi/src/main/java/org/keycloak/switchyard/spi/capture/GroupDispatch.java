@@ -336,7 +336,7 @@ public final class GroupDispatch {
                 // R-SPI-113: a group that can never be sent does not hold the others back
                 long now = clock.getAsLong();
                 unreadable.forEach((group, reason) -> {
-                    transactions.call(em -> DispatchStore.deadLettered(em, reserved.attemptId(), List.of(group), UNREADABLE, now));
+                    counter.deadLettered(transactions.call(em -> DispatchStore.deadLettered(em, reserved.attemptId(), List.of(group), UNREADABLE, now)));
                     LOG.errorf("The dispatch group %s is a dead letter: %s; fix the cause, then requeue or remove it", group, reason);
                 });
                 List<String> remaining = reserved.groupIds().stream().filter(group -> !unreadable.containsKey(group)).toList();
@@ -521,15 +521,16 @@ public final class GroupDispatch {
                     due.put(failure, uncertain(failure) ? Math.max(retryAt, fence) : retryAt);
                 });
             }
-            int confirmed = transactions.call(em -> {
-                DispatchStore.Settled retired = applied.isEmpty() ? new DispatchStore.Settled(0, 0) : DispatchStore.retired(em, attemptId, applied);
+            DispatchStore.Settled settled = transactions.call(em -> {
+                DispatchStore.Settled retired = applied.isEmpty() ? DispatchStore.Settled.NONE : DispatchStore.retired(em, attemptId, applied);
+                int deadLettered = 0;
                 for (Map.Entry<String, List<String>> accepted : queued.entrySet()) {
                     DispatchStore.queued(em, attemptId, accepted.getValue(), accepted.getKey());
                 }
                 for (Map.Entry<Answer, List<String>> failing : failed.entrySet()) {
                     List<String> rejectedHere = failing.getValue().stream().filter(rejected::contains).toList();
                     if (!rejectedHere.isEmpty()) {
-                        DispatchStore.deadLettered(em, attemptId, rejectedHere, code(failing.getKey()), now);
+                        deadLettered += DispatchStore.deadLettered(em, attemptId, rejectedHere, code(failing.getKey()), now);
                     }
                 }
                 for (Map.Entry<Answer, List<String>> retrying : retry.entrySet()) {
@@ -537,12 +538,13 @@ public final class GroupDispatch {
                             uncertain(retrying.getKey()));
                 }
                 if (!expired.isEmpty()) {
-                    DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
+                    deadLettered += DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
                 }
-                return retired.confirmed();
+                return retired.plus(new DispatchStore.Settled(0, 0, deadLettered));
             });
-            // R-STA-45: counted once its transaction committed
-            counter.confirmed(epoch, confirmed);
+            // R-STA-45, R-MET-27: counted once its transaction committed
+            counter.confirmed(epoch, settled.confirmed());
+            counter.deadLettered(settled.deadLettered());
             recheck(queued, now);
             for (Answer failure : failed.keySet()) {
                 if (failure.queueId() != null && !failure.queueId().equals(incarnation)) {

@@ -25,6 +25,8 @@ import java.util.function.Function;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.persistence.EntityManager;
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
@@ -51,6 +53,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore;
@@ -90,6 +93,11 @@ class GroupDispatchTest {
     private final List<Sent> sent = new ArrayList<>();
     private final List<Long> lockDeadlines = new ArrayList<>();
     private final ObligationCounter counter = new ObligationCounter(UUID.randomUUID());
+    private final MeterRegistry registry = new SimpleMeterRegistry();
+
+    {
+        counter.metrics(SwitchyardMetrics.of(registry));
+    }
     private Function<SwitchyardBatch, GroupDispatch.Answer> destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null,
             null, true);
     private long lockWait;
@@ -173,6 +181,7 @@ class GroupDispatchTest {
         assertTrue(batch.items().stream().allMatch(item -> group.equals(item.groupId().toString())));
         assertEquals(0L, rows());
         assertEquals(3, counter.counts(EPOCH).confirmed(), "R-STA-45: each obligation of the applied group once");
+        assertEquals(3, registry.get("switchyard.outbox.confirmed").counter().count(), "R-MET-27");
     }
 
     @Test
@@ -433,6 +442,7 @@ class GroupDispatchTest {
         assertEquals(DispatchState.DEAD_LETTER, row(old).getState());
         assertEquals(DispatchState.PENDING, row(recent).getState());
         assertEquals(0, counter.counts(EPOCH).confirmed(), "R-STA-45: neither retries nor dead letters confirm anything");
+        assertEquals(1, registry.get("switchyard.outbox.dead.lettered").counter().count(), "R-MET-27: the obligation of the dead letter");
     }
 
     @Test

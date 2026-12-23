@@ -176,7 +176,7 @@ class MetricsIT {
         }
         assertTrue(problems.isEmpty(), String.join("\n", problems));
         assertEquals(Set.of("switchyard_outbox_entries", "switchyard_outbox_oldest_age_seconds", "switchyard_outbox_oldest_pending_age_seconds",
-                "switchyard_outbox_written_total", "switchyard_outbox_sent_total", "switchyard_outbox_dead_lettered_total",
+                "switchyard_outbox_written_total", "switchyard_outbox_confirmed_total", "switchyard_outbox_dead_lettered_total",
                 "switchyard_outbox_removed_total", "switchyard_direct_send_attempts_total"), used, "the outbox and direct-send names that the queries use");
 
         List<String> dashboard = dashboardQueries(MAPPER.readTree(Files.readString(DASHBOARD)));

@@ -462,20 +462,33 @@ public final class DispatchStore {
         if (groupIds.isEmpty()) {
             return 0;
         }
-        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :dead, d.dueAt = NULL, d.reason = :reason,"
-                + " d.failedSince = COALESCE(d.failedSince, :now), d.version = d.version + 1 WHERE d.attemptId = :attempt AND d.state IN :held"
-                + " AND d.groupId IN :groups")
-                .setParameter("dead", DispatchState.DEAD_LETTER)
-                .setParameter("reason", code(reason))
-                .setParameter("now", now)
+        List<SwitchyardDispatchEntity> held = em.createQuery("SELECT d FROM SwitchyardDispatchEntity d WHERE d.attemptId = :attempt AND d.state IN :held"
+                + " AND d.groupId IN :groups ORDER BY d.groupId", SwitchyardDispatchEntity.class)
                 .setParameter("attempt", attemptId)
                 .setParameter("held", RECLAIMABLE)
                 .setParameter("groups", groupIds)
-                .executeUpdate();
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+        int obligations = 0;
+        for (SwitchyardDispatchEntity row : held) {
+            row.setState(DispatchState.DEAD_LETTER);
+            row.setDueAt(null);
+            row.setReason(code(reason));
+            failing(row, now);
+            obligations += (int) size(em, row.getGroupId());
+        }
+        em.flush();
+        return obligations;
     }
 
-    /** How many groups a confirmation changed, and how many obligations it retired as applied (R-STA-45). */
-    public record Settled(int groups, int confirmed) {
+    /** How many groups a confirmation changed, and how many obligations it retired as applied or made dead letters (R-STA-45, R-MET-27). */
+    public record Settled(int groups, int confirmed, int deadLettered) {
+
+        public static final Settled NONE = new Settled(0, 0, 0);
+
+        public Settled plus(Settled other) {
+            return new Settled(groups + other.groups, confirmed + other.confirmed, deadLettered + other.deadLettered);
+        }
     }
 
     /** Retires the groups that the attempt still holds, in stable order. */
@@ -489,7 +502,7 @@ public final class DispatchStore {
                 confirmed += obligations;
             }
         }
-        return new Settled(retired, confirmed);
+        return new Settled(retired, confirmed, 0);
     }
 
     /** When a group's obligations were first created, from which its ready-time budget runs (R-SPI-81), and since when it has been failing. */
@@ -581,6 +594,7 @@ public final class DispatchStore {
                 .getResultList();
         int settled = 0;
         int confirmed = 0;
+        int deadLettered = 0;
         for (String groupId : groups) {
             SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
             if (row == null || !attemptId.equals(row.getAttemptId()) || row.getState() == DispatchState.DEAD_LETTER) {
@@ -594,6 +608,7 @@ public final class DispatchStore {
                 row.setDueAt(null);
                 row.setReason(code(failure.reason()));
                 failing(row, now);
+                deadLettered += (int) size(em, groupId);
             } else {
                 // the controller settled the batch, so nothing of it can still apply: no fence holds its owners back
                 row.setState(DispatchState.PENDING);
@@ -605,7 +620,7 @@ public final class DispatchStore {
             settled++;
         }
         em.flush();
-        return new Settled(settled, confirmed);
+        return new Settled(settled, confirmed, deadLettered);
     }
 
     /**

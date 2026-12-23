@@ -1518,7 +1518,7 @@ It retries a failed send after 100 milliseconds, doubling the wait up to one min
 
 The status shows each cluster's entries that the other cluster has not applied yet as pending, its dead letters and the age of the oldest entry under `targets.<cluster>.capture.outbox`, and the cluster's verdict is `ATTENTION` with `OUTBOX_PENDING` while it has pending entries, and `PROBLEM` with `OUTBOX_DEAD_LETTERS` while it has dead letters.
 As every change has an entry until it is applied, a busy cluster shows a few pending entries for a moment, and a cluster whose peer does not run yet, such as `BLUE` before `GREEN` starts, shows all the changes since the wake.
-The [metrics](#metrics) and the [alerts](#the-alerts) show the same.
+The [metrics](#metrics) and the [alerts](#the-alerts) show the same, with the counts capped at one more than `switchyard.drain.max-backlog`.
 A pending entry is only delayed: it is sent once its destination is ready.
 A switch waits only until the controller has accepted the entries, and refuses with `OUTBOX_NOT_ACCEPTED` if one remains after 10 seconds, or at once with `BACKLOG_TOO_LARGE` when a cluster has more than `switchyard.drain.max-backlog` entries, see [Cutover](#cutover).
 The outbox only grows while the other cluster does not take its entries; plan the database's space for the changes of the time `GREEN` may be down.
@@ -1911,7 +1911,8 @@ The row shows the lost batches, the parked keys, the resyncs of the parked keys 
 The cluster behind its spill is the one whose queue spills, so these panels show the target cluster's own writes.
 
 The row **Outboxes and direct replication** shows both clusters side by side, whatever the target variable says.
-It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, sent, dead-lettered and removed, and the rates of direct sends by origin and outcome.
+It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, confirmed as applied by the other cluster, dead-lettered and removed, and the rates of direct sends by origin and outcome.
+The nodes count the entries only up to one more than `switchyard.drain.max-backlog`, so a count at that value means at least that many.
 The panels of the queue, the delivery and the replication lag, and the oldest queued batch, name the proxy route in their titles: they measure replication through the proxy, not the direct route.
 
 Read the row with these three caveats:

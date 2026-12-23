@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-434, scoped oldest-age probes, committed and confirmed rates and sample quality (`R-STA-41`, `R-STA-43`, `R-STA-45`, `R-MET-28`, `R-MET-29`). `R-TST-46`'s closing in both directions runs in T-437.
+Next: T-435, the next safe action before diagnostic detail (`R-STA-42`, `R-STA-44`, `R-STA-46`). `R-TST-46`'s closing in both directions runs in T-437.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -259,10 +259,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-432.
   Outcome: failed batches, forced cutovers and early answers name outbox entries, users and sessions instead of resync bodies; `DrainingIT` requeues and removes the named entries.
 
-- [ ] **T-434 Report recovery without recounting the outbox.**
+- [x] **T-434 Report recovery without recounting the outbox.**
   Implement scoped oldest-age probes, committed and confirmed rates, sample quality and matching dashboard semantics (`R-STA-41`, `R-STA-43`, `R-STA-45`, `R-MET-28`, `R-MET-29`).
   Done when: query evidence and controlled counters distinguish all trends, absent samples, node churn and stalled confirmation without counting copies, retries or cleanup (`R-TST-38`, `R-TST-45`).
   Prerequisites: T-433.
+  Outcome: a refresh counts the outbox only up to one more than the backlog limit, the preflight counts exactly, the status shows whether each outbox shrinks, stays or grows, and the metrics count confirmations and every dead letter.
 
 - [ ] **T-435 Show the next safe action before diagnostic detail.**
   Use the shared recovery predicate in status JSON, overview and linked diagnostics (`R-STA-42`, `R-STA-44`, `R-STA-46`).

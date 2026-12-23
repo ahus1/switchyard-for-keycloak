@@ -146,6 +146,7 @@ public final class Dispatcher {
     public void metrics(SwitchyardMetrics metrics) {
         this.metrics = metrics;
         guard.metrics(metrics);
+        obligations.metrics(metrics);
     }
 
     /** Whether the node captures and sends (R-CAP-3, D-75). */

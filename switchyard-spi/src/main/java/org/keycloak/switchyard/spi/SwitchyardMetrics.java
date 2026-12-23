@@ -49,7 +49,7 @@ public class SwitchyardMetrics {
     static final String OUTBOX_OLDEST_AGE = "switchyard.outbox.oldest.age";
     static final String OUTBOX_OLDEST_PENDING_AGE = "switchyard.outbox.oldest.pending.age";
     static final String OUTBOX_WRITTEN = "switchyard.outbox.written";
-    static final String OUTBOX_SENT = "switchyard.outbox.sent";
+    static final String OUTBOX_CONFIRMED = "switchyard.outbox.confirmed";
     static final String OUTBOX_DEAD_LETTERED = "switchyard.outbox.dead.lettered";
     static final String OUTBOX_REMOVED = "switchyard.outbox.removed";
 
@@ -121,7 +121,7 @@ public class SwitchyardMetrics {
     public void lockWait(long nanos) {
     }
 
-    /** The counts of the cluster's outbox as the node read them last; the gauges show {@code 0} before and on Keycloak 26.6 (R-MET-27). */
+    /** The counts of the cluster's outbox as the node read them last, up to one more than the backlog limit; the gauges show {@code 0} before the first count (R-MET-27, R-MET-29). */
     public void outboxSummary(OutboxSummary summary) {
     }
 
@@ -129,12 +129,12 @@ public class SwitchyardMetrics {
     public void outboxWritten(int count) {
     }
 
-    /** Entries that the relay sent and the proxy acknowledged (R-MET-27). */
-    public void outboxSent(int count) {
+    /** Entries that the other cluster confirmed as applied, once their transaction committed (R-MET-27, R-STA-45). */
+    public void outboxConfirmed(long count) {
     }
 
     /** Entries that became dead letters (R-MET-27). */
-    public void outboxDeadLettered(int count) {
+    public void outboxDeadLettered(long count) {
     }
 
     /** Entries that an administrator removed (R-MET-27). */
@@ -154,7 +154,7 @@ public class SwitchyardMetrics {
         private final Timer lockWait;
         private final AtomicReference<OutboxSummary> outbox = new AtomicReference<>(OutboxSummary.EMPTY);
         private final Counter outboxWritten;
-        private final Counter outboxSent;
+        private final Counter outboxConfirmed;
         private final Counter outboxDeadLettered;
         private final Counter outboxRemoved;
 
@@ -192,14 +192,14 @@ public class SwitchyardMetrics {
             }
             lockWait = Timer.builder(LOCK_WAIT).description("The wait for the race guard's lock").register(registry);
             outboxWritten = outboxCounter(registry, OUTBOX_WRITTEN, "Entries this node wrote to its cluster's outbox");
-            outboxSent = outboxCounter(registry, OUTBOX_SENT, "Outbox entries this node sent and the proxy acknowledged");
+            outboxConfirmed = outboxCounter(registry, OUTBOX_CONFIRMED, "Outbox entries this node retired as applied by the other cluster");
             outboxDeadLettered = outboxCounter(registry, OUTBOX_DEAD_LETTERED, "Outbox entries this node made dead letters");
             outboxRemoved = outboxCounter(registry, OUTBOX_REMOVED, "Outbox entries an administrator removed on this node");
             // R-MET-27: every node reads the same table, so the tag scope=cluster tells dashboards not to sum the nodes' values
             Gauge.builder(OUTBOX_ENTRIES, outbox, current -> current.get().pending()).tag("status", "pending").tag("scope", "cluster")
-                    .description("Entries of the cluster's outbox, by status").register(registry);
+                    .description("Entries of the cluster's outbox, by status, counted up to one more than the backlog limit").register(registry);
             Gauge.builder(OUTBOX_ENTRIES, outbox, current -> current.get().deadLetters()).tag("status", "dead_letter").tag("scope", "cluster")
-                    .description("Entries of the cluster's outbox, by status").register(registry);
+                    .description("Entries of the cluster's outbox, by status, counted up to one more than the backlog limit").register(registry);
             TimeGauge.builder(OUTBOX_OLDEST_AGE, outbox, TimeUnit.MILLISECONDS, current -> {
                 Long oldest = current.get().oldestCreatedAt();
                 return oldest == null ? 0 : Math.max(0, Time.currentTimeMillis() - oldest);
@@ -286,12 +286,12 @@ public class SwitchyardMetrics {
         }
 
         @Override
-        public void outboxSent(int count) {
-            outboxSent.increment(count);
+        public void outboxConfirmed(long count) {
+            outboxConfirmed.increment(count);
         }
 
         @Override
-        public void outboxDeadLettered(int count) {
+        public void outboxDeadLettered(long count) {
             outboxDeadLettered.increment(count);
         }
 
