@@ -239,9 +239,14 @@ Default `verify` includes the module tests and the shared-environment continuati
   Retire legacy failure replay and log-body paths as part of activation; never emit sensitive diagnostics while awaiting T-433.
   Keep the default `RecoveryIT` scenario in `verify`: log in, interrupt dispatch, boot the clone, lose accepted work, recover, switch, refresh the same session and roll back (`R-TST-31`).
   Replace the event-based session capture by T-416's `WriterRowListener` and remove the use-batches option from node2 of `WriterBoundaryIT` on 26.6.
-  Report the feature `persistent-user-sessions` and the use-batches option among the node's facts; warn about the first and block on the second in the preflight check, wake and cutover (`R-PRE-2`, `R-PRE-19`, `R-PRE-20`, `DV-2`); update the operations guide's section on keeping online sessions in the database and the release notes.
   Done when: the packaged extension and controller run the scenario without test-only bypasses, all supported minors require the new contract and no legacy fallback remains.
   Prerequisites: T-431.
+
+- [ ] **T-441 Report how nodes store user sessions.**
+  Split from T-432, as the preflight facts don't depend on the new contract and their tests stand alone; it follows the activation because online sessions only in memory stop replicating there (`D-369`).
+  Report the feature `persistent-user-sessions` and the use-batches option among the node's facts; warn about the first and block on the second in the preflight check, wake and cutover (`R-PRE-2`, `R-PRE-19`, `R-PRE-20`, `DV-2`); update the operations guide's section on keeping online sessions in the database and the release notes.
+  Done when: `PreflightTest` and `CutoverTest` cover a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes, and a wake and a cutover are refused while a node writes in batches.
+  Prerequisites: T-432.
 
 ## Phase E: operator evidence and acceptance
 

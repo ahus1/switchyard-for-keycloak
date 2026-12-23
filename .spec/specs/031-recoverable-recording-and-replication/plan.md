@@ -318,7 +318,7 @@ Conclusion: the rejection of batches while sleeping (`R-CAP-3`) follows from the
 
 `WriterCapture` records each obligation in the transaction that makes the change, staged until T-432 replaces the production capture:
 `WriterRowListener` turns every write of a session row into a snapshot obligation (`D-369`), the probe's provider wrappers add user and federated user snapshots and sealed items, and a Hibernate before-completion step seals and inserts them after the last flush.
-26.6's batched session writes are left to the preflight check of T-432 (`R-PRE-20`).
+26.6's batched session writes are left to the preflight check of T-441 (`R-PRE-20`).
 
 ```shell
 ./mvnw -B test -pl switchyard-spi -Dtest='WriterCaptureTest' -Dsurefire.failIfNoSpecifiedTests=false
@@ -816,7 +816,7 @@ Bind related user work through the session's user dependency and preserve each a
 Require the hook to cover inserts and removals, including bulk operations, as well as updates.
 Every insert, update and delete of a user or client session row, a timestamp-only update included, records a snapshot of its session in the writing transaction (`D-369`); events no longer add session obligations.
 Of the persister's bulk statements, which raise no row events, `updateLastSessionRefreshes` records one snapshot per session, `removeUserSessions` of a realm is refused while recording (`R-SPI-119`), `onUserRemoved` is covered by the user's `USER_DELETE`, `onClientRemoved` and `onRealmRemoved` by the freeze, and `removeExpired` needs nothing, as the target expires its own sessions.
-Where Keycloak writes session rows outside this hook, the preflight check reports it once T-432 activates this capture: 26.6's batched session writes as an error that refuses a wake and a cutover (`R-PRE-20`), and online sessions kept only in memory, which write no rows, as a warning (`R-PRE-19`).
+Where Keycloak writes session rows outside this hook, the preflight check of T-441 reports it once T-432 activates this capture: 26.6's batched session writes as an error that refuses a wake and a cutover (`R-PRE-20`), and online sessions kept only in memory, which write no rows, as a warning (`R-PRE-19`).
 A snapshot stores the `OutboxEntries.Snapshot` identifiers without a sealed header; a sealed item stores the sealed `SwitchyardItem` and a header with the schema version, realm name, source version, key ID and capture time; sealing runs before completion, so its failure fails the commit.
 If the hook cannot identify the originating epoch and distinguish mirror writes, stop at `A-99`; neither delayed dispatch nor a longer grace period fixes that gap.
 Propagate failures and set rollback-only even when an event listener caller catches the exception.
