@@ -44,9 +44,10 @@ class WriterCaptureTest {
 
     private final AtomicReference<CaptureRecord> view = new AtomicReference<>(SLEEPING);
     private final RecordingDrain drain = new RecordingDrain(() -> 1_000);
+    private final ObligationCounter counter = new ObligationCounter(UUID.randomUUID());
     private final WriterCapture capture = new WriterCapture(ClusterName.BLUE, "key", (realmName, epoch, obligationId, groupId, payload) -> {
         throw new AssertionError("nothing is sealed in these cases");
-    }, view::get, drain, () -> 1_000, 0);
+    }, view::get, drain, counter, () -> 1_000, 0);
     private SessionFactory factory;
 
     @BeforeEach
@@ -88,6 +89,7 @@ class WriterCaptureTest {
             em.getTransaction().rollback();
         }
         assertEquals(0, capture.open());
+        assertEquals(0, counter.counts(EPOCH).committed(), "R-STA-45: a rollback commits nothing");
     }
 
     @Test
@@ -151,6 +153,7 @@ class WriterCaptureTest {
                     assertEquals(2L, em.createQuery("SELECT COUNT(d) FROM SwitchyardDispatchEntity d", Long.class).getSingleResult(),
                             "each group is scheduled on its own");
                 }
+                assertEquals(3, counter.counts(EPOCH).committed(), "R-STA-45: each obligation once, after the commit");
             }
         }
     }

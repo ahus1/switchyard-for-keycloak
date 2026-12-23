@@ -28,6 +28,7 @@ import org.keycloak.switchyard.proxy.state.ControllerStatus;
 /** The two views of the status page, rendered from a model, without an application. */
 class StatusPageViewTest {
 
+    private static final NodeReports.Progress UNOBSERVED = NodeReports.Progress.unknown(List.of(NodeReports.Unobserved.NO_REPORTS));
     private static final Instant NOW = Instant.parse("2026-03-01T12:00:00Z");
 
     private static TargetStats stats(long pending, long failedOpen, boolean spillFault) {
@@ -38,7 +39,7 @@ class StatusPageViewTest {
 
     private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict) {
         return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, List.of(), false,
-                new ReplicationSection.Cluster(List.of(), List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of())));
+                new ReplicationSection.Cluster(List.of(), List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of()), UNOBSERVED));
     }
 
     private static final OutboxStatus EMPTY = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 0, null));

@@ -4,6 +4,7 @@ package org.keycloak.switchyard.common;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * What the extension's preflight endpoint answers: the facts that a cluster's database holds (R-PRE-7, R-PRE-8, D-172).
@@ -11,9 +12,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param databaseVendor  the database's product name, as the JDBC driver reports it
  * @param databaseVersion the database's product version
  * @param realms          the realms with a fact to report, sorted by name
+ * @param outbox          the exact counts of the cluster's outbox entries of the recording epoch; {@code null} without one (R-PRE-21)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record DatabaseFacts(String databaseVendor, String databaseVersion, List<Realm> realms) {
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record DatabaseFacts(String databaseVendor, String databaseVersion, List<Realm> realms, OutboxSummary outbox) {
 
     public DatabaseFacts {
         realms = realms == null ? List.of() : List.copyOf(realms);

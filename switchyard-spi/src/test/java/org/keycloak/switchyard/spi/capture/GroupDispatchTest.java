@@ -89,6 +89,7 @@ class GroupDispatchTest {
     private final Set<String> sessions = new HashSet<>();
     private final List<Sent> sent = new ArrayList<>();
     private final List<Long> lockDeadlines = new ArrayList<>();
+    private final ObligationCounter counter = new ObligationCounter(UUID.randomUUID());
     private Function<SwitchyardBatch, GroupDispatch.Answer> destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null,
             null, true);
     private long lockWait;
@@ -139,7 +140,7 @@ class GroupDispatchTest {
                                 + " WHERE d.state = :reserved", String.class).setParameter("reserved", DispatchState.RESERVED).getResultList()));
                         gateHeld.set(false);
                     };
-                });
+                }, counter);
         users.put("u1", upsert("u1", "alice"));
         sessions.add("s1");
     }
@@ -171,6 +172,7 @@ class GroupDispatchTest {
         assertEquals(obligations, batch.items().stream().map(SwitchyardItem::obligationId).toList(), "one item per obligation");
         assertTrue(batch.items().stream().allMatch(item -> group.equals(item.groupId().toString())));
         assertEquals(0L, rows());
+        assertEquals(3, counter.counts(EPOCH).confirmed(), "R-STA-45: each obligation of the applied group once");
     }
 
     @Test
@@ -387,7 +389,7 @@ class GroupDispatchTest {
         assertEquals(first, row(group).getAttemptId());
         assertEquals(fence, row(group).getRetryFence());
 
-        assertEquals(Integer.valueOf(1), inTransaction(em -> DispatchStore.retired(em, first, List.of(group))));
+        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, first, List.of(group))).groups());
     }
 
     @Test
@@ -430,6 +432,7 @@ class GroupDispatchTest {
         assertEquals(List.of(old, recent).stream().sorted().toList(), result.groupIds());
         assertEquals(DispatchState.DEAD_LETTER, row(old).getState());
         assertEquals(DispatchState.PENDING, row(recent).getState());
+        assertEquals(0, counter.counts(EPOCH).confirmed(), "R-STA-45: neither retries nor dead letters confirm anything");
     }
 
     @Test
@@ -444,7 +447,8 @@ class GroupDispatchTest {
         assertEquals(GroupDispatch.Kind.QUEUED, queued.kind());
         assertEquals(DispatchState.QUEUED, row(group).getState());
         assertNull(row(group).getDueAt());
-        assertEquals(Integer.valueOf(1), inTransaction(em -> DispatchStore.retired(em, queued.attemptId(), List.of(group))), "the delayed confirmation");
+        assertEquals(0, counter.counts(EPOCH).confirmed(), "R-STA-45: the queue's acceptance confirms nothing");
+        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, queued.attemptId(), List.of(group))).groups(), "the delayed confirmation");
 
         String rejected = record(NOW, user("u1"));
         destination = batch -> new GroupDispatch.Answer(422, null, null, "unprocessable", true);

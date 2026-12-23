@@ -61,6 +61,7 @@ public final class Dispatcher {
     private final ItemCipher cipher;
     private final AtomicLong withoutRows = new AtomicLong();
     private final UUID incarnation = UUID.randomUUID();
+    private final ObligationCounter obligations = new ObligationCounter(incarnation);
     private final AtomicLongArray directAttempts = new AtomicLongArray(Origin.values().length * Outcome.values().length);
     private long reportSequence;
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
@@ -96,6 +97,11 @@ public final class Dispatcher {
 
     Guard guard() {
         return guard;
+    }
+
+    /** The obligations this process committed and saw confirmed (R-STA-45). */
+    public ObligationCounter obligations() {
+        return obligations;
     }
 
     public CaptureSwitch capture() {

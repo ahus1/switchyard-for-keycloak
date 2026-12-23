@@ -36,6 +36,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.RoutingDecision;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.DispatchStore.NewObligation;
@@ -224,6 +225,59 @@ class SourceCutIT {
             LOG.info("EVIDENCE cut of {} outstanding obligations on PostgreSQL: refused count above the limit {} ms, take {} ms,"
                     + " first-blocker query without a blocker {} ms, with one late blocker {} ms; cleanup of both cuts {} ms in {} passes of 10000 members",
                     count, counted, took, checkedNone, checkedLate, millis(cleaning), passes + 1);
+        }
+    }
+
+    // R-STA-43, D-378: the refresh counts up to one more than the limit, the preflight counts exactly; the oldest entries, 1% and at most
+    // the 1000 expected, are dead letters, which the probe for the oldest pending entry of each bucket skips
+    @Test
+    void timesTheRefreshSummaryAgainstTheExactCount() throws Exception {
+        for (String size : System.getProperty("switchyard.cut.sizes", "10000,100000").split(",")) {
+            for (boolean stale : List.of(false, true)) {
+                summarize(Integer.parseInt(size.trim()), stale);
+            }
+        }
+    }
+
+    // stale: the statistics describe the empty tables, as they lag behind a fast-changing outbox
+    private void summarize(int count, boolean stale) throws Exception {
+        {
+            int dead = Math.min(1000, count / 100);
+            empty();
+            sql("ALTER TABLE SWITCHYARD_OUTBOX SET (autovacuum_enabled = " + !stale + ")");
+            sql("ALTER TABLE SWITCHYARD_DISPATCH SET (autovacuum_enabled = " + !stale + ")");
+            sql("ANALYZE SWITCHYARD_OUTBOX");
+            sql("ANALYZE SWITCHYARD_DISPATCH");
+            sql("INSERT INTO SWITCHYARD_OUTBOX (OBLIGATION_ID, SOURCE_CLUSTER, EPOCH, REALM_ID, GROUP_ID, GROUP_POSITION, BUCKET, KIND, CREATED_AT)"
+                    + " SELECT md5(i::text)::uuid::text, 'BLUE', '" + EPOCH + "', 'realm', md5(i::text)::uuid::text, 0, i % 64, 'USER_UPSERT', i"
+                    + " FROM generate_series(1, " + count + ") i");
+            sql("INSERT INTO SWITCHYARD_DISPATCH (GROUP_ID, SOURCE_CLUSTER, EPOCH, BUCKET, STATE, ATTEMPT_ID, INCARNATION, VERSION)"
+                    + " SELECT GROUP_ID, SOURCE_CLUSTER, EPOCH, BUCKET, CASE WHEN CREATED_AT <= " + dead + " THEN 'DEAD_LETTER' ELSE 'PENDING' END,"
+                    + " GROUP_ID, NULL, 0 FROM SWITCHYARD_OUTBOX");
+            if (!stale) {
+                sql("ANALYZE");
+            }
+
+            long timing = System.nanoTime();
+            OutboxSummary exact = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH));
+            long exactMillis = millis(timing);
+            assertEquals(new OutboxSummary(count - dead, dead, 1L, dead + 1L, null), exact);
+
+            timing = System.nanoTime();
+            OutboxSummary below = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 100_000L));
+            long belowMillis = millis(timing);
+            assertEquals(count <= 100_000, !below.outstandingCapped());
+            assertEquals(dead + 1L, below.oldestPendingCreatedAt());
+
+            long limit = count / 10;
+            timing = System.nanoTime();
+            OutboxSummary capped = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, limit));
+            long cappedMillis = millis(timing);
+            assertTrue(capped.outstandingCapped());
+            assertEquals(limit + 1, capped.outstanding());
+            assertEquals(dead, capped.deadLetters());
+            LOG.info("EVIDENCE outbox summary of {} obligations, {} dead letters, on PostgreSQL with {} statistics: exact {} ms, limited to 100000 {} ms,"
+                    + " limited to {} {} ms", count, dead, stale ? "stale" : "fresh", exactMillis, belowMillis, limit, cappedMillis);
         }
     }
 

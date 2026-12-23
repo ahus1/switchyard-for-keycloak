@@ -41,6 +41,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -98,7 +99,7 @@ class PreflightTest {
 
     private static ClusterFacts healthy(ClusterName cluster, String name) {
         var nodes = List.of(node(cluster, name));
-        return new ClusterFacts(true, null, PROXY, "26.6.4", nodes, summaries(nodes), new DatabaseFacts("PostgreSQL", "17", List.of()));
+        return new ClusterFacts(true, null, PROXY, "26.6.4", nodes, summaries(nodes), new DatabaseFacts("PostgreSQL", "17", List.of(), null));
     }
 
     private static List<CacheClusterSummary> summaries(List<NodeReports.Entry> nodes) {
@@ -126,6 +127,21 @@ class PreflightTest {
 
     private static ClusterFacts with(ClusterFacts base, DatabaseFacts database) {
         return new ClusterFacts(base.ready(), base.notReadyProblem(), base.switchyardVersion(), base.keycloakVersion(), base.nodes(), base.cacheClusters(), database);
+    }
+
+    // R-PRE-21, D-378: the exact counts that the preflight reads warn of a cluster above the limit, which the status counts only up to it
+    @Test
+    void aClusterAboveTheBacklogLimitIsAWarningWithItsExactCounts() {
+        var blue = with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(149_000, 1_000, 1L, 2L, null)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(100_000, 0, 1L, 1L, null)));
+        var check = only(Preflight.backlogs(Map.of(ClusterName.BLUE, blue, ClusterName.GREEN, green), 100_000), StatusCode.BACKLOG_TOO_LARGE, Status.WARN);
+        assertEquals(ClusterName.BLUE, check.cluster());
+        assertTrue(check.detail().contains("BLUE holds 150000 outstanding entries in its outbox, 149000 pending and 1000 dead letters,"
+                + " more than switchyard.drain.max-backlog of 100000"), check.detail());
+
+        var asleep = healthy(ClusterName.BLUE, "blue-1");
+        assertEquals(List.of(new Check(StatusCode.BACKLOG_TOO_LARGE, Status.OK, null, null, null)),
+                Preflight.backlogs(Map.of(ClusterName.BLUE, asleep, ClusterName.GREEN, green), 100_000), "the limit itself and no epoch warn of nothing");
     }
 
     private static List<Check> of(List<Check> checks, StatusCode code) {
@@ -434,7 +450,7 @@ class PreflightTest {
 
     @Test
     void aDatabaseOtherThanPostgresqlWarns() {
-        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("MariaDB", "11.4", List.of()));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("MariaDB", "11.4", List.of(), null));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.DATABASE_NOT_TESTED, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
         assertTrue(check.detail().contains("MariaDB"), check.detail());
@@ -443,7 +459,7 @@ class PreflightTest {
     @Test
     void userManagedAccessInARealmWarnsNamingTheRealm() {
         var realms = List.of(new DatabaseFacts.Realm("shop", true, List.of()), new DatabaseFacts.Realm("plain", false, List.of()));
-        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms)), healthy(ClusterName.GREEN, "green-1")),
+        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms, null)), healthy(ClusterName.GREEN, "green-1")),
                 StatusCode.USER_MANAGED_ACCESS, Status.WARN);
         assertWarnWithStep(check, ClusterName.BLUE);
         assertTrue(check.detail().contains("shop") && !check.detail().contains("plain"), check.detail());
@@ -454,7 +470,7 @@ class PreflightTest {
         var delayed = new DatabaseFacts.Workflow("w1", "disable-inactive", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.DELAYED_STEP, "90d")));
         var scheduled = new DatabaseFacts.Workflow("w2", "nightly", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULE, "1d"),
                 new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULED_STEPS, null)));
-        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(new DatabaseFacts.Realm("people", false, List.of(delayed, scheduled)))));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(new DatabaseFacts.Realm("people", false, List.of(delayed, scheduled))), null));
         var checks = of(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.WORKFLOW_ACROSS_SWITCH);
         assertEquals(2, checks.size(), checks.toString());
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.WARN && c.cluster() == ClusterName.GREEN && !c.next().isBlank()));
@@ -467,7 +483,7 @@ class PreflightTest {
     void aDelayedStepNamesItsPositionTypeAndAfterAndTheNextStepDoesNotSuggestDisabling() {
         var step = new DatabaseFacts.Workflow("w1", "inactive", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.DELAYED_STEP, "90d", 2, "delete-user")));
         var schedule = new DatabaseFacts.Workflow("w2", "nightly", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULE, "1d")));
-        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(new DatabaseFacts.Realm("people", false, List.of(step, schedule)))));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(new DatabaseFacts.Realm("people", false, List.of(step, schedule))), null));
         var checks = of(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.WORKFLOW_ACROSS_SWITCH);
         assertTrue(checks.get(0).detail().contains("step 2 of type delete-user runs after 90d"), checks.get(0).detail());
         assertTrue(checks.get(0).next().contains("decide whether a step of type delete-user may run twice, or not at all"), checks.get(0).next());
@@ -480,7 +496,7 @@ class PreflightTest {
     @Test
     void theUserManagedAccessNextStepNamesTheRefusedWritesAndTheLostPermissionRequests() {
         var realms = List.of(new DatabaseFacts.Realm("shop", true, List.of()));
-        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms)), healthy(ClusterName.GREEN, "green-1")),
+        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms, null)), healthy(ClusterName.GREEN, "green-1")),
                 StatusCode.USER_MANAGED_ACCESS, Status.WARN);
         assertTrue(check.next().contains("refuses the writes") && check.next().contains("permission requests made at the token endpoint during the window are lost"), check.next());
         assertFalse(check.next().contains("short"), check.next());
@@ -490,7 +506,7 @@ class PreflightTest {
     @Test
     void anSsfPollStreamWarnsPerRealmAndReceiverAndAsksToTellTheOwner() {
         var realms = List.of(new DatabaseFacts.Realm("shop", false, List.of(), List.of("receiver-a", "receiver-b")), new DatabaseFacts.Realm("plain", false, List.of()));
-        var checks = of(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms)), healthy(ClusterName.GREEN, "green-1")),
+        var checks = of(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms, null)), healthy(ClusterName.GREEN, "green-1")),
                 StatusCode.SSF_POLL_STREAM);
         assertEquals(2, checks.size(), checks.toString());
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.WARN && c.cluster() == ClusterName.BLUE && c.detail().contains("shop") && !c.detail().contains("plain")));
@@ -573,7 +589,7 @@ class PreflightTest {
         var sleeping = node(ClusterName.GREEN, "green-1", CaptureState.SLEEPING, List.of("blue-1", "green-1"), old, 1, 0);
         var green = with(new ClusterFacts(false, "gone", "0.9.0", null, List.of(), List.of(), null), List.of(sleeping));
         var blue = with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("Oracle", "23", List.of(new DatabaseFacts.Realm("r", true,
-                List.of(new DatabaseFacts.Workflow("w", "w", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULED_STEPS, null))))))));
+                List.of(new DatabaseFacts.Workflow("w", "w", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULED_STEPS, null)))))), null));
         var checks = evaluate(blue, green);
         var errors = checks.stream().filter(c -> c.status() == Status.ERROR).map(Check::code).collect(Collectors.toSet());
         assertEquals(Set.of(StatusCode.VERSION_MISMATCH, StatusCode.NODE_NOT_RECORDING, StatusCode.CLOCK_DIFFERS), errors);

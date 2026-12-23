@@ -3,14 +3,17 @@ package org.keycloak.switchyard.proxy.ingestion;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -23,6 +26,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.ObligationCounts;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 
 /**
@@ -60,6 +64,39 @@ public class NodeReports {
         public boolean complete() {
             return incomplete.isEmpty();
         }
+    }
+
+    /** The least time over which the proxy keeps the obligation counts of each node to compare them (R-STA-45). */
+    static final long RATE_WINDOW_MILLIS = 60_000;
+
+    /** Whether the outstanding work of a source cluster shrinks, stays, grows or is not known (R-STA-45). */
+    public enum Trend {
+        SHRINKING, STEADY, GROWING, UNKNOWN
+    }
+
+    /** Why the trend of a source cluster is unknown (R-STA-45). */
+    public enum Unobserved {
+        NO_REPORTS, SILENT_NODES, MISSING_NODES, UNSUPPORTED_NODES, RESTARTED, GAP, FEW_SAMPLES
+    }
+
+    /**
+     * The obligations that the nodes of a source cluster committed and saw confirmed over the same recent interval, summed over its nodes (R-STA-45).
+     * The rates, the interval and the counts are null while the trend is unknown, and {@code unknown} says why.
+     */
+    public record Progress(Trend trend, Double committedPerSecond, Double confirmedPerSecond, Long intervalMillis, Long committed, Long confirmed,
+            List<Unobserved> unknown) {
+
+        public static Progress unknown(List<Unobserved> reasons) {
+            return new Progress(Trend.UNKNOWN, null, null, null, null, null, List.copyOf(reasons));
+        }
+
+        /** Whether the cluster has outstanding work that no node saw confirmed during the interval. */
+        public boolean noConfirmations(long outstanding) {
+            return trend != Trend.UNKNOWN && outstanding > 0 && confirmed == 0;
+        }
+    }
+
+    private record Sample(Instant receivedAt, long refreshIntervalMillis, ObligationCounts counts) {
     }
 
     private record Combination(DirectSendCounts.Origin origin, DirectSendCounts.Outcome outcome) {
@@ -133,6 +170,7 @@ public class NodeReports {
     }
 
     private final Map<Key, Stored> latest = new ConcurrentHashMap<>();
+    private final Map<Key, Deque<Sample>> samples = new ConcurrentHashMap<>();
     private final Map<ClusterName, Observed> observed = new EnumMap<>(ClusterName.class);
     private final Clock clock;
     private final int checkpointLimit;
@@ -181,9 +219,16 @@ public class NodeReports {
             }
             return new Stored(report, receivedAt, took);
         });
+        Stored stored = latest.get(key);
+        if (stored != null && stored.report() == report) {
+            sample(key, new Sample(receivedAt, report.refreshIntervalMillis(), report.obligations()));
+        }
         for (Entry gone : plan(reports(report.cluster())).removed()) {
             // only the report the plan saw, so a report that arrived meanwhile stays
-            latest.computeIfPresent(new Key(report.cluster(), gone.report().nodeName()), (k, v) -> v.report() == gone.report() ? null : v);
+            var goneKey = new Key(report.cluster(), gone.report().nodeName());
+            if (latest.computeIfPresent(goneKey, (k, v) -> v.report() == gone.report() ? null : v) == null) {
+                samples.remove(goneKey);
+            }
             LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", gone.report().nodeName(), report.cluster());
         }
     }
@@ -208,8 +253,126 @@ public class NodeReports {
             }
             observed.get(report.cluster()).accept(departing, checkpointLimit);
             LOG.infof("Node %s of %s departed", report.nodeName(), report.cluster());
+            samples.remove(k);
             return null;
         });
+    }
+
+    private void sample(Key key, Sample sample) {
+        Deque<Sample> kept = samples.computeIfAbsent(key, k -> new ArrayDeque<>());
+        synchronized (kept) {
+            kept.addLast(sample);
+            Instant oldest = sample.receivedAt().minusMillis(window(sample.refreshIntervalMillis()));
+            while (kept.size() > 1 && kept.peekFirst().receivedAt().isBefore(oldest)) {
+                kept.removeFirst();
+            }
+        }
+    }
+
+    private static long window(long refreshIntervalMillis) {
+        return Math.max(RATE_WINDOW_MILLIS, 4 * refreshIntervalMillis);
+    }
+
+    /**
+     * Whether the outstanding work of the source cluster shrinks, stays or grows, by the obligations that its nodes committed and saw confirmed since the start of
+     * the shortest history among them (R-STA-45). A trend needs every member to report, each with at least two reports of the same process and recording epoch
+     * that span two of its refresh intervals without a gap; otherwise it is unknown, never zero.
+     */
+    public Progress progress(ClusterName cluster) {
+        var entries = reports(cluster);
+        var reasons = new LinkedHashSet<Unobserved>();
+        if (entries.isEmpty()) {
+            return Progress.unknown(List.of(Unobserved.NO_REPORTS));
+        }
+        if (entries.stream().anyMatch(Entry::silent)) {
+            reasons.add(Unobserved.SILENT_NODES);
+        }
+        var reporting = new TreeSet<String>();
+        entries.forEach(e -> reporting.add(e.report().nodeName()));
+        if (summary(cluster).stream().anyMatch(s -> s.notReporting().stream().anyMatch(n -> !reporting.contains(n)))) {
+            reasons.add(Unobserved.MISSING_NODES);
+        }
+        var histories = new ArrayList<List<Sample>>();
+        for (Entry entry : entries) {
+            Deque<Sample> kept = samples.get(new Key(cluster, entry.report().nodeName()));
+            List<Sample> history;
+            if (kept == null) {
+                history = List.of();
+            } else {
+                synchronized (kept) {
+                    history = List.copyOf(kept);
+                }
+            }
+            Instant oldest = clock.instant().minusMillis(window(entry.report().refreshIntervalMillis()));
+            history = history.stream().filter(s -> !s.receivedAt().isBefore(oldest)).toList();
+            if (history.isEmpty() || history.get(history.size() - 1).counts() == null) {
+                reasons.add(Unobserved.UNSUPPORTED_NODES);
+                continue;
+            }
+            reasons.addAll(problems(history));
+            histories.add(history);
+        }
+        if (!reasons.isEmpty()) {
+            return Progress.unknown(List.copyOf(reasons));
+        }
+        Instant start = histories.stream().map(h -> h.get(0).receivedAt()).max(Comparator.naturalOrder()).orElseThrow();
+        double committedRate = 0;
+        double confirmedRate = 0;
+        long committed = 0;
+        long confirmed = 0;
+        for (List<Sample> history : histories) {
+            Sample first = history.stream().filter(s -> !s.receivedAt().isBefore(start)).findFirst().orElseThrow();
+            Sample last = history.get(history.size() - 1);
+            long span = last.receivedAt().toEpochMilli() - first.receivedAt().toEpochMilli();
+            if (span < 2 * last.refreshIntervalMillis() || span <= 0) {
+                return Progress.unknown(List.of(Unobserved.FEW_SAMPLES));
+            }
+            long newlyCommitted = last.counts().committed() - first.counts().committed();
+            long newlyConfirmed = last.counts().confirmed() - first.counts().confirmed();
+            committed += newlyCommitted;
+            confirmed += newlyConfirmed;
+            committedRate += newlyCommitted * 1000.0 / span;
+            confirmedRate += newlyConfirmed * 1000.0 / span;
+        }
+        long interval = clock.instant().toEpochMilli() - start.toEpochMilli();
+        return new Progress(trend(committedRate, confirmedRate), committedRate, confirmedRate, interval, committed, confirmed, List.of());
+    }
+
+    /** What keeps one node's history from giving a rate: another process or epoch, a reset count, a missing report or too short a span. */
+    private static List<Unobserved> problems(List<Sample> history) {
+        var problems = new ArrayList<Unobserved>();
+        Sample previous = null;
+        for (Sample sample : history) {
+            if (previous != null) {
+                ObligationCounts before = previous.counts();
+                ObligationCounts now = sample.counts();
+                if (before == null || now == null || !Objects.equals(before.incarnation(), now.incarnation())
+                        || !Objects.equals(before.epoch(), now.epoch()) || now.committed() < before.committed() || now.confirmed() < before.confirmed()) {
+                    if (!problems.contains(Unobserved.RESTARTED)) {
+                        problems.add(Unobserved.RESTARTED);
+                    }
+                } else if (sample.receivedAt().toEpochMilli() - previous.receivedAt().toEpochMilli() > 2 * sample.refreshIntervalMillis()) {
+                    if (!problems.contains(Unobserved.GAP)) {
+                        problems.add(Unobserved.GAP);
+                    }
+                }
+            }
+            previous = sample;
+        }
+        long span = history.get(history.size() - 1).receivedAt().toEpochMilli() - history.get(0).receivedAt().toEpochMilli();
+        if (history.size() < 2 || span < 2 * history.get(history.size() - 1).refreshIntervalMillis()) {
+            problems.add(Unobserved.FEW_SAMPLES);
+        }
+        return problems;
+    }
+
+    /** Steady when both rates are zero or differ by no more than 5% of the larger one. */
+    static Trend trend(double committed, double confirmed) {
+        double larger = Math.max(committed, confirmed);
+        if (larger == 0 || Math.abs(committed - confirmed) <= 0.05 * larger) {
+            return Trend.STEADY;
+        }
+        return committed > confirmed ? Trend.GROWING : Trend.SHRINKING;
     }
 
     public List<Entry> reports(ClusterName cluster) {

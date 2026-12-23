@@ -79,15 +79,26 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Capture(boolean reachable, CaptureState state, Boolean stored, Long ageMillis, Long refreshIntervalMillis, Outbox outbox,
-            @JsonInclude(JsonInclude.Include.ALWAYS) OutboxStatus.State outboxState) {
+            @JsonInclude(JsonInclude.Include.ALWAYS) OutboxStatus.State outboxState, Progress progress) {
+    }
+
+    /**
+     * Whether the cluster's outstanding work towards the other cluster shrinks, stays, grows or is unknown (R-STA-45), by the obligations that its nodes newly
+     * committed and saw confirmed per second over the same recent interval of {@code intervalMillis}; these are absent while the trend is unknown, and
+     * {@code unknown} says why. {@code noConfirmations} is {@code true} when the outbox has outstanding work and no node saw an obligation confirmed during the interval.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Progress(NodeReports.Trend trend, Double committedPerSecond, Double confirmedPerSecond, Long intervalMillis, Boolean noConfirmations,
+            List<NodeReports.Unobserved> unknown) {
     }
 
     /**
      * The counts of a cluster's outbox, up to 10 seconds old (R-STA-28); {@code oldestAgeMillis} is the age of the oldest entry by the proxy's clock, absent while there is none;
-     * {@code maxBacklog} is the limit of {@code pending} and {@code deadLetters} together above which the cluster refuses a switch (R-STA-47).
+     * {@code maxBacklog} is the limit of {@code pending} and {@code deadLetters} together above which the cluster refuses a switch (R-STA-47);
+     * {@code capped} is {@code true} when the cluster stopped counting above it, so that the counts are lower bounds (R-STA-43), absent otherwise.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis, long maxBacklog) {
+    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis, long maxBacklog, Boolean capped) {
     }
 
     /**

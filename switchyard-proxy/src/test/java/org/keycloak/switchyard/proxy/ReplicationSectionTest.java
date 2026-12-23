@@ -29,7 +29,7 @@ class ReplicationSectionTest {
     }
 
     private static ReplicationSection.Cluster cluster(List<NodeReports.Entry> nodes, OutboxStatus outbox, NodeReports.Incomplete... incomplete) {
-        return new ReplicationSection.Cluster(nodes, List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of(incomplete)));
+        return new ReplicationSection.Cluster(nodes, List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of(incomplete)), UNOBSERVED);
     }
 
     private static String render(ReplicationSection.Cluster blue) {
@@ -43,6 +43,7 @@ class ReplicationSectionTest {
         return html.substring(start, html.indexOf("</tr>", start));
     }
 
+    private static final NodeReports.Progress UNOBSERVED = NodeReports.Progress.unknown(List.of(NodeReports.Unobserved.NO_REPORTS));
     private static final OutboxStatus UNAVAILABLE = new OutboxStatus(State.UNAVAILABLE, null);
 
     // R-STA-30
@@ -80,7 +81,7 @@ class ReplicationSectionTest {
 
         var missing = new ReplicationSection.Cluster(List.of(node("a", CaptureRoute.DIRECT, true, null, false)),
                 List.of(new CacheClusterSummary("kc", 2, 1, false, true, List.of(), List.of("secret-never-reported"), List.of())), UNAVAILABLE,
-                new NodeReports.DirectTotals(List.of(), List.of()));
+                new NodeReports.DirectTotals(List.of(), List.of()), UNOBSERVED);
         String html = render(missing);
         assertTrue(row(html, "<th>Route of its nodes</th>").contains("direct<br>incomplete: a node has not reported</td><td>unknown<br>incomplete: a node has not reported"), html);
         assertFalse(html.contains("secret-never-reported"), html);
@@ -107,14 +108,35 @@ class ReplicationSectionTest {
         var totals = new NodeReports.DirectTotals(counts, List.of(NodeReports.Incomplete.SILENT_NODES, NodeReports.Incomplete.UNSUPPORTED_NODES,
                 NodeReports.Incomplete.CHECKPOINT_LIMIT));
         var clusters = new EnumMap<ClusterName, ReplicationSection.Cluster>(ClusterName.class);
-        clusters.put(ClusterName.BLUE, new ReplicationSection.Cluster(List.of(), List.of(), UNAVAILABLE, totals));
+        clusters.put(ClusterName.BLUE, new ReplicationSection.Cluster(List.of(), List.of(), UNAVAILABLE, totals, UNOBSERVED));
         String html = ReplicationSection.html(CaptureRoute.PROXY, clusters, 0);
         assertTrue(html.contains("<td>BLUE</td><td>outbox relay</td><td>0</td><td>0</td><td>4</td><td>0</td><td></td>"), html);
         assertTrue(html.contains("<td>incomplete: a node stopped reporting, a node does not count direct attempts, the proxy no longer tracks new nodes</td>"), html);
         assertTrue(html.contains("miss attempts before a node's first report and after its last one") && html.contains("start again at zero when the controller restarts"), html);
         assertTrue(html.contains("a timeout does not say whether the peer applied the batch"), html);
 
-        clusters.put(ClusterName.BLUE, new ReplicationSection.Cluster(List.of(), List.of(), UNAVAILABLE, new NodeReports.DirectTotals(counts, List.of())));
+        clusters.put(ClusterName.BLUE, new ReplicationSection.Cluster(List.of(), List.of(), UNAVAILABLE, new NodeReports.DirectTotals(counts, List.of()), UNOBSERVED));
         assertTrue(ReplicationSection.html(CaptureRoute.PROXY, clusters, 0).contains("<td>as reported</td>"));
+    }
+
+    // R-STA-45
+    @Test
+    void theOutstandingWorkShowsItsTrendRatesAndWhyItIsUnknown() {
+        var outstanding = new OutboxStatus(State.REPORTED, new OutboxSummary(3, 0, 95_000L));
+        var shrinking = new NodeReports.Progress(NodeReports.Trend.SHRINKING, 1.25, 2.5, 30_000L, 37L, 75L, List.of());
+        String row = row(render(new ReplicationSection.Cluster(List.of(), List.of(), outstanding, new NodeReports.DirectTotals(List.of(), List.of()), shrinking)),
+                "<th>Outstanding work</th>");
+        assertTrue(row.contains("<td>shrinking: 1.3 recorded and 2.5 confirmed per second over the last 30 s</td>"), row);
+
+        var stuck = new NodeReports.Progress(NodeReports.Trend.GROWING, 1.0, 0.0, 30_000L, 30L, 0L, List.of());
+        row = row(render(new ReplicationSection.Cluster(List.of(), List.of(), outstanding, new NodeReports.DirectTotals(List.of(), List.of()), stuck)),
+                "<th>Outstanding work</th>");
+        assertTrue(row.contains("<strong>no confirmations</strong>"), row);
+
+        var unknown = NodeReports.Progress.unknown(List.of(NodeReports.Unobserved.RESTARTED, NodeReports.Unobserved.FEW_SAMPLES));
+        row = row(render(new ReplicationSection.Cluster(List.of(), List.of(), outstanding, new NodeReports.DirectTotals(List.of(), List.of()), unknown)),
+                "<th>Outstanding work</th>");
+        assertTrue(row.contains("<td>unknown: a node restarted or recording started again, too few reports yet</td>"), row);
+        assertFalse(row.contains("0.0"), "unknown is not zero progress: " + row);
     }
 }

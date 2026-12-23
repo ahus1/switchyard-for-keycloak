@@ -24,6 +24,7 @@ import org.keycloak.provider.ProviderFactory;
 import org.keycloak.switchyard.common.DatabaseFacts;
 import org.keycloak.switchyard.common.DatabaseFacts.Reason;
 import org.keycloak.switchyard.common.DatabaseFacts.WorkflowReason;
+import org.keycloak.switchyard.common.OutboxSummary;
 
 /**
  * Reads the facts of the preflight endpoint from the cluster's database, without writing (R-PRE-5, R-PRE-6, R-PRE-8, R-PRE-10, R-PRE-14).
@@ -40,7 +41,7 @@ final class DatabaseFactsReader {
     private DatabaseFactsReader() {
     }
 
-    static DatabaseFacts read(KeycloakSession session) {
+    static DatabaseFacts read(KeycloakSession session, OutboxSummary outbox) {
         EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
         String[] database = em.<Connection, String[]>callWithConnection(connection -> {
             DatabaseMetaData meta = connection.getMetaData();
@@ -62,7 +63,7 @@ final class DatabaseFactsReader {
         } finally {
             session.getContext().setRealm(current);
         }
-        return new DatabaseFacts(database[0], database[1], realms);
+        return new DatabaseFacts(database[0], database[1], realms, outbox);
     }
 
     // the provider and each workflow bind to the context's realm when they are created

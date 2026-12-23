@@ -320,8 +320,32 @@ class DispatchStoreTest {
         });
         assertEquals(1, count(settle(claim(dead).claim(), Map.of(dead, Disposition.deadLetter("not_applicable")), NOW + 10)));
 
-        assertEquals(new OutboxSummary(1, 2, NOW - 20, NOW - 10), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)));
+        assertEquals(new OutboxSummary(1, 2, NOW - 20, NOW - 10, null), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)));
         assertEquals(OutboxSummary.EMPTY, inTransaction(em -> DispatchStore.summary(em, SOURCE, "epoch-2")));
+    }
+
+    // R-STA-43, D-378: a refresh counts up to one more than the limit, and the oldest pending obligation skips the dead letters before it
+    @Test
+    void aLimitedSummaryCountsUpToOneMoreThanTheLimit() {
+        String dead = UUID.randomUUID().toString();
+        inTransaction(em -> {
+            DispatchStore.record(em, SOURCE, EPOCH, dead, List.of(obligation("user:u1", null), obligation("session:s1", "user:u1")), NOW - 30, NOW);
+            for (int i = 0; i < 4; i++) {
+                DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(obligation("user:p" + i, null)), NOW - 10 + i, NOW);
+            }
+            return null;
+        });
+        assertEquals(1, count(settle(claim(dead).claim(), Map.of(dead, Disposition.deadLetter("not_applicable")), NOW + 10)));
+
+        assertEquals(new OutboxSummary(4, 2, NOW - 30, NOW - 10, 10L), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 10L)));
+        OutboxSummary capped = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 3L));
+        assertEquals(4, capped.outstanding());
+        assertTrue(capped.outstandingCapped());
+        assertFalse(capped.deadLettersCapped());
+        assertEquals(NOW - 10, capped.oldestPendingCreatedAt());
+        OutboxSummary none = inTransaction(em -> DispatchStore.summary(em, SOURCE, "epoch-2", 3L));
+        assertTrue(none.isEmpty());
+        assertFalse(none.outstandingCapped());
     }
 
     @Test
@@ -351,15 +375,16 @@ class DispatchStoreTest {
         Claim claim = claim(first).claim();
         assertEquals(sorted(first, second), claim.groupIds());
 
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", UUID.randomUUID().toString(), Map.of(), NOW)),
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", UUID.randomUUID().toString(), Map.of(), NOW).groups()),
                 "another attempt's outcome is stale");
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "other-realm", claim.attemptId(), Map.of(), NOW)),
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "other-realm", claim.attemptId(), Map.of(), NOW).groups()),
                 "another realm's batch settles only that realm's groups");
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, "epoch-0", "realm", claim.attemptId(), Map.of(), NOW)));
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW)));
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, "epoch-0", "realm", claim.attemptId(), Map.of(), NOW).groups()));
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW).groups()));
         assertEquals(3, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
 
-        assertEquals(2, count(settle(claim, Map.of(), NOW)), "an attempt in flight, before the sender recorded the queue");
+        assertEquals(new DispatchStore.Settled(2, 3), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(), NOW)),
+                "an attempt in flight, before the sender recorded the queue, confirms each obligation of its groups once");
         assertStoreEmpty();
         assertEquals(0, count(settle(claim, Map.of(), NOW)), "a repeated confirmation changes nothing");
         assertEquals(0, count(em -> DispatchStore.queued(em, claim.attemptId(), claim.groupIds(), "queue-1")),
@@ -547,7 +572,7 @@ class DispatchStoreTest {
             assertEquals(FENCE + 1, row.getDueAt());
             return null;
         });
-        assertEquals(1, count(em -> DispatchStore.retired(em, first.attemptId(), List.of(group))), "the first attempt's late confirmation");
+        assertEquals(1, count(em -> DispatchStore.retired(em, first.attemptId(), List.of(group)).groups()), "the first attempt's late confirmation");
         assertStoreEmpty();
     }
 
@@ -584,7 +609,7 @@ class DispatchStoreTest {
     }
 
     private static Function<EntityManager, Integer> settle(Claim claim, Map<String, Disposition> failures, long now) {
-        return em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), failures, now);
+        return em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), failures, now).groups();
     }
 
     private ClaimResult claim(String candidate) {

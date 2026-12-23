@@ -294,8 +294,19 @@ class StatusTest {
             JsonNode above = await("above the limit").pollInterval(Duration.ofMillis(20))
                     .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("BACKLOG_TOO_LARGE"));
             assertEquals("PROBLEM", above.get("verdict").asText());
-            assertTrue(page().contains("<strong class=\"Problem\">Problem</strong>: 11 outstanding entries in the outbox, more than switchyard.drain.max-backlog of 10,"
+            assertTrue(page().contains("<strong class=\"Problem\">Problem</strong>: more than 10 outstanding entries in the outbox, more than switchyard.drain.max-backlog of 10,"
                     + " refuse a switch"), page());
+            assertFalse(above.get("capture").get("outbox").has("capped"), "counts without a limit are exact");
+
+            // R-STA-43: the cluster counted up to one more than the limit, so the counts are lower bounds
+            blue.outbox = ",\"outbox\":{\"pending\":9,\"deadLetters\":2,\"limit\":10}";
+            JsonNode capped = await("capped counts").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status().get("targets").get("BLUE"), t -> t.get("capture").get("outbox").has("capped"));
+            assertTrue(capped.get("capture").get("outbox").get("capped").asBoolean());
+            assertTrue(page().contains("at least 9"), page());
+            blue.outbox = ",\"outbox\":{\"pending\":12,\"deadLetters\":0}";
+            await("exact counts above the limit").pollInterval(Duration.ofMillis(20))
+                    .until(() -> page().contains("Problem</strong>: 12 outstanding entries in the outbox"));
         } finally {
             resetBlueOutbox();
         }
@@ -365,7 +376,11 @@ class StatusTest {
         JsonNode silent = root.get("targets").get("GREEN").get("capture");
         assertFalse(silent.get("reachable").asBoolean());
         assertEquals("UNAVAILABLE", silent.get("outboxState").asText());
-        assertEquals(2, silent.size());
+        assertEquals(3, silent.size());
+        // R-STA-45: without reports the trend is unknown, not zero progress
+        assertEquals("UNKNOWN", silent.at("/progress/trend").asText());
+        assertEquals("NO_REPORTS", silent.at("/progress/unknown/0").asText());
+        assertFalse(silent.get("progress").has("confirmedPerSecond"));
         assertEquals("SLEEPING", root.path("capture").asText(), "the original source alone establishes its sleeping route (R-PRX-29)");
     }
 

@@ -162,28 +162,36 @@ final class ApplyResource implements RealmResourceProvider {
         RealmModel realm = session.getContext().getRealm();
         ClusterName local = config.orElseThrow().cluster();
         OutcomeResource.Answer answer = OutcomeResource.handle(local, realm.getName(), body, Time.currentTimeMillis(),
-                (epoch, settlements, now) -> KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
+                (epoch, settlements, now) -> {
+                    DispatchStore.Settled result = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
                     EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
                     int settled = 0;
+                    int confirmed = 0;
                     for (OutcomeResource.Settlement settlement : settlements) {
-                        settled += DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now);
+                        DispatchStore.Settled outcome = DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now);
+                        settled += outcome.groups();
+                        confirmed += outcome.confirmed();
                     }
-                    return settled;
-                }));
+                    return new DispatchStore.Settled(settled, confirmed);
+                    });
+                    // R-STA-45: counted once its transaction committed
+                    dispatcher.ifPresent(d -> d.obligations().confirmed(epoch, result.confirmed()));
+                    return result.groups();
+                });
         return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));
     }
 
     @GET
     @Path("capture")
     @Produces(MediaType.APPLICATION_JSON)
-    public Response capture(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+    public Response capture(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("limit") Long limit) {
         if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         if (!authorized("capture", authorization) || dispatcher.isEmpty()) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
-        return captureReport(dispatcher.get().capture().report());
+        return captureReport(dispatcher.get().capture().report(), limit);
     }
 
     /**
@@ -363,10 +371,10 @@ final class ApplyResource implements RealmResourceProvider {
                 job -> work.apply(job.getProvider(JpaConnectionProvider.class).getEntityManager()));
     }
 
-    private Response captureReport(CaptureReport report) {
+    private Response captureReport(CaptureReport report, Long limit) {
         CaptureReport current;
         try {
-            current = dispatcher.orElseThrow().capture().report(session, report);
+            current = dispatcher.orElseThrow().capture().report(session, report, limit);
         } catch (RuntimeException e) {
             LOG.warnf("Cannot read the outbox counts for the capture report: %s", e.toString());
             return versioned(error(503, "outbox_unavailable", null, "cannot read the current outbox counts"));
@@ -386,7 +394,7 @@ final class ApplyResource implements RealmResourceProvider {
         }
         // read-only: nothing that the read touches may commit
         session.getTransactionManager().setRollbackOnly();
-        return versioned(json(200, DatabaseFactsReader.read(session)));
+        return versioned(json(200, DatabaseFactsReader.read(session, dispatcher.map(d -> d.capture().exactSummary(session)).orElse(null))));
     }
 
     private Response applyBatch(byte[] body, String applyByHeader) {

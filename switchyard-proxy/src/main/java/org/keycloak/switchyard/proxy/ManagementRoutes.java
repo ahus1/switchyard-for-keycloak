@@ -422,7 +422,7 @@ public class ManagementRoutes {
             clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
                     nodeReports.summary(cluster), parkedKeyResync.running(cluster),
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
-                            OutboxStatus.of(observed), nodeReports.directTotals(cluster))));
+                            OutboxStatus.of(observed), nodeReports.directTotals(cluster), nodeReports.progress(cluster))));
         }
         var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,
                 clusters, advice(current, now), preflight.last(), now, pending);
@@ -556,7 +556,7 @@ public class ManagementRoutes {
         long limit = config.drain().maxBacklog();
         if (outbox.counts() != null && outstanding(outbox.counts()) > limit) {
             codes.add(StatusCode.BACKLOG_TOO_LARGE);
-            reasons.add(outstanding(outbox.counts()) + " outstanding entries in the outbox, more than switchyard.drain.max-backlog of " + limit + ", refuse a switch");
+            reasons.add(backlogCount(outstanding(outbox.counts())) + " outstanding entries in the outbox, more than switchyard.drain.max-backlog of " + limit + ", refuse a switch");
             level = Level.Problem;
         }
         if (outbox.deadLetters()) {
@@ -977,7 +977,13 @@ public class ManagementRoutes {
             + " then request again, or force the cutover with \"force\": true";
 
     private String backlogReason(ClusterName cluster, Long count) {
-        return "cluster " + cluster + " has " + count + " outstanding entries in its outbox, more than switchyard.drain.max-backlog of " + config.drain().maxBacklog();
+        return "cluster " + cluster + " has " + backlogCount(count) + " outstanding entries in its outbox, more than switchyard.drain.max-backlog of " + config.drain().maxBacklog();
+    }
+
+    // R-STA-43: a cluster counts its outbox only up to one more than the limit, so that count says no more than "above the limit"
+    private String backlogCount(Long count) {
+        long limit = config.drain().maxBacklog();
+        return count != null && count == limit + 1 ? "more than " + limit : String.valueOf(count);
     }
 
     /** Refuses a request whose entry the sources or the controller's queues refused (R-PRX-153, R-PRX-154, R-PRX-162); traffic stays unchanged. */
@@ -1053,9 +1059,12 @@ public class ManagementRoutes {
         }
     }
 
-    /** The source's outstanding obligations of the epoch, pending and dead letters, which the backlog limit counts (R-PRX-162). */
+    /**
+     * The source's outstanding obligations of the epoch, pending and dead letters, which the backlog limit counts (R-PRX-162); one more than
+     * the limit when the cluster stopped counting there (R-STA-43).
+     */
     static long outstanding(OutboxSummary counts) {
-        return counts.pending() + counts.deadLetters();
+        return counts.outstanding();
     }
 
     /** The outstanding obligations that the nodes of the cluster reported last, or null when unknown. */
@@ -1075,12 +1084,20 @@ public class ManagementRoutes {
         OutboxStatus status = OutboxStatus.of(observed);
         OutboxSummary outbox = status.counts();
         var counts = outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
-                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()), config.drain().maxBacklog());
+                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()), config.drain().maxBacklog(),
+                outbox.outstandingCapped() || outbox.deadLettersCapped() ? Boolean.TRUE : null);
         if (report == null || !observed.reachable()) {
-            return new StatusResponse.Capture(false, null, null, null, null, counts, status.state());
+            return new StatusResponse.Capture(false, null, null, null, null, counts, status.state(), progress(cluster, outbox));
         }
         return new StatusResponse.Capture(observed.reachable(), report.record().state(), report.stored(), report.ageMillis(),
-                report.refreshIntervalMillis(), counts, status.state());
+                report.refreshIntervalMillis(), counts, status.state(), progress(cluster, outbox));
+    }
+
+    private StatusResponse.Progress progress(ClusterName cluster, OutboxSummary outbox) {
+        var progress = nodeReports.progress(cluster);
+        boolean none = outbox != null && progress.noConfirmations(outbox.pending());
+        return new StatusResponse.Progress(progress.trend(), progress.committedPerSecond(), progress.confirmedPerSecond(), progress.intervalMillis(),
+                none ? Boolean.TRUE : null, progress.unknown().isEmpty() ? null : progress.unknown());
     }
 
     private void capture(RoutingContext ctx) {
