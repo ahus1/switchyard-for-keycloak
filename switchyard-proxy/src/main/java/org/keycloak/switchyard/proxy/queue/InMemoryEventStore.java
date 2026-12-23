@@ -40,7 +40,6 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
 import org.jboss.logging.Logger;
-import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
@@ -1047,7 +1046,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             generation = spill.keyGeneration;
         }
-        LOG.errorf("The key file of cluster %s cannot be read (%s); its %d parked keys are lost, and the cluster needs a resync from the Keycloak log", cluster, cause, lost);
+        LOG.errorf("The key file of cluster %s cannot be read (%s); its %d parked keys are lost, and its outbox sends their changes again",
+                cluster, cause, lost);
         return generation;
     }
 
@@ -1230,9 +1230,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Entry entry = queue.open.get(seqId);
             end(queue, entry, outcome == DeliveryOutcome.APPLIED ? End.APPLIED : End.FAILED);
             if (outcome == DeliveryOutcome.FAILED) {
-                queue.fail(new FailedBatch(
-                        seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
-                        BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync()));
+                queue.fail(FailedBatch.of(seqId, entry.batch, reason, entry.context));
                 queue.lastError = reason;
             }
         }
@@ -1280,8 +1278,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (!entry.claimed && entry.failedFor.compareTo(maxRetryTime) > 0) {
                     end(queue, entry, End.EXPIRED);
                     String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
-                    FailedBatch failed = new FailedBatch(entry.seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
-                            BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync());
+                    FailedBatch failed = FailedBatch.of(entry.seqId, entry.batch, reason, entry.context);
                     queue.fail(failed);
                     expired.add(failed);
                 }
@@ -1687,8 +1684,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             spill.protectedCount--;
         }
         String reason = "the write to the spill failed: " + cause;
-        FailedBatch failed = new FailedBatch(work.seqId(), work.batch().batchId(), work.batch().realm(), work.batch().sourceCluster(), reason,
-                BatchSummary.of(work.batch().batchId(), work.batch().realm(), work.batch().items()).resync());
+        FailedBatch failed = FailedBatch.of(work.seqId(), work.batch(), reason, SpillPayload.context(work.trace()));
         queue.fail(failed);
         queue.lastError = reason;
         if (ledger != null) {

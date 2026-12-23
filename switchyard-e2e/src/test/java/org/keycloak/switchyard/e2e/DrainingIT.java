@@ -246,7 +246,7 @@ class DrainingIT {
     }
 
     // scenario step 7: a delivery that keeps failing while GREEN is ready ends in a dead letter on the source (R-DLV-5, R-DLV-32, R-SPI-113), which
-    // keeps the closing step waiting (R-PRX-159, R-PRX-45) until an administrator requeues it and it is delivered
+    // keeps the closing step waiting (R-PRX-159, R-PRX-45) until an administrator requeues it by the entries that the failed batch names (R-LOG-13)
     @Test
     void aBatchThatKeepsFailingHoldsTheClosingStepUntilItsDeadLetterIsRequeued() throws Exception {
         ProxyNode proxy = environment.proxy();
@@ -270,16 +270,21 @@ class DrainingIT {
             JsonNode green = proxy.status().get("targets").get("GREEN");
             JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
-            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())),
-                    "the ERROR line");
+            assertFalse(dropped.has("resync"), dropped.toString());
+            List<String> named = dropped.get("entries").valueStream().map(JsonNode::asText).toList();
+            assertFalse(named.isEmpty(), dropped.toString());
+            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())
+                    && line.contains("outbox of BLUE, entries " + named.getFirst())), "the ERROR line with the source's outbox entries");
             assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the failed change still holds the closing step");
             assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the change");
 
             String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
             Await.until(Duration.ofSeconds(20), "the dead letter on BLUE", () -> environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
                     .anyMatch(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())));
-            List<String> ids = environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
-                    .filter(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())).map(entry -> "id=" + entry.get("id").asText()).toList();
+            List<String> deadLetters = environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
+                    .filter(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())).map(entry -> entry.get("id").asText()).toList();
+            assertTrue(deadLetters.containsAll(named), "the failed batch names the dead letters: " + named + " in " + deadLetters);
+            List<String> ids = named.stream().map(id -> "id=" + id).toList();
             assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the dead letter holds the closing step");
 
             releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
@@ -297,9 +302,10 @@ class DrainingIT {
         }
     }
 
-    // scenario step 8: a forced cutover does not wait for the batch pending toward the target, logs its resync body and records it (R-PRX-46, L-32)
+    // scenario step 8: a forced cutover does not wait for the batch pending toward the target, logs and records its source's outbox entries, users and sessions
+    // (R-PRX-46, R-LOG-14, L-32); the operator can remove exactly those entries from the source's outbox (R-APL-33)
     @Test
-    void aForcedCutoverSwitchesWithABatchPendingAndKeepsItsResyncBody() {
+    void aForcedCutoverSwitchesWithABatchPendingAndNamesItsOutboxEntries() {
         ProxyNode proxy = environment.proxy();
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
@@ -318,9 +324,24 @@ class DrainingIT {
             proxy.awaitMode("BLUE");
             JsonNode status = proxy.status();
             assertTrue(status.get("forcedCutover").get("pendingBatches").asLong() >= 1, status.get("forcedCutover").toString());
-            assertTrue(status.get("forcedCutover").get("resync").get("users").toString().contains(user.id()), status.get("forcedCutover").toString());
-            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Forced cutover by") && line.contains(user.id())),
-                    "the ERROR line with the resync body");
+            JsonNode pending = status.get("forcedCutover").get("pending").get(0);
+            assertEquals("GREEN", pending.get("source").asText(), pending.toString());
+            assertTrue(pending.get("users").toString().contains(user.id()), pending.toString());
+            List<String> entries = pending.get("entries").valueStream().map(JsonNode::asText).toList();
+            assertFalse(entries.isEmpty(), pending.toString());
+            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Forced cutover by") && line.contains(user.id())
+                    && line.contains(entries.getFirst())), "the ERROR line with the users and the outbox entries");
+
+            // the entries were handed to the controller, which still holds their batch; removing them keeps the outbox from sending them again
+            String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
+            assertTrue(environment.greenNode().admin().get(outbox).get("pending").valueStream().map(e -> e.get("id").asText()).toList().containsAll(entries),
+                    "the listed entries are GREEN's pending entries");
+            HttpResponse<String> removed = environment.greenNode().admin().send("DELETE",
+                    outbox + "?" + String.join("&", entries.stream().map(id -> "id=" + id).toList()), "");
+            assertEquals(200, removed.statusCode(), removed.body());
+            assertTrue(removed.body().contains("\"removed\":" + entries.size()), removed.body());
+            assertTrue(environment.greenNode().admin().get(outbox).get("pending").valueStream().noneMatch(entry -> entries.contains(entry.get("id").asText())),
+                    "the listed entries are gone");
             JsonNode entry = null;
             for (JsonNode e : status.get("timeline").get("entries")) {
                 if (e.has("forcedPending")) {
@@ -329,6 +350,10 @@ class DrainingIT {
             }
             assertNotNull(entry, "the timeline entry of the forced cutover");
             assertTrue(entry.get("forcedPending").asLong() >= 1, entry.toString());
+
+            releaseInDatabase(environment::queryBlueDatabase, "12", lock);
+            Await.until(Duration.ofSeconds(20), "the queued batch delivered to BLUE", () -> "Forced".equals(
+                    environment.blueNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).get("firstName").asText()));
         } finally {
             releaseInDatabase(environment::queryBlueDatabase, "12", lock);
             awaitDelivered();

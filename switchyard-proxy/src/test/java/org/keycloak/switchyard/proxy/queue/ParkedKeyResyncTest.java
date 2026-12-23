@@ -341,7 +341,7 @@ class ParkedKeyResyncTest {
     }
 
     @Test
-    void givesUpAfterTheMaximumRetryTimeLogsTheBodyAndDropsTheKeys() throws Exception {
+    void givesUpAfterTheMaximumRetryTimeLogsTheKeysAndDropsThem() throws Exception {
         parkSpilling(2);
         green.resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(500, ""));
         startResync("200ms");
@@ -359,8 +359,8 @@ class ParkedKeyResyncTest {
         assertTrue(resync.resyncs(GREEN, Outcome.RETRIED) >= 2);
         assertEquals(0, resync.resyncs(GREEN, Outcome.ACCEPTED));
         String line = LOG_LINES.stream().filter(l -> l.startsWith("Gave up resyncing")).findFirst().orElseThrow();
-        assertTrue(line.contains(green.resyncs.getFirst().body()), line);
-        assertTrue(line.contains("r1"), line);
+        assertFalse(line.contains(green.resyncs.getFirst().body()), "no request body: " + line);
+        assertTrue(line.contains("realm \"r1\", users [\"u0\", \"u1\"], sessions []; its outbox keeps their entries as dead letters"), line);
         assertTrue(ERROR_LINES.contains(line), "an exhausted resync is an error: " + ERROR_LINES);
         int requests = green.resyncs.size();
         Thread.sleep(50);

@@ -303,7 +303,7 @@ public class ManagementRoutes {
             versionRefusals.warn(batch.sourceCluster().name(), "Batch from %s refused: the extension of %s runs Switchyard %s, the proxy %s", batch.sourceCluster(),
                     batch.sourceCluster(), LogValues.quote(extensionVersion, 64), proxyVersion);
             refuse(ctx, 409, StatusCode.VERSION_MISMATCH, reason, "run the Switchyard release of the proxy on every node of " + batch.sourceCluster()
-                    + ", then resync from the Keycloak log");
+                    + "; its outbox keeps the batch and sends it again");
             return;
         }
         var admission = new AdmissionFence(decisions::establishedEpoch, clock).admission(batch, ctx.request().getHeader(WireHeaders.ACCEPT_BY),
@@ -325,7 +325,7 @@ public class ManagementRoutes {
             if (e instanceof Ingestion.AdmissionRefusedException refused) {
                 refuseAdmission(ctx, source, refused);
             } else if (e instanceof Ingestion.QueueFullException) {
-                refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue, then resync from the Keycloak log");
+                refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue; the source's outbox keeps the batch and sends it again");
             } else {
                 ctx.fail(e);
             }
@@ -339,7 +339,7 @@ public class ManagementRoutes {
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
             var failures = store.failed(cluster).stream()
-                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.resync()))
+                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.entries(), f.traceId()))
                     .toList();
             Verdict verdict = verdict(cluster);
             var holds = ControllerStatus.holds(controller, cluster.name());

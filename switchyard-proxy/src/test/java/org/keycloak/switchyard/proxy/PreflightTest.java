@@ -833,7 +833,7 @@ class PreflightTest {
         awaitReady();
         reset();
         var refused = ingest("0.9.0");
-        Refusals.assertRefusal(refused, 409, StatusCode.VERSION_MISMATCH, "Switchyard 0.9.0", "resync from the Keycloak log");
+        Refusals.assertRefusal(refused, 409, StatusCode.VERSION_MISMATCH, "Switchyard 0.9.0", "its outbox keeps the batch and sends it again");
         assertTrue(refused.body().contains("the proxy " + proxyVersion), refused.body());
         assertEquals(202, ingest(proxyVersion).statusCode());
         assertEquals(202, ingest(null).statusCode());

@@ -174,7 +174,8 @@ public class Deliverer {
                 spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
-                LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s", target, queued.batch().batchId(), seqId, reason);
+                LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s; the source's outbox keeps its entries as dead letters (%s)", target, queued.batch().batchId(), seqId, reason,
+                        FailedBatch.of(seqId, queued.batch(), reason, queued.context()).diagnostics());
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
                 outcome = DeliveryOutcome.FAILED;
                 spanOutcome = "failed";
@@ -202,18 +203,20 @@ public class Deliverer {
         return outcome;
     }
 
-    /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each without its content (R-DLV-5). */
+    /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each without its content (R-DLV-5, R-LOG-13). */
     void expire(ClusterName target, boolean ready) {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
             metrics.attempt(target, DeliveryOutcome.FAILED);
-            LOG.errorf("Gave up delivering batch %s (seqId %d) to cluster %s: %s", batch.batchId(), batch.seqId(), target, batch.reason());
+            LOG.errorf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; the source's outbox keeps its entries as dead letters (%s)", batch.batchId(), batch.seqId(), target,
+                    batch.reason(), batch.diagnostics());
         }
     }
 
     /** R-PRX-79: a batch whose write to the target's spill failed is counted as failed and logged, as a batch given up is. */
     private void writeFailed(ClusterName target, FailedBatch batch) {
         metrics.attempt(target, DeliveryOutcome.FAILED);
-        LOG.errorf("Gave up spilling batch %s (seqId %d) for cluster %s: %s", batch.batchId(), batch.seqId(), target, batch.reason());
+        LOG.errorf("Gave up spilling batch %s (seqId %d) for cluster %s: %s; the source's outbox sends its entries again (%s)", batch.batchId(), batch.seqId(), target,
+                batch.reason(), batch.diagnostics());
     }
 
     private Duration backoff(int attempt) {

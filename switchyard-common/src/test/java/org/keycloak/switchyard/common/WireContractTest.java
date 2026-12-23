@@ -100,7 +100,7 @@ class WireContractTest {
         BatchSummary summary = BatchSummary.of(batch.batchId(), "switchyard", batch.items());
         assertEquals(List.of("FEDERATED_USER_UPSERT " + user), summary.items());
         assertEquals("FEDERATED_USER_UPSERT=1", BatchSummary.itemCounts(batch.items()));
-        assertEquals(List.of(user), summary.resync().users());
+        assertEquals(List.of(user), summary.users());
     }
 
     @Test
@@ -144,7 +144,7 @@ class WireContractTest {
     }
 
     @Test
-    void summaryAndResyncOfStoredEventsHaveNoDetailsAddressesOrRepresentations() throws Exception {
+    void summaryOfStoredEventsHasNoDetailsAddressesOrRepresentations() throws Exception {
         List<SwitchyardPayload> items = List.of(
                 new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("secret", "detail-value"))),
                 new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, null)),
@@ -155,11 +155,23 @@ class WireContractTest {
 
         assertEquals(List.of("STORED_EVENT e1 LOGIN at 5", "STORED_EVENT e1 LOGIN at 5", "STORED_ADMIN_EVENT a1 UPDATE at 6"), summary.items());
         assertEquals("STORED_EVENT=2,STORED_ADMIN_EVENT=1", BatchSummary.itemCounts(items(items)));
-        String body = mapper.writeValueAsString(summary.resync());
-        assertEquals("{\"users\":[],\"sessions\":[],\"events\":[{\"id\":\"e1\",\"time\":5}],\"adminEvents\":[{\"id\":\"a1\",\"time\":6}]}", body);
-        assertEquals(summary.resync(), mapper.readValue(body, ResyncRequest.class));
-        String text = summary + mapper.writeValueAsString(summary) + body + mapper.writeValueAsString(items(items));
+        String text = summary + mapper.writeValueAsString(summary) + mapper.writeValueAsString(items(items));
         assertFalse(text.contains("10.") || text.contains("detail-value") || text.contains("representation") || text.contains("admin1"), text);
+    }
+
+    @Test
+    void summaryNamesTheUsersSessionsAndOutboxEntriesOfItsItems() {
+        UUID group = UUID.randomUUID();
+        List<SwitchyardItem> items = List.of(
+                SwitchyardItem.of(new UserLogout("u1"), NONCE, BODY, "o1", group),
+                SwitchyardItem.of(new SessionLogout("s1", "u2", false), NONCE, BODY, "o2", group),
+                SwitchyardItem.of(new UserLogout("u1"), NONCE, BODY, "o3", group));
+
+        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "r", items);
+
+        assertEquals(List.of("u1", "u2"), summary.users());
+        assertEquals(List.of("s1"), summary.sessions());
+        assertEquals(List.of("o1", "o2", "o3"), summary.entries());
     }
 
     @Test
@@ -210,9 +222,7 @@ class WireContractTest {
 
         assertEquals(List.of("SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 5", "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key2"),
                 "SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key"), "TOKEN_REVOKE t1 expires 7", "USER_LOGOUT u1"), summary.items());
-        assertEquals(new ResyncRequest(List.of("u1"), List.of(), List.of(new ResyncRequest.RevokedToken("t1", 7L))), summary.resync());
-        assertEquals("{\"users\":[\"u1\"],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}",
-                mapper.writeValueAsString(summary.resync()));
+        assertEquals(List.of("u1"), summary.users());
         String text = summary + mapper.writeValueAsString(summary) + mapper.writeValueAsString(items(items));
         assertFalse(text.contains("secret-"), text);
     }

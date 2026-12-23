@@ -610,14 +610,20 @@ class DeliveryTest {
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         greenStub.auto = label -> 422;
-        assertEquals(DeliveryOutcome.FAILED, get(toGreen("the-user", "the-session")).outcome());
+        assertEquals(DeliveryOutcome.FAILED, get(ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
+                "0123456789abcdef", "my realm", 1L, List.of("the-user"), List.of("the-session"), null,
+                List.of(SwitchyardItem.of(new SessionLogout("the-session", "the-user"), NONCE, BODY, "entry-1", UUID.randomUUID())), null, null, null, null), 100))
+                .outcome());
 
-        String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"the-session\",\"userId\":\"the-user\"}]}"));
-        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.endsWith(": item 1: nope")), LOG_LINES.toString());
-        assertTrue(LOG_LINES.stream().noneMatch(l -> l.contains("the-session")), "no IDs of users or sessions in the log: " + LOG_LINES);
-        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ")), "a rejected batch needs a manual resync: " + ERROR_LINES);
+        // R-LOG-13: the reason and the source's outbox entries, without a resync body or the IDs of users and sessions
+        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.contains(": item 1: nope; ")
+                && l.contains("dead letters (outbox of BLUE, entries entry-1, trace ")), LOG_LINES.toString());
+        assertTrue(LOG_LINES.stream().noneMatch(l -> l.contains("the-session") || l.contains("the-user")), "no IDs of users or sessions in the log: " + LOG_LINES);
+        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ")), "a rejected batch needs the operator: " + ERROR_LINES);
         FailedBatch failed = store.failed(ClusterName.GREEN).get(0);
-        assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(failed.resync()));
+        assertEquals(List.of("entry-1"), failed.entries());
+        String status = MAPPER.writeValueAsString(failed);
+        assertTrue(!status.contains("the-session") && !status.contains("resync"), status);
     }
 
     @Test
@@ -825,11 +831,10 @@ class DeliveryTest {
         await("the give-up logged", () -> ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")));
         await("a2 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
         assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
-        String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"a1\",\"userId\":\"a\"}]}"));
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
-                && l.contains("HTTP 500") && !l.contains("a1")), LOG_LINES.toString());
+                && l.contains("HTTP 500") && l.contains("(no outbox entries, trace ") && !l.contains("a1")), LOG_LINES.toString());
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")), ERROR_LINES.toString());
-        assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(store.failed(ClusterName.GREEN).get(0).resync()));
+        assertEquals(List.of(), store.failed(ClusterName.GREEN).get(0).entries());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
         assertTrue(blueStub.resyncBodies.isEmpty() && greenStub.resyncBodies.isEmpty(), "R-DLV-20 is withdrawn: no resync is asked for");
         assertTrue(greenStub.arrivals.indexOf("a2") > greenStub.arrivals.lastIndexOf("a1"));

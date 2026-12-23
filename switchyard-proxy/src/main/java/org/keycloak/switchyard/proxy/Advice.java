@@ -268,7 +268,7 @@ public final class Advice {
         long pending = step.cluster() == null ? 0 : pendingOf.applyAsLong(step.cluster());
         String batches = pending + (pending == 1 ? " batch is" : " batches are");
         String text = switch (step.code()) {
-            case RESYNC -> "Batches for " + cluster + " failed or were rejected: read the authenticated status JSON at /q/switchyard/status, fix the cause and resync.";
+            case RESYNC -> "Batches for " + cluster + " failed or were rejected: read the authenticated status JSON at /q/switchyard/status, fix the cause and requeue the outbox entries it names.";
             case WAKE -> "Wake Switchyard before an upgrade.";
             case PURGE_QUEUE -> cluster + " is not ready and " + batches + " queued for it: if it will not return, purge its queue.";
             case REMOVE_PROXY -> "Removing the proxy is safe once Keycloak's login timeout, 30 minutes by default, has passed since Switchyard went to sleep.";

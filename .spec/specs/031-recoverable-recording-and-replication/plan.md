@@ -773,7 +773,7 @@ The legacy outbox, its schema, the failure replay and the resync bodies in the K
 - The controller's module verify passes 1,336 tests in about 3 minutes.
 
 Deviations: `R-TST-46`'s closing in both directions moves to T-437, which lists it.
-The controller still logs resync bodies for a forced cutover, a batch answered as queued during a route switch and a failed spill write, and `Ingestion` still names the SPI's resync bodies; T-433 replaces them.
+The controller still logs resync bodies for a forced cutover, a batch answered as queued during a route switch and a failed spill write, and `Ingestion` still names the SPI's resync bodies; T-433 replaced them.
 `R-PRE-18` still says a cluster writes outbox entries or only logs; T-440 restates it, as every version writes them.
 
 Results: the full verify passes in 12:35 min, above the 7:30 budget the maintainer waived for 031: the extension 21 s, the controller 3:15 min with 1,336 tests, the end-to-end module 8:51 min, of which `ApplyIT` and `SandboxIT` take 1:44 min each and `RecoveryIT` 33 s; `dev/ci.sh lint docs` and `CheckIds` pass.
@@ -796,6 +796,29 @@ The preflight check warns with `SESSIONS_IN_MEMORY` (`R-PRE-19`) and fails with 
 Results: `NodeReporterTest`, `PreflightTest` 42, `CutoverTest` 34, `CutoverRunTest` 52, `AdviceTest` 23 and `ReferencePageTest` 2 pass, and the full verify passes in 12:32 min.
 
 The operations guide adds `L-54` to its limitations and no longer names a session kept only in memory under `L-48`, as such a session does not replicate at all.
+
+### Actionable diagnostics (T-433)
+
+A failed batch names its outbox entries on the source instead of a resync body: `BatchSummary` carries the batch's `users`, `sessions` and obligation IDs as `entries`, and `FailedBatch` keeps only `entries` and the trace, so the status's `failedBatches[]`, the rejection, give-up and spill lines name the source, the entries and the trace, never a body (`R-LOG-13`, `R-STA-1`, `R-DLV-16`).
+A forced cutover and a batch answered as queued while the nodes switch routes log, per source, realm and recording epoch, the IDs of the users, sessions and outbox entries, at most 1,000 entries with the rest counted; the status keeps the same as `forcedCutover.pending` and `omittedEntries` (`R-LOG-14`, `R-PRX-114`).
+A parked resync that gives up logs the realm, users and sessions and points to the outbox's dead letters (`R-PRX-46`); the unreadable key file, a full queue, a version refusal and a spill write that failed point to the source's outbox, which sends the batch again.
+The administrative resync and the parked resync stay (`R-RSY-9`, `R-LOG-9`); the extension's capture failures still say to resync, as nothing was recorded.
+No `resync` field, `outbox` resync flag or failure replay remains, so `R-SPI-25`, `R-SPI-31`, `R-DLV-20` and `R-RSY-11` stay withdrawn.
+
+```shell
+./mvnw -B -o test -pl switchyard-common -Dtest=WireContractTest
+./mvnw -B -o test -pl switchyard-proxy -Dtest='DeliveryTest,ParkedKeyResyncTest,CutoverTest,CutoverRunTest,StatusTest,PreflightTest,InMemoryEventStoreReference'
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=DrainingIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+- `CutoverRunTest` records a forced cutover's pending changes by user, session and entry only when batches were pending, lists at most the limit of entries and counts the rest, and logs the entries and trace of a batch answered as queued during the route switch.
+- `DeliveryTest`, `ParkedKeyResyncTest`, `StatusTest` and `CutoverTest` find entry, user and session IDs and no request body or `resync` field in the lines and the status.
+- `DrainingIT` requeues a rejected batch by the entries that `failedBatches` and the `ERROR` line name, finds them among the source's dead letters (`R-TST-42`), and after a forced cutover removes exactly the entries that `forcedCutover.pending` names from the source's outbox.
+
+Deviation: the plan's note that a forced entry lists no users or sessions holds for `forcedCutover.outbox`, the blockers; `forcedCutover.pending` names them from the queued batches.
+Removing entries after a forced cutover does not stop the controller delivering a batch it already queued; it only prevents a resend after a failure or a restart, as the operations guide says.
+
+Results: `WireContractTest`, the targeted controller tests, the extension's 250 tests and `DrainingIT` (8 tests, 1:55 min) pass; the controller's module verify passes 1,343 tests in 3:08 min; `dev/ci.sh lint docs` and `CheckIds` pass.
 
 ## Design
 

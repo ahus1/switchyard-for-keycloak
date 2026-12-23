@@ -42,7 +42,7 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Stored;
  * The original items of an attempt through queueing, suppression, spill, parking, echo and the separate resync of parked keys (R-DLV-26, R-DLV-27, R-DLV-30,
  * R-PRX-84, R-TST-32, R-TST-36).
  */
-class OutcomeLedgerTest {
+public class OutcomeLedgerTest {
 
     private static final ClusterName BLUE = ClusterName.BLUE;
     private static final ClusterName GREEN = ClusterName.GREEN;
@@ -68,7 +68,7 @@ class OutcomeLedgerTest {
     }
 
     /** The batch as one attempt of a group, its items carrying the obligations in order. */
-    static SwitchyardBatch attempt(SwitchyardBatch b, UUID group, String... obligations) {
+    public static SwitchyardBatch attempt(SwitchyardBatch b, UUID group, String... obligations) {
         List<SwitchyardItem> items = new ArrayList<>();
         for (int i = 0; i < b.items().size(); i++) {
             SwitchyardItem item = b.items().get(i);
