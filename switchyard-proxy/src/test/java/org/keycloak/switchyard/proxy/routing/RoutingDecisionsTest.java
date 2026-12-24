@@ -202,4 +202,15 @@ class RoutingDecisionsTest {
         }
         assertEquals(List.of(Boolean.FALSE), List.copyOf(inline), "the pass that a change runs inline");
     }
+    // the capture barrier pushes under the membership lock, which the status takes too: its pass never waits for the clusters in the calling thread
+    @Test
+    @Order(7)
+    void aQueuedPassDoesNotRunInTheCallingThreadUnderTheStateLock() throws Exception {
+        CompletableFuture<Map<ClusterName, CaptureState>> queued;
+        synchronized (cutoverRun.stateChange()) {
+            queued = decisions.passQueued().toCompletableFuture();
+            assertFalse(queued.isDone(), "the pass waits for the state lock in the routing executor");
+        }
+        assertEquals(CaptureState.SLEEPING, queued.get(10, TimeUnit.SECONDS).get(ClusterName.BLUE));
+    }
 }

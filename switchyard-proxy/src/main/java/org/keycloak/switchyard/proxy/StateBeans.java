@@ -129,7 +129,7 @@ class StateBeans {
     @Singleton
     CaptureBarrier captureBarrier(StateStore store, ProxyMembership membership, RulesDistribution rules, RulesFile file, RoutingDecisions decisions,
             Clock clock) {
-        return new CaptureBarrier(store, membership, rules::rulesRevision, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null), decisions::pass,
+        return new CaptureBarrier(store, membership, rules::rulesRevision, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null), decisions::passQueued,
                 decisions::commitCapture, clock);
     }
 
