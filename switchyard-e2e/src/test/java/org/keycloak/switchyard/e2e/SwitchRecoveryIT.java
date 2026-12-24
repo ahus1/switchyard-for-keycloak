@@ -364,6 +364,53 @@ class SwitchRecoveryIT {
                 batch.attemptId());
     }
 
+    /**
+     * T-410 repeated with the state and obligations that the application created (R-SPI-87): a change that BLUE records while GREEN does not answer
+     * keeps its obligation and BLUE's state across a restart of BLUE and of the controller, which loses its queue, and reaches GREEN once it answers.
+     */
+    @Test
+    void obligationsAndStateThatTheApplicationCreatedSurviveARestartOfTheSourceAndReachTheTarget() {
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(environment.blueNode());
+        awaitDelivered();
+        String owner = "user:" + user.id();
+        String userPath = REALM_PATH + "/users/" + user.id();
+        String state = blueState();
+        try {
+            green.pause();
+            KeycloakNode blue = environment.blueNode();
+            ObjectNode representation = (ObjectNode) blue.admin().get(userPath);
+            representation.put("firstName", "Restarted");
+            blue.admin().put(userPath, representation);
+            Await.until(TIMEOUT, "the controller accepts the change", () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState("BLUE", owner)));
+            String obligations = obligations(owner);
+            assertFalse(obligations.isBlank(), "the change's obligations");
+
+            environment.stopBlue();
+            environment.restartProxy();
+            environment.startStoppedBlue();
+            assertEquals(state, blueState(), "BLUE's recording state survives its restart");
+            assertEquals(obligations, obligations(owner), "the change's obligations survive BLUE's restart");
+        } finally {
+            green.unpause();
+        }
+        Await.until(TIMEOUT, "GREEN applies the change that only BLUE's outbox still holds",
+                () -> "Restarted".equals(green.admin().get(userPath).path("firstName").asText()));
+        Await.until(TIMEOUT, "BLUE's outbox confirms the change", () -> dispatchState("BLUE", owner).isEmpty());
+        awaitDelivered();
+    }
+
+    // BLUE's recording state that the decisions wrote, without the columns a restart may refresh
+    private static String blueState() {
+        return environment.queryBlueDatabase("SELECT capture_mode, route, active_source, epoch, generation, destination, clone_marker FROM switchyard_state").strip();
+    }
+
+    // the obligation IDs of an owner's outbox entries on BLUE, one per line
+    private static String obligations(String owner) {
+        return environment.queryBlueDatabase("SELECT obligation_id FROM switchyard_outbox WHERE source_cluster = 'BLUE' AND owner_key = '" + owner
+                + "' ORDER BY obligation_id").strip();
+    }
+
     // the BLUE database sessions that wait for a lock on a dispatch row, one ID per line
     private static String waitingSettles() {
         return environment.queryBlueDatabase("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%switchyard_dispatch%'"

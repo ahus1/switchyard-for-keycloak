@@ -17,7 +17,7 @@ import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 
 /**
  * Sees every insert, update and delete of a user or client session row that Hibernate flushes, including a change of its timestamps only,
- * and records the session as an obligation of the transaction that writes the row (D-369).
+ * and records the session as an obligation of the transaction that writes the row (D-369); a deleted user session row seals its logout (D-380).
  */
 public final class WriterRowListener implements PostInsertEventListener, PostUpdateEventListener, PostDeleteEventListener {
 
@@ -48,7 +48,11 @@ public final class WriterRowListener implements PostInsertEventListener, PostUpd
 
     @Override
     public void onPostDelete(PostDeleteEvent event) {
-        row(event.getSession(), event.getEntity());
+        if (event.getEntity() instanceof PersistentUserSessionEntity row) {
+            capture.sessionRemoved(event.getSession(), row.getRealmId(), row.getUserId(), row.getUserSessionId(), offline(row.getOffline()));
+        } else {
+            row(event.getSession(), event.getEntity());
+        }
     }
 
     @Override
