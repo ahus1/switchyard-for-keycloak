@@ -820,24 +820,24 @@ class DeliveryTest {
         restart(Map.of("switchyard.delivery.max-retry-time", "300ms"));
         blueStub.ready = true;
         greenStub.ready = true;
-        greenStub.auto = label -> label.equals("a1") ? 500 : 204;
+        greenStub.auto = label -> label.equals("x1") ? 500 : 204;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "a1")).outcome());
-        toGreen("a", "a2");
+        assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "x1")).outcome());
+        toGreen("a", "x2");
 
-        await("a1 given up", () -> store.stats(ClusterName.GREEN).failed() == 1);
+        await("x1 given up", () -> store.stats(ClusterName.GREEN).failed() == 1);
         // the give-up is counted before it is logged
         await("the give-up logged", () -> ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")));
-        await("a2 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+        await("x2 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
         assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
-                && l.contains("HTTP 500") && l.contains("(no outbox entries, trace ") && !l.contains("a1")), LOG_LINES.toString());
+                && l.contains("HTTP 500") && l.contains("(no outbox entries, trace ") && !l.contains("x1")), LOG_LINES.toString());
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")), ERROR_LINES.toString());
         assertEquals(List.of(), store.failed(ClusterName.GREEN).get(0).entries());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
         assertTrue(blueStub.resyncBodies.isEmpty() && greenStub.resyncBodies.isEmpty(), "R-DLV-20 is withdrawn: no resync is asked for");
-        assertTrue(greenStub.arrivals.indexOf("a2") > greenStub.arrivals.lastIndexOf("a1"));
+        assertTrue(greenStub.arrivals.indexOf("x2") > greenStub.arrivals.lastIndexOf("x1"));
     }
 
     @Test
