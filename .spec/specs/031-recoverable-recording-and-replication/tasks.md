@@ -25,7 +25,8 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-436, measure recovery cost and direct throughput (`D-358`, `D-359`, `D-362`, `D-363`, `D-364`). `R-TST-46`'s closing in both directions runs in T-437.
+Next: T-437, exercise real recovery across supported upgrade paths, including `R-TST-46`'s closing in both directions.
+T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -271,10 +272,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-434.
   Outcome: the overview starts with the serving cluster and whether the next switch or rollback can be requested now, the status JSON shows the same as `nextSwitch`, the clone progress names no node, and the request still checks again.
 
-- [ ] **T-436 Measure recovery cost and direct throughput.**
+- [x] **T-436 Measure recovery cost and direct throughput.**
   Run the plan's extended PostgreSQL fixtures with millions of rows, one versus 64 buckets, independent timestamp indexes and one, two and four worker slots (`D-358`, `D-359`, `D-362`, `D-363`, `D-364`).
   Done when: record capture and catch-up costs, login latency, pool waits, WAL, bucket fairness, dead-letter prefixes, first and last recovery times, contention and fixed-cut budgets; report any need to revisit a decision.
   Prerequisites: T-435.
+  Outcome: the measurements keep `D-358`, `D-359`, `D-362`, `D-363` and `D-364`: delivery leaves commits as fast as capture alone, four slots drain 20 times faster than one without slowing logins, 64 buckets avoid one bucket's hotspot at 32 writers, an obsolete queue of 2 million groups recovers in about 3 minutes, and cuts fit the entry budget up to the default limit.
 
 - [ ] **T-437 Exercise real recovery across supported upgrade paths.**
   Complete the plan's end-to-end cases on both routes and in both directions, including 26.6 as source and target, missing epoch, offline standby, interrupted publication, receipt replay after later changes, corruption restart and repeated switches (`R-TST-30`, `R-TST-31`, `R-TST-32`, `R-TST-33`, `R-TST-35`, `R-TST-39`, `R-TST-40`, `R-TST-46`, `R-TST-47`).

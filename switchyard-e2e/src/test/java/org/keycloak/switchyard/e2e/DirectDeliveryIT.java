@@ -63,6 +63,7 @@ class DirectDeliveryIT {
     /** Longer than any case, so only a commit's signal starts delivery unless a case asks for the periodic scan. */
     private static final int NO_TICK = 600_000;
     private static final Duration WAIT = Duration.ofSeconds(60);
+    private static final String LOGIN_PASSWORD = "load-password-" + UUID.randomUUID();
 
     private static final Network NETWORK = Network.newNetwork();
     private static final List<GenericContainer<?>> CONTAINERS = new ArrayList<>();
@@ -100,7 +101,7 @@ class DirectDeliveryIT {
                         .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
                         .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
                         .env("PROBE_NODE", "build")
-                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
+                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true"));
         GenericContainer<?> keycloak = new GenericContainer<>(image)
                 .withNetwork(NETWORK)
                 .withNetworkAliases("node1")
@@ -239,24 +240,50 @@ class DirectDeliveryIT {
         LOG.info("EVIDENCE shutdown closeMillis={} waiting={} arrivals={}", shutdown, waiting, peerState().get("arrivals"));
     }
 
-    /** D-362: one, two and four slots under the same paced writes and a peer that takes 100 ms per send. */
+    /**
+     * D-362: no delivery, then one, two and four slots under the same paced writes and a peer that takes 100 ms per send, with password logins
+     * alongside for their latency and the database pool's waits (T-436).
+     */
     @Test
     @Order(5)
     void slotsCompareUnderSustainedWritesAndASlowPeer() throws Exception {
         List<String> users = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
-            users.add(createUser("load-" + i));
+            users.add(node.admin().create("/" + REALM + "/users", Map.of("username", "load-" + i, "enabled", true, "firstName", "Load", "lastName",
+                    "User", "email", "load-" + i + "@example.org", "credentials", List.of(Map.of("type", "password", "value", LOGIN_PASSWORD,
+                            "temporary", false)))));
         }
-        for (int slots : List.of(1, 2, 4)) {
+        node.admin().post("/" + REALM + "/clients", Map.of("clientId", "load", "publicClient", true, "directAccessGrantsEnabled", true));
+        for (int slots : List.of(0, 1, 2, 4)) {
             peer(false, 100);
-            deliver(slots, 1_000, 30_000);
+            if (slots > 0) {
+                deliver(slots, 1_000, 30_000);
+            }
             String token = node.admin().token();
             List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
+            List<Long> logins = Collections.synchronizedList(new ArrayList<>());
+            Map<String, Double> poolBefore = pool();
             long maxBacklog = 0;
-            ExecutorService writers = Executors.newFixedThreadPool(8);
+            ExecutorService writers = Executors.newFixedThreadPool(12);
             try {
                 long start = System.nanoTime();
                 List<Future<?>> writes = new ArrayList<>();
+                // 5 logins per second alongside the writes
+                for (int i = 0; i < 50; i++) {
+                    String username = "load-" + (i % users.size());
+                    long at = start + TimeUnit.MILLISECONDS.toNanos(i * 200L + 25);
+                    writes.add(writers.submit(() -> {
+                        long wait = at - System.nanoTime();
+                        if (wait > 0) {
+                            TimeUnit.NANOSECONDS.sleep(wait);
+                        }
+                        long sent = System.nanoTime();
+                        HttpResponse<String> response = login(username);
+                        assertEquals(200, response.statusCode(), response.body());
+                        logins.add(millisSince(sent));
+                        return null;
+                    }));
+                }
                 // 20 writes per second for 10 seconds, round robin over the users
                 for (int i = 0; i < 200; i++) {
                     String user = users.get(i % users.size());
@@ -281,22 +308,65 @@ class DirectDeliveryIT {
                     write.get();
                 }
                 long backlog = pending();
+                Map<String, Double> poolAfter = pool();
+                List<Long> sorted = latencies.stream().sorted().toList();
+                List<Long> sortedLogins = logins.stream().sorted().toList();
+                String loginsAndPool = "loginP50Millis=" + sortedLogins.get(sortedLogins.size() / 2) + " loginP99Millis="
+                        + sortedLogins.get(sortedLogins.size() * 99 / 100) + " loginMaxMillis=" + sortedLogins.getLast() + " poolAcquired="
+                        + delta(poolBefore, poolAfter, "agroal_acquire_count_total") + " poolBlockedMillis="
+                        + delta(poolBefore, poolAfter, "agroal_blocking_time_total_milliseconds") + " poolBlockedMaxMillis="
+                        + poolAfter.getOrDefault("agroal_blocking_time_max_milliseconds", -1.0);
+                if (slots == 0) {
+                    LOG.info("EVIDENCE slots=0 writes={} writeP50Millis={} writeP95Millis={} writeMaxMillis={} backlogAtEnd={} {}", sorted.size(),
+                            sorted.get(sorted.size() / 2), sorted.get(sorted.size() * 95 / 100), sorted.getLast(), backlog, loginsAndPool);
+                    deliver(4, 1_000, 30_000);
+                    peer(false, 0);
+                    await("the undelivered backlog drains", () -> pending() == 0);
+                    probe("DELETE", "delivery", null);
+                    continue;
+                }
                 long drainStart = System.nanoTime();
                 await("the backlog drains", () -> pending() == 0);
                 long drain = millisSince(drainStart);
-                List<Long> sorted = latencies.stream().sorted().toList();
                 JsonNode counters = counters();
                 assertTrue(counters.get("peak").asInt() <= slots);
                 assertTrue(((Number) peerState().get("peak")).intValue() <= slots);
                 LOG.info("EVIDENCE slots={} writes={} writeP50Millis={} writeP95Millis={} writeMaxMillis={} maxBacklog={} backlogAtEnd={}"
-                        + " drainMillis={} attempts={} peakActive={} peerPeak={}", slots, sorted.size(), sorted.get(sorted.size() / 2),
+                        + " drainMillis={} attempts={} peakActive={} peerPeak={} {}", slots, sorted.size(), sorted.get(sorted.size() / 2),
                         sorted.get(sorted.size() * 95 / 100), sorted.getLast(), maxBacklog, backlog, drain, counters.get("attempted").asInt(),
-                        counters.get("peak").asInt(), peerState().get("peak"));
+                        counters.get("peak").asInt(), peerState().get("peak"), loginsAndPool);
             } finally {
                 writers.shutdownNow();
             }
             probe("DELETE", "delivery", null);
         }
+    }
+
+    private HttpResponse<String> login(String username) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + REALM + "/protocol/openid-connect/token"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(Duration.ofSeconds(30))
+                .POST(HttpRequest.BodyPublishers.ofString("grant_type=password&client_id=load&scope=openid&username=" + username + "&password="
+                        + LOGIN_PASSWORD))
+                .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    // the Agroal pool's counters from the management interface's metrics, summed over their labels
+    private Map<String, Double> pool() throws Exception {
+        String metrics = http.send(HttpRequest.newBuilder(URI.create(node.managementUrl() + "/metrics")).timeout(Duration.ofSeconds(10)).build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+        Map<String, Double> values = new java.util.TreeMap<>();
+        for (String line : metrics.split("\n")) {
+            if (line.startsWith("agroal_")) {
+                String name = line.contains("{") ? line.substring(0, line.indexOf('{')) : line.substring(0, line.indexOf(' '));
+                values.merge(name, Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)), Double::sum);
+            }
+        }
+        return values;
+    }
+
+    private static long delta(Map<String, Double> before, Map<String, Double> after, String name) {
+        return after.containsKey(name) ? Math.round(after.get(name) - before.getOrDefault(name, 0.0)) : -1;
     }
 
     private static void deliver(int slots, int tickMillis, int sendMillis) throws Exception {

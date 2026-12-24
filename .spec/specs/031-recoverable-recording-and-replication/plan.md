@@ -866,6 +866,85 @@ A request still checks fresh evidence: `CutoverTest` shows a status with `READY`
 
 Results: the controller's module verify, 1,360 tests, ran in 3:11 min; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+### Recovery cost and direct throughput (T-436)
+
+`RecoveryCostIT` runs the extension's store through Hibernate on the changelog's schema in PostgreSQL 17, as two nodes of one cluster with a pool each, sized to the writers and four slots so that the pool measures acquisition rather than waits for it.
+Each write records a user and a session in one transaction, as a login does; the variants force one bucket with a trigger that keeps the bucket modulo one, so both variants pay for the trigger, and drop or recreate the two timestamp indexes.
+Each variant starts with a checkpoint after a discarded warm-up round, and a sampler reads `pg_stat_activity` every 5 ms for buffer-content and lock waits.
+The container runs with `fsync=off`, as the other database fixtures do; with `fsync=on` every commit on the development laptop took about 11 ms, dominated by the flush, in every variant.
+
+```shell
+./mvnw -B -o verify -Pextended -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=RecoveryCostIT -Dfailsafe.failIfNoSpecifiedTests=false -Dswitchyard.cost.rows=2000000
+./mvnw -B -o verify -Pextended -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='RecoveryCostIT#writes*' -Dfailsafe.failIfNoSpecifiedTests=false -Dswitchyard.cost.rows=2000000 -Dswitchyard.cost.writers=16 -Dswitchyard.cost.writes=250
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SourceCutIT#times*' -Dfailsafe.failIfNoSpecifiedTests=false -Dswitchyard.cut.sizes=1000000,10000000
+./mvnw -B -o verify -pl switchyard-e2e -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=DirectDeliveryIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+Capture with a backlog of 2 million obligations, 4,000 writes by 8 writers and 8,000 by 32 writers over two nodes, without delivery:
+
+| Buckets | Indexes | 8 writers: commit p50 / p99 | Buffer-content waits | 32 writers: commit p50 / p99 | Buffer-content waits | WAL per write |
+|---|---|---|---|---|---|---|
+| 64 | both | 0.84 / 1.35 ms | 0 of 76 | 2.60 / 5.67 ms | 11 of 109 | 27–30 KB |
+| 64 | due only | 0.71 / 1.20 ms | 0 of 66 | 2.36 / 4.89 ms | 9 of 99 | 26–30 KB |
+| 64 | oldest only | 0.82 / 4.24 ms | 1 of 87 | 2.52 / 6.67 ms | 8 of 107 | 26–30 KB |
+| 64 | neither | 0.67 / 1.02 ms | 0 of 62 | 2.19 / 4.98 ms | 5 of 91 | 26–29 KB |
+| 1 | both | 0.69 / 1.27 ms | 1 of 66 | 2.63 / 8.72 ms | 68 of 113 | 27–29 KB |
+| 1 | due only | 0.67 / 1.07 ms | 2 of 64 | 2.34 / 8.27 ms | 24 of 104 | 26–29 KB |
+| 1 | oldest only | 0.69 / 1.12 ms | 1 of 64 | 2.44 / 6.12 ms | 40 of 102 | 26–29 KB |
+| 1 | neither | 0.67 / 0.96 ms | 0 of 62 | 2.27 / 4.71 ms | 5 of 95 | 26–29 KB |
+
+- Throughput was 7,500 to 11,300 writes per second with 8 writers and 10,400 to 13,500 with 32; the pool's wait stayed below 25 µs at p99.
+- At 8 writers one bucket costs nothing measurable; at 32 writers one bucket with both indexes waits on buffer content in 60% of the samples and its p99 is 8.7 ms, against 10% and 5.7 ms with 64 buckets, which keep the p99 within 1 ms of no timestamp indexes at all.
+- The WAL of a write, about 26 to 30 KB right after a checkpoint, comes from full-page images of the random UUID primary keys; the two timestamp indexes add about 1 KB.
+- With the indexes, the due scan reads 8 pages and the probe for the oldest entry 5 pages at 2 million rows; the refresh summary takes 76 to 81 ms with 64 buckets, one probe each, and 14 to 16 ms with one.
+
+Catch-up of a backlog of 5,000 at 100 writes per second for 10 s, with each slot sending pages of 16 to a peer that takes 5 ms:
+
+| Run | Commit p50 / p99 | First delivery | Empty after the writes | WAL per write |
+|---|---|---|---|---|
+| Capture only | 0.95 / 1.53 ms | — | — | 5.8 KB |
+| 1 slot per node | 0.65 / 1.44 ms | 13 ms | 11.0 s | 12.2 KB |
+| 2 slots per node | 0.63 / 1.04 ms | 9 ms | 0.48 s | 18.2 KB |
+| 4 slots per node | 0.69 / 1.35 ms | 10 ms | 5 ms | 18.5 KB |
+
+Delivery with the reservation's extra commit (`D-358`) leaves the writers' commit time where capture alone has it, and every run ends with an empty outbox and no orphaned row.
+
+Fairness and dead letters on the same schema:
+
+- 1,280 groups with one timestamp across the 64 buckets, 146 of them retried, are each delivered once in 106 scans of 16; the last bucket is first reached in scan 56, so equal timestamps and retries starve no bucket.
+- With 1,000 dead letters before 1,999,000 queued groups of an obsolete queue, the summary takes 84 ms; with 100,000 it takes 1.7 s.
+- Rescheduling an obsolete queue moves its first page of 500 groups in 0.1 to 0.3 s and the last of 2 million after about 3 minutes in 4,000 pages, at about 11,000 groups per second, one update each; new work is not queued behind the sweep, and the due scan takes 1 to 21 ms after it.
+
+Cut and refresh at 1 and 10 million outstanding obligations (`SourceCutIT`, with the earlier sizes in [Switch entry](#switch-entry-t-430)):
+
+| Outstanding | Exact count | Take | First blocker, none | First blocker, one late | Cleanup of two cuts | Refresh limited to 100,000 |
+|---|---|---|---|---|---|---|
+| 1,000,000 | 52 ms | 4.3 s | 110 ms | 86 ms | 28 s in 201 passes | 23–30 ms |
+| 10,000,000 | 384 ms | 106 s | 3.5 s | 64 s | 12 min in 2,001 passes | 24–28 ms |
+
+A switch refuses more than `switchyard.drain.max-backlog`, by default 100,000, before it takes a cut, so the default stays within about 350 ms of the 10 s entry budget; a limit of a million uses about half of the budget, and much larger limits exceed it.
+
+`DirectDeliveryIT` repeats the comparison in Keycloak 26.6.4 with the staged direct delivery: 20 writes per second, 5 password logins per second and a peer that takes 100 ms for each send, with the Agroal pool's metrics read before and after; a run without slots shows capture and logins alone.
+
+| Slots | Write p50 / p95 | Login p50 / p99 | Backlog drained after | Concurrent sends | Pool blocked, total / longest |
+|---|---|---|---|---|---|
+| 0 | 7 / 10 ms | 29 / 97 ms | — (290 left) | 0 | 9 / 56 ms |
+| 1 | 6 / 7 ms | 27 / 32 ms | 3.7 s | 1 | 14 / 56 ms |
+| 2 | 5 / 6 ms | 26 / 33 ms | 1.3 s | 2 | 14 / 56 ms |
+| 4 | 5 / 6 ms | 26 / 38 ms | 0.17 s | 4 | 22 / 56 ms |
+
+The peer saw as many concurrent requests as the slots allowed, logins kept their latency, and the pool's blocking stayed at a few milliseconds in total, so four slots stay the default.
+
+Conclusions for the decisions:
+
+- `D-358`: the reservation's commit fits; writers commit as fast with delivery as without.
+- `D-359`: fixed cuts fit the entry budget up to the default limit; a limit above about a million does not, which T-438's sizing guidance states.
+- `D-362`: four slots per node drain 20 times faster than one without slowing logins or waiting for connections; no revisit.
+- `D-363`: 64 buckets cost about 60 ms per refresh and nothing measurable per write, and avoid the buffer-content hotspot of one bucket at 32 writers; no revisit.
+- `D-364`: an obsolete queue of 2 million groups recovers its first work at once and all of it in about 3 minutes, while new work goes ahead; prompt enough, no revisit; a set-based reschedule could shorten the tail if larger queues become common.
+
+Results: `RecoveryCostIT`, `SourceCutIT` at 1 and 10 million (1:17 h), `DirectDeliveryIT` (5 tests, 1:55 min), and the extended `DispatchClaimIT`, `GuardedDispatchIT`, `OutboxIT` and `RecoveryCostIT` at their default sizes (14 tests, 5:14 min) pass; `CheckIds` and `dev/ci.sh lint docs` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
