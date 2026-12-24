@@ -284,6 +284,22 @@ Default `verify` includes the module tests and the shared-environment continuati
   Done when: `dev/ci.sh upgrade-paths`, `./mvnw -B verify -Pextended` and the [pinned nightly checks](../../../docs/development/testing.md#the-keycloak-nightly) pass with recorded inputs and runtimes.
   Prerequisites: T-436.
 
+- [ ] **T-442 Ask for attention only when outbox entries stall.**
+  Since the outbox keeps every obligation until the target confirms it (`D-377`), pending entries are the normal state under traffic, and a target that is not ready already shows as its own problem; a verdict of `Attention` for every pending entry flickers with each write and repeats that cause on the source.
+  Restate `R-STA-8` so that pending entries alone are information in the outbox column and the status JSON, and the source's verdict is `Attention` with `OUTBOX_PENDING` only when its oldest pending entry is older than a few refresh intervals or no confirmations arrived in the observation interval (`R-STA-45`), while the target and the route are ready; dead letters and `BACKLOG_TOO_LARGE` stay problems.
+  Update the reference's status codes, the operations guide's troubleshooting table and the release notes.
+  Done when: status tests cover pending entries with a ready target that confirms, a target that is not ready, a stalled oldest entry and missing confirmations, and the page shows `OUTBOX_PENDING` only for the stalls.
+  Prerequisites: T-437.
+
+- [ ] **T-443 Report a controller shutdown by what is really lost.**
+  With the outbox, the sources send every recorded change again after a controller restart, so the shutdown line's `ERROR`, its remedy of a new clone or a resync of the users, and the warning that changes captured while no controller runs do not reach the peer, overstate the loss.
+  The report also counts wrongly: parked keys of recorded changes count as lost, although their obligations stay open at the source (`R-DLV-30`), and an administrator's resync counts as recoverable, as it carries an attempt ID since T-432, although its source keeps nothing for it.
+  Mark an administrator's resync so that neither the report nor the outcome ledger treats it as an attempt; count parked keys of recorded changes as recoverable; trace whether an echoed logout (`R-PRX-27`, `R-PRX-83`) that a shutdown discards can let a resent change revive the session, and count it accordingly.
+  Log only recoverable work at `INFO`, and a lost resync at `WARN` with the remedy to request it again; drop or restate the line about recording without a controller as a delay.
+  Restate `R-DLV-9` and update the operations guide's shutdown paragraph, the reference and the release notes.
+  Done when: `ShutdownReportTest` covers recorded batches, parked keys of recorded changes, an administrator's resync and echoes, and an e2e test shows a graceful restart with an administrator's resync in the queue logs it as lost and everything else as recovered.
+  Prerequisites: T-442.
+
 - [ ] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
   Cover automatic recovery without unnecessary intervention, fresh clones, sleep, both directions, measured sizing, permissions, cleanup, unsupported restores, dead letters, spill repair and the distinct remedies for `L-32` and `L-50`.
@@ -299,6 +315,8 @@ Default `verify` includes the module tests and the shared-environment continuati
 - [ ] **T-440 Fold the accepted feature into living capabilities.**
   Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.
   Narrow `L-4` and `L-31`, retire `L-47` and verify the revised remedies for `L-32` and `L-50`.
+  Retire `L-17`: a single-use record that could not be delivered now waits in its source's outbox, sealed, and goes again after a controller restart or a requeue of its dead letter, so no resync needs to find it by its hash; restate the operations guide and the threat model so that only a removed dead letter loses the record, and leave the drop behind a spill to `L-40`.
+  Drop `L-4` from the README's limitations, as the sources send queued changes again after a controller restart, and change its introduction from five to the four that remain.
   Review the feature's commits against [Keeping the documents current](../../../docs/development/keeping-docs-current.md), including README, PRFAQ, release notes, Keycloak follow-ups, personas, feedback, roadmap, slides, threat model and developer guide.
   Done when: documentation checks, phase verification and `java .github/scripts/CheckIds.java` pass, every requirement resolves and the specification, plan and tasks are accepted and frozen.
   Prerequisites: T-439 and all other tasks.
