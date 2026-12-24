@@ -12,28 +12,46 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.images.builder.Transferable;
 
 /**
  * A spill of the unserved cluster's queue end to end (R-TST-8, A-76): the proxy, with a memory size of {@code 16K}, reaches {@code GREEN} through a relay
  * that the test cuts, so {@code GREEN} keeps running and accepts writes past the proxy while it is behind its spill (D-231).
+ * An unreadable spill stops only its queue until a controlled restart, after which the sources send their changes again (R-TST-47).
  * <p>
  * Only the Maven profile {@code extended} runs it (D-50).
  */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SpillIT {
 
     private static final int MAX_SIGN_INS = 300;
+    private static final String SPILL_DIRECTORY = "/home/build/spill";
+    private static final Pattern GREEN_SEGMENT = Pattern.compile("spill-GREEN-(\\d+)\\.seg");
 
     private static SwitchyardEnvironment environment;
 
@@ -56,6 +74,61 @@ class SpillIT {
     }
 
     @Test
+    @Order(1)
+    void anUnreadableSpillStopsOnlyItsQueueUntilARestartAfterWhichTheSourcesSendTheirChangesAgain() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        ProxyNode faulted = environment.proxy();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser signingIn = createUser(blue);
+        TestUser deleted = createUser(blue);
+        awaitDelivered(environment);
+
+        // 1. GREEN's queue spills while the relay is cut
+        environment.relayToGreen(false);
+        Await.until(TIMEOUT, "the proxy counts GREEN as not ready", () -> !green(faulted).get("ready").asBoolean());
+        List<String> spilledSids = new ArrayList<>();
+        while (!spill(faulted).get("spilling").asBoolean()) {
+            assertTrue(spilledSids.size() < MAX_SIGN_INS, "GREEN's queue spills after " + MAX_SIGN_INS + " sign-ins: " + spill(faulted));
+            spilledSids.add(sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(signingIn.username(), signingIn.password(), clientSecret)));
+        }
+        String incarnations = outstandingIncarnations();
+
+        // 2. the spill becomes unreadable, and GREEN reads it back once the relay returns
+        corruptOldestGreenSegment(faulted.controller());
+        environment.relayToGreen(true);
+        Await.until(TIMEOUT, "the proxy latches a fault on GREEN's spill", () -> spill(faulted).has("fault"));
+        JsonNode fault = spill(faulted).get("fault");
+        assertTrue(fault.get("unreadBatches").asLong() > 0, fault.toString());
+        assertTrue(faulted.controllerLogs().contains("The spill of cluster GREEN cannot be read"), "the fault's log line");
+        assertTrue(faulted.controllerLogs().contains("then restart the controller"), "the log line names the remedy");
+
+        // 3. a switch is refused, even a forced one, while the opposite queue still delivers and no ID changes on its own
+        HttpResponse<String> cutover = faulted.requestCutover("GREEN");
+        assertEquals(409, cutover.statusCode(), cutover.body());
+        assertTrue(cutover.body().contains("SPILL_FAULT"), cutover.body());
+        HttpResponse<String> forced = faulted.requestForcedCutover("GREEN");
+        assertEquals(409, forced.statusCode(), forced.body());
+        assertTrue(forced.body().contains("SPILL_FAULT"), forced.body());
+        green.admin().delete(REALM_PATH + "/users/" + deleted.id());
+        Await.until(TIMEOUT, "BLUE applies the delete that GREEN forwarded", () -> blue.admin().get(REALM_PATH + "/users/" + deleted.id()) == null);
+        assertEquals("BLUE", faulted.status().get("mode").asText());
+        assertTrue(spill(faulted).has("fault"), "the fault holds until a restart: " + spill(faulted));
+        assertEquals(incarnations, outstandingIncarnations(), "no queue ID changes without a restart");
+
+        // 4. a controlled restart: BLUE's outbox sends the batches of the unreadable spill again
+        ProxyNode proxy = environment.restartProxy();
+        assertTrue(environment.stoppedProxyLogs().contains("Shutdown discards the queue of GREEN"), "the shutdown line of GREEN");
+        Await.until(TIMEOUT, "BLUE's outbox has no outstanding entry left", () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
+        awaitDelivered(environment);
+        assertFalse(spill(proxy).has("fault"), spill(proxy).toString());
+        for (String sid : spilledSids) {
+            assertNotNull(session(green, signingIn.id(), sid), "a session of the unreadable spill on GREEN: " + sid);
+        }
+    }
+
+    @Test
+    @Order(2)
     void writesOfAClusterBehindItsSpillConvergeOnceItCatchesUp() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
@@ -119,6 +192,34 @@ class SpillIT {
         }
         HttpResponse<String> retried = proxy.requestCutover("GREEN");
         assertFalse(retried.body().contains("BACKLOG_SPILLED"), retried.body());
+    }
+
+    // the queue IDs on BLUE's outstanding outbox entries, which only a purge or a restart of the controller changes
+    private static String outstandingIncarnations() {
+        return environment.queryBlueDatabase("SELECT DISTINCT coalesce(incarnation, '-') FROM switchyard_dispatch WHERE source_cluster = 'BLUE' ORDER BY 1").strip();
+    }
+
+    // flips bytes in the middle of GREEN's oldest spill segment, which the controller replaces when it opens the segment to read it back
+    private static void corruptOldestGreenSegment(GenericContainer<?> controller) {
+        TreeMap<Long, String> segments = new TreeMap<>();
+        try (InputStream archive = DockerClientFactory.instance().client().copyArchiveFromContainerCmd(controller.getContainerId(), SPILL_DIRECTORY).exec();
+                TarArchiveInputStream tar = new TarArchiveInputStream(archive)) {
+            for (TarArchiveEntry entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
+                Matcher name = GREEN_SEGMENT.matcher(entry.getName().substring(entry.getName().lastIndexOf('/') + 1));
+                if (name.matches() && entry.getSize() > 0) {
+                    segments.put(Long.parseLong(name.group(1)), name.group());
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        assertFalse(segments.isEmpty(), "a spill segment of GREEN");
+        String path = SPILL_DIRECTORY + "/" + segments.firstEntry().getValue();
+        byte[] segment = controller.copyFileFromContainer(path, InputStream::readAllBytes);
+        for (int i = segment.length / 4; i < segment.length; i += 256) {
+            segment[i] ^= (byte) 0xFF;
+        }
+        controller.copyFileToContainer(Transferable.of(segment, 0644), path);
     }
 
     private static String sid(JsonNode tokens) {

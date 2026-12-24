@@ -14,9 +14,12 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.releaseInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
@@ -27,6 +30,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
@@ -152,6 +158,210 @@ class SwitchRecoveryIT {
         } finally {
             backToBlue();
         }
+    }
+
+    /**
+     * R-TST-35, R-TST-30 and R-TST-39 around a sleep: the sleep clears BLUE's outstanding work instead of redelivering it, GREEN, offline at the
+     * sleep, returns still recording the ended epoch and is put to sleep, a controller without its state keeps both asleep, and after a wake
+     * another one adopts the wake before cloning, so that the fresh clone receives the new epoch's changes.
+     */
+    @Test
+    void aSleepEndsTheEpochsWorkAndAControllerWithoutItsStateFollowsTheSleepAndTheWake() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(blue);
+        awaitDelivered();
+        String owner = "user:" + user.id();
+        String userPath = REALM_PATH + "/users/" + user.id();
+        boolean greenPaused = false;
+        try {
+            ProxyNode proxy = environment.proxy();
+            green.pause();
+            greenPaused = true;
+            ObjectNode representation = (ObjectNode) blue.admin().get(userPath);
+            representation.put("firstName", "Unsent");
+            blue.admin().put(userPath, representation);
+            Await.until(TIMEOUT, "the controller accepts the change", () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState("BLUE", owner)));
+            Await.until(TIMEOUT, "GREEN is not ready", () -> !proxy.status().path("targets").path("GREEN").path("ready").asBoolean(true));
+
+            // the freeze stays until GREEN confirms the stop too, so this waits only for the sleep that BLUE committed
+            assertEquals(202, proxy.captureResponse("SLEEPING").statusCode());
+            Await.until(TIMEOUT, "BLUE sleeps", () -> "SLEEPING".equals(proxy.status().path("capture").asText()));
+            Await.until(TIMEOUT, "the sleep clears BLUE's work of the ended epoch",
+                    () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
+
+            ProxyNode asleep = environment.restartControllerWithoutState();
+            green.unpause();
+            greenPaused = false;
+            Await.until(TIMEOUT, "the new controller keeps both clusters asleep and puts GREEN to sleep", () -> {
+                JsonNode status = asleep.status();
+                return "SLEEPING".equals(status.path("capture").asText())
+                        && "SLEEPING".equals(status.path("targets").path("BLUE").path("capture").path("state").asText())
+                        && "SLEEPING".equals(status.path("targets").path("GREEN").path("capture").path("state").asText());
+            });
+            assertFalse("Unsent".equals(green.admin().get(userPath).path("firstName").asText()), "the ended epoch's change does not reach GREEN");
+
+            asleep.capture("RECORDING");
+            Await.until(TIMEOUT, "BLUE records", () -> "RECORDING".equals(asleep.status().path("targets").path("BLUE").path("capture").path("state").asText()));
+            ProxyNode awake = environment.restartControllerWithoutState();
+            Await.until(TIMEOUT, "the new controller adopts the wake before cloning", () -> "RECORDING".equals(awake.status().path("capture").asText()));
+            environment.recordAgain();
+            representation = (ObjectNode) blue.admin().get(userPath);
+            representation.put("firstName", "Woken");
+            blue.admin().put(userPath, representation);
+            Await.until(TIMEOUT, "the fresh clone receives the new epoch's change", () -> "Woken".equals(environment.greenNode().admin().get(userPath)
+                    .path("firstName").asText()));
+        } finally {
+            if (greenPaused) {
+                green.unpause();
+            }
+            environment.recordAgain();
+            backToBlue();
+        }
+    }
+
+    /**
+     * R-TST-30: repeated switches in one recording epoch, each after a change on the serving cluster, deliver every change, keep the session and
+     * never start another epoch on either cluster.
+     */
+    @Test
+    void repeatedSwitchesInOneEpochKeepEveryChangeTheSessionAndTheEpoch() {
+        ProxyNode proxy = environment.proxy();
+        String clientSecret = environment.secrets().clientSecret();
+        String secret = environment.secrets().switchyardSecret();
+        TestUser user = createUser(environment.blueNode());
+        awaitDelivered();
+        String epoch = SharedEnvironment.epoch();
+        assertNotNull(epoch);
+        String userPath = REALM_PATH + "/users/" + user.id();
+        Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        browser.openLoginForm();
+        String code = Browser.codeOf(browser.submitLoginForm(user.username(), user.password()));
+        String sid = code.split("\\.")[1];
+        JsonNode tokens = new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret);
+        try {
+            String serving = "BLUE";
+            for (int i = 1; i <= 4; i++) {
+                String target = serving.equals("BLUE") ? "GREEN" : "BLUE";
+                String firstName = "Switch" + i;
+                ObjectNode representation = (ObjectNode) node(serving).admin().get(userPath);
+                representation.put("firstName", firstName);
+                node(serving).admin().put(userPath, representation);
+                proxy.cutover(target);
+                assertEquals(firstName, node(target).admin().get(userPath).path("firstName").asText(), "the change before switch " + i + " reached " + target);
+                tokens = new Browser(proxy.publicUrl(), proxy.publicUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret);
+                assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session on " + target);
+                serving = target;
+            }
+            assertEquals(epoch, SharedEnvironment.epoch(environment.blueNode(), secret), "BLUE records the same epoch");
+            assertEquals(epoch, SharedEnvironment.epoch(environment.greenNode(), secret), "GREEN records the same epoch");
+        } finally {
+            backToBlue();
+        }
+    }
+
+    /**
+     * R-TST-35: a refused purge changes neither the queue nor the source's attempt, and an accepted purge of the queue of a cluster that is not ready
+     * makes the source send its outstanding change again, to the new queue, so the cluster receives it once it returns.
+     */
+    @Test
+    void anAcceptedPurgeRedeliversTheOutstandingChangeAndARefusedOneChangesNothing() {
+        ProxyNode proxy = environment.proxy();
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(blue);
+        awaitDelivered();
+        String owner = "user:" + user.id();
+        String userPath = REALM_PATH + "/users/" + user.id();
+        boolean greenPaused = false;
+        try {
+            green.pause();
+            greenPaused = true;
+            ObjectNode representation = (ObjectNode) blue.admin().get(userPath);
+            representation.put("firstName", "Purged");
+            blue.admin().put(userPath, representation);
+            Await.until(TIMEOUT, "the controller accepts the change", () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState("BLUE", owner)));
+            Await.until(TIMEOUT, "GREEN is not ready", () -> !proxy.status().path("targets").path("GREEN").path("ready").asBoolean(true));
+            String queued = incarnation("BLUE", owner);
+            assertFalse(queued.isEmpty(), "the change names the queue that accepted it");
+
+            var routed = proxy.purge("BLUE");
+            assertEquals(409, routed.statusCode(), routed.body());
+            assertTrue(routed.body().contains("PURGE_ROUTED_TARGET"), routed.body());
+            assertEquals(queued, incarnation("BLUE", owner), "a refused purge changes neither ID");
+
+            var purged = proxy.purge("GREEN");
+            assertEquals(200, purged.statusCode(), purged.body());
+            Await.until(TIMEOUT, "BLUE sends the change again to GREEN's new queue", () -> {
+                String incarnation = incarnation("BLUE", owner);
+                return !incarnation.isEmpty() && !queued.equals(incarnation);
+            });
+            green.unpause();
+            greenPaused = false;
+            Await.until(TIMEOUT, "GREEN receives the change after its return",
+                    () -> "Purged".equals(green.admin().get(userPath).path("firstName").asText()));
+            awaitDelivered();
+        } finally {
+            if (greenPaused) {
+                green.unpause();
+            }
+            backToBlue();
+        }
+    }
+
+    /**
+     * R-TST-33 with a real clone marker: a batch sealed in an epoch that a sleep ended, delivered only after a wake and a fresh clone, changes nothing
+     * on GREEN, neither does the same batch relabelled with the new epoch or a batch without an epoch, while a batch of the new epoch applies.
+     */
+    @Test
+    void aBatchDelayedAcrossSleepAndWakeOrRelabelledChangesNothingOnTheFreshClone() {
+        String key = environment.secrets().encryptionKey();
+        String secret = environment.secrets().switchyardSecret();
+        String version = E2eSettings.load().blueVersion();
+        String delayedUser = UUID.randomUUID().toString();
+        String currentUser = UUID.randomUUID().toString();
+        List<String> delayedObligations = List.of(UUID.randomUUID().toString());
+        List<String> currentObligations = List.of(UUID.randomUUID().toString());
+        String endedEpoch = SharedEnvironment.epoch();
+        assertNotNull(endedEpoch);
+        SwitchyardBatch delayed = Sealing.protectedBatch(key, ClusterName.BLUE, version, List.of(delayedUser), List.of(), endedEpoch, delayedObligations,
+                List.of(upsert(delayedUser, "delayed-" + delayedUser.substring(0, 8))));
+        try {
+            environment.proxy().capture("SLEEPING");
+            environment.recordAgain();
+            String epoch = SharedEnvironment.epoch();
+            assertNotNull(epoch);
+            assertFalse(endedEpoch.equals(epoch), "the wake starts a new epoch");
+            KeycloakNode green = environment.greenNode();
+            SwitchyardBatch current = Sealing.protectedBatch(key, ClusterName.BLUE, version, List.of(currentUser), List.of(), epoch, currentObligations,
+                    List.of(upsert(currentUser, "current-" + currentUser.substring(0, 8))));
+            Map<String, Integer> statuses = new LinkedHashMap<>();
+            statuses.put("delayed", SharedEnvironment.apply(green, secret, delayed).statusCode());
+            statuses.put("relabelled", SharedEnvironment.apply(green, secret, withEpoch(delayed, epoch)).statusCode());
+            statuses.put("missing", SharedEnvironment.apply(green, secret, withEpoch(current, null)).statusCode());
+            assertEquals(Map.of("delayed", 409, "relabelled", 422, "missing", 400), statuses);
+            assertEquals(404, green.admin().send("GET", REALM_PATH + "/users/" + delayedUser, "").statusCode(), "the delayed batch changes nothing");
+            assertEquals(404, green.admin().send("GET", REALM_PATH + "/users/" + currentUser, "").statusCode(), "a batch without an epoch changes nothing");
+            assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id IN ('" + delayedObligations.get(0)
+                    + "', '" + currentObligations.get(0) + "')").strip(), "a refused batch commits no receipt");
+
+            assertEquals(204, SharedEnvironment.apply(green, secret, current).statusCode());
+            assertEquals(200, green.admin().send("GET", REALM_PATH + "/users/" + currentUser, "").statusCode(), "a batch of the new epoch applies");
+        } finally {
+            environment.recordAgain();
+            backToBlue();
+        }
+    }
+
+    private static UserUpsert upsert(String userId, String username) {
+        return new UserUpsert(userId, username, username + "@example.org", true, "Sealed", "User", true, null, List.of(), 0, null, Map.of(), List.of(),
+                List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
+    }
+
+    private static SwitchyardBatch withEpoch(SwitchyardBatch batch, String epoch) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(),
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(), epoch,
+                batch.attemptId());
     }
 
     // the BLUE database sessions that wait for a lock on a dispatch row, one ID per line
