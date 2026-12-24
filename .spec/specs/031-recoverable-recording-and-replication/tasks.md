@@ -300,11 +300,20 @@ Default `verify` includes the module tests and the shared-environment continuati
   Done when: `ShutdownReportTest` covers recorded batches, parked keys of recorded changes, an administrator's resync and echoes, and an e2e test shows a graceful restart with an administrator's resync in the queue logs it as lost and everything else as recovered.
   Prerequisites: T-442.
 
+- [ ] **T-444 Drop the queued batches of an ended recording epoch.**
+  A sleep leaves the controller's queues as they are, so batches of the ended epoch wait for a cluster that will not return, keep `pending` above zero, and reach the next cluster started under that name, which refuses them as of another epoch and holds the new standby's queue behind retries until they expire as failed; the operations guide therefore makes a purge a required step after the sleep.
+  The sources clear the obligations of the ended epoch at the sleep (`R-TST-35`), so nothing waits for these batches any more.
+  Add `R-DLV-33`: WHEN a committed decision ends a recording epoch, or when a queued batch's epoch differs from the established one, THE controller SHALL discard that batch without delivering it, in memory and in its spill, together with the parked keys and failed batches of that epoch, and log one `INFO` line per cluster with their number and `seqId` range; a batch in delivery finishes first.
+  Keep the purge as an escape hatch for a stopped cluster's queue that fills up while recording, and the shutdown report (T-443) counts no batch of an ended epoch.
+  Make the purge optional in the operations guide: restate the purge section, change checklist step 11 to stopping the old cluster, with the check that its `pending` reaches `0` on its own, and update the reference, `docs/sandbox.md` and the release notes.
+  Done when: `InMemoryEventStoreTest` covers discarding in memory, in the spill and with a batch in delivery, and `SwitchRecoveryIT` shows that after a sleep both queues drain to `0` without a purge and a new wake with a fresh clone delivers only batches of the new epoch.
+  Prerequisites: T-443.
+
 - [ ] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
   Cover automatic recovery without unnecessary intervention, fresh clones, sleep, both directions, measured sizing, permissions, cleanup, unsupported restores, dead letters, spill repair and the distinct remedies for `L-32` and `L-50`.
   Done when: `dev/ci.sh compose kubernetes lint docs` passes in dedicated example environments, and the sandbox demonstrates recording without a standby and rebuilding without bypasses.
-  Prerequisites: T-437.
+  Prerequisites: T-437 and T-444.
 
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
@@ -317,6 +326,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Narrow `L-4` and `L-31`, retire `L-47` and verify the revised remedies for `L-32` and `L-50`.
   Retire `L-17`: a single-use record that could not be delivered now waits in its source's outbox, sealed, and goes again after a controller restart or a requeue of its dead letter, so no resync needs to find it by its hash; restate the operations guide and the threat model so that only a removed dead letter loses the record, and leave the drop behind a spill to `L-40`.
   Drop `L-4` from the README's limitations, as the sources send queued changes again after a controller restart, and change its introduction from five to the four that remain.
+  Drop the operations guide's section on refresh token rotation and the PRFAQ's sentence on it, and restate `R-DOC-1` without it: rotation just works, as the session carries its state and the outbox no longer loses an update, so the section's caveat about a lost update no longer applies; the constitution's note (`CA-13`) and `R-TST-13` stay.
   Review the feature's commits against [Keeping the documents current](../../../docs/development/keeping-docs-current.md), including README, PRFAQ, release notes, Keycloak follow-ups, personas, feedback, roadmap, slides, threat model and developer guide.
   Done when: documentation checks, phase verification and `java .github/scripts/CheckIds.java` pass, every requirement resolves and the specification, plan and tasks are accepted and frozen.
   Prerequisites: T-439 and all other tasks.
