@@ -11,7 +11,7 @@ import org.keycloak.switchyard.spi.store.DispatchStore;
 
 /**
  * Recovers the groups that the controller accepted into a queue but can no longer settle, from what a node report answers (R-SPI-107, R-SPI-117).
- * A new queue makes every group accepted into another one due again, page by page; a reply that finds the target ready and the direction idle
+ * A new queue makes every group accepted into another one due again, page by page, and a later reply repeats a sweep that failed; a reply that finds the target ready and the direction idle
  * makes due again the groups still queued in that queue that this node read before the report. Either way a group is rescheduled only if it is
  * still queued at the version read, so a group that an outcome settled meanwhile, or that another node rescheduled, stays as it is.
  */
@@ -32,6 +32,7 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
     private long polls;
     private long answeredUpTo;
     private String idleCursor;
+    private boolean sweepOwed;
 
     /**
      * @param epoch the current recording epoch, or {@code null} outside a recording cycle
@@ -83,9 +84,14 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
             // R-SPI-107: published before the sweep, so an acceptance that commits behind the sweep sees it and reschedules itself
             known = reply.queueId();
             idleCursor = null;
+            sweepOwed = true;
+        }
+        if (sweepOwed) {
+            // a sweep that fails, for example on a cancelled statement, is owed until a later reply completes it
             if (currentEpoch != null && sweep(currentEpoch, reply.queueId()) > 0) {
                 wake.run();
             }
+            sweepOwed = false;
             return;
         }
         // R-SPI-117: only a fresh reply for the queue and epoch the groups were read under proves they are stranded

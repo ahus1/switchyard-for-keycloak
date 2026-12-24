@@ -201,6 +201,15 @@ public class RoutingDecisions {
         if (Thread.holdsLock(cutoverRun.stateChange())) {
             return CompletableFuture.completedFuture(passNow());
         }
+        return passQueued();
+    }
+
+    /**
+     * As {@link #pass()}, but always queued behind the earlier passes, also when the caller holds {@link CutoverRun#stateChange()}:
+     * for a caller that holds another lock, such as the capture barrier under the membership, which the status must not wait for while a cluster does not answer.
+     * The caller must not wait for the result while it holds {@link CutoverRun#stateChange()}.
+     */
+    public CompletionStage<Map<ClusterName, CaptureState>> passQueued() {
         CompletableFuture<Map<ClusterName, Optional<CaptureRecord>>> next;
         synchronized (this) {
             if (executor == null || closed) {

@@ -528,6 +528,32 @@ class GroupDispatchTest {
         assertEquals(1, wakes[0], "the same queue again sweeps nothing");
     }
 
+    /** R-SPI-107: a sweep that fails, as one whose statement the database cancelled, is repeated by the next reply for the same queue. */
+    @Test
+    void aFailedSweepIsRepeatedByTheNextReply() {
+        String old = queuedIn("queue-1", 1).getFirst();
+        int[] wakes = {0};
+        boolean[] failing = {true};
+        QueueRecovery restarted = new QueueRecovery(SOURCE, () -> EPOCH, new GroupDispatch.Transactions() {
+            @Override
+            public <T> T call(Function<EntityManager, T> work) {
+                if (failing[0]) {
+                    throw new IllegalStateException("canceling statement due to user request");
+                }
+                return inTransaction(work);
+            }
+        }, clock::get, 2, () -> {
+        }, () -> wakes[0]++);
+
+        assertThrows(IllegalStateException.class, () -> restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false)));
+        assertEquals(DispatchState.QUEUED, row(old).getState());
+
+        failing[0] = false;
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false));
+        assertEquals(DispatchState.PENDING, row(old).getState());
+        assertEquals(1, wakes[0]);
+    }
+
     /**
      * R-SPI-117: only a fresh reply that finds the target ready and the direction idle retries the groups read before it, keeping their attempt
      * and obligations; an older reply, a busy direction or a settled group changes nothing, and two nodes reschedule a group once.

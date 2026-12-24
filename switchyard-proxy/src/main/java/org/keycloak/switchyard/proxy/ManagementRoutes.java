@@ -1107,10 +1107,9 @@ public class ManagementRoutes {
                 none ? Boolean.TRUE : null, progress.unknown().isEmpty() ? null : progress.unknown());
     }
 
+    // not under the state-change boundary as a whole: the change and its resumption take it themselves, and the push queued by the change needs it
     private void capture(RoutingContext ctx) {
-        synchronized (cutoverRun.stateChange()) {
-            changeCapture(ctx);
-        }
+        changeCapture(ctx);
     }
 
     /**
@@ -1204,7 +1203,7 @@ public class ManagementRoutes {
                     "wait until they apply it or are removed, then request again");
             return;
         }
-        LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
+        LOG.infof("Capture change by %s: %s -> %s", caller, outcome.previous(), next);
         // the push is awaited outside the state-change boundary; the release of a stop is persisted by the evaluation that follows
         if (result.push() != null) {
             try {
