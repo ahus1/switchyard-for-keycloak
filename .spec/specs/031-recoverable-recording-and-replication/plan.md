@@ -1038,7 +1038,7 @@ For a deferred session change insert its obligation **only in the transaction th
 The relay cannot see that obligation until the session change commits; an absent row before then is not evidence of logout.
 Bind related user work through the session's user dependency and preserve each actual transaction's group.
 Require the hook to cover inserts and removals, including bulk operations, as well as updates.
-Every insert, update and delete of a user or client session row, a timestamp-only update included, records a snapshot of its session in the writing transaction (`D-369`); events no longer add session obligations.
+Every insert, update and delete of a user or client session row, a timestamp-only update included, records a snapshot of its session in the writing transaction (`D-369`), except that a delete of a user session's row seals a `SESSION_LOGOUT` instead (`D-380`); events no longer add session obligations.
 Of the persister's bulk statements, which raise no row events, `updateLastSessionRefreshes` records one snapshot per session, `removeUserSessions` of a realm is refused while recording (`R-SPI-119`), `onUserRemoved` is covered by the user's `USER_DELETE`, `onClientRemoved` and `onRealmRemoved` by the freeze, and `removeExpired` needs nothing, as the target expires its own sessions.
 Where Keycloak writes session rows outside this hook, the preflight check of T-441 reports it once T-432 activates this capture: 26.6's batched session writes as an error that refuses a wake and a cutover (`R-PRE-20`), and online sessions kept only in memory, which write no rows, as a warning (`R-PRE-19`).
 A snapshot stores the `OutboxEntries.Snapshot` identifiers without a sealed header; a sealed item stores the sealed `SwitchyardItem` and a header with the schema version, realm name, source version, key ID and capture time; sealing runs before completion, so its failure fails the commit.
@@ -1410,6 +1410,12 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   The flag of no confirmations needs a known trend, so an unknown trend never reads as a stall.
   Rejected: one controller-side sample per refresh of the page, which depends on how often someone looks; the outbox count's difference, which a cap, a removal or a dead letter changes without progress; an exact equality for steady, which flips on every batch.
   Revisit if operators read a steady trend while a backlog visibly grows or shrinks, or a minute proves too short for nodes reporting every 30 seconds or more.
+- **D-380** Seal a `SESSION_LOGOUT` when the transaction deletes a user session's row, online or offline, and record no snapshot of that session in that transaction; a delete of a client session's row stays a snapshot, as it detaches a client and ends no session.
+  The snapshot of `D-369` is read when its group is sent, and an inbound `SESSION_SYNC` of the other cluster that an apply commits in between re-creates the deleted row under the same ID, so the read found a session and sent a `SESSION_SYNC`, no logout ever left, and the echo of `R-PRX-27` had nothing to clean up: the session stayed alive on both clusters (T-437, `FlowsIT` against a nightly of Keycloak 999).
+  The sealed logout leaves whatever the read finds, and its echo removes the session the apply re-created.
+  Keycloak removes a user session's row only with an entity delete (`JpaUserSessionPersisterProvider.removeUserSessionFromDatabase`, verified in 26.6.4, 26.8.3 and main), so the row event sees every single logout; the bulk statements stay as `D-369` lists them.
+  Rejected: re-reading under the guard and taking a session that a mirror wrote after the delete as absent, which needs the writer of each row and misreads a session the other cluster legitimately created; holding the apply of a session until the source's group is sent, which couples both directions; tombstones in the extension's tables, which would also make the echo unnecessary, are a follow-up feature with clearing by a watermark (roadmap, `L-56`).
+  Revisit if Keycloak deletes a user session's row with a bulk statement on a path that the freeze does not cover.
 
 ## Requirement → verification mapping
 

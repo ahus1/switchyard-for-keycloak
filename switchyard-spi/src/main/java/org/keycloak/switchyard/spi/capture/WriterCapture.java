@@ -4,6 +4,7 @@ package org.keycloak.switchyard.spi.capture;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -32,6 +33,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
@@ -173,6 +175,18 @@ public final class WriterCapture {
     public void sessionRow(SharedSessionContractImplementor source, String realmId, String userId, String sessionId, boolean offline) {
         if (sessionId != null && !mirrored(null)) {
             collector(source, null).snapshot(SessionSync.TYPE, realmId, userId, sessionId, offline);
+        }
+    }
+
+    /**
+     * A user session row that the transaction deleted, whose logout is sealed and replaces the snapshot of the session in the same transaction,
+     * as an apply of the other cluster's change can create the session again before the send would read it (D-380).
+     */
+    public void sessionRemoved(SharedSessionContractImplementor source, String realmId, String userId, String sessionId, boolean offline) {
+        if (sessionId != null && !mirrored(null)) {
+            Collector collector = collector(source, null);
+            collector.loggedOut.add(sessionId + "|" + offline);
+            collector.sealed(realmId, new SessionLogout(sessionId, userId, offline ? Boolean.TRUE : null), false);
         }
     }
 
@@ -396,6 +410,7 @@ public final class WriterCapture {
         private final Map<String, Snapshot> snapshots = new LinkedHashMap<>();
         private final List<Sealed> sealed = new ArrayList<>();
         private final Set<String> removed = new LinkedHashSet<>();
+        private final Set<String> loggedOut = new HashSet<>();
         private final Map<String, Integer> types = new HashMap<>();
         private volatile KeycloakSessionFactory factory;
         private KeycloakSession owner;
@@ -458,7 +473,8 @@ public final class WriterCapture {
             if (!sealedOnly) {
                 for (Snapshot snapshot : snapshots.values()) {
                     Snapshot resolved = resolve(em, snapshot);
-                    if (resolved == null || resolved.sessionId() == null && removed.contains(resolved.userId())) {
+                    if (resolved == null || resolved.sessionId() == null && removed.contains(resolved.userId())
+                            || resolved.sessionId() != null && loggedOut.contains(resolved.sessionId() + "|" + Boolean.TRUE.equals(resolved.offline()))) {
                         continue;
                     }
                     String obligationId = UUID.randomUUID().toString();

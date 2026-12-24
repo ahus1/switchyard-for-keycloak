@@ -9,12 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
@@ -27,10 +32,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakTransactionManager;
+import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
@@ -156,6 +165,69 @@ class WriterCaptureTest {
                 assertEquals(3, counter.counts(EPOCH).committed(), "R-STA-45: each obligation once, after the commit");
             }
         }
+    }
+
+    /** D-380: deleting a user session's row seals its logout, so an apply that re-creates the session before the send cannot turn it into a sync. */
+    @Test
+    void deletingAUserSessionRowSealsItsLogout() throws Exception {
+        String url = "jdbc:h2:mem:writer-logout-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (Connection keepAlive = DriverManager.getConnection(url)) {
+            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(keepAlive));
+            database.setDatabaseChangeLogTableName("DATABASECHANGELOG_SWITCHYARD");
+            database.setDatabaseChangeLogLockTableName("DATABASECHANGELOGLOCK_SWITCHYARD");
+            new Liquibase(SwitchyardJpaEntityProviderFactory.CHANGELOG, new ClassLoaderResourceAccessor(), database).update("");
+            try (Statement statement = keepAlive.createStatement()) {
+                statement.execute("CREATE TABLE TEST_REALM (ID VARCHAR(36) PRIMARY KEY, NAME VARCHAR(255))");
+                statement.execute("INSERT INTO TEST_REALM VALUES ('realm-a', 'a')");
+            }
+            // Liquibase leaves the connection without auto-commit
+            keepAlive.commit();
+            List<SwitchyardPayload> sealed = new ArrayList<>();
+            WriterCapture sealing = new WriterCapture(ClusterName.BLUE, "key", (realmName, epoch, obligationId, groupId, payload) -> {
+                sealed.add(payload);
+                return SwitchyardItem.of(payload, new byte[12], new byte[1], obligationId, groupId);
+            }, view::get, drain, counter, () -> 1_000, 0);
+            Configuration configuration = new Configuration().setProperty("hibernate.connection.url", url)
+                    .setProperty("hibernate.hbm2ddl.auto", "update")
+                    // the session entity's named queries name Keycloak entities that this schema leaves out
+                    .setProperty("hibernate.query.startup_check", "false");
+            SwitchyardJpaEntityProviderFactory.ENTITIES.forEach(configuration::addAnnotatedClass);
+            configuration.addAnnotatedClass(PersistentUserSessionEntity.class).addAnnotatedClass(TestRealm.class);
+            try (SessionFactory schema = configuration.buildSessionFactory()) {
+                WriterRowListener.register(schema, sealing);
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    PersistentUserSessionEntity row = new PersistentUserSessionEntity();
+                    row.setUserSessionId("s1");
+                    row.setRealmId("realm-a");
+                    row.setUserId("u1");
+                    row.setOffline("1");
+                    row.setData("{}");
+                    em.persist(row);
+                    em.getTransaction().commit();
+                }
+                view.set(RECORDING);
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    em.remove(em.find(PersistentUserSessionEntity.class, new PersistentUserSessionEntity.Key("s1", "1")));
+                    em.getTransaction().commit();
+                }
+                assertEquals(List.of(new SessionLogout("s1", "u1", Boolean.TRUE)), sealed);
+                try (EntityManager em = schema.createEntityManager()) {
+                    assertEquals(List.of(SessionLogout.TYPE), em.createQuery("SELECT o.kind FROM SwitchyardObligationEntity o", String.class)
+                            .getResultList(), "the logout replaces the snapshot of its session");
+                }
+            }
+        }
+    }
+
+    /** The realm name that sealing looks up, without Keycloak's realm entity and its associations. */
+    @Entity(name = "RealmEntity")
+    @Table(name = "TEST_REALM")
+    static class TestRealm {
+        @Id
+        String id;
+        String name;
     }
 
     private static SharedSessionContractImplementor source(EntityManager em) {
