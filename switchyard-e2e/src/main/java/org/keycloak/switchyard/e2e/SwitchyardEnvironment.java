@@ -1112,7 +1112,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase(Locale.ROOT) + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
                 + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
-        // the nightly is the pinned image index, so independent and rebuilt environments build from the same image (D-335)
         String baseImage = settings.keycloakImage(version);
         ImageFromDockerfile image = imageBuild(name)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar())
