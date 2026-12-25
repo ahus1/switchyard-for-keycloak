@@ -719,7 +719,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         synchronized (containers) {
             containers.remove(old);
         }
-        // a graceful stop, so the proxy logs the batches its shutdown discards (R-DLV-9)
+        // a graceful stop, which completes with its INFO line (R-LOG-11)
         DockerClientFactory.instance().client().stopContainerCmd(old.getContainerId()).withTimeout(30).exec();
         byte[] state = keepState ? old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes) : null;
         stoppedProxyLogs = old.getLogs();

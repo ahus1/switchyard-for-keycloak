@@ -17,6 +17,7 @@ import java.util.logging.SimpleFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.common.Role;
 
 class RoleStartupTest {
 
@@ -49,6 +50,20 @@ class RoleStartupTest {
 
     private static final Duration TIME = Duration.ofMillis(200);
     private int closed;
+
+    // R-LOG-11
+    @Test
+    void theCompletedShutdownLogsAtInfoWithTheRoleInstanceAndVersion() {
+        RoleStartup.completion = RoleStartup.completionLine(Role.PROXY, "pod-1", "0.6.0");
+        RoleStartup.onShutdownComplete(new Object());
+        RoleStartup.completion = RoleStartup.completionLine(Role.CONTROLLER, null, "0.6.0");
+        RoleStartup.onShutdownComplete(new Object());
+        RoleStartup.completion = null;
+
+        assertEquals(List.of(Level.INFO, Level.INFO), records.stream().map(LogRecord::getLevel).toList());
+        assertEquals(List.of("Completed the graceful shutdown of the proxy role, instance pod-1, version 0.6.0",
+                "Completed the graceful shutdown of the controller role, version 0.6.0"), records.stream().map(LogRecord::getMessage).toList());
+    }
 
     @Test
     void aConfirmedDepartureLogsAtInfoWithTheProxy() {

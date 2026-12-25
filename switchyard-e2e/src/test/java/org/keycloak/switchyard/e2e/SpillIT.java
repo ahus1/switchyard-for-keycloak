@@ -119,7 +119,7 @@ class SpillIT {
 
         // 4. a controlled restart: BLUE's outbox sends the batches of the unreadable spill again
         ProxyNode proxy = environment.restartProxy();
-        assertTrue(environment.stoppedProxyLogs().contains("Shutdown discards the queue of GREEN"), "the shutdown line of GREEN");
+        assertTrue(environment.stoppedProxyLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
         Await.until(TIMEOUT, "BLUE's outbox has no outstanding entry left", () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
         awaitDelivered(environment);
         assertFalse(spill(proxy).has("fault"), spill(proxy).toString());

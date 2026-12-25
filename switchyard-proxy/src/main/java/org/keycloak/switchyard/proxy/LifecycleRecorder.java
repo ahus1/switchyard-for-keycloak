@@ -6,7 +6,6 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
-import org.keycloak.switchyard.proxy.queue.ShutdownReport;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
@@ -39,7 +38,6 @@ public class LifecycleRecorder {
         states.recordStart(version, hash);
     }
 
-    /** Runs before {@link ShutdownReport#onShutdown()}, which reports the batches that the shutdown discards. */
     void onStop() {
         try {
             states.recordStop(cutoverRun.counters());

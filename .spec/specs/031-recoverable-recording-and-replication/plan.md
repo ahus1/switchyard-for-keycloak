@@ -1102,6 +1102,17 @@ Tests: `DispatcherTest.reportsKeepTheProcessIdentityAndIncreaseTheirSequence` re
 
 Results: the common module installs (3 s), the extension's module verify passes (35 s), the controller's (3:28 min), `dev/ci.sh lint docs` passes (1:57 min) and `CheckIds` passes; `git grep` finds the counts only in the 0.4.0 release notes and the specifications.
 
+### T-449 Remove the shutdown report
+
+`ShutdownReport`, the store's `discardReport` with its `DiscardReport`, and the spill's count of batches with an attempt, which only the report read, are gone, with `ShutdownReportTest` and the report's case in `SpillTest` (`R-DLV-9` withdrawn, `R-PRX-52` restated).
+Each role logs `Completed the graceful shutdown of the … role` at `INFO`, with its version and, for a public proxy, its instance (`R-LOG-11`): `RoleStartup.onStop` composes the line and a static observer of `@Destroyed(ApplicationScoped.class)` logs it once every service has closed.
+The remedy of an unreadable spill no longer says to follow the shutdown line, in the log line, the `SPILL_FAULT` refusal, the status page and the example alert: the clusters send the unread batches again after the restart.
+The operations guide's controller restart section loses the report's example and its echoes, the runbook's counters no longer list a batch discarded on shutdown (`R-DOC-26`), and the reference, the architecture guide, the code map and the release notes follow.
+
+Tests: `RoleStartupTest.theCompletedShutdownLogsAtInfoWithTheRoleInstanceAndVersion` (both roles); `FederatedUsersIT` and `SpillIT` find the controller's completion line after a graceful restart and still see the discarded changes arrive; `SpillTest` keeps the purge's and the reader's assertions with the queue's statistics.
+
+Results: the controller's module verify passes (3:17 min); `FederatedUsersIT` and `SpillIT` pass (3:25 min with `-Pextended`).
+
 ## Design
 
 ### Durable records in `switchyard-spi`

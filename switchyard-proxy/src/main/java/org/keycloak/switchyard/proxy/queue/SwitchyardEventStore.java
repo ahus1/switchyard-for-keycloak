@@ -187,23 +187,6 @@ public interface SwitchyardEventStore {
         return false;
     }
 
-    /**
-     * What a shutdown discards of the target, for its line (R-DLV-9): the batches in memory, those in delivery and the spilled ones; empty when it has none.
-     * It reads the counters and the ends of the queue and of the spill, no file and no batch.
-     */
-    default Optional<DiscardReport> discardReport(ClusterName target) {
-        return Optional.empty();
-    }
-
-    /**
-     * The batches of a target that a shutdown discards: all open ones in memory, of which {@code inDelivery} are claimed, and the spilled ones; {@code bytes} counts the batches in memory and the spilled ones,
-     * and the range of {@code seqId}s and the time the oldest was queued cover all of them (null without any batch);
-     * {@code echoes} of them carry no attempt, as the controller queued them back to the cluster that made the change (R-PRX-27, R-DLV-9).
-     */
-    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt,
-            long echoes) {
-    }
-
     /** Called with the target after the spill's reader has added a batch to its memory, so its delivery picks the batch up; not under the queue's lock. */
     default void onReadBack(Consumer<ClusterName> listener) {
     }

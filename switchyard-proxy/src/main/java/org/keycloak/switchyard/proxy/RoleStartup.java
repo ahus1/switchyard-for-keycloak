@@ -16,6 +16,7 @@ import io.quarkus.runtime.StartupEvent;
 import io.quarkus.runtime.shutdown.ShutdownConfig;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Destroyed;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
@@ -34,7 +35,6 @@ import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
 import org.keycloak.switchyard.proxy.queue.OutcomeCallbacks;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
-import org.keycloak.switchyard.proxy.queue.ShutdownReport;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.routing.ControllerHoldCaller;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
@@ -118,8 +118,6 @@ class RoleStartup {
     @Inject
     Instance<LifecycleRecorder> lifecycle;
     @Inject
-    Instance<ShutdownReport> shutdownReport;
-    @Inject
     Instance<WriteGate> gate;
     @Inject
     Instance<RequestHold> hold;
@@ -181,14 +179,17 @@ class RoleStartup {
         }
     }
 
-    // Runs before the services' own shutdown, so the report of discarded batches comes after the stop record
+    /** The completion line of the running role, which {@link #onShutdownComplete} logs once every service has closed (R-LOG-11). */
+    static volatile String completion;
+
+    // Runs before the services' own shutdown
     void onStop(@Observes @Priority(2000) ShutdownEvent event) {
+        completion = completionLine(config.role(), config.role() == Role.PROXY ? instanceId(config) : null, version);
         switch (config.role()) {
             case CONTROLLER -> {
                 LOG.infof("Shutting down the controller role, version %s", version);
                 create(automaticPreflight).close();
                 create(lifecycle).onStop();
-                create(shutdownReport).onShutdown();
             }
             case PROXY -> {
                 Supplier<Duration> remaining = shutdownBudget.departure();
@@ -198,6 +199,21 @@ class RoleStartup {
                 depart(instanceId(config), remaining, controllerClient::depart, controllerClient::close);
             }
         }
+    }
+
+    /** Static, as the application context and this bean are gone when it runs. */
+    static void onShutdownComplete(@Observes @Destroyed(ApplicationScoped.class) Object event) {
+        String line = completion;
+        if (line != null) {
+            LOG.info(line);
+        }
+    }
+
+    static String completionLine(Role role, String instance, String version) {
+        return switch (role) {
+            case CONTROLLER -> "Completed the graceful shutdown of the controller role, version %s".formatted(version);
+            case PROXY -> "Completed the graceful shutdown of the proxy role, instance %s, version %s".formatted(instance, version);
+        };
     }
 
     private void startController() {

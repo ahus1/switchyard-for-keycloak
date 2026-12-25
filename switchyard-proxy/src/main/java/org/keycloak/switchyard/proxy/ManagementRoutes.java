@@ -752,7 +752,7 @@ public class ManagementRoutes {
                         + captures.observed(cluster).report().record().state() + ", not RECORDING",
                         "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
                 case SPILL_FAULT -> refusal.conflict(StatusCode.SPILL_FAULT, "the spill of cluster " + cluster + " cannot be read: " + store.stats(cluster).spillFault().cause(),
-                        "inspect the controller's log, correct the cause, then restart the controller and follow its shutdown line, then request again");
+                        "inspect the controller's log, correct the cause, then restart the controller, then request again");
                 case BACKLOG_SPILLED -> {
                     TargetStats spilled = store.stats(cluster);
                     refusal.conflict(StatusCode.BACKLOG_SPILLED, "cluster " + cluster + " has " + spilled.spilledBatches() + " spilled batches",
