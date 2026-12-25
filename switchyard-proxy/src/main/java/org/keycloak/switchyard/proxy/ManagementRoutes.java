@@ -194,8 +194,9 @@ public class ManagementRoutes {
         router.post("/q/switchyard/nodes")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
                 .handler(this::nodeReport);
-        router.get("/q/switchyard/status").handler(this::status);
-        router.get("/").handler(this::statusPage);
+        // both take the membership lock, which a capture commit holds while it waits for a cluster, so they must not block the event loop
+        router.get("/q/switchyard/status").blockingHandler(this::status, false);
+        router.get("/").blockingHandler(this::statusPage, false);
         router.get(LOGO_PATH).handler(ctx -> image(ctx, LOGO));
         router.get(COMPACT_LOGO_PATH).handler(ctx -> image(ctx, COMPACT_LOGO));
         router.get(FAVICON_PATH).handler(ctx -> image(ctx, FAVICON));
