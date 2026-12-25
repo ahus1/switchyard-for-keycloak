@@ -127,7 +127,7 @@ This is the one path through an upgrade, in the order you act, from installing t
 Each step says how to check that it worked, and links to its details.
 The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a-rollback) walks through the same steps with `curl`.
 
-1. **Check the preconditions**: one URL per cluster behind a load balancer that routes only to ready nodes, the freeze, TLS, and a queue large enough for the time a clone takes.
+1. **Check the preconditions**: one URL per cluster behind a load balancer that routes only to ready nodes, the freeze, TLS, a queue large enough for the time a clone takes, and database space for the outbox of each cluster.
    Check: each item of [Preconditions](#preconditions) holds for your deployment.
 2. **Block the extension's endpoints** in every load balancer that reaches Keycloak without the proxy, before any node starts with the extension, see [Block the extension's endpoints](#block-the-extensions-endpoints).
    Check: `/realms/master/switchyard/capture` answers `404` or `403` from outside.
@@ -140,7 +140,7 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
 5. **Wake Switchyard** with the capture state `RECORDING`, and wait until the status shows that all nodes record, see [Wake before an upgrade](#wake-before-an-upgrade).
    Check: the status shows `capture` `RECORDING`, `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`, and `cloneReady` `true`.
 6. **Clone `BLUE`'s database and start `GREEN`** on it, with the extension and the cluster name `GREEN`, see step 2 of the [cutover procedure](#cutover).
-   Check: the status shows `GREEN` `ready`, with its `keycloakVersion` the new version, `pending` `0` and `failed` `0`, and both clusters' `capture.outbox` with `pending` and `deadLetters` `0`.
+   Check: the status shows `GREEN` `ready`, with its `keycloakVersion` the new version, `pending` near `0` and `failed` `0`, and both clusters' `capture.outbox` with `deadLetters` `0` and only the few `pending` entries of the latest changes.
    Optionally, choose the [direct route](#the-route-of-replication) now, so a restart of the controller until the switch loses no change.
 7. **Switch** by requesting the mode `GREEN`; the mode becomes `DRAINING_TO_GREEN` for the drain time, and the proxy then switches by itself.
    Check: the status shows the mode and `cutover`; new logins reach `GREEN`.
@@ -251,6 +251,38 @@ The batches in the spill files take no heap: the controller keeps only a few cou
 The files don't count against the heap, but the operating system caches what the controller writes, and in a container with a memory limit that cache counts against the limit.
 Leave room in the limit beyond the heap for it, for example 1 GB; with too little, single writes stall for a few hundred milliseconds while the cache is written back, which the alert `SwitchyardSpillWriteSlow` shows.
 Check the heap with the JVM's metrics while the queue is full in memory, for example `jvm_memory_used_bytes{area="heap"}` and `jvm_gc_pause_seconds`, see [Metrics](#metrics).
+
+### Size the outbox
+
+While Switchyard records, each cluster's database keeps an [outbox](#the-outbox) entry for each change until the other cluster has applied it, and the other cluster's database keeps a receipt of each change it applied until Switchyard sleeps. <!-- R-DOC-67 -->
+Plan the space for both in each cluster's database, as a full database fails the users' requests.
+
+The outbox grows for as long as the other cluster does not take its entries, so size it for the longest such time you expect:
+
+- from the wake until `GREEN`, started on the clone, has caught up, which includes the time to clone `BLUE`'s database and to start `GREEN`;
+- an outage of the other cluster or of the controller;
+- after a cutover, the time that the cluster you left stays stopped, for example for an upgrade, while you still want it as the target of a rollback.
+
+Receipts grow for the whole recording cycle, by one for each change that the cluster applied, however short the outbox stays.
+
+Measure the growth on your own traffic: wake Switchyard while only `BLUE` runs, and read the size of the tables `SWITCHYARD_OUTBOX`, `SWITCHYARD_DISPATCH` and `SWITCHYARD_OWNER` twice, for example an hour apart, on PostgreSQL with `SELECT pg_size_pretty(sum(pg_total_relation_size(c.oid))) FROM pg_class c WHERE c.relname IN ('switchyard_outbox', 'switchyard_dispatch', 'switchyard_owner');`.
+Their growth per hour times the hours of the longest interruption, with a margin, for example twice that, is the space the outbox needs.
+Without a measurement, plan with about 2.2 KB per outbox entry and 300 bytes per receipt on PostgreSQL, indexes included, as measured with sessions in the sandbox, and read the changes per second from `switchyard_outbox_written_total`.
+Count changes, not requests: a login writes about one entry, while a token refresh writes one only when Keycloak writes the session to the database, which in the sandbox was rare for refreshes a few seconds apart.
+For example, at 100 changes per second, a day without delivery needs about 100 × 86,400 × 2.2 KB, about 19 GB of outbox, and a week of receipts about 100 × 604,800 × 300 bytes, about 18 GB.
+
+Watch on both clusters while Switchyard records:
+
+- the free space of each database, with your database's monitoring;
+- the age of the oldest pending entry, `switchyard_outbox_oldest_pending_age_seconds`, and the alert `SwitchyardOutboxPendingTooOld`;
+- the growth of `switchyard_outbox_entries{status="pending"}`, and `targets.<cluster>.capture.progress.trend` in the status, which is `growing` while the other cluster takes fewer entries than the cluster writes.
+
+Before the space runs out, add storage to the database.
+If you give up the upgrade, or no longer need the rollback, put Switchyard to sleep instead, while the database can still commit: the nodes then delete the cycle's entries and receipts, see [Sleeping and recording](#sleeping-and-recording).
+If the database is full, add storage first: Keycloak's own writes fail, so users cannot sign in, and deleting entries needs writes too, so neither a sleep nor the removal of dead letters frees space until the database can write again.
+
+Keep `switchyard.drain.max-backlog` at its default of 100,000 or at most about a million.
+A switch counts the outbox entries of the cluster it leaves before it moves the traffic; at a million entries this takes about 4 seconds of the 10 seconds that a switch may take to begin, and with more it does not finish in time.
 
 ### Keep online sessions in the database
 
@@ -662,9 +694,41 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
    Until then, `BLUE` shows `CLONE_NOT_READY`, and `cloneReadiness` says what Switchyard waits for, such as the nodes that have not confirmed, or `oldestTransactionMillis`, the age of the oldest transaction that holds the mark.
    The status page shows the same progress without the names of the nodes.
    A clone taken before the mark does not count: the controller does not deliver to a cluster started on it, and you clone again.
+   Without membership views, when `cloneReadiness` shows `fallback` `true`, Switchyard knows only the nodes that report; compare the nodes under `targets.BLUE.nodes` with the nodes of your deployment, as a node that never reports may not record, and its changes reach neither the outbox nor `GREEN`.
+   On a database other than PostgreSQL, Switchyard does not wait for the transactions that started before the wake, see [Databases other than PostgreSQL](#databases-other-than-postgresql).
 5. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
    `GREEN` starts in `BLUE`'s capture state and records from its first request.
-   The batches that the controller queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
+   The changes since the wake that the clone does not hold wait in `BLUE`'s outbox and the controller's queue, and reach `GREEN` once it is ready.
+
+A change that a node made before it recorded, in a transaction that commits after the clone's snapshot, is neither in the clone nor in the outbox; that is what the wait for `cloneReady` prevents.
+
+#### Databases other than PostgreSQL
+
+On PostgreSQL, `cloneReady` waits until every transaction that started before the wake has ended.
+On other databases, the marker does not check it: note the time when the status first shows `cloneReady` `true`, and before you clone, check in the database that no transaction that started before that time, in the database's clock, is still open:
+
+| Database | Open transactions with their start |
+|---|---|
+| MySQL, MariaDB | `SELECT trx_id, trx_started FROM information_schema.innodb_trx ORDER BY trx_started;` |
+| Oracle | `SELECT s.sid, s.username, t.start_date FROM v$transaction t JOIN v$session s ON s.taddr = t.addr ORDER BY t.start_date;` |
+| SQL Server | `SELECT transaction_id, transaction_begin_time FROM sys.dm_tran_active_transactions ORDER BY transaction_begin_time;` |
+
+If one started earlier, wait until it ends, or end it, and check again.
+
+### Rebuild the standby
+
+While Switchyard records, you can rebuild the standby, here `GREEN`, from a fresh clone of `BLUE`'s database, as long as `GREEN` has not served users since the wake, for example after a failed start or to try another version. <!-- R-CAP-29 -->
+
+1. Stop every node of `GREEN`, and keep them stopped: a node of the old `GREEN` that still runs takes changes that the new database does not get.
+2. Check that the status still shows `cloneReady` `true`.
+3. Clone `BLUE`'s database and start `GREEN` on it, as in step 5 of [Wake before an upgrade](#wake-before-an-upgrade).
+
+Switchyard accepts the new clone in the same recording cycle, so you don't wake it again; the clone-ready, catch-up and cutover checks apply as for the first clone.
+Once `GREEN` has served users, its database holds changes that `BLUE`'s does not, so don't rebuild it; wait until both outboxes are empty, put Switchyard to sleep, and wake it again before you clone.
+
+Never restore an older snapshot of `GREEN`, such as a backup or an earlier clone, instead of taking a fresh clone.
+It lacks changes that Switchyard already delivered to `GREEN`, and Switchyard does not send them again.
+Switchyard cannot reliably tell an older snapshot of the same recording cycle from the current database, so it delivers to it as usual, and the users and sessions it lacks differ without a warning.
 
 The controller refuses a request that starts a switch while either cluster does not report `RECORDING`.
 
@@ -1102,7 +1166,7 @@ After a sleep you need no purge: the controller discards the batches of the reco
 While Switchyard records, the controller keeps the batches queued for a cluster that is gone, so that they reach it when it returns.
 
 Purge a cluster's queue while Switchyard records only when the cluster will not return and its queue fills up: stop the cluster, wait until the status shows it as not ready, and purge.
-Never purge the queue of a cluster that you cloned since the last wake and still need: its batches bring it up to date with the changes the clone does not hold.
+A purge loses no change: each one stays in the outbox of the cluster that recorded it, which sends it again, so the queue fills again while that cluster records.
 To purge `BLUE`'s queue:
 
 ```shell
@@ -1398,7 +1462,7 @@ The reference lists [all log messages](reference.md#log-messages) that ask for a
 
 The counters of the status JSON fall into three kinds:
 
-- **Missing until you act**: `failed`, batches the other cluster refused or the controller gave up, listed in `failedBatches`, the latest 100 of them, whose changes wait as dead letters in the outbox of the cluster that recorded them; an outbox's dead letters; and, outside the counters, a resync that the controller discarded on shutdown.
+- **Missing until you act**: `failed`, batches the other cluster refused or the controller gave up, listed in `failedBatches`, the latest 100 of them, whose changes wait as dead letters in the outbox of the cluster that recorded them; and an outbox's dead letters.
   The other cluster misses these changes until you fix the cause and [requeue the dead letters](#dead-letters), or [resync](#failed-dispatches-and-resync) them from the active cluster.
 - **Delayed**: `pending` and `inFlight`, batches on their way; the controller delivers them once the cluster is ready, in order; `rejected`, batches the controller refused because the queue was full; batches that the controller lost when it restarted; and an outbox's pending entries, which its nodes send, or send again, until the other cluster has applied them.
 - **Superseded on purpose**: `droppedItems`, session updates that a later sign-out replaced; nothing to do.
@@ -1455,14 +1519,15 @@ Established proxies keep serving when the controller is unavailable, but keep th
 During a drain, requests can bypass the hold if the controller cannot answer, and a request may reach a cluster before a change it needs.
 The controller's queue and switch coordination remain unavailable.
 
+Meanwhile, the clusters keep every change in their [outbox](#the-outbox), so nothing is lost; on the proxy route, the changes wait there until a controller answers again.
 Restore the controller with its state volume if possible, after ensuring the old controller cannot run or write it.
-Then follow [After a controller restart](#after-a-controller-restart) for any queued changes that may have been lost.
+Then watch it catch up as [After a controller restart](#after-a-controller-restart) describes; the outboxes send the changes again by themselves.
 If the state volume is lost, the replacement may not know established proxies that still serve, including isolated ones.
 Before relying on it, check every proxy and restore its connection, or ensure it cannot serve or resume serving; do not assume the replacement knows about an absent proxy.
-Recover the correct mode as described below, and reconcile the lost queue.
+Recover the correct mode as described below.
 
 If no public proxy can serve, bypass them at the load balancer or DNS name and send traffic to the active cluster. <!-- R-DOC-36 -->
-Logins in progress must start again, and the other cluster is not a safe switch or rollback target until changes are reconciled.
+Logins in progress must start again, and the other cluster is not a safe switch or rollback target until a controller runs again and both clusters' outboxes have sent what they hold.
 
 ### A controller that points at the wrong cluster
 
@@ -1472,7 +1537,7 @@ Instead, decide which cluster holds the current state of your users:
 
 1. Stop the controller safely, and check or fence every established proxy so none can keep serving stale routing; a controller without its state file may not know all of them.
 2. Remove the controller's [state file](#the-state-file), or use a new state directory, and start one controller with `switchyard.initial-mode` set to `BLUE` or `GREEN`, the cluster that holds the current state.
-3. Reconnect or start the proxies, check their applied state in the status, and continue as after a [controller restart](#after-a-controller-restart): the restart loses the queue, so clone again or resync the users who changed since.
+3. Reconnect or start the proxies, check their applied state in the status, and continue as after a [controller restart](#after-a-controller-restart): the clusters send the changes that the lost queue held again from their outboxes.
 
 ### A full state volume
 
@@ -1528,7 +1593,7 @@ The verdict is `ATTENTION` with `OUTBOX_PENDING` only when the entries stall whi
 The [metrics](#metrics) and the [alerts](#the-alerts) show the same, with the counts capped at one more than `switchyard.drain.max-backlog`.
 A pending entry is only delayed: it is sent once its destination is ready.
 A switch waits only until the controller has accepted the entries, and refuses with `OUTBOX_NOT_ACCEPTED` if one remains after 10 seconds, or at once with `BACKLOG_TOO_LARGE` when a cluster has more than `switchyard.drain.max-backlog` entries, see [Cutover](#cutover).
-The outbox only grows while the other cluster does not take its entries; plan the database's space for the changes of the time `GREEN` may be down.
+The outbox only grows while the other cluster does not take its entries; plan the database's space as [Size the outbox](#size-the-outbox) shows.
 
 When Switchyard sleeps, the nodes delete the entries of the recording cycle that ended, dead letters included, so the next wake starts with an empty outbox.
 
