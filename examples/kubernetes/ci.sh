@@ -168,8 +168,20 @@ ready BLUE
 
 # one node per cluster, which records once the capture state is stored
 echo "Waking Switchyard …"
-manage --fail-with-body -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9443/q/switchyard/capture
-echo
+# a node's report that arrives late, such as the first after its start, refuses the wake until its next report (R-PRE-17)
+for attempt in $(seq 1 10); do
+  answer="$(manage -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9443/q/switchyard/capture)"
+  echo "$answer"
+  code="${answer##*$'\n'}"
+  if [ "${code:0:1}" = 2 ]; then
+    break
+  fi
+  if [ "$code" != 409 ] || ! grep -q '"CLOCK_DIFFERS"' <<<"$answer" || [ "$attempt" = 10 ]; then
+    echo "the wake was refused" >&2
+    exit 1
+  fi
+  sleep 3
+done
 # a clone taken before the database is marked ready to clone never receives changes (R-CAP-27)
 for _ in $(seq 1 150); do
   manage "https://localhost:9443/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q '"cloneReady":true' && break
