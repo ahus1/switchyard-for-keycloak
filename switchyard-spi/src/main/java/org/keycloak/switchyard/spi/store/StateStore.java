@@ -12,6 +12,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.RoutingDecision;
+import org.switchyardforkeycloak.spi.store.SwitchyardDecisionFenceEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
@@ -48,24 +49,45 @@ public final class StateStore {
     }
 
     /**
+     * Raises the fenced generation to at least {@code generation}, so that no commit or copy at or below it is stored any more, and reads the
+     * stored state under the same lock as a commit; the controller resolves an uncertain commit from this read (R-PRX-163).
+     */
+    public static Optional<CaptureRecord> fence(EntityManager em, long generation) {
+        if (generation < 1) {
+            throw new IllegalArgumentException("A fence needs a positive generation");
+        }
+        SwitchyardDecisionFenceEntity fence = lockFence(em);
+        if (generation > fence.getGeneration()) {
+            fence.setGeneration(generation);
+            em.flush();
+        }
+        return read(em);
+    }
+
+    /**
      * Commits the decision under the row's lock unless a higher generation is stored, or the same generation with other content.
      * At its commit site a recording decision adopts its epoch only from sleeping and only on its destination, the cluster that commits the
      * wake; within the running epoch it keeps the active source and marker. A copy stores the generation, destination, route and drain, but
      * keeps the local capture mode, epoch, active source and marker unless it carries the local epoch. Sleep clears the epoch, the active source
      * and clone readiness, and keeps the destination with the new generation; it ends a running epoch only when it names it as the ended epoch,
-     * so a delayed sleep for an earlier cycle is stale (R-CAP-28, R-CAP-32). A commit that starts or ends an epoch locks every epoch guard stripe
+     * so a delayed sleep for an earlier cycle is stale (R-CAP-28, R-CAP-32). A generation at or below the fenced one is stale (R-PRX-163). A commit that starts or ends an epoch locks every epoch guard stripe
      * in order, so no apply that checked the old epoch under its stripe is still running.
      *
      * @throws IllegalArgumentException for a decision that is not well formed
      */
     public static Result commit(EntityManager em, RoutingDecision decision, Site site, ClusterName self, long now) {
         validate(decision);
+        // the fence's lock comes first, so a fence and a commit are ordered even before the cluster stores a decision
+        long fenced = lockFence(em).getGeneration();
         SwitchyardStateEntity entity = em.find(SwitchyardStateEntity.class, SwitchyardStateEntity.SINGLETON, LockModeType.PESSIMISTIC_WRITE);
         if (entity != null) {
             em.refresh(entity, LockModeType.PESSIMISTIC_WRITE);
             if (decision.generation() < entity.getGeneration()) {
                 return new Result(Outcome.STALE, toRecord(entity));
             }
+        }
+        if (decision.generation() <= fenced) {
+            return new Result(Outcome.STALE, entity == null ? null : toRecord(entity));
         }
         Fields stored = entity == null ? null : Fields.of(entity);
         if (decision.captureState() == CaptureState.SLEEPING && stored != null && stored.epoch() != null && decision.endedEpoch() != null
@@ -140,6 +162,16 @@ public final class StateStore {
         if (recording && decision.endedEpoch() != null) {
             throw new IllegalArgumentException("Only a sleeping decision ends an epoch");
         }
+    }
+
+    private static SwitchyardDecisionFenceEntity lockFence(EntityManager em) {
+        SwitchyardDecisionFenceEntity fence = em.find(SwitchyardDecisionFenceEntity.class, SwitchyardDecisionFenceEntity.SINGLETON,
+                LockModeType.PESSIMISTIC_WRITE);
+        if (fence == null) {
+            throw new IllegalStateException("The changelog inserts the decision fence; it is missing");
+        }
+        em.refresh(fence, LockModeType.PESSIMISTIC_WRITE);
+        return fence;
     }
 
     // in stripe order, the same order as every other taker of more than one stripe

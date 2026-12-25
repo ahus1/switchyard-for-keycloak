@@ -88,8 +88,8 @@ public final class FakeCluster {
                 if (cut.handle(request)) {
                     return;
                 }
-                if (request.path().equals(FakeDecisions.PATH)) {
-                    if (request.method().name().equals("POST")) {
+                if (request.path().startsWith(FakeDecisions.PATH)) {
+                    if (request.method().name().equals("POST") && request.path().equals(FakeDecisions.PATH)) {
                         postsArrived.incrementAndGet();
                         postHold.thenRun(() -> decisions.handle(request, body));
                     } else {

@@ -18,7 +18,8 @@ import org.keycloak.switchyard.common.RoutingDecision;
 
 /**
  * The extension's decision route for stub clusters, with the rules of its {@code StateStore}: a lower generation is stale, the same generation with other
- * content conflicts, and a conditional sleep stores only while the cluster records the epoch it ends (R-PRX-157, R-CAP-32).
+ * content conflicts, a fenced generation is stale, and a conditional sleep stores only while the cluster records the epoch it ends (R-PRX-157, R-CAP-32,
+ * R-PRX-163).
  * A copy keeps a standby's capture state unless it is a sleep.
  */
 public final class FakeDecisions {
@@ -30,6 +31,9 @@ public final class FakeDecisions {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private volatile RoutingDecision stored;
+    private long fenced;
+    /** Each generation fenced, in order. */
+    public final List<Long> fences = new CopyOnWriteArrayList<>();
     /** Each decision posted, in order, with its site. */
     public final List<String> sites = new CopyOnWriteArrayList<>();
     public final List<RoutingDecision> posts = new CopyOnWriteArrayList<>();
@@ -58,11 +62,19 @@ public final class FakeDecisions {
 
     /** Answers a request to the decision route and returns true, or returns false for any other path. */
     public boolean handle(HttpServerRequest request, Buffer body) {
-        if (!request.path().equals(PATH)) {
+        boolean fence = request.path().equals(PATH + "/fence");
+        if (!request.path().equals(PATH) && !fence) {
             return false;
         }
         try {
-            if (request.method().name().equals("GET")) {
+            if (fence) {
+                long generation = Long.parseLong(request.getParam("generation"));
+                fences.add(generation);
+                synchronized (this) {
+                    fenced = Math.max(fenced, generation);
+                }
+            }
+            if (fence || request.method().name().equals("GET")) {
                 RoutingDecision current = stored;
                 if (current == null) {
                     request.response().setStatusCode(404).putHeader("Content-Type", "application/json").end("{\"error\":\"no_decision\"}");
@@ -90,6 +102,9 @@ public final class FakeDecisions {
 
     private synchronized DecisionAnswer commit(RoutingDecision decision, boolean copy) {
         RoutingDecision current = stored;
+        if (decision.generation() <= fenced) {
+            return answer(DecisionAnswer.Outcome.STALE, current);
+        }
         if (decision.endedEpoch() != null) {
             boolean records = current != null && current.captureState() == CaptureState.RECORDING && decision.endedEpoch().equals(current.recordingEpoch());
             if (!records || decision.generation() < current.generation()) {

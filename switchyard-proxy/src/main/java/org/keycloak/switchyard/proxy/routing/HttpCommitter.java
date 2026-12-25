@@ -21,13 +21,14 @@ import org.keycloak.switchyard.proxy.common.HttpClients;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 
 /**
- * Commits, copies and reads routing decisions on the extension's decision route with the shared secret (R-PRX-157, R-PRX-161).
+ * Commits, copies, reads and fences routing decisions on the extension's decision route with the shared secret (R-PRX-157, R-PRX-161, R-PRX-163).
  * A stage fails when the outcome is unknown: no answer, or an answer that is neither a stored nor a refused decision.
  * A read is empty only when the extension answers that it stores no decision, never for a cluster without the extension.
  */
 public final class HttpCommitter implements DecisionWriter.Committer {
 
     static final String PATH = "/realms/master/switchyard/decision";
+    static final String FENCE = "/fence";
 
     private final SwitchyardConfig config;
     private final ObjectMapper mapper;
@@ -64,8 +65,18 @@ public final class HttpCommitter implements DecisionWriter.Committer {
 
     @Override
     public CompletionStage<Optional<CaptureRecord>> read(ClusterName cluster) {
-        return client.getAbs(url(cluster)).putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis()).send()
-                .compose(response -> {
+        return stored(cluster, client.getAbs(url(cluster)).putHeader("Authorization", "Bearer " + config.secret())
+                .timeout(config.readiness().timeout().toMillis()).send());
+    }
+
+    @Override
+    public CompletionStage<Optional<CaptureRecord>> fence(ClusterName cluster, long generation) {
+        return stored(cluster, client.postAbs(url(cluster) + FENCE).addQueryParam("generation", Long.toString(generation))
+                .putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis()).send());
+    }
+
+    private CompletionStage<Optional<CaptureRecord>> stored(ClusterName cluster, Future<HttpResponse<Buffer>> request) {
+        return request.compose(response -> {
                     if (response.statusCode() == 200) {
                         CaptureRecord record = parse(response, CaptureRecord.class);
                         if (record != null && record.state() != null) {

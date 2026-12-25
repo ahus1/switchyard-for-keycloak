@@ -84,7 +84,7 @@ class ManagementLogTest {
                 if (cut.handle(request)) {
                     return;
                 }
-                if (request.path().equals(FakeDecisions.PATH) && !(entry.getValue() == ClusterName.GREEN && !greenReady)) {
+                if (request.path().startsWith(FakeDecisions.PATH) && !(entry.getValue() == ClusterName.GREEN && !greenReady)) {
                     request.body().onSuccess(body -> decisions.handle(request, body));
                     return;
                 }

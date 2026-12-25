@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-445, fence an uncertain routing commit before resolving it; then T-446, refuse instead of park; then T-438, rehearse the operator procedures.
+Next: T-446, refuse instead of park while a cluster is behind its spill; then T-438, rehearse the operator procedures.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -314,13 +314,14 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-443.
   Outcome: after a sleep the controller discards the ended epoch's batches, parked keys and failed batches by itself, so the queues drain to `0` without a purge, which stays as an escape hatch.
 
-- [ ] **T-445 Fence an uncertain routing commit before resolving it.**
+- [x] **T-445 Fence an uncertain routing commit before resolving it.**
   `DrainingIT` failed at its setup: a status request blocked the event loop on the membership lock while a wake's commit waited for BLUE, so the commit timed out; the read then found generation 1, the controller abandoned the wake, the delayed commit landed afterwards, and BLUE refused every later generation as a conflict.
   The status routes no longer block the event loop (`51fa4012`); a delayed commit can still land after any timeout.
   Add `R-PRX-163` (user decision): the extension keeps a fenced generation in its own single-row table and refuses every commit and copy at or below it; the decision route fences and reads in one transaction; `DecisionWriter.resolve()` fences the proposal's generation at its site before it decides from the read.
   Update the reference where it describes the decision route, and the release notes.
   Done when: `StateStoreTest` covers a fenced generation refused before and after the first decision and a higher one accepted, `DecisionWriterTest` covers a resolve that fences before it reads, abandons a fenced proposal, adopts a stored one and stays uncertain when the fence does not answer, and `DrainingIT`, `SwitchRecoveryIT` and `RecoveryIT` pass.
   Prerequisites: T-444.
+  Outcome: the controller fences an uncertain commit's generation on its site before it reads the decision there, so a commit that arrives late is refused instead of leaving the cluster refusing every later decision.
 
 - [ ] **T-446 Refuse instead of park while a cluster is behind its spill.**
   While a cluster is behind its spill, the controller parks the keys of the unserved cluster's user and session snapshots and drops its single-use records (`R-PRX-82`), and resyncs the parked keys after the catch-up (`R-RSY-7`, `R-RSY-9`); this was needed while its queue was the only copy, and causes `L-40` and `L-41`.

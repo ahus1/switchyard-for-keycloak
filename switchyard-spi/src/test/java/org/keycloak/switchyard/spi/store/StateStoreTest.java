@@ -245,6 +245,30 @@ class StateStoreTest {
         assertFalse(inTransaction(StateStore::read).isEmpty());
     }
 
+    @Test
+    void aFencedGenerationIsRefusedEvenBeforeTheFirstDecision() {
+        assertTrue(inTransaction(em -> StateStore.fence(em, 2)).isEmpty(), "the fence reads that nothing is stored");
+
+        assertEquals(Outcome.STALE, commit(recording(2, BLUE, EPOCH), Site.COMMIT, BLUE, NOW).outcome(), "a delayed commit of the fenced generation");
+        assertEquals(Outcome.STALE, commit(sleeping(1, BLUE), Site.COPY, BLUE, NOW).outcome());
+        assertTrue(inTransaction(StateStore::read).isEmpty());
+        assertEquals(Outcome.COMMITTED, commit(sleeping(3, BLUE), Site.COMMIT, BLUE, NOW).outcome());
+    }
+
+    @Test
+    void aFenceKeepsTheStoredDecisionAndOnlyEverRises() {
+        commit(sleeping(1, BLUE), Site.COMMIT, BLUE, NOW);
+
+        CaptureRecord read = inTransaction(em -> StateStore.fence(em, 2)).orElseThrow();
+        inTransaction(em -> StateStore.fence(em, 1));
+
+        assertEquals(1L, read.generation(), "the fence changes no decision");
+        assertEquals(Outcome.STALE, commit(recording(2, BLUE, EPOCH), Site.COMMIT, BLUE, NOW).outcome(), "a lower fence does not lower it");
+        assertEquals(CaptureState.SLEEPING, inTransaction(StateStore::read).orElseThrow().state());
+        assertEquals(Outcome.COMMITTED, commit(recording(3, BLUE, EPOCH), Site.COMMIT, BLUE, NOW).outcome());
+        assertThrows(IllegalArgumentException.class, () -> inTransaction(em -> StateStore.fence(em, 0)));
+    }
+
     private static RoutingDecision sleeping(long generation, ClusterName destination) {
         return new RoutingDecision(generation, destination, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null, null);
     }

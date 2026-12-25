@@ -64,6 +64,15 @@ class DecisionWriterTest {
             return reads.computeIfAbsent(cluster, c -> new CompletableFuture<>());
         }
 
+        final List<String> fencesMade = new ArrayList<>();
+
+        /** Answers as a read of the same cluster, which the test completes. */
+        @Override
+        public CompletionStage<Optional<CaptureRecord>> fence(ClusterName cluster, long generation) {
+            fencesMade.add(cluster + "@" + generation);
+            return reads.computeIfAbsent(cluster, c -> new CompletableFuture<>());
+        }
+
         Sent next() {
             return sent.removeFirst();
         }
@@ -297,6 +306,30 @@ class DecisionWriterTest {
         assertNull(store.decisions().proposal());
         assertEquals(1, store.decisions().committed().generation());
         assertTrue(clusters.sent.isEmpty());
+    }
+
+    // R-PRX-163: the fence comes before the read, and one without an answer settles nothing
+    @Test
+    void resolvingFencesTheProposalsGenerationOnItsSiteAndStaysUncertainWithoutAnAnswer() {
+        assertEquals(Status.COMMITTED, initializeFresh());
+        clusters.sent.clear();
+        var drain = writer.drain(GREEN, generation -> drainTo(generation, GREEN)).toCompletableFuture();
+        clusters.next().answer().completeExceptionally(new RuntimeException("timeout"));
+        assertEquals(Status.UNCERTAIN, drain.join().status());
+        int reads = clusters.readsMade.size();
+
+        var unanswered = writer.resolve().toCompletableFuture();
+        clusters.reads.remove(GREEN).completeExceptionally(new RuntimeException("timeout"));
+        assertEquals(Status.UNCERTAIN, unanswered.join().status());
+        assertEquals(drainTo(2, GREEN), store.decisions().proposal().decision(), "the proposal waits for a fence that answers");
+
+        var resolved = writer.resolve().toCompletableFuture();
+        clusters.reads.get(GREEN).complete(Optional.of(held(new RoutingDecision(1, BLUE, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null,
+                null))));
+        assertEquals(Status.REFUSED, resolved.join().status());
+        assertEquals(List.of("GREEN@2", "GREEN@2"), clusters.fencesMade, "each resolve fences the proposal's generation on its site");
+        assertEquals(reads, clusters.readsMade.size(), "a plain read could not tell a lost commit from a delayed one");
+        assertNull(store.decisions().proposal());
     }
 
     // R-PRX-158: a restart never resumes a merely proposed drain entry

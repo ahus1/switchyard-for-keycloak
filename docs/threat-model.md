@@ -58,6 +58,7 @@ Out of scope:
 | Metrics and health (`:9000/q/metrics`, `:9000/q/health/*` of either role) | Prometheus, load balancers, Kubernetes | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The controller; with the direct route, the other cluster's nodes | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The controller; with the direct route, the other cluster's nodes, to check that it is ready | Shared secret as a bearer token |
+| Extension decision endpoint (`/realms/master/switchyard/decision`, `/realms/master/switchyard/decision/fence`) | The controller | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The controller | Shared secret as a bearer token |
 | Extension resync endpoint for the controller (`/realms/{realm}/switchyard/resync`) | The controller | Shared secret as a bearer token |
 | Extension outcome endpoint (`/realms/{realm}/switchyard/outcomes`) | The controller | Shared secret as a bearer token; the public listener answers `404` |
