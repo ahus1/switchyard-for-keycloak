@@ -42,23 +42,6 @@
         <!-- the clusters in the end-to-end tests; a matrix job overrides them, not the compile baseline (D-140) -->
         <keycloak.blue.version>${keycloak.baseline.version}</keycloak.blue.version>
         <keycloak.green.version>${keycloak.latest.version}</keycloak.green.version>
-        <!-- the test framework's remote providers that each cluster's tests copy; the nightly profile pins the snapshot's timestamp -->
-        <keycloak.blue.providers.version>${keycloak.blue.version}</keycloak.blue.providers.version>
-        <keycloak.green.providers.version>${keycloak.green.version}</keycloak.green.providers.version>
-        <!--
-            The pinned Keycloak nightly of the end-to-end tests (R-CI-11, R-TST-25, D-335):
-            the image index of quay.io/keycloak/keycloak:nightly, the platform images in it, and the published test providers with their JAR's SHA-256.
-            One keycloak-rel run built the image and published the providers and the other artifacts, whose snapshot build numbers differ.
-            The workflow Keycloak nightly update proposes a new pin in a pull request that names that run; only the pin lines below change.
-            The tests fail when the providers differ from the pin. Only tests use these properties, never a production image.
-        -->
-        <keycloak.nightly.image.digest>sha256:35599db9d67ed2db11042ce1d5d22d7f7f478bc6141371895a35d82649ddd039</keycloak.nightly.image.digest>
-        <keycloak.nightly.platform.amd64.digest>sha256:c65e69305abbd2411681c522d55834e54049f392961de6a5dbf8f2e1ba8ea8f6</keycloak.nightly.platform.amd64.digest>
-        <keycloak.nightly.platform.arm64.digest>sha256:5627e22383c0b5ce0afea186398fad80d189b1ebd12ecce40f16cc767dd85d4f</keycloak.nightly.platform.arm64.digest>
-        <keycloak.nightly.providers.version>999.0.0-20261220.041506-172</keycloak.nightly.providers.version>
-        <keycloak.nightly.providers.sha256>eeed0fafe3db532afd30935db15c0cbbf2dacb572a37f1285d9a99ea0072788d</keycloak.nightly.providers.sha256>
-        <keycloak.nightly.private.version>999.0.0-20261220.041506-25</keycloak.nightly.private.version>
-        <keycloak.nightly.services.version>999.0.0-20261220.041506-517</keycloak.nightly.services.version>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
@@ -347,7 +330,7 @@
 
     <profiles>
         <profile>
-            <!-- the end-to-end tests from the latest supported version to Keycloak's nightly build (R-CI-11) -->
+            <!-- the end-to-end tests from the latest supported version to Keycloak's moving nightly build and its latest snapshots (R-CI-11, D-385) -->
             <id>keycloak-nightly</id>
             <modules>
                 <module>switchyard-e2e-nightly-providers</module>
@@ -355,7 +338,6 @@
             <properties>
                 <keycloak.blue.version>${keycloak.latest.version}</keycloak.blue.version>
                 <keycloak.green.version>999.0.0-SNAPSHOT</keycloak.green.version>
-                <keycloak.green.providers.version>${keycloak.nightly.providers.version}</keycloak.green.providers.version>
             </properties>
             <repositories>
                 <repository>

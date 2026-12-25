@@ -27,11 +27,8 @@ shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose
 # fixtures of the nightly's job gates, skip behavior, failure report and image helpers (R-CI-9, R-REL-19 to R-REL-24)
 .github/scripts/test-nightly.sh
 
-# fixtures of the read-only Keycloak nightly verification of a pin change: pin changes, head and digest binding, the provider identity, the summary gate and the permissions (R-CI-11, R-CI-23, R-CI-25, D-336)
+# fixtures of the daily test of the moving Keycloak nightly: triggers, permissions, both suites on the latest snapshots, the tested digest and the failure report (R-CI-11, R-CI-12, R-TST-25, D-385)
 .github/scripts/test-keycloak-nightly.sh
-
-# fixtures of the proposal of a matched nightly pin: the image-to-artifact mapping, the owned branch and pull request, the DCO, the dispatch of the read-only verification, head races, failures and the workflow's permissions (R-CI-21 to R-CI-26, D-335, D-336)
-.github/scripts/test-nightly-update.sh
 
 # fixtures of Scorecard's trusted analysis, publication outcomes and evidence uploads (R-CI-36 to R-CI-43)
 .github/scripts/test-scorecard.sh

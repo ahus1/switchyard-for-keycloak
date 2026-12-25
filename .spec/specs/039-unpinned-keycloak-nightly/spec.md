@@ -48,7 +48,8 @@ None new; see the restated requirements below.
 - **R-CI-24** (withdrawn) no pull request proposes a pin.
 - **R-CI-25** (withdrawn) a failure of the scheduled run is reported by `R-CI-12`.
 - **R-CI-26** (withdrawn) no pull request proposes a pin.
-- `A-93` (restated) A Keycloak nightly image is available under the tag `nightly`, and its snapshot artifacts are published from the same build, but its version and contents can change before the release, and quay.io keeps only the latest image. Verified by: the pin of 030 stopped resolving within a day (user input).
+- `A-93` (restated) A Keycloak nightly image is available under the tag `nightly`, and its snapshot artifacts are published from the same build, but its version and contents can change before the release, and quay.io keeps only the latest image.
+  Verified by: the pin of 030 stopped resolving within a day (user input).
 
 ## Assumptions
 
