@@ -199,6 +199,24 @@ public class OutcomeLedgerTest {
         assertFalse(ledger.admitted(key(purged), "o5"), "a purge abandons what the old incarnation admitted");
     }
 
+    // R-DLV-33
+    @Test
+    void anEndedEpochForgetsItsAttemptsWithoutAnOutcomeAndKeepsThoseOfTheEstablishedOne() {
+        SwitchyardBatch ended = attempt(itemBatch(BLUE, upsert("u1")), UUID.randomUUID(), "o1");
+        store(ended);
+        store.claimNext(GREEN, 10);
+        SwitchyardBatch kept = InMemoryEventStoreTest.inEpoch(attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2"), "epoch-2");
+        store(kept);
+        assertEquals(1, ledger.slotsHeld(BLUE));
+
+        store.followEpoch("epoch-2");
+
+        assertFalse(ledger.admitted(key(ended), "o1"), "the source cleared it when the epoch ended");
+        assertEquals(0, ledger.slotsHeld(BLUE), "its slot is free");
+        assertTrue(ledger.admitted(key(kept), "o2"));
+        assertEquals(List.of(), ledger.drain(), "no outcome for what the epoch's end cleared");
+    }
+
     @Test
     void aFullySupersededAttemptSettlesWithoutDeliveryWhileAFullyParkedOneStaysPending() {
         store(itemBatch(GREEN, new SessionLogout("s1", "u1")));

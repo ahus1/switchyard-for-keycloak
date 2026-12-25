@@ -997,6 +997,29 @@ Deviations:
 
 Results: the controller's and the extension's module verifies pass (1,366 and 257 tests, 3:49 min together); `SpillIT`, `CompletenessIT`, `ResyncIT` and `FederatedUsersIT` pass (27 tests, 3:31 min); `CheckIds` and `dev/ci.sh lint docs` pass.
 
+### Drop the batches of an ended epoch (T-444)
+
+`RoutingDecisions` lets the store follow the established epoch: when a committed decision or a read changes it, `InMemoryEventStore.followEpoch` ends every batch of another epoch that is not in delivery, in memory and in its spill, retires the parked keys and clears the failed batches, as neither carries an epoch, and the controller logs one `INFO` line per cluster with their number and `seqId` range (`R-DLV-33`).
+The store does not filter before the first established epoch, and it discards a batch of another epoch when it becomes ready and when one in delivery is released, so a batch in delivery to a paused cluster stops counting as `pending` once its attempt fails; the outcome ledger forgets the attempts of the ended epoch without an outcome, as the sources cleared their obligations at the sleep (`R-TST-35`).
+The spill records the epochs it holds, so a spill of only the ended epoch is deleted at once and one that also holds the established epoch discards its stale batches when their turn comes.
+The shutdown report counts no batch of an ended epoch, as none stays in the store.
+`InMemoryEventStoreTest` covers the discard in memory, with failed batches and with a batch in delivery, and no discard while no epoch is established; `SpillTest` covers a spill of the ended epoch and one that also holds the established epoch; `OutcomeLedgerTest` covers forgetting the ended epoch's attempts.
+`SwitchRecoveryIT` sees both queues drain to `0` after a sleep without a purge, with the batch for the paused `GREEN` discarded and logged, and the wake with a fresh clone delivers only the new epoch's changes.
+The operations guide's checklist step 11 stops the old cluster and checks that its `pending` reaches `0` on its own; the sleep and removal procedures purge nothing, and the purge stays for a cluster that will not return while Switchyard records.
+
+Deviations:
+
+- The spill cases are in `SpillTest`, the test class of the spill, instead of `InMemoryEventStoreTest`.
+- Addition: the discard on release, as the delivery worker claims only for ready clusters, so a batch whose delivery to a paused cluster failed would otherwise wait as `pending` until the cluster returns.
+- `CutoverTest` ingested batches without an epoch past the admission fence; they now carry the established epoch, as the fence admits only those.
+
+Observed, not caused by T-444:
+
+- One run of `SwitchRecoveryIT` timed out on the sleep request with `GREEN` paused: the request waits for a pass that reads the paused cluster, the push and the barrier's evaluation, which together approach the test client's 10 s; the rerun passed.
+- One run of `DrainingIT` failed at the wake, as the capture barrier commits under the membership lock while a status request on the event loop that delivers the commit's answer waits for that lock, so the commit's outcome became unknown and the controller kept writing generations that `BLUE` refused as `CONFLICT`; a fix follows T-444.
+
+Results: the controller's module verify passes (1,371 tests, 3:19 min); `SwitchRecoveryIT` (8 tests, 3:28 min), `ResyncIT` and `SpillIT` pass, and `DrainingIT` passes alone (8 tests); `CheckIds` and `dev/ci.sh lint docs` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1501,6 +1524,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `DirectDeliveryTest` and `DirectDeliveryIT` for the staged scheduler (T-419), then `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
 | `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CloneBarrierTest` (extension and controller), `CloneEvidenceTest`, `CloneMarkerIT`, `CaptureIT`, `SwitchRecoveryIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
 | `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`, `PurgeTest`, `SwitchRecoveryIT`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
+| `R-DLV-33` | `InMemoryEventStoreTest`, `SpillTest`, `OutcomeLedgerTest`, `SwitchRecoveryIT`: discard in memory, in the spill and on a later claim, without an outcome; after a sleep both queues drain to `0` without a purge, and a new wake with a fresh clone delivers only its own epoch. |
 | `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
 | `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-SPI-119`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
 | `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |

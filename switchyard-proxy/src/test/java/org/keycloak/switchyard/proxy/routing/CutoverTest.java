@@ -277,9 +277,11 @@ class CutoverTest {
         Awaitility.await().pollInterval(Duration.ofMillis(5)).until(condition);
     }
 
-    private static SwitchyardBatch batchFrom(ClusterName source) {
+    /** A batch of the established epoch, as the admission fence takes only those and the store discards those of another epoch (R-DLV-33). */
+    private SwitchyardBatch batchFrom(ClusterName source) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "cutover-realm", 1L,
-                List.of("cutover-user"), List.of("cutover-session"), null, List.of(SwitchyardItem.of(new SessionLogout("cutover-session", "cutover-user"), NONCE, BODY, null, null)), null, null, null, null);
+                List.of("cutover-user"), List.of("cutover-session"), null, List.of(SwitchyardItem.of(new SessionLogout("cutover-session", "cutover-user"), NONCE, BODY, null, null)), null, null,
+                decisions.establishedEpoch(), null);
     }
 
     @Test

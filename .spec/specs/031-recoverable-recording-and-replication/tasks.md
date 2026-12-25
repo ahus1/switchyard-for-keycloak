@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-444, drop the queued batches of an ended recording epoch.
+Next: T-438, rehearse the operator procedures.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -304,7 +304,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-442.
   Outcome: an administrator's resync is a recorded change that answers with the number of entries, and a controller shutdown or a leftover spill logs at `INFO` that the clusters send everything again, with the echoes counted apart.
 
-- [ ] **T-444 Drop the queued batches of an ended recording epoch.**
+- [x] **T-444 Drop the queued batches of an ended recording epoch.**
   A sleep leaves the controller's queues as they are, so batches of the ended epoch wait for a cluster that will not return, keep `pending` above zero, and reach the next cluster started under that name, which refuses them as of another epoch and holds the new standby's queue behind retries until they expire as failed; the operations guide therefore makes a purge a required step after the sleep.
   The sources clear the obligations of the ended epoch at the sleep (`R-TST-35`), so nothing waits for these batches any more.
   Add `R-DLV-33`: WHEN a committed decision ends a recording epoch, or when a queued batch's epoch differs from the established one, THE controller SHALL discard that batch without delivering it, in memory and in its spill, together with the parked keys and failed batches of that epoch, and log one `INFO` line per cluster with their number and `seqId` range; a batch in delivery finishes first.
@@ -312,6 +312,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Make the purge optional in the operations guide: restate the purge section, change checklist step 11 to stopping the old cluster, with the check that its `pending` reaches `0` on its own, and update the reference, `docs/sandbox.md` and the release notes.
   Done when: `InMemoryEventStoreTest` covers discarding in memory, in the spill and with a batch in delivery, and `SwitchRecoveryIT` shows that after a sleep both queues drain to `0` without a purge and a new wake with a fresh clone delivers only batches of the new epoch.
   Prerequisites: T-443.
+  Outcome: after a sleep the controller discards the ended epoch's batches, parked keys and failed batches by itself, so the queues drain to `0` without a purge, which stays as an escape hatch.
 
 - [ ] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).

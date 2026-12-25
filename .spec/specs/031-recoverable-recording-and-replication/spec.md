@@ -193,6 +193,10 @@ These are proposed changes to the living capabilities, not a description of the 
   Use the same authentication, bounded buffering, backoff and acknowledgement after commit as for positive confirmations (`R-APL-37`, `R-DLV-28`, `R-DLV-31`).
   Until the source records the outcome, the controller must block a switch rather than treat the failed work as drained.
   Controller loss before acknowledgement leaves unresolved work recoverable under `R-SPI-107`.
+- **R-DLV-33** WHEN a committed decision ends a recording epoch, or when a queued batch's epoch differs from the established one, THE controller SHALL discard that batch without delivering it and without an outcome, in memory and in its spill, together with the parked keys and failed batches of that epoch, and log one `INFO` line per cluster with their number and `seqId` range.
+  A batch in delivery finishes first, and is discarded if it comes back for another attempt.
+  The sources clear the obligations of the ended epoch at the sleep (`R-TST-35`), so nothing waits for these batches, and without this they would wait for a cluster that does not return, or reach the next cluster started under that name, which refuses them as of another epoch.
+  A purge stays as the escape hatch for the queue of a stopped cluster that fills up while recording (`R-PRX-37`).
 - **R-SPI-113** WHEN a delivery fails permanently or exhausts its retry budget, THE source SHALL move the affected outstanding obligations to dead letters with the reason, whether notified by the controller or sending directly.
   For an unchanged batch this covers the entire batch.
   After suppression or parking, the negative outcome identifies the obligations represented by the failed delivery, including the corresponding parked obligations if their resync fails.

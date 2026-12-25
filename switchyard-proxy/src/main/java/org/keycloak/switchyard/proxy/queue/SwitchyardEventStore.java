@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.queue;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -328,6 +329,17 @@ public interface SwitchyardEventStore {
      * Returns how many batches it removed, their {@code seqId} range, how many parked keys it dropped, and how many failed batches it cleared.
      */
     Purged purge(ClusterName target);
+
+    /**
+     * Follows the controller's established recording epoch, or {@code null} while it has none (R-DLV-33): discards, without delivering them and without an
+     * outcome, every target's pending batches of another epoch, those in its spill when it holds none of the established epoch, the parked keys and the failed
+     * batches, as their sources cleared these obligations when the epoch ended (R-TST-35).
+     * A batch in delivery finishes first; from then on the store discards a batch of another epoch whenever one would be claimed.
+     * Returns per target what it discarded, as {@link #purge} does, only for the targets with something discarded; a repeated call with the same epoch discards nothing.
+     */
+    default Map<ClusterName, Purged> followEpoch(String established) {
+        return Map.of();
+    }
 
     /** The outcome of {@link #purge}; the range is null when no batch was removed. */
     record Purged(long count, Long fromSeqId, Long toSeqId, long parkedKeys, long failedBatches) {

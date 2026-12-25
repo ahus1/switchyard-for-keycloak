@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -92,6 +93,12 @@ public class InMemoryEventStoreTest {
     public static SwitchyardBatch batch(ClusterName source, String... users) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "realm", 0L,
                 List.of(users), List.of(), null, List.of(), null, null, null, null);
+    }
+
+    /** The batch as recorded in the recording epoch {@code epoch}. */
+    public static SwitchyardBatch inEpoch(SwitchyardBatch b, String epoch) {
+        return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(),
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), epoch, b.attemptId());
     }
 
     static SwitchyardBatch sessionBatch(String user, String... sessions) {
@@ -276,6 +283,50 @@ public class InMemoryEventStoreTest {
         assertTrue(store.store(batch(ClusterName.BLUE, "e"), 90, Limits.inMemory(100), false).accepted(), "the purged bytes are free again");
         assertEquals(new SwitchyardEventStore.Purged(1, other, other), store.purge(ClusterName.BLUE));
         assertEquals(new SwitchyardEventStore.Purged(0, null, null), store.purge(ClusterName.BLUE));
+    }
+
+    // R-DLV-33
+    @Test
+    void anEndedEpochDiscardsItsPendingAndFailedBatchesAndTheOneInDeliveryOnceItComesBack() {
+        assertEquals(Map.of(), store.followEpoch("e1"));
+        long failed = store.store(inEpoch(batch(ClusterName.BLUE, "f"), "e1"));
+        store.claim(ClusterName.GREEN, failed);
+        store.complete(failed, DeliveryOutcome.FAILED, "refused");
+        long inDelivery = store.store(inEpoch(batch(ClusterName.BLUE, "a"), "e1"));
+        long backedOff = store.store(inEpoch(batch(ClusterName.BLUE, "b"), "e1"));
+        long pending = store.store(inEpoch(batch(ClusterName.BLUE, "c"), "e1"));
+        long other = store.store(inEpoch(batch(ClusterName.GREEN, "d"), "e1"));
+        assertTrue(store.claim(ClusterName.GREEN, inDelivery).isPresent());
+        assertTrue(store.claim(ClusterName.GREEN, backedOff).isPresent());
+        store.release(backedOff, Duration.ofHours(1), "down");
+
+        var discarded = store.followEpoch("e2");
+
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(2, backedOff, pending, 0, 1),
+                ClusterName.BLUE, new SwitchyardEventStore.Purged(1, other, other, 0, 0)), discarded);
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
+        assertEquals(1, store.stats(ClusterName.GREEN).inFlight(), "the batch in delivery finishes first");
+        assertEquals(List.of(), store.failed(ClusterName.GREEN));
+        store.release(inDelivery, Duration.ofHours(1), "down");
+        assertEquals(List.of(), store.open(ClusterName.GREEN), "it is discarded rather than retried, also while its target is not ready");
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
+        long next = store.store(inEpoch(batch(ClusterName.BLUE, "a"), "e2"));
+        assertEquals(List.of(next), ids(store.claimNext(ClusterName.GREEN, 10)), "a batch of the established epoch is delivered");
+        assertEquals(Map.of(), store.followEpoch("e2"), "the same epoch discards nothing");
+        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:b", "u:c")).isEmpty());
+    }
+
+    // R-DLV-33
+    @Test
+    void whileNoEpochIsEstablishedNoBatchIsDiscardedForItsEpochAndASleepDiscardsAll() {
+        long before = store.store(batch(ClusterName.BLUE, "a"));
+        assertEquals(List.of(before), ids(store.claimNext(ClusterName.GREEN, 10)), "a store that follows no epoch yet delivers every batch");
+        store.complete(before, DeliveryOutcome.APPLIED, null);
+        store.followEpoch("e1");
+        long recorded = store.store(inEpoch(batch(ClusterName.BLUE, "b"), "e1"));
+
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(1, recorded, recorded, 0, 0)), store.followEpoch(null));
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
     }
 
     @Test

@@ -389,16 +389,30 @@ public final class OutcomeLedger {
 
     /** The target's queue was purged: its attempts are forgotten without an outcome, as purge is not supersession (R-DLV-30). */
     public synchronized void abandon(ClusterName target) {
-        ClusterName source = target.peer();
-        List<AttemptKey> dropped = attempts.keySet().stream().filter(key -> key.source() == source).toList();
-        dropped.forEach(attempts::remove);
-        // settled outcomes stay: the source learns of them, and their slots free once it acknowledged them
-        boolean freed = slots.get(source).removeAll(dropped);
-        if (freed) {
-            promote(source);
-            slotListeners.forEach(listener -> listener.accept(target));
+        forget(key -> key.source() == target.peer());
+    }
+
+    /**
+     * The established recording epoch changed: the attempts of every other epoch are forgotten without an outcome, as their sources cleared these obligations
+     * when the epoch ended (R-DLV-33, R-TST-35).
+     */
+    public synchronized void endEpochs(String established) {
+        forget(key -> !Objects.equals(key.recordingEpoch(), established));
+    }
+
+    private void forget(Predicate<AttemptKey> which) {
+        for (ClusterName source : ClusterName.values()) {
+            List<AttemptKey> dropped = attempts.keySet().stream().filter(key -> key.source() == source && which.test(key)).toList();
+            dropped.forEach(attempts::remove);
+            // settled outcomes stay: the source learns of them, and their slots free once it acknowledged them
+            boolean freed = slots.get(source).removeAll(dropped);
+            if (freed) {
+                promote(source);
+                ClusterName target = source.peer();
+                slotListeners.forEach(listener -> listener.accept(target));
+            }
         }
-        Predicate<Ref> abandoned = ref -> ref.attempt().source() == source;
+        Predicate<Ref> abandoned = ref -> which.test(ref.attempt());
         for (ClusterName cluster : ClusterName.values()) {
             removeRefs(parked.get(cluster), abandoned);
             removeRefs(expected.get(cluster), abandoned);
