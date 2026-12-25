@@ -89,8 +89,15 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
 
    The answer is `200`, or `202` while a known proxy has not yet applied the freeze; the controller finishes the change by itself, and `https://localhost:9443/q/switchyard/status` shows each proxy applied.
 
-   Each cluster here has one node, which records as soon as it stores the state.
-   With several nodes, wait one capture refresh interval, 60 seconds by default, so that every node records.
+   Wait until the status shows `cloneReady` `true`, before you clone:
+
+   ```shell
+   curl -sS --cacert .generated/certs/ca.pem -H "Authorization: Bearer $secret" https://localhost:9443/q/switchyard/status | grep -o '"cloneReady" *: *[a-z]*'
+   ```
+
+   Each cluster here has one node, which records as soon as it stores the state, so this takes seconds.
+   With several nodes, it waits until every node records, at the latest one capture refresh interval, 60 seconds by default.
+   A clone taken before never receives changes, and the cutover to `GREEN` is then refused.
 
 5. Clone the database, and start `GREEN`:
 

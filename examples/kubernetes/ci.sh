@@ -170,6 +170,15 @@ ready BLUE
 echo "Waking Switchyard …"
 manage --fail-with-body -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9443/q/switchyard/capture
 echo
+# a clone taken before the database is marked ready to clone never receives changes (R-CAP-27)
+for _ in $(seq 1 150); do
+  manage "https://localhost:9443/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q '"cloneReady":true' && break
+  sleep 2
+done
+if ! manage "https://localhost:9443/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q '"cloneReady":true'; then
+  echo "the database of BLUE was not ready to clone after 300 seconds" >&2
+  exit 1
+fi
 
 echo "Cloning the database and starting GREEN …"
 kc delete job clone --ignore-not-found
