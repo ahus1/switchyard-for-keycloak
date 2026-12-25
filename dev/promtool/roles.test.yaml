@@ -56,7 +56,7 @@ tests:
               instance: controller:9000
             exp_annotations:
               summary: "The controller restarted 1m 10s ago"
-              description: "A restart loses the queue. Check that the clusters still match, and resync if batches were queued."
+              description: "The restart emptied the queue, but loses no change: the clusters send its changes again from their outboxes, which delays them. Nothing to do; watch both clusters' queues and outboxes until they are empty again."
       - eval_time: 1m
         alertname: SwitchyardProxyRestarted
         exp_alerts:

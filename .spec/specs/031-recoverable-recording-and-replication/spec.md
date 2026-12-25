@@ -1,6 +1,6 @@
 # 031 Recoverable recording and replication
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 
@@ -290,7 +290,7 @@ These are proposed changes to the living capabilities, not a description of the 
   Neither later commits nor the destination's own outbox extend this backlog.
   Keep serving the destination while waiting, without requiring either outbox to empty or waiting for delayed positive confirmations.
 
-### [Status](../../capabilities/state-and-status.md) and [operator guidance](../../capabilities/docs.md)
+### [Status](../../capabilities/state-and-status.md), [preflight](../../capabilities/preflight-and-hardening.md) and [operator guidance](../../capabilities/docs.md)
 
 - **R-PRE-19** WHEN the preflight check runs and a node reports that the feature `persistent-user-sessions` is disabled, THE preflight check SHALL warn about its cluster that online sessions do not replicate and their users sign in again after a switch, naming the feature to enable.
   Why: session obligations come from the session rows a transaction writes (`D-369`), and online sessions held only in memory write none; offline sessions and users still replicate, so an installation may accept signing its users in again (`L-54`).
@@ -462,6 +462,7 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
 ## Restated and withdrawn from earlier specs
 
 Only the changed parts are stated here; unrelated behaviour stays in force.
+Besides the capability files above, [preflight and hardening](../../capabilities/preflight-and-hardening.md), [observability](../../capabilities/observability.md) and [configuration](../../capabilities/configuration.md) hold them.
 
 - **R-PRE-2** (restated) THE preflight check SHALL block a fourth thing as `ERROR`: a node whose Keycloak writes user sessions in batches, which refuses a wake and a cutover (`R-PRE-20`).
 - **R-PRX-28** (restated) WHEN restarting with an intact state file, THE controller SHALL restore the recorded mode and desired capture state without requiring both clusters to report.

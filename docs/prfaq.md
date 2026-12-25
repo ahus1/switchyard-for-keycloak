@@ -79,8 +79,6 @@ Rollback uses exactly the same mechanism as the forward switch.
 - Run LDAP and federation syncs only on the active cluster.
 - Freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
 
-Refresh token rotation may stay on; it behaves as on a single cluster.
-
 **What is synchronized?**
 
 - Users, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials.

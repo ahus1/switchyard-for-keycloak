@@ -1,31 +1,32 @@
 # Capture
 
-Status: living; moved from the specs 001 to 006, 009, 011, 023, 026, 027, 029 and 030 (`D-278`).
+Status: living; moved from the specs 001 to 006, 009, 011, 023, 026, 027, 029, 030 and 031 (`D-278`).
 
-This is the current contract of how the Switchyard extension records the changes on the cluster where they happen and sends them to Switchyard's controller or, on the direct route, to the other cluster: the capture state and the per-node reports, the capture context of a transaction and its dispatch after the commit, the race guard, and what the extension captures from events, from the wrapped user provider, its user models and federated storage, from the single-use store, the revoked tokens and the event store.
-Its code home is the module `switchyard-spi`: the packages `org.keycloak.switchyard.spi.capture` (the capture context, the capture switch, the dispatcher, the guard, the node reporter and the listener for session rows), `org.keycloak.switchyard.spi.user`, `org.keycloak.switchyard.spi.singleuse` and `org.keycloak.switchyard.spi.events` (the wrappers), and the entry point `org.keycloak.switchyard.spi` (the event listener's factory and the configuration); the controller's side of the capture state is its `CaptureMonitor`, `CaptureOperations`, the freeze barrier `CaptureBarrier` and its node reports in `switchyard-proxy`.
+This is the current contract of how the Switchyard extension records the changes on the cluster where they happen and sends them to Switchyard's controller or, on the direct route, to the other cluster: the capture state and the per-node reports, the recording cycle with its epoch and clone-ready marker, the obligations that each transaction commits in the outbox and their dispatch, the race guard, and what the extension captures from events, from the wrapped user provider, its user models and federated storage, from the single-use store, the revoked tokens and the event store.
+Its code home is the module `switchyard-spi`: the packages `org.keycloak.switchyard.spi.capture` (the writer's capture `WriterCapture` with its row listener `WriterRowListener`, the dispatch of groups `GroupDispatch`, `KeycloakDispatch` and `DirectDelivery`, the `Dispatcher`, the `Guard`, the capture switch `CaptureSwitch`, the node's drain `RecordingDrain`, `QueueRecovery`, the `NodeReporter`, the `PeerProbe` and the administrator's `Resync`), `org.keycloak.switchyard.spi.store` (the outbox and its attempts `DispatchStore`, the capture record `StateStore`, the cycle `CycleStore` and `Cycles`, the clone barrier `CloneBarrier` and the switch's cut `SourceCut`), whose entities live in `org.switchyardforkeycloak.spi.store` (`D-367`), `org.keycloak.switchyard.spi.user`, `org.keycloak.switchyard.spi.singleuse` and `org.keycloak.switchyard.spi.events` (the wrappers), and the entry point `org.keycloak.switchyard.spi` (the event listener's factory and the configuration); the controller's side of the capture state is its `CaptureMonitor`, `CaptureOperations`, the freeze barrier `CaptureBarrier`, the clone barrier `CloneBarrier`, the epoch's evidence `EpochProof` and its node reports `NodeReports` in `switchyard-proxy`.
 Since [027](../specs/027-proxy-high-availability/spec.md), the controller, not a public proxy, receives the batches and node reports, keeps the desired capture state and talks to the clusters' capture endpoints (`CA-28`); where a requirement below that 027 did not restate says "the proxy" as the receiver of batches, reports or capture requests, it means the controller.
-It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [029](../specs/029-node-departure/spec.md) and [030](../specs/030-event-type-compatibility/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
+It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [029](../specs/029-node-departure/spec.md), [030](../specs/030-event-type-compatibility/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SPI-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
 ## Goal
 
-Every change to users, sessions, single-use records, revoked tokens and stored events that a cluster commits while Switchyard records reaches the controller before the client sees the answer, in the order in which the cluster committed it, and nothing else does.
-A cluster that sleeps captures nothing and keeps nothing of Switchyard in its database, so an operator wakes Switchyard for a migration and lets it sleep afterwards.
-The capture never changes what Keycloak does: a failed dispatch costs the request nothing but an outbox entry that a relay sends later, or, on Keycloak 26.6, an `ERROR` line with the resync that repairs it.
+Every change to users, sessions, single-use records, revoked tokens and stored events that a cluster commits while Switchyard records commits an obligation in the same transaction, and reaches the other cluster, through the controller or directly, in the order in which the cluster committed it, and the obligation stays until the other cluster confirms it; nothing else does.
+A cluster that sleeps captures nothing and keeps nothing of a recording cycle in its database, only the committed routing decision, so an operator wakes Switchyard for a migration and lets it sleep afterwards.
+The capture never changes what Keycloak does, except that a write whose obligation cannot be stored fails: a failed dispatch costs the request nothing, as the relay sends the obligation again until the other cluster confirms it or it becomes a dead letter, on every supported Keycloak version.
 
-Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who wakes Switchyard before cloning a database, the [on-call SRE](../personas.md#on-call-sre), who reads a failed dispatch's `ERROR` line, and the [team with custom extensions](../personas.md#team-with-custom-extensions), whose providers the wrappers must not change.
+Personas: the [administrator](../personas.md#administrator-new-to-switchyard), who wakes Switchyard and clones a database once the active cluster is clone-ready, the [on-call SRE](../personas.md#on-call-sre), who reads the outbox's counts and dead letters, and the [team with custom extensions](../personas.md#team-with-custom-extensions), whose providers the wrappers must not change.
 
 ## Scope
 
-In scope: the capture state of the extension and the proxy and the per-node reports, the configuration the capture needs, the capture context and its dispatch, the race guard, the capture from events, from the wrapped user provider, its user models and the wrapped federated storage, from the single-use store, the revoked tokens and the event store, the contents of the user and session items the extension reads, and the encryption of the items it sends; the failure outbox with its relay and its dead letters, and the direct route with the node's check of the other cluster and its counts of direct sends.
+In scope: the capture state of the extension and the proxy and the per-node reports, the configuration the capture needs, the capture context and its dispatch, the race guard, the capture from events, from the wrapped user provider, its user models and the wrapped federated storage, from the single-use store, the revoked tokens and the event store, the contents of the user and session items the extension reads, and the encryption of the items it sends; the recording cycle with its epoch, the node's drain and the clone-ready marker; the transactional outbox with its obligations, attempts, relay and dead letters, the receipts that a clone makes of the copied obligations, and the direct route with the node's check of the other cluster.
 
 Out of scope:
 
 - The envelope, the item types and their fields as they travel, which [Wire format](wire-format.md) holds.
-- The apply of a batch on the target and the resync, which belong to the apply and the resync (`R-APL-*`, `R-RSY-*`).
+- The apply of a batch on the target, its receipts and the resync, which belong to the apply and the resync (`R-APL-*`, `R-RSY-*`).
+- The committed routing decision in `SWITCHYARD_STATE` (`R-CAP-30`), which [Routing and cutover](routing-and-cutover.md) holds.
 - The metrics and the traces of the capture, which [Observability](observability.md) holds, including the dispatch failure's counter (`R-SPI-12`, `R-MET-6`).
 - The ingestion, ordering and delivery of a batch in the proxy (`R-ING-*`, `R-DLV-*`).
 - Login failures, which wait for Keycloak (`L-38`, `KF-16`, `D-208`); [016](../specs/016-login-failures/spec.md) is a draft.
@@ -35,22 +36,23 @@ Out of scope:
 
 ### Capture state (extension)
 
-- **R-CAP-1** (restated, 009) WHEN the extension receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE extension SHALL store `RECORDING` with the current time as the capture record in `SERVER_CONFIG`, or remove the record for `SLEEPING`, notify the other nodes of its cluster, and respond with its capture report.
+- **R-CAP-1** (restated, 031) WHEN the extension receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE extension SHALL store the capture record in Switchyard's own table `SWITCHYARD_STATE` instead of Keycloak's `SERVER_CONFIG`: `RECORDING` with the current time and the cycle's identity, its recording epoch and active source (`R-CAP-25`), or `SLEEPING` without them, notify the other nodes of its cluster, and respond with its capture report.
+  THE record SHALL distinguish recording from clone readiness: the clone-ready marker of `R-CAP-26` is stored next to the epoch only once the barrier has passed.
   WHEN a request changes the route while recording, THE extension SHALL store the new route with the capture state and time, and act on it and notify the other nodes after commit; a request without a route keeps the stored route, or uses `proxy` when there is none (`D-304`).
-  Why remove it: a sleeping cluster then keeps nothing of Switchyard in its database, and removing Switchyard is to let it sleep and take the extension out; a `SLEEPING` record of an earlier release stays until the next wake replaces it and the next sleep removes it.
-  Why one record without an epoch: the last write wins, as the proxy runs as a single instance and a restarted proxy adopts what the clusters report (`D-71`); since 027 the single writer is the controller, while the public proxies push no capture state (`CA-28`); one capture state for both clusters under a key that names no cluster, so a cluster started on a clone of a recording cluster records from its first request (`D-72`).
-  Rejected: an epoch with compare-and-set, and a capture state per cluster with the clone starting asleep (`D-14`).
-  Revisit: if several proxies or writers appear.
+  Why its own table: the record also holds the committed routing decision (`R-CAP-30`), which a sleep keeps, while the cycle's obligations and receipts are removed (`R-SPI-85`), so their cleanup cannot erase the routing history; a sleeping cluster keeps nothing of the cycle.
+  Why an epoch now: a clone inherits the record, so the epoch and its marker tell today's clone from yesterday's standby (`R-CAP-27`); the controller stays the single writer, as the public proxies push no capture state (`CA-28`), and one record under a key that names no cluster still lets a cluster started on a clone of the recording cluster record from its first request (`D-72`).
+  Until 031 the record had no epoch, the last write won (`D-71`), and a sleep removed it.
+  Rejected: a capture state per cluster with the clone starting asleep (`D-14`).
   Why the notification: the node notifies its cluster with Keycloak's `ClearCacheEvent` under the task key `switchyard-capture`, and each node re-reads the record, which stays the only source, because Keycloak 26 gives providers no supported way to register a schema for cluster events (`D-74`).
   Rejected: an event type of Switchyard's own; the refresh interval alone, which is too slow to wake.
   Revisit: if Keycloak lets providers register cluster event types, or stops registering `ClearCacheEvent`.
 - **R-CAP-2** WHEN a node starts, THE SPI SHALL read the capture record before Keycloak serves requests; WHEN it receives the notification of `R-CAP-1`, it SHALL read the record again; and it SHALL read it again at least every capture refresh interval.
-- **R-CAP-3** WHILE a node's capture state is `SLEEPING`, THE SPI SHALL capture nothing, send no batches and take no guard, and still apply the batches it receives.
-  Why: the node keeps its capture state in one volatile field that the `Dispatcher` exposes as `recording()`, and every capture entry point returns at once while it is `false`, since every capture path already takes the dispatcher; the listener factory reads the record in `postInit` with `ServerConfigStorageProvider` and `ClusterProvider` in `dependsOn`, which runs the schema update first (`D-75`).
+- **R-CAP-3** (restated, 031) WHILE a node's capture state is `SLEEPING`, THE SPI SHALL capture nothing, send nothing and take no race guard, and SHALL reject incoming replication batches rather than apply them (`R-APL-36`).
+  Why: the node keeps its capture state in one volatile field that the `Dispatcher` exposes as `recording()`, and every capture entry point returns at once while it is `false`, since every capture path already takes the dispatcher; the listener factory reads the record in `postInit` with `JpaConnectionProvider` and `ClusterProvider` in `dependsOn`, which runs the schema update first (`D-75`).
   Rejected: a check per listener and wrapper; a read on `PostMigrationEvent`.
   Revisit: when a capture path is added that does not take the dispatcher.
 - **R-CAP-4** (restated, 009) WHEN the database has no capture record, THE extension SHALL sleep, so a new installation sleeps until the proxy wakes it.
-- **R-CAP-5** (restated, 009) WHEN the extension receives an authenticated `GET` on its capture endpoint, THE extension SHALL respond with its capture report, where the age of a stored record is measured by the node's own clock, and a sleeping cluster reports no record and no age.
+- **R-CAP-5** (restated, 031) WHEN the extension receives an authenticated `GET` on its capture endpoint, THE extension SHALL respond with its capture report, with the stored epoch, the clone readiness and the node's local protection capability alongside the capture state and its age, where the age of a stored record is measured by the node's own clock, and a sleeping cluster without a committed routing decision reports no record and no age.
   Why the endpoint: `GET` and `POST /realms/master/switchyard/capture` on the existing realm resource, with the apply endpoint's bearer secret, and other realms answer `404`, because the state is installation-wide, `master` always exists, and the resource brings the authentication and the proxy's public block of `/realms/*/switchyard*` (`D-73`).
   Rejected: a path under every realm; a management-interface endpoint, for which Keycloak has no SPI.
   Revisit: if Keycloak offers provider endpoints on its management interface.
@@ -71,13 +73,19 @@ Out of scope:
   An earlier report may arrive after the departure and temporarily reappear; a later report from another process or the existing silent-node and removal rules address it.
   Rejected: indefinite waiting; an immediate departure without a chance to finish; tombstones and persistent ordering for arbitrarily late messages.
   Revisit: if a deployment observes delayed reports after departure or needs a stronger guarantee.
+- **R-CAP-31** (031) WHEN reporting node state, THE SPI SHALL confirm recording for an epoch only after Keycloak's bootstrap has completed on that node and every local transaction that decided not to record before the node switched to recording has completed, and SHALL report the number and age of the oldest such transaction while it waits.
+  A transaction registers before it reads the capture view, so none can slip past the switch; it leaves at completion, whether it commits, rolls back or fails.
+  Why: Keycloak's reported transaction timeout bounds when a transaction can start its commit, not when it ends, and bootstrap, import and some scheduled tasks run with longer timeouts (T-407); the node knows its open transactions exactly.
+  Rejected: waiting the reported timeout, which a started commit outlives and which makes every demonstration wait five minutes by default.
+- **R-CAP-27** (031) WHEN the standby starts, THE SPI SHALL read the inherited recording state, epoch and marker before serving, and report them without copying a missing marker from the controller or manufacturing one locally.
+  Why: pushing the desired epoch to both clusters would make yesterday's standby indistinguishable from today's clone.
 
 ### Capture state and node reports (controller)
 
-- **R-CAP-7** (restated, 027) WHEN the controller receives an authenticated `POST /q/switchyard/capture` with a capture state, THE controller SHALL write it as the desired capture state to the state file (`R-PRX-31`), send it to the capture endpoints of both clusters, and respond with the capture status of both clusters.
+- **R-CAP-7** (restated, 031) WHEN the controller receives an authenticated `POST /q/switchyard/capture` with a capture state, THE controller SHALL write it as the desired capture state to the state file (`R-PRX-31`), send a wake only to the capture endpoint of the active cluster and a sleep to both clusters, and respond with the capture status of both clusters.
   A recording start waits for the distributed freeze and can be pending and cancelled as `R-CAP-23` and `R-CAP-24` specify.
   The controller SHALL release the freeze only after recording has stopped, and SHALL refuse to stop recording while a known proxy has not applied a return from a drain (`R-PRX-140`).
-- **R-CAP-8** WHILE a cluster reports a capture state that differs from the desired one, or cannot be reached, THE PROXY SHALL send the desired capture state to the cluster again with backoff until the cluster stores it, so a cluster that starts later receives it.
+- **R-CAP-8** (restated, 031) WHILE a cluster that a capture change addresses reports a capture state that differs from the desired one, or cannot be reached, THE controller SHALL send the desired capture state to the cluster again with backoff until the cluster stores it; it SHALL retry a wake only on the original active source and never stamp a standby into the cycle.
 - **R-CAP-9** THE PROXY SHALL read each cluster's capture report when it starts, after each capture change, and at least every capture refresh interval.
   Why: the proxy's `CaptureMonitor` reads each cluster's capture report on the readiness monitor's tick, posts the desired state with the delivery's backoff while a cluster differs or does not answer, and the capture change posts to both clusters at once; the report comes from memory, so the request is cheap, and the cutover checks readiness and capture state equally fresh without a new option (`D-78`).
   Rejected: polling at the reported refresh interval.
@@ -91,22 +99,49 @@ Out of scope:
   Why a persisted, cancellable operation (`D-315`): an isolated proxy can hold the freeze barrier indefinitely, so the operator's request must return, and the pending start survives a controller restart.
   Rejected: starting capture before every proxy acknowledged the freeze, which lets a write that is not replicated reach one cluster; leaving the request open until the barrier clears.
   Revisit: if the API adopts a common operation resource.
-- **R-CAP-11** (restated, 009) IF a cutover is requested and a cluster does not report `RECORDING`, or a member of a reported view of either cluster does not report `RECORDING` or has not reported, THEN THE proxy SHALL refuse it with `409`, naming the cluster and the nodes (`C-9`); a cutover with a cluster that sleeps is refused too, because nothing was captured for the other one (as `CutoverCheck` does; before this, the text said "while Switchyard records"); today it refuses only while the node that answers the capture report does not record.
-- **R-CAP-15** (restated, 029) WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, an orderly departure removes it (`R-CAP-20`), or the rules of `R-STA-26` remove it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
-  Within the same process incarnation, THE controller SHALL order reports by their existing direct-send report sequence, not their clock timestamp, and SHALL NOT replace a report or refresh its receipt time for a duplicate or lower sequence.
+- **R-CAP-11** (restated, 031) IF a cutover is requested and a cluster does not report `RECORDING`, or a member of a reported view of either cluster does not report `RECORDING` or has not reported, THEN THE proxy SHALL refuse it with `409`, naming the cluster and the nodes (`C-9`); a cutover with a cluster that sleeps is refused too, because nothing was captured for the other one (as `CutoverCheck` does; before this, the text said "while Switchyard records"); today it refuses only while the node that answers the capture report does not record.
+  WHEN checking recording before a switch, THE controller SHALL also require the evidence of `R-PRX-153`.
+- **R-CAP-15** (restated, 031) WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, an orderly departure removes it (`R-CAP-20`), or the rules of `R-STA-26` remove it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
+  Within the same process incarnation, THE controller SHALL order reports by the node's report sequence, which increases with each report of the process, not their clock timestamp, and SHALL NOT replace a report or refresh its receipt time for a duplicate or lower sequence.
   WHERE either report lacks an incarnation, or the incarnations differ, THE controller SHALL retain timestamp ordering; sequences from different processes SHALL NOT be compared.
   Why: a clock adjustment must not make a live node appear silent, while a delayed report must not overwrite newer capture state.
   Rejected: accepting every arrival, which allows reordered requests to restore stale state, and refreshing liveness for rejected reports, which hides stale facts.
+  Restated in 031, as the direct-send counts that carried the sequence are gone (`R-SPI-95`); the report keeps the incarnation and the sequence on their own (caught by the T-440 fold).
 - **R-CAP-16** THE status SHALL show per cluster, grouped by cache cluster, how many nodes record out of all the members of the reported views, and a cache cluster that shares the database but from which no node has reported as not reporting; THE authenticated status JSON SHALL name the members that have not reported or report another state.
   Why the names only in the status JSON: node names can be internal host names, and the page needs no credentials (`D-84`).
 - **R-CAP-17** WHEN the nodes of one cache cluster report different views, THE status SHALL show that cache cluster as split, the status JSON with the nodes of each view, and the advice SHALL say not to clone or switch until it has merged; different views of different cache clusters are expected.
-- **R-CAP-18** (restated, 027) THE controller SHALL keep in its state file when the capture state last changed, and the status SHALL show it as recording or sleeping since that time; after a wake, the advice SHALL say to clone a cluster's database once all its members record, or, without views, once one capture refresh interval has passed; after a sleep, it SHALL say that removing the proxy is safe once Keycloak's login timeout has passed since then.
-- **R-CAP-20** WHEN the proxy receives an authenticated orderly departure, THE proxy SHALL promptly remove the node report only if it belongs to the departing process, from the status and from the checks that use node reports, without changing the accumulated direct-send totals of `R-STA-34`.
+- **R-CAP-18** (restated, 031) THE controller SHALL keep in its state file when the capture state last changed, and the status SHALL show it as recording or sleeping since that time; after a wake, the advice SHALL say to clone the active cluster's database only once `R-CAP-26` has stored the clone-ready marker, never on elapsed time alone; after a sleep, it SHALL say that removing the proxy is safe once Keycloak's login timeout has passed since then.
+- **R-CAP-20** (restated, 031) WHEN the proxy receives an authenticated orderly departure, THE proxy SHALL promptly remove the node report only if it belongs to the departing process, from the status and from the checks that use node reports.
   A node that another live report still names as a member SHALL remain subject to the existing checks for an expected node that has not reported.
   The departure is a marked node report with the process UUID on the existing authenticated endpoint (`D-309`).
-  The proxy incorporates the final counts under the existing sequence and checkpoint rules before removing a matching report; a duplicate or mismatched departure does not count them again.
+  The clause on the accumulated direct-send totals of `R-STA-34`, and with it the final counts of a departure, went with that requirement in 031.
 - **R-CAP-22** IF a departure is not received, THEN THE proxy SHALL retain the existing treatment of a node that stops reporting, including the silent-node timeout and removal by the rules of `R-CAP-16` and `R-STA-26`.
   IF a departure has a missing or wrong secret, THEN THE proxy SHALL reject it and change no node report.
+
+### Recording cycle and clone readiness
+
+- **R-CAP-25** (031) WHEN a new wake passes the existing proxy freeze barrier, THE controller SHALL persist a fresh epoch and the identity of the active source and start recording on that cluster only.
+  Repeated wake requests, retries, controller restarts, cutovers and rollbacks within the cycle keep that epoch.
+- **R-CAP-26** (031) BEFORE advising the operator to clone, THE controller SHALL have the active cluster persist the clone-ready marker alongside the epoch in its database only after fresh reports confirm recording for that epoch from every known active member.
+  Where membership views exist, require all members of each view to confirm and the views within each cache cluster to agree (`R-CAP-17`).
+  Where nodes report no transport view (`R-CAP-13`), require at least one such report and also wait one full capture refresh interval from wake.
+  On PostgreSQL, after the last required node's first confirmation of recording in this epoch, take the database's next transaction ID and store the marker only once no older transaction is still in progress (`A-102`).
+  This covers a commit that the database completes after Keycloak gave up on it, and needs no privileges and no work on each write.
+  On other databases, store the marker after the confirmations, but report readiness as unverified for commits that the database completes after Keycloak gave up on them, so that the operator checks the database before cloning (`R-DOC-66`).
+  Repeated confirmations do not restart the barrier, and the no-view refresh wait may run concurrently.
+  Why: the node's drain (`R-CAP-31`) covers every transaction the node still waits for, and only the database knows about a commit that outlives its client.
+  Rejected: a row lock that every write takes and the barrier waits for, which costs every write while recording; database-specific barriers for the untested databases.
+  Elapsed time never substitutes for a missing or stale report from a known member, a missing cache cluster, a conflicting view or a node not recording the current epoch.
+  A copy taken after wake but before this marker must not qualify merely because its nodes later report recording.
+- **R-CAP-28** (031) WHEN sleep ends a cycle, THE SYSTEM SHALL invalidate its authority to replicate or switch, including for a cluster that was offline at sleep, and require a new wake and clone before the next switch.
+  An operator can wake and sleep with only the active cluster running.
+  Sleep ends all remaining obligations for the cycle and clears pending entries and dead letters as each source receives `SLEEPING` (`R-SPI-85`).
+- **R-CAP-32** (031) WHEN a returning cluster reports an epoch that a committed decision has ended, THE controller SHALL instruct that cluster to sleep for the obsolete epoch without granting it the current epoch or changing the serving cluster's state.
+  A delayed instruction must not put a newer cycle to sleep.
+  A missing report or an epoch mismatch alone is not proof that a cycle ended.
+- **R-CAP-29** (031) WHEN the standby restarts on its existing database or, before it first serves public traffic, is rebuilt from a fresh consistent clone of the active database, THE controller SHALL accept the same recording epoch without requiring a standby instance identifier or another wake.
+  The operator must stop the previous standby before taking the new clone and keep it stopped.
+  The usual clone-ready, catch-up and cutover checks still apply.
 
 ### Configuration
 
@@ -116,14 +151,24 @@ Out of scope:
 
 ### Capture context and dispatch
 
-- **R-SPI-8** (restated, 023) THE SPI SHALL only record capture targets during the triggering transaction, and read the model data and serialize the batch after the commit, in the transaction of the race guard (`R-SPI-28`, `CA-8`); only the user ID of a session that an administrator removes is read before the commit, from the session's stored row (`R-SPI-21`, `D-21`).
+- **R-SPI-8** (restated, 031) WHEN capturing a protected change, THE SPI SHALL record its obligation in the triggering transaction (`R-SPI-101`), and read the model data of a rereadable snapshot and serialize the batch only when it sends, under the race guard (`R-SPI-28`, `CA-8`); only the user ID of a session that an administrator removes is read before the commit, from the session's stored row (`R-SPI-21`, `D-21`).
   Why: the restatement in 009 left out the lookup of `D-21`, which the code and the architecture guide keep, as the row is gone after the commit.
 - **R-SPI-9** WHEN the same entity is captured more than once within one transaction, THE SPI SHALL keep one item with the latest state at the position of its first capture, and keep each `USER_UPSERT` ahead of any `SESSION_SYNC` for the same user (`C-4`).
-- **R-SPI-10** WHEN the triggering transaction commits and the batch is not empty, THE SPI SHALL send the batch as one HTTP `POST` to the proxy's ingestion endpoint synchronously, before the client receives the response, with the configured dispatch timeout (default `300ms`).
+- **R-SPI-10** (restated, 031) WHEN the triggering transaction commits and the batch is not empty, THE SPI SHALL, on the proxy route, send the batch as one HTTP `POST` to the controller's ingestion endpoint synchronously, before the client receives the response, with the configured dispatch timeout (default `300ms`) (`R-SPI-102`), and, on the steady direct route, deliver it in the background (`R-SPI-118`).
   Why: Keycloak commits before it writes the response, verified in `CloseSessionFilter` (`D-5`), and answers only after the after-completion callbacks have run (`A-63`).
+- **R-SPI-102** (031) WHEN a protected transaction commits on the proxy route, including during a drain, THE SPI SHALL attempt the existing bounded synchronous post-commit dispatch before answering the client when ordering and readiness permit, and leave outstanding obligations available to the relay without depending on that callback running.
+  The original transaction never waits for a network acknowledgement.
+- **R-SPI-118** (031) WHILE the steady direct route is active, THE SPI SHALL deliver protected changes in the background without making the original request wait for a dispatch lock, a worker slot or a peer response.
+  Make committed work immediately eligible for its first ordered attempt, even if the post-commit notification is lost.
+  Aim for a few hundred milliseconds of scheduling delay under normal load, not a guaranteed delivery deadline or a new operator setting.
+  Keep the existing ordering, readiness, retry and confirmation rules.
+  Why the database schedules (`D-375`): commit signals coalesce into one scan after 250 ms, a scan every second finds lost signals, a freed slot refills at once, and a refused, cancelled or failed group waits 250 ms; a scan moves its bucket cursor past the last group it examined, only deferred work that held back admission triggers a back-off scan, and a busy owner's work waits for the refill of its owner's slot.
+  The pool has a fixed number of threads and admission bounds its queue to the slots; closing waits a bounded time, then interrupts, and the fences of the interrupted attempts protect their groups.
+  Rejected: a queue of preclaimed work, which a restart loses and a busy owner blocks; retrying a refused group at once, which loops hot against a held peer.
+  Revisit: if a node's scans contend on the dispatch index.
 - **R-SPI-11** WHEN the triggering transaction rolls back, THE SPI SHALL discard the batch without sending it.
-- `R-SPI-12`: a dispatch that fails, times out or is rejected lets the request complete, uses a durable outbox or logs one `ERROR` line for manual recovery, and is counted; [Observability](observability.md#extension) holds its text, next to the counter of `R-MET-6`.
-- **R-SPI-25** (restated, 005; severity amended by `CA-29`) WHEN a dispatch fails without durable outbox recovery (`R-SPI-12`), THE SPI SHALL include in its `ERROR` line the request body of a resync (`R-RSY-1`, `R-RSY-5`, `R-RSY-6`) that covers every user, session, revoked token and stored event of the batch, and the single-use key hashes and expiry times of its single-use records, without credential material, single-use keys, notes, or the details, IP addresses or representations of stored events.
+- `R-SPI-12`: a dispatch that fails, times out or is rejected lets the request complete, is counted and keeps its obligation for retry; [Observability](observability.md#extension) holds its text, next to the counter of `R-MET-6`.
+- **R-SPI-25** (withdrawn, 031) Every captured change has a durable obligation, so a dispatch failure no longer needs a logged resync request.
 - **R-SPI-45** WHEN the SPI builds a batch, including a resync batch, THE SPI SHALL set `sourceVersion` to the Keycloak version of its node (`D-65`).
   Why: the SPI that applies the batch can then decide on conversions between versions, like the one for single-use objects, while only the proxy saw the source's version before; the header `Switchyard-Keycloak-Version` stays for the proxy's status (`D-65`).
   Rejected: the proxy forwarding the header on delivery, which ties the version to the transport instead of the batch, and is lost for a batch that a later JDBC queue stores.
@@ -152,54 +197,74 @@ Out of scope:
   Rejected: relying on the order of the flows, which already touched the session provider first.
 - **R-SPI-29** WHEN none of a batch's users and sessions has a stored row, THE SPI SHALL send it unguarded with the `unguarded` flag and count it.
   This happens for users of a user federation without import, which have no stored row (`A-33`), when the batch names none of their live sessions.
-- **R-SPI-30** THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with backoff and jitter until the dispatch timeout has passed since the commit.
+- **R-SPI-30** (restated, 031) THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with bounded backoff and jitter, until the dispatch timeout has passed since the commit for a live dispatch on the proxy route, and within the relay attempt budget for background work.
+  Keep the independent defaults of `300ms` each for lock acquisition and live dispatch, `200ms` for controller forwarding and `5s` for relay dispatch.
   Why: the guard runs after the commit in a new transaction per attempt and locks with a JPQL pessimistic write lock that does not wait, retried with backoff and full jitter; NOWAIT never blocks a Keycloak thread and cannot deadlock, and JPQL is portable across Keycloak's databases (`D-38`).
   Rejected: a lock timeout above zero, which is not portable; the spike's native SQL.
-- **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout and has no durable outbox recovery, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `ERROR` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`, `CA-29`).
+- **R-SPI-31** (withdrawn, 031) A lock that times out leaves the obligation for retry instead of sending without the lock and logging a resync request.
 - **R-SPI-32** WHEN the SPI reads a snapshot under the guard and the user or session no longer exists, THE SPI SHALL drop that item, unless the item records a removal that the capturing transaction made, which it sends as captured.
 - **R-SPI-43** (restated, 005) WHEN all items of a batch are single-use records, revoked tokens or stored events, THE SPI SHALL send it without a lock and without the `unguarded` flag, because it carries only the state that its transaction captured and names no user or session, and a stored event is immutable once Keycloak writes it, so no later write can overtake it; a batch with a removal or a logout takes the lock, so it is sent after every snapshot read before its commit (`A-34`, `D-37`, `CA-17`).
 
-### Sessions from events
+### Sessions from row writes
 
-- **R-SPI-1** (restated, 006) WHEN a `LOGIN` or `CODE_TO_TOKEN` event succeeds in any realm, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch, and no user item (`D-100`).
-  Why events: the SPI captures from user and admin events into the transaction's `CaptureContext` (`D-20`); the listener is global (`isGlobal()`), so Keycloak sends it the events of every realm, because the proxy routes every realm and a realm left out would lose its sessions at the switch; realms must not list `switchyard`, as Keycloak rejects a realm's events configuration that names a global listener (`D-27`).
+- **R-SPI-1** (restated, 031) WHEN a transaction in any realm inserts, updates or deletes a row of a user session or of one of its client sessions, online or offline, a change of its timestamps only included, THE SPI SHALL record an obligation for a `SESSION_SYNC` of that user session in that transaction (`R-SPI-101`), and no user item (`D-100`, `D-369`); a deleted user session row seals a `SESSION_LOGOUT` instead (`R-SML-3`), and a session gone when its group is sent goes as a `SESSION_LOGOUT` (`R-SPI-78`).
+  This covers logins, code-to-token exchanges, refreshes, logouts, offline tokens, revoked tokens and grants, an administrator's removal of sessions, a stored session of a client-credentials login and a refresh token's reuse alike, which the extension took from Keycloak's events until 031.
+  Restated in 031 from the capture of `LOGIN` and `CODE_TO_TOKEN` events, as events add no obligations since `D-369` (caught by the T-440 fold).
+  Why one global listener: the extension's event listener is global (`isGlobal()`), so Keycloak creates it in the requests of every realm, and it sends a transaction's groups when the request's Keycloak session closes (`D-184`); the proxy routes every realm and a realm left out would lose its sessions at the switch; realms must not list `switchyard`, as Keycloak rejects a realm's events configuration that names a global listener (`D-20`, `D-27`).
   Rejected: enablement per realm; an option that excludes realms.
   Revisit: if an operator needs to exclude a realm.
-  Why no user item: the wrapped user provider, the wrapped federated storage and their user models sit under every local write, so the other user capture paths only repeated what they capture; events stay for sessions, single-use records, revoked tokens and stored events, with fewer and smaller batches, no user row lock at a login or refresh and less credential material in transit (`D-100`).
-  Trade-off: a login no longer heals a lost user change; the dispatch failure's `ERROR` line names its resync.
+  Why no user item: the wrapped user provider, the wrapped federated storage and their user models sit under every local write, so the other user capture paths only repeated what they capture, with fewer and smaller batches, no user row lock at a login or refresh and less credential material in transit (`D-100`).
+  Trade-off: a login no longer heals a lost user change; since 031 the user's own obligation stays until confirmed (`R-SPI-103`).
   Rejected: keeping the event paths as a safety net, which keeps their cost and their internal wrapper.
   Revisit: if a check finds writes outside the proxies.
-- **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
-- **R-SPI-3** WHEN a `LOGOUT` event succeeds, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
-- **R-SPI-23** WHEN a `CODE_TO_TOKEN` or `REFRESH_TOKEN` event succeeds for an offline token, THE SPI SHALL add a `SESSION_SYNC` with the offline flag for the event's offline session, in addition to what `R-SPI-1` and `R-SPI-2` capture for the online session, and a `SESSION_LOGOUT` for the online session instead if it no longer exists (`A-23`).
-- **R-SPI-20** (restated, 006) WHEN an administrator signs a user out of all sessions, THE SPI SHALL add a `USER_LOGOUT` for that user to the current transaction's batch; the new not-before time reaches the batch through `R-SPI-56` or `R-SPI-61`.
-- **R-SPI-21** WHEN an administrator removes a single user session, online or offline, THE SPI SHALL add a `SESSION_LOGOUT` with that session's ID and offline flag to the current transaction's batch, and the session's user ID if the SPI can find it.
-  The admin event names only the session, so the SPI reads the user ID from the session's stored row, which still exists until the commit (`A-20`); with online sessions kept only in memory there is no such row, and the batch is ordered by the session ID alone (`C-8`).
-  Why: the user ID is resolved from the stored row before the commit and left empty when there is none, and the batch always declares the session ID (`D-21`).
-- **R-SPI-22** (restated, 006) WHEN a grant is revoked, by the user with `REVOKE_GRANT` from the account console or by an administrator who removes a user's consent, THE SPI SHALL add a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch, with the `online` flag of the 002 spec; the removed consent reaches the batch through `R-SPI-56` or `R-SPI-61`.
+- **R-SPI-2** (withdrawn, 031) WHEN a `REFRESH_TOKEN` event succeeds, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
+  Withdrawn in 031: a refresh writes the session's rows, which `R-SPI-1` captures (caught by the T-440 fold).
+- **R-SPI-3** (withdrawn, 031) WHEN a `LOGOUT` event succeeds, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
+  Withdrawn in 031: a logout deletes the user session's row, which seals the `SESSION_LOGOUT` under `R-SML-3` (caught by the T-440 fold).
+- **R-SPI-23** (withdrawn, 031) WHEN a `CODE_TO_TOKEN` or `REFRESH_TOKEN` event succeeds for an offline token, THE SPI SHALL add a `SESSION_SYNC` with the offline flag for the event's offline session, in addition to what `R-SPI-1` and `R-SPI-2` capture for the online session, and a `SESSION_LOGOUT` for the online session instead if it no longer exists (`A-23`).
+  Withdrawn in 031: the offline session's rows carry the offline flag, and `R-SPI-1` captures each form from its own rows (caught by the T-440 fold).
+- **R-SPI-20** (withdrawn, 031) WHEN an administrator signs a user out of all sessions, THE SPI SHALL add a `USER_LOGOUT` for that user to the current transaction's batch; the new not-before time reaches the batch through `R-SPI-56` or `R-SPI-61`.
+  Withdrawn in 031: the extension no longer records a `USER_LOGOUT`; the sign-out deletes each session's row, which seals its `SESSION_LOGOUT` (`R-SML-3`), and the not-before time still reaches the batch through `R-SPI-56` or `R-SPI-61` (caught by the T-440 fold).
+- **R-SPI-21** (restated, 031) WHEN an administrator removes a single user session, online or offline, THE SPI SHALL record a sealed `SESSION_LOGOUT` with that session's ID, offline flag and user ID, taken from the deleted row, in the removing transaction (`R-SML-3`).
+  With online sessions kept only in memory there is no row, and nothing is captured (`L-54`).
+  Restated in 031 from the capture of the admin event, which named only the session and needed a lookup of its user (`D-21`, `A-20`), as the deleted row names both (caught by the T-440 fold).
+  Why: the user ID was resolved from the stored row before the commit and left empty when there was none, and the batch always declares the session ID (`D-21`).
+- **R-SPI-22** (withdrawn, 031) WHEN a grant is revoked, by the user with `REVOKE_GRANT` from the account console or by an administrator who removes a user's consent, THE SPI SHALL add a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch, with the `online` flag of the 002 spec; the removed consent reaches the batch through `R-SPI-56` or `R-SPI-61`.
   The `GRANT_REVOKE` carries an `online` flag when, at the end of the transaction, no online user session of the user has a client session of that client, because Keycloak then also signed the user out of that client (002).
-- **R-SPI-26** WHEN a `REVOKE_GRANT` event succeeds for a revoked token, which the event's refresh token ID tells apart from a revoked grant, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`.
-- **R-SPI-27** WHEN a `LOGOUT` event with the `revoked_client` detail succeeds, which ends a user's sessions of one application in the account console, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`, because the event does not say the form and Keycloak may only have detached the client (`L-10`, `KF-11`).
-- **R-SPI-33** WHEN a `REFRESH_TOKEN` error event reports a refresh token that exceeded its allowed reuse, THE SPI SHALL add a `SESSION_SYNC` for the event's session, in the form of the refresh token, to a batch of its own, and send it as for a successful event (`L-9`, `KF-12`).
+  Withdrawn in 031: the extension no longer records a `GRANT_REVOKE`; the removed consent reaches the batch through `R-SPI-56` or `R-SPI-61`, and the client sessions and offline sessions that the revocation ends are row writes that `R-SPI-1` and `R-SML-3` capture (caught by the T-440 fold).
+- **R-SPI-26** (withdrawn, 031) WHEN a `REVOKE_GRANT` event succeeds for a revoked token, which the event's refresh token ID tells apart from a revoked grant, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`.
+  Withdrawn in 031: revoking a token writes or deletes the session's rows, which `R-SPI-1` and `R-SML-3` capture in their own form (caught by the T-440 fold).
+- **R-SPI-27** (withdrawn, 031) WHEN a `LOGOUT` event with the `revoked_client` detail succeeds, which ends a user's sessions of one application in the account console, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`, because the event does not say the form and Keycloak may only have detached the client (`L-10`, `KF-11`).
+  Withdrawn in 031: detaching a client deletes a client session row and ending the session deletes the user session row, which `R-SPI-1` and `R-SML-3` capture in their own form, so the event's missing form no longer matters (caught by the T-440 fold).
+- **R-SPI-33** (withdrawn, 031) WHEN a `REFRESH_TOKEN` error event reports a refresh token that exceeded its allowed reuse, THE SPI SHALL add a `SESSION_SYNC` for the event's session, in the form of the refresh token, to a batch of its own, and send it as for a successful event (`L-9`, `KF-12`).
   Why: the error event commits before the request ends and before Keycloak's after-rollback detach, so the listener hands the session target to the request's listener provider through a per-thread list, and that provider sends it under the guard from `close()`, after the detach (`D-44`).
   Rejected: capturing in the event's transaction, which sends the state before the detach; a timer, which keeps no order.
-- **R-SPI-51** WHEN a `CLIENT_LOGIN` event succeeds and Keycloak stores its user session, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch, as the capture of `REFRESH_TOKEN` already does for its later refreshes (`D-86`).
+  Withdrawn in 031: the reuse count is a write of the client session's row in the transaction that commits it, which `R-SPI-1` captures, and the send reads the state when the group goes, after the detach (caught by the T-440 fold).
+- **R-SPI-51** (restated, 031) WHEN Keycloak stores the user session of a `CLIENT_LOGIN`, THE SPI SHALL record a `SESSION_SYNC` for it through its rows (`R-SPI-1`), as for its later refreshes (`D-86`).
+  Restated in 031 from the capture of the `CLIENT_LOGIN` event (caught by the T-440 fold).
   Why: the capture of `REFRESH_TOKEN` already replicates these sessions after their first refresh, so closing the gap before it costs little; the user snapshot carries no service-account link (`D-86`, `A-44`).
   Rejected: dropping the support as a limitation, which leaves a first refresh token failing after a switch; carrying the service-account link in the snapshot, which matters only when the target lacks the user, and `C-14` freezes the clients that own these users.
   Revisit: when Keycloak removes the setting that stores these sessions; the capture then becomes dead code.
-  Why the detail: the SPI captures a `CLIENT_LOGIN` only when the event has the detail `refresh_token_type`, because Keycloak issues a refresh token exactly when it stores the session, so transient tokens create no capture context and take no lock (`D-91`).
-  Rejected: the client's setting; reading the session after the commit.
-- **R-SPI-52** WHEN a `CLIENT_LOGIN` event succeeds and its user session is transient, THE SPI SHALL add nothing for it.
-- **R-SPI-98** (030) WHILE Switchyard records, WHEN Keycloak emits a built-in user event used to capture a session or logout, THE extension SHALL capture it under the existing rules on both the supported Keycloak 26 versions and a 27 version containing the merged `EventType` change ([keycloak/keycloak#55858](https://github.com/keycloak/keycloak/pull/55858)).
+  Until 031 the SPI captured a `CLIENT_LOGIN` only when the event had the detail `refresh_token_type`, because Keycloak issues a refresh token exactly when it stores the session (`D-91`); the stored session's row now shows this itself.
+- **R-SPI-52** (restated, 031) WHEN the user session of a `CLIENT_LOGIN` is transient, THE SPI SHALL record nothing for it, as Keycloak writes no row for it.
+  Restated in 031 from the capture of the `CLIENT_LOGIN` event (caught by the T-440 fold).
+- **R-SPI-98** (withdrawn, 031) WHILE Switchyard records, WHEN Keycloak emits a built-in user event used to capture a session or logout, THE extension SHALL capture it under the existing rules on both the supported Keycloak 26 versions and a 27 version containing the merged `EventType` change ([keycloak/keycloak#55858](https://github.com/keycloak/keycloak/pull/55858)).
   Why: the Keycloak nightly turns `EventType` from an enum into an interface, and a `switch` compiled against the 26 enum fails there with `IncompatibleClassChangeError`, so the event listener missed the sessions; `EventTypes` compares the event's type by identity with Keycloak's built-in constants, which both shapes export, and the extension still compiles against the oldest supported version as one JAR (`C-2`, `D-332`, which stays in the decision log because it shapes the apply too).
-- **R-SPI-100** (030) WHEN Keycloak emits a custom user event, THE extension SHALL NOT treat its name as one of the built-in session-capture events unless it is that built-in event.
+  Withdrawn in 031: no user event captures a session or a logout since `D-369`; `R-SPI-99` keeps the event types of stored events working on both shapes (caught by the T-440 fold).
+- **R-SPI-100** (withdrawn, 031) WHEN Keycloak emits a custom user event, THE extension SHALL NOT treat its name as one of the built-in session-capture events unless it is that built-in event.
   Why: a custom type must not take a built-in capture path based on its name alone, so only the actual built-in constant takes that path (`D-332`).
   Rejected: dispatch by the event type's name.
-- **R-SML-3** WHEN a request changes the state or the notes of a user session that Keycloak stores in its database, or the action of one of its client sessions, THE extension SHALL send the user session with its state after the request's transaction and before the response, unless the request's batch already sends it, so a logout started on one cluster continues on the other, also after draining ends.
-  Why: Keycloak fires no event when a front-channel or brokered logout starts (`KF-17`), so a Hibernate listener that the extension adds to Keycloak's persistence unit sees each update of a user session's row and its client sessions' rows, and Switchyard's event listener sends a `SESSION_SYNC` in a batch of its own when the request's Keycloak session closes; the apply marks its thread so its writes are not sent back (`C-7`, `D-184`).
+  Withdrawn in 031: no built-in event takes a capture path since `D-369`, so a custom one cannot take it either (caught by the T-440 fold).
+- **R-SML-3** (restated, 031) WHEN a request changes the state or the notes of a user session that Keycloak stores in its database, or the action of one of its client sessions, THE extension SHALL record the user session's obligation in the transaction that writes the row (`R-SPI-1`), so a logout started on one cluster continues on the other, also after draining ends.
+  Restated in 031 from a send after the request's transaction, in a batch of its own, as the row's write now records the obligation (caught by the T-440 fold).
+  Why: Keycloak fires no event when a front-channel or brokered logout starts (`KF-17`), so a Hibernate listener that the extension adds to Keycloak's persistence unit sees each write of a user session's row and its client sessions' rows; the apply marks its writes so they are not sent back (`C-7`, `D-184`).
   Rejected: a wrapped `UserSessionProvider`, as Keycloak casts the default session provider to its own class (`KF-16`); proxies of the session models as for users, as Keycloak casts them to its own adapter; comparing timestamps too, which change with every refresh.
   Sessions kept only in memory have no rows and keep `L-34`.
   Revisit: with the replication of authentication sessions (`D-133`), `KF-16` or `KF-17`.
+  Why a deleted row seals a logout (`D-380`): when a transaction deletes a user session's row, online or offline, the extension seals a `SESSION_LOGOUT` and records no snapshot of that session in that transaction, while a deleted client session's row stays a snapshot, as it detaches a client and ends no session; a snapshot is read only when its group is sent, and an inbound `SESSION_SYNC` that an apply commits in between re-creates the row under the same ID, so the send found a session, no logout left and the session stayed alive on both clusters (T-437); the sealed logout leaves whatever the read finds, and its echo of `R-PRX-27` removes the session the apply re-created.
+  Keycloak removes a user session's row only with an entity delete (`JpaUserSessionPersisterProvider.removeUserSessionFromDatabase`, verified in 26.6.4, 26.8.3 and main), so the row event sees every single logout.
+  Rejected: re-reading under the guard and taking a session that a mirror wrote after the delete as absent, which needs the writer of each row and misreads a session the other cluster legitimately created; holding the apply of a session until the source's group is sent, which couples both directions; tombstones in the extension's tables, a later feature (`L-56`).
+  Revisit: if Keycloak deletes a user session's row with a bulk statement on a path that the freeze does not cover.
 - **R-SPI-17** (withdrawn) WHEN an admin event succeeds that creates, updates or acts on a user, or changes a user's credentials, role mappings, group memberships, organization memberships, organization group memberships, identity provider links or consents, or WHEN Keycloak publishes a model event for a user that joins or leaves a group or an organization, is granted or loses a role, or gains or loses an identity provider link, THE SPI SHALL add a `USER_UPSERT` for that user to the current transaction's batch.
   Withdrawn in 006: the SPI no longer adds user items for admin events or model events (`D-100`).
 - **R-SPI-18** (withdrawn) WHEN one of the user events `REGISTER`, `UPDATE_PROFILE`, `UPDATE_EMAIL`, `VERIFY_EMAIL`, `VERIFY_PROFILE`, `UPDATE_PASSWORD`, `UPDATE_TOTP`, `REMOVE_TOTP`, `UPDATE_CREDENTIAL`, `REMOVE_CREDENTIAL`, `RESET_PASSWORD`, `FEDERATED_IDENTITY_LINK`, `REMOVE_FEDERATED_IDENTITY`, `FEDERATED_IDENTITY_OVERRIDE_LINK`, `IDENTITY_PROVIDER_LINK_ACCOUNT`, `GRANT_CONSENT`, `UPDATE_CONSENT`, `CUSTOM_REQUIRED_ACTION`, `EXECUTE_ACTION_TOKEN` or `USER_DISABLED_BY_PERMANENT_LOCKOUT` succeeds, THE SPI SHALL add a `USER_UPSERT` for the event's user to the current transaction's batch.
@@ -328,58 +393,160 @@ Out of scope:
   [Wire format](wire-format.md) holds the decision on the encryption (`D-97`).
 - **R-SPI-67** THE SPI SHALL derive a key's ID from the key with a one-way function, so the ID names the key without revealing it, and never send the key to the proxy.
 
-### The failure outbox
+### The transactional outbox
 
-- **R-SPI-72** WHEN a send of a batch to the proxy or to the other cluster fails, times out or is rejected, or, on Keycloak 26.7 and later, the race guard's lock of a batch whose entities have stored rows is not taken within the dispatch timeout, THE extension SHALL write an outbox entry for each entity of the batch in the transaction of the race guard, which has read the data and holds the entity's lock, so the entry is committed before the lock is released, instead of logging a resync body or sending without the lock (`R-SPI-12`, `R-SPI-25`).
-  Why: a durable entry replaces an operator who reads the log and resends; writing it in the guard's transaction needs no second connection and orders it before any later send of the entity.
-  The lock is held by a relay or a send of the same entity, which a send without the lock could overtake; a batch whose entities have no stored row is still sent without the lock.
-  Rejected: a new transaction after the guard's, which needs a second connection while the first is held and can exhaust the pool when the destination is down.
-- **R-SPI-73** THE outbox entry of a state snapshot SHALL name the entity and hold no state, and THE outbox relay SHALL read the entity's current state when it sends, under the race guard's lock, so a later send repairs an earlier one.
-- **R-SPI-74** THE outbox entry of a session SHALL name its user, and WHEN the user has an outbox entry of its own, THE outbox relay SHALL send both in one batch, user first, and delete both entries after the acknowledgement; a user without an outbox entry SHALL NOT be sent with the session.
-  Why: the target refuses a session whose user does not exist, which happens only when the user's send failed; the race guard locks both, so the entries of other entities need no order.
+- **R-SPI-112** (031) ON every supported Keycloak version, THE SPI SHALL store obligations in a Switchyard-owned outbox table in the Keycloak database and supply a versioned Liquibase changelog to create and upgrade its schema and indexes.
+  With Keycloak's default `update` migration strategy, Keycloak must apply the bundled changelog automatically at startup after installation or upgrade of the extension, even when the Keycloak version is unchanged.
+  Respect Keycloak's `manual` and `validate` migration strategies rather than running a separate installer.
+  A Switchyard upgrade while sleeping may recreate the outbox table instead of migrating its contents (`A-101`).
+  A restart or a Keycloak upgrade with the same Switchyard version must preserve locally owned obligations of the active cycle (`R-SPI-87`).
+  Neither sleep nor removal of the extension automatically drops the table.
+  The changelog must not alter Keycloak's `OUTBOX_ENTRY` table.
+  Why: Switchyard needs indexed checks for dispatch state, epoch and queue incarnation without depending on the fields and indexes of Keycloak's internal outbox.
+- **R-SPI-101** (031) WHILE recording, WHEN a transaction commits a captured change, THE SPI SHALL commit its obligation in the same transaction, including during initial cloning, a drain and a controller outage.
+  A rolled-back change leaves neither an obligation nor an outbound send.
+  Single-use writes that Keycloak applies immediately and does not roll back retain their separate handling (`R-SPI-44`).
+  Inbound mirror applies remain excluded.
+- **R-SPI-114** (031) WHEN persisting an obligation, THE SPI SHALL apply the existing outbox confidentiality rules (`R-SPI-73`, `R-SPI-75`) from the first write through retry and dead-letter storage on every supported version.
+  For reconstructible snapshots store only identifiers and delivery metadata, never the snapshot.
+  Seal values that cannot be read again under the existing Switchyard item encryption key before persistence, retaining the authenticated fields needed for replay.
+  Failure to seal a required value is a local persistence failure (`R-SPI-108`), never a reason to store plaintext.
+  Neither payloads nor captured values may appear in logs, metrics, status, error details or administrative outbox responses.
+- **R-SPI-108** (031) IF the SPI cannot store any required obligation in the original protected transaction, THEN THE SPI SHALL mark that transaction for rollback and propagate the exception to Keycloak.
+  Why: committing the business change and merely logging a gap would break the recovery guarantee.
+  An unreachable controller or peer is not a local outbox failure and does not prevent commit.
+- **R-SPI-119** (031) WHILE recording, IF a transaction removes every session of a realm in one statement, THEN THE SPI SHALL mark that transaction for rollback and refuse the removal, pointing to signing the users out after the switch.
+  Why: the bulk statement raises no row events, so nothing would replicate it, and the write freeze already rejects the administrator's sign-out of all sessions (`C-14`).
+  Rejected: a realm-wide logout item, which delivered out of order with a later login could remove a session the other cluster should keep.
+- **R-SPI-72** (restated, 031) WHEN a send of a batch to the controller or to the other cluster fails, times out or is rejected, or the race guard's lock of a batch is not taken in time, THE extension SHALL keep the original obligation that the capturing transaction committed (`R-SPI-101`) for retry, rather than first creating one after the failure, and SHALL neither log a resync body nor send without the lock.
+  Why: every captured change has its obligation from its commit, so a failure has nothing left to write, and a durable obligation replaces an operator who reads the log and resends.
+  Rejected: writing the entry in the guard's transaction after the failure, as 026 did, which loses the change when the node stops between the commit and the failure, and left Keycloak 26.6 with a logged resync body.
+- **R-SPI-73** (restated, 031) THE obligation of a state snapshot SHALL name the entity and hold no state, and THE SPI SHALL read the entity's current state when it sends the obligation's group, under the race guard's lock, so a later send repairs an earlier one (`R-SPI-114`).
+  Restated in 031 from the 026 outbox entry and relay (caught by the T-440 fold).
+- **R-SPI-74** (restated, 031) THE obligation of a session SHALL name its user, and WHEN a group of that user is outstanding outside the claimed groups, THE SPI SHALL send the user's current state in the same batch, before the session, under an obligation ID of its own; a user without an outstanding group SHALL NOT be sent with the session (`R-SPI-76`, `D-373`).
+  Restated in 031 from sending both outbox entries and deleting both on the acknowledgement (caught by the T-440 fold).
+  Why: the target refuses a session whose user does not exist, which happens only when the user's send has not been applied; the race guard locks both, so the obligations of other entities need no order.
   Rejected: sending the user with every session, which sends credentials again on every retry.
-- **R-SPI-75** THE items that cannot be read again, a consumed single-use record, a revoked token, a stored event and a deletion, SHALL be written to the outbox entry in their wire form, sealed under the extension's item key (`R-SPI-66`) together with the batch header fields that the sealing authenticates, and SHALL stay there until acknowledged.
+- **R-SPI-75** (restated, 031) THE items that cannot be read again, a single-use record, a revoked token, a stored event, a user's removal and a session's logout, SHALL be written to their obligation in their wire form, sealed under the extension's item key (`R-SPI-66`) together with the batch header fields that the sealing authenticates, and SHALL stay there until confirmed (`R-SPI-103`, `R-SPI-114`).
+  Restated in 031 from the 026 outbox entry, kept until acknowledged (caught by the T-440 fold).
   Why: the entity no longer holds them, and the item key is shared by every node and survives a restart.
-- **R-SPI-76** WHILE an entity of a batch, or the user of a session of it, has a pending outbox entry, THE extension SHALL NOT send the entity, directly or to the proxy, and SHALL write another entry instead, turning the whole batch into entries when one of its entities has one; each entry SHALL be a row of its own with a random suffix on its correlation.
-  Why: the relay's send is then the next one for the entity, a failure or a change during it keeps its own entry, and a writer never conflicts with a row that a relay holds; a whole batch keeps its atomic apply (`C-6`) and causal order (`C-4`).
-- **R-SPI-77** THE outbox relay SHALL hold the entity's race-guard lock and the entry's row lock for the whole send, read the state under them, claim every pending entry of the entity that it can lock without waiting, end the send within `--spi-events-listener--switchyard--outbox-send-timeout`, `5s` by default, and delete the claimed entries after the destination acknowledged the send, which carries the terminal items of the claimed entries and the state read after all of them were written.
-  Why: one entity has at most one send at a time across all nodes, and an entry written meanwhile is sent by the next round; entries and concurrent changes of one entity are rare, so a user's request seldom waits for the lock.
-  Why one entity per transaction (`D-302`): one transaction holds the race guard's lock for one entity only, so a user's request waits at most for one send, and the claimed entries collapse into one send.
-  Rejected: a batch of entities per transaction, which holds several locks during several sends.
-  Revisit: if the entries of an outage drain too slowly.
-- **R-SPI-78** WHEN the entity of an outbox entry no longer exists at the time of the send, THE outbox relay SHALL send a user as a removal and a session as a sign-out, as the resync does (`R-RSY-1`).
+- **R-SPI-76** (restated, 031) WHEN an earlier attempt for an entity in a batch or the user of one of its sessions is in flight, THE SPI SHALL defer the whole batch so neither live dispatch nor relay overtakes that work.
+  An attempt is in flight from the moment it may have been sent until it resolves or its retry fence expires; a reserved but unsent attempt defers nothing, and overlapping reservations that defer to each other never drain (T-408).
+  For a rereadable snapshot the later sender reads the current state under the guard, so it carries every earlier change.
+  A sealed value cannot be read again, so the later send does not carry it, but it may still overtake one: a terminal item's effect shows in that current state as an absent entity, which the send ends too, and the item stays safe to apply late or twice; an insert-only item changes no state that a snapshot writes.
+  Both hold only while every sealed kind is terminal or insert-only and its key is never reused (`R-SPI-75`, `D-366`); a single-use key is the exception, as a put can replace a record and a removal can follow it, so its sealed items keep their order under `R-SPI-121`.
+  Unresolved obligations that are due are claimed into the batch rather than overtaken, up to the claim bound.
+  Do not count the transaction's own entries as earlier work.
+  Once the current target queue accepts the earlier work, the controller enforces ordering: dispatch later changes through that queue without waiting for the confirmation callback, including synchronously during a drain.
+  Acceptance by a replaced queue does not establish order in its successor, and queue acceptance alone never authorizes a direct send that bypasses pending work.
+  Why the whole batch: it keeps its atomic apply (`C-6`) and causal order (`C-4`).
+  Why only while in flight (`D-373`): later work on a shared owner waits only while an attempt is in flight or unanswered before its fence, or accepted into another queue, and a session carries its user's current state, under a fresh obligation ID, while a group of that user is outstanding outside the claim; a rejected or unsent attempt cannot apply later, and a later send carries the current state, so it holds nothing back, while holding back on it let a hot user's groups, split by the claim limit, wait on each other for the longest backoff.
+  Rejected: blocking a session behind its user's outstanding group, which deadlocks with overlapping reservations as T-408 showed; holding back on any failed attempt until its retry.
+  Revisit: if an item other than a snapshot or a terminal one needs its predecessor applied first.
+- **R-SPI-77** (restated, 031) WHEN completing a relay attempt, THE SPI SHALL retire only confirmed obligations under `R-SPI-103`, not entries merely accepted by the controller.
+  Hold the race guard through the send, which ends within `--spi-events-listener--switchyard--outbox-send-timeout`, `5s` by default, but allow the scheduling row lock to end at claim commit when a durable attempt reservation prevents competing sends through the entire attempt and retry fence.
+  A stale outcome must not change the result of a newer claim or an administrative action.
+  Why: one entity has at most one attempt at a time across all nodes, and work recorded meanwhile is sent by the next attempt.
+  Until 031 one transaction held the race guard's lock of one entity only and deleted the claimed entries on the acknowledgement (`D-302`); an attempt now claims due groups up to the claim bound (`R-SPI-76`).
+  Why per realm, in job transactions (`D-374`): a multi-realm attempt is sent per realm in order and marked once, the groups of a realm that is gone retire, a sealed item is resealed only when its header differs from the batch's, and each step of the attempt runs in a job transaction of its own, which suspends a surrounding JTA transaction.
+  Rejected: one batch across realms, which the wire binds to one realm; running inside the request's transaction, whose locks and rollback would leak into the send.
+  Revisit: if Keycloak's job transaction stops suspending the outer one.
+- **R-SPI-78** (restated, 031) WHEN the entity of a snapshot's obligation no longer exists at the time of the send, THE SPI SHALL send a user as a removal and a session as a sign-out, as the resync does (`R-RSY-1`).
+  Restated in 031 from the 026 outbox relay (caught by the T-440 fold).
   Why: the other cluster may still hold it, and a terminal item is safe to apply late or twice.
-- **R-SPI-79** THE outbox relay SHALL read a user, including one of a user federation without import, through the user provider by its ID, and a session through the session provider, so any node of the cluster can send any entry of it.
-- **R-SPI-80** THE outbox relay of each node SHALL claim due entries without waiting for rows that another node holds, send them to the destination the node uses at that time, the other cluster or the proxy, retry with a backoff from `100ms`, doubling, up to `1m`, and send nothing while that destination is not ready.
+- **R-SPI-79** (restated, 031) THE SPI SHALL read a user, including one of a user federation without import, through the user provider by its ID, and a session through the session provider, so any node of the cluster can send any obligation of it.
+  Restated in 031 from the 026 outbox relay (caught by the T-440 fold).
+- **R-SPI-80** (restated, 031) THE relay of each node SHALL claim due groups without waiting for rows that another node holds, send them to the destination the node uses at that time, the other cluster or the controller, retry them with the backoff of `R-SPI-113`, from `100ms` up to `1m`, and send nothing while that destination is not ready.
+  Restated in 031 from a doubling backoff of outbox entries (caught by the T-440 fold).
   A cluster is ready when its capture report answers `200`, as the proxy decides it today, and the proxy is ready when it answers the extension's calls; `/health/ready` is not used, as it is served on Keycloak's management port, which a load balancer or Kubernetes probes and the extension may not reach.
-- **R-SPI-81** IF an outbox entry keeps failing for `--spi-events-listener--switchyard--outbox-max-retry-time`, `1h` by default, while its destination is ready, THEN THE extension SHALL mark it as a dead letter and log it at `ERROR` with the entity, the reason and the action to requeue or remove it; THE outbox relay SHALL restart that time for its entries whenever it finds the destination not ready.
+- **R-SPI-81** (restated, 031) IF a group keeps failing for `--spi-events-listener--switchyard--outbox-max-retry-time`, `1h` by default, while its destination is ready, THEN THE extension SHALL move its obligations to dead letters (`R-SPI-113`) and log them at `ERROR` with the reason and the action to requeue or remove them; THE relay SHALL restart that time whenever it finds the destination not ready.
+  Restated in 031 from single outbox entries (caught by the T-440 fold).
   Why: the time counts only while a send could succeed; a restart is simpler than a pause, and a destination that flaps without end never dead-letters, which is accepted.
-  Why in memory (`D-303`): the time counts from the later of the entry's creation and the time the node last found the destination ready, which the node keeps in memory, so the relay writes nothing per round, and a node that restarts only counts more leniently.
+  Why in memory (`D-303`): the time counts from the later of the obligation's creation and the time the node last found the destination ready, which the node keeps in memory, so the relay writes nothing per round, and a node that restarts only counts more leniently.
   Rejected: a time stored in the row, which needs a write for each entry whenever the destination goes down.
   Revisit: if nodes disagree visibly on dead letters.
-- **R-SPI-82** WHEN the destination answers `422`, THE outbox relay SHALL mark the entry as a dead letter at once, with the reason of the answer, and log the administrator action at `ERROR` as in `R-SPI-81`; THE relay SHALL retry every other failure, a `5xx`, a `409` and a timeout among them.
+- **R-SPI-82** (withdrawn, 031) WHEN the destination answers `422`, THE outbox relay SHALL mark the entry as a dead letter at once, with the reason of the answer, and log the administrator action at `ERROR` as in `R-SPI-81`; THE relay SHALL retry every other failure, a `5xx`, a `409` and a timeout among them.
   Why: a `422` does not change with a retry, as the proxy treats it today (`C-8`).
-- **R-SPI-83** THE extension SHALL keep a dead letter until an administrator requeues or removes it, and a dead letter SHALL NOT hold back later sends of its entity.
+  Withdrawn in 031: `R-SPI-113` settles an attempt as a whole, a `422` dead-letters every group of it, and every other failure retries (`D-372`) (caught by the T-440 fold).
+- **R-SPI-83** (restated, 031) THE extension SHALL keep a dead letter until an administrator requeues or removes it or its recording epoch ends (`R-SPI-85`), and a dead letter SHALL NOT hold back later sends of its entity (`R-SPI-76`).
+  Restated in 031 with the end of the epoch (caught by the T-440 fold).
   Why: the metrics, the status and the cutover see it, and a newer snapshot goes ahead and may repair it (`C-8`).
-- **R-SPI-84** THE extension SHALL write outbox entries on Keycloak 26.7 and later, which have the `OUTBOX_ENTRY` table, without an option; IF the cluster runs Keycloak 26.6, or an outbox entry cannot be written or committed, THEN THE extension SHALL log the resync body at `ERROR` (`R-SPI-12`, `CA-29`).
-- **R-SPI-85** WHILE the capture state is `SLEEPING`, THE extension SHALL send nothing to the other cluster; WHEN a node receives `SLEEPING`, THE node SHALL delete its cluster's outbox entries, dead letters included, and log their number at `INFO` when it is above zero, as it removes the capture record.
+- **R-SPI-84** (restated, 031) THE SPI SHALL use transactional capture on every supported version, in its own outbox table (`R-SPI-112`), without an option, without a log-only fallback and without a dependency on Keycloak's own outbox.
+- **R-SPI-85** (restated, 031) WHILE the capture state is `SLEEPING`, THE extension SHALL send nothing to the other cluster; WHEN a recording epoch is known to have ended, THE SPI SHALL automatically remove its obligations, dead letters and receipts, including rows committed after the initial cleanup, without removing the persisted routing decision or requiring another wake.
   Why: a clone made while Switchyard sleeps then carries none.
-- **R-SPI-86** THE outbox entry's kind SHALL name the cluster that wrote it, and THE outbox relay SHALL send only entries of its own cluster's kind.
-- **R-SPI-87** WHEN a node starts, THE node SHALL delete the outbox entries whose kind is another cluster's and log their number at `INFO` when it is above zero; a node that receives `RECORDING` SHALL NOT delete entries.
-  Why: a clone made while Switchyard records inherits the source's entries, and the entries of a cluster's own kind are pending work.
-- **R-SPI-93** THE capture report SHALL count the cluster's pending entries and dead letters in the database at each call, instead of giving the counts that the relay read last; IF the count fails, THEN THE capture report SHALL answer `503`, so that the proxy takes the cluster as not ready.
-  Why (`D-306`): the relay reads its counts every ten seconds, and the outbox is the cluster's, so any node can count it; an outbox the proxy does not see would let a cutover through.
+- **R-SPI-86** (withdrawn, 031) THE outbox entry's kind SHALL name the cluster that wrote it, and THE outbox relay SHALL send only entries of its own cluster's kind.
+  Withdrawn in 031: Switchyard's own table records each obligation's source and epoch, and `R-SPI-116` and `R-SPI-105` replace the kind (caught by the T-440 fold).
+- **R-SPI-87** (restated, 031) WHEN a node starts, THE SPI SHALL preserve the local obligations of the active cycle and turn the other source's copies into receipts under `R-SPI-105`, logging their number at `INFO` when it is above zero; a node that receives `RECORDING` SHALL NOT delete entries.
+  Why: a clone made while Switchyard records inherits the source's entries, and the entries of a cluster's own source are pending work.
+- **R-SPI-93** (restated, 031) WHEN checking the outbox for a switch, THE SPI SHALL determine from current database state whether any blocker of `R-PRX-156` or `R-PRX-159` exists for the applicable backlog, and answer `503` if the read fails, so that the controller takes the cluster as not ready.
+  A switch must not depend on an exact backlog count or on sampled statistics.
+  Why (`D-306`): the outbox is the cluster's, so any node can read it, and an outbox the controller does not see would let a cutover through; the capture report counts only up to one more than the backlog limit (`D-378`).
   The maintainer accepted a query per poll, every second by default, and that a slow database makes the cluster look not ready.
   Rejected: counting only when the cutover asks, which leaves the status ten seconds behind and needs two report paths; a shorter interval of the relay's read, which narrows the gap but keeps it.
   Revisit: if the count loads the database during a long outage, or a slow database stops delivery too often.
+- **R-SPI-103** (031) WHILE recording, THE source SHALL retain each protected obligation until confirmed, including after queue acceptance, spill, controller purge, loss of a reply or process restart.
+  A confirmation covers only the work it identifies, never a later change to the same key.
+  Dead letters remain visible for operator action; explicit administrative removal or ending the cycle abandons recovery, not a successful apply.
+- **R-SPI-104** (031) WHEN a source node or controller restarts or connectivity returns, THE relay SHALL automatically resume outstanding work for its own source and epoch without requiring a list of affected users, a fresh clone or a surviving controller queue.
+  An unavailable peer during preparation must not exhaust the retry budget or cause unbounded duplicate queue growth.
+- **R-SPI-105** (031) WHEN starting on a database clone, THE standby SHALL turn the original source's copied outbox entries, including dead letters, into receipts for their epoch, source, realm and obligation ID, in one transaction before it accepts batches, without sending them.
+  The clone already holds each copied entry's change, because an entry commits with its change; the original source remains responsible for delivery, and the standby acknowledges these obligations as applied when they arrive.
+  This relies on each transaction inserting its own obligation, never merging into an obligation of another transaction.
+- **R-SPI-116** (031) WHEN relaying work, checking switch blockers or reporting outbox statistics and recovery rates, THE SYSTEM SHALL consider only obligations belonging to the local source and its active recording epoch.
+  Exclude obsolete work even before cleanup completes, without hiding a stale cluster's capture state or counting cleanup as successful delivery.
+- **R-SPI-106** (031) WHEN a protected source receives `queued`, THE SPI SHALL associate the outstanding work with the target queue's accepting incarnation and avoid resending it merely because the peer has not confirmed it yet.
+- **R-SPI-117** (031) WHEN a fresh node report response indicates that the target is ready and its delivery direction is idle (`R-ING-11`), THE source SHALL make outstanding obligations still marked `queued` for that epoch and queue incarnation eligible for ordered relay retry, even if the incarnation has not changed.
+  Only retry an attempt already recorded as queued before the report was sent and still in that same state when claimed.
+  Ignore stale responses and recheck eligibility under the existing relay claims, ordering, backoff and retry fences so concurrent reports cannot duplicate a retry or revive confirmed or dead-lettered work.
+  Keep the original obligation IDs for receipt checks.
+  An idle report never confirms delivery or retires an obligation.
+- **R-SPI-107** (031) WHEN the source learns of a new incarnation of its target's queue, THE SPI SHALL promptly make unconfirmed work queued by earlier incarnations of that queue in the current epoch eligible for ordered redelivery, without waiting for a new user request or an operator action.
+  A delayed response from an earlier incarnation must not undo recovery or supersede a newer acceptance.
+- **R-SPI-115** (031) WHEN dispatching to the controller, THE SPI SHALL send the expected target queue incarnation ID used to check ordering for that attempt, including live, relay and resync sends.
+  If the ID is unknown, obtain it from a node report response before dispatch.
+  On mismatch, treat the rejection as retryable and recheck ordering under `R-SPI-107` and `R-SPI-76` before sending with the returned ID.
+  Never just substitute a new ID on an attempt cleared for the previous queue.
+  Direct sends to the peer do not use queue incarnation IDs.
+- **R-SPI-109** (031) IF a direct or controller dispatch fails, times out or is rejected, THEN THE source SHALL durably mark the outstanding obligation as failed rather than leave it indistinguishable from a new entry.
+  A retry does not restart the initial grace period or clear a failure merely by starting.
+  Successful application, acceptance by the current queue or transition to a dead letter replaces the failed state.
+- **R-SPI-110** (031) WHEN a committed entry still awaiting its initial dispatch outcome reaches the configured `direct-apply-window` in age (`5s` by default), THE source SHALL classify it as stale and eligible for recovery on either route.
+  This grace period governs recovery of a missing initial outcome, not scheduling the first direct attempt or permission to start a drain.
+  Measure age from the entry's original creation time across source nodes, not from the last poll or process start.
+  A known failure blocks switching immediately and need not wait for the grace period before recovery.
+  Neither path bypasses claims, ordering or the retry fence of `R-SPI-90`.
+- **R-SPI-111** (031) WHEN sending a batch to the controller, THE SPI SHALL set `Switchyard-Accept-By` to the send time plus `direct-apply-window`, including on relay and resync attempts.
+  The deadline limits admission, not the caller's wait or the lifetime of accepted work.
+- **R-SPI-113** (031) WHEN a delivery fails permanently or exhausts its retry budget, THE source SHALL move the affected outstanding obligations to dead letters with the reason, whether notified by the controller or sending directly.
+  For an unchanged batch this covers the entire batch.
+  After suppression, the negative outcome identifies the obligations represented by the failed delivery.
+  Do not dead-letter deliberately superseded items or a successful separate delivery, or confirm the original batch while any obligation remains unresolved (`R-DLV-30`).
+  A failed spill write returns the original obligations to automatic retry under `R-SPI-109`.
+  Neither outcome confirms the batch or creates replacement obligations.
+  Repeated or late outcomes must not undo a requeue, a newer attempt or a successful confirmation, including when a negative outcome arrives before `queued`.
+  Why an attempt settles as a whole (`D-372`): a `2xx` answer retires it, `queued` records the queue, `422` dead-letters it as the destination can never accept it, and any other answer, an unsent batch or no answer reschedules it; the backoff equals the time the group has been failing, from 100 ms to one minute, the retry budget counts only the time the destination was ready, and its end dead-letters only the groups that failed for all of it; the reason column keeps a short code, such as `rejected 503` or `no answer`, with the detail in the log.
+  Rejected: dead-lettering single items of a batch the destination applies in one transaction (`D-364`); a free-text reason that overflows the column.
+  Revisit: if the destination answers `422` for a condition that can pass.
+- **R-SPI-120** (031) WHEN the controller refuses a batch with `503` and the code `BEHIND_SPILL` (`R-PRX-164`), THE extension SHALL retry its groups with the backoff of any failure, and SHALL count the controller as not ready until it answers a batch without that code, so the wait does not count towards `outbox-max-retry-time` (`R-SPI-81`).
+  Why: the controller refuses the batch until the cluster has caught up with its spill, which can take hours, while the default retry time is an hour; the groups would otherwise become dead letters that an administrator must requeue, although nothing failed.
+  Rejected: a longer default retry time, which would also keep a batch that the controller can never deliver longer before an administrator sees it.
+- **R-SPI-121** (031) WHILE a group that holds an item of a single-use key is neither confirmed, accepted into the current queue of its target, nor a dead letter, THE extension SHALL NOT send a group recorded later that holds an item of the same key, neither before it nor in the same request.
+  Why: a single-use put and its removal are sealed (`R-SPI-75`), so the later send cannot carry the earlier one's state as a snapshot does (`R-SPI-76`); a removal sent before its put leaves the record on the other cluster for the rest of its lifespan, as when the controller refuses the put while its cluster is behind its spill (`R-PRX-164`) and accepts the removal at once (user decision).
+  A claim orders its groups by their random IDs, not by the time they were recorded, which is why a later group cannot join the earlier one's request either.
+  Groups of different keys, and snapshots, keep the order of `R-SPI-76`, so a refused put holds back nothing but its own key.
 
 ### Direct sending
 
 - **R-SPI-88** WHILE the direct route is on and the capture state is `RECORDING`, THE extension SHALL send its batches to the other cluster's apply endpoint, with the shared secret, instead of the proxy, and SHALL send to the proxy otherwise.
-- **R-SPI-89** THE extension SHALL send the header `Switchyard-Apply-By` with every direct send, the send's time plus `--spi-events-listener--switchyard--direct-apply-window`, `5s` by default, while the user's request waits only for the dispatch timeout (`CA-22`).
+- **R-SPI-89** (restated, 031) THE extension SHALL send the header `Switchyard-Apply-By` with every direct send, calculated from the send's time rather than the capture's, plus `--spi-events-listener--switchyard--direct-apply-window`, `5s` by default, without making the originating user request wait for delivery (`CA-22`).
   Why: the target's fence then covers the send (`architecture.md`, the apply's fence); a larger window only pushes the next attempt later.
-- **R-SPI-90** WHEN a direct send fails without an answer, a timeout or a reset connection among them, THE extension SHALL write the outbox entries with the next attempt no earlier than the send's `Apply-By` plus the fence's margin.
+- **R-SPI-90** (restated, 031) WHEN a send has an uncertain result, a timeout or a reset connection among them, THE SPI SHALL defer its retry until at least the attempt's `Switchyard-Apply-By` for direct delivery or `Switchyard-Accept-By` for controller ingestion plus the clock-skew margin, including after a restart of the source.
+  Expiry rules out new admission of that attempt, not earlier acceptance with a lost reply.
   Why: the first request may still run in the target and must not apply after a newer snapshot.
+  Why the fence starts at the reservation (`D-371`): the reservation's fence is the later of the lock deadline plus window and skew and the send bound, narrowed at the mark to the later of the mark plus window and skew and the send deadline; a cancellation before any I/O restores the prior attempt and fence, a failure keeps the attempt ID, so a late confirmation still retires the groups, and an unanswered failure keeps its fence and retries no earlier, while a certain one drops it.
+  The live dispatch claims due groups and unattempted ones before their grace; the relay claims only due ones, so later work waits for its own grace.
+  Rejected: a new fence at the cancellation, which would shorten one an earlier send still needs; clearing the attempt on failure, which would let a late confirmation of a delivered batch go unmatched.
+  Revisit: if the skew between nodes outgrows the configured bound.
 - **R-SPI-91** IF a direct send fails, THEN THE extension SHALL NOT send the batch to the proxy.
   Why: the proxy's queue could hold an older snapshot of the entity that would overtake a newer direct send.
 - **R-SPI-92** THE node report SHALL show the route each node uses and whether the node reaches the other cluster's apply endpoint, which the node checks when the route changes and while it records.
@@ -387,10 +554,7 @@ Out of scope:
   Rejected: `/health/ready`, which may be on the management port.
   Revisit: none.
 - **R-SPI-94** THE node report SHALL distinguish a configured peer URL from an absent one, independently of whether a peer check has run or succeeded.
-- **R-SPI-95** THE extension SHALL count direct batch send attempts on each node by origin, live capture, outbox relay or resync, and by outcome, acknowledged, rejected, timeout or other failure, and SHALL include the counts in its node reports even when Keycloak metrics are off.
-  Each count SHALL start at zero when the node starts and SHALL count attempts, not distinct batches or entries.
-  Each report SHALL carry the node process's incarnation UUID and a strictly increasing report sequence independent of its wall clock; this is a report counter, not the controller's batch `seqId`.
-  A timeout SHALL NOT claim that the peer did or did not apply the batch.
+- **R-SPI-95** (withdrawn, 031) The extension no longer counts its direct send attempts: the outbox's counts, its committed and confirmed rates and its dead letters show both routes' health (`R-STA-45`, `R-MET-27`); the node report keeps the process's incarnation and a report sequence (`R-CAP-15`).
 
 ## Decisions
 
@@ -419,18 +583,22 @@ Those that do are under their requirement.
   The operations guide tells operators to keep online sessions in the database during the migration window: with sessions only in memory, the clone holds no online sessions, and an administrator's removal of one session names no user, so the race guard does not protect the session.
 - **A-3** Success events reach event listeners inline, in the request's transaction; only error events run in a separate transaction by default (`EventBuilder` in 26.8.2).
   `R-SPI-1` … `R-SPI-3` capture only success events.
+  It applied to the event capture of sessions, which 031 replaced with row writes (`D-369`) (caught by the T-440 fold).
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
   It applied to the withdrawn `R-SPI-13`.
 - **A-12** Admin events reach the event listeners of the administered realm whether or not the realm stores admin events (`AdminEventBuilder.send` in 26.8.2), and they run in the request's transaction, so `C-3` holds for them as for user events (`A-3`).
 - **A-13** An administrator signing a user out removes the user's online sessions with `backchannelLogout`, which emits no `LOGOUT` event (`UserResource.logout` in 26.8.2); only the admin event names the user, so `R-SPI-20` sends one `USER_LOGOUT` instead of a `SESSION_LOGOUT` per session.
+  It applied to the withdrawn `R-SPI-20`; since 031 each removed session's row seals its own logout (`R-SML-3`) (caught by the T-440 fold).
 - **A-14** Keycloak creates an offline session with the ID of the online session it comes from (`PersistentUserSessionProvider.createOfflineUserSession` in 26.8.2).
 - **A-20** Keycloak removes a session in the transaction's change log and writes the removal to the cache and the database only at the commit, while admin event listeners run before the commit (`PersistentSessionsChangelogBasedTransaction` and `RealmAdminResource.deleteSession` in 26.6.4 and 26.8.2).
   The session's stored row is readable with `UserSessionPersisterProvider.loadUserSession` until the commit; the end-to-end test verifies this.
+  It applied to the admin event capture of `R-SPI-21`; since 031 the deleted row names the user (caught by the T-440 fold).
 - **A-21** Keycloak publishes model events synchronously in the request's transaction (`KeycloakSessionFactory.publish`), so `C-3` holds for them as for user events.
 - **A-22** Some user changes have no event that names them; [Keycloak follow-ups](../keycloak-follow-ups.md) lists them with the improvements that would let the SPI capture them.
 - **A-23** When a login was made only to get an offline token, Keycloak removes the online session in the same code exchange, and the `CODE_TO_TOKEN` event does not say so (`FIRST_OFFLINE_ACCESS` in `OAuth2GrantTypeBase` in 26.6.4 and 26.8.2, `KF-10`).
   The `LOGIN` event's batch has already created the online session on the target, so the code exchange's batch removes it again (`R-SPI-23`).
+  It applied to the withdrawn `R-SPI-23`; since 031 the removal deletes the online session's row, which seals its logout (`R-SML-3`) (caught by the T-440 fold).
 - **A-24** Each write to `SingleUseObjectProvider` that matters across clusters runs in a Keycloak transaction, and the provider's own write takes effect only at the commit (`InfinispanSingleUseObjectProviderFactory`, `RemoteInfinispanSingleUseObjectProviderFactory`, `JpaSingleUseObjectProvider` in 26.8.2).
 - **A-25** Keycloak resolves the single-use store through `session.getProvider(SingleUseObjectProvider.class)` (`DefaultDatastoreProvider` in 26.8.2), so a provider of higher order can wrap the provider that would otherwise be selected.
 - **A-26** `UserCacheSession` sends its invalidations from its `commit()`, after the database commit, with one call to `session.getProvider(ClusterProvider.class).notify(…)` on the node that made the change (`UserCacheSession` and `CacheManager` in 26.8.2); this holds for the embedded and the external Infinispan, so a provider of higher order can wrap it as in `A-25`.
@@ -452,7 +620,8 @@ Those that do are under their requirement.
   An applied `SESSION_SYNC` of the other cluster re-creates a session under the ID that a local logout deleted, so the logout is sealed when its row is deleted, not read again when sent, and the echo of `R-PRX-27` removes the re-created session (`D-380`, found in T-437 of [031](../specs/031-recoverable-recording-and-replication/plan.md)).
   An offline session takes the ID of the online session it comes from (`UserSessionManager.createOrUpdateOfflineSession`), so a new offline grant from the same online session after a revoke reuses the ID; a logout of it then errs on the safe side, removing or dropping the new offline session, whose user grants it again (added in the review of [018](../specs/018-queue-spill/spec.md)).
 - **A-35** Keycloak commits the after-completion steps of a transaction in the order they were enlisted, and its user session provider enlists the step that writes persistent sessions when it is created; verified in 26.6.4 and 26.8.2 (`DefaultKeycloakTransactionManager`, `DefaultInfinispanTransactionProviderFactory`, `D-62`).
-- **A-36** Keycloak's `ServerConfigStorageProvider` stores a value in the database that survives a restart of the cluster, and a clone of the database carries it (available since 26.2, `D-14`).
+- **A-36** (obsolete, 031) Keycloak's `ServerConfigStorageProvider` stores a value in the database that survives a restart of the cluster, and a clone of the database carries it (available since 26.2, `D-14`).
+  Obsolete since 031: the capture state lives in Switchyard's own `SWITCHYARD_STATE` table (`R-CAP-1`), which a clone carries as any table (caught by the T-440 fold).
 - **A-38** A provider factory's `postInit` runs before Keycloak serves requests, so a node reads its capture record before it captures anything (`R-CAP-2`).
 - **A-40** Keycloak writes the stored credentials of a user with a stored row only through the `UserCredentialStore` of the user provider (`UserCredentialManager.getStoreForUser`), verified in 26.6.4 and 26.8.2; a user's credentials removed with the user (`removeUser`) need no capture, as the `USER_DELETE` removes them on the target.
 - **A-41** Keycloak casts the user provider only to interfaces, not to a class, verified in 26.6.4 and 26.8.2: to `UserCredentialStore` (`UserCredentialManager`) and to `PartialEvaluationStorageProvider` (`GroupAdapter`, and `JpaOrganizationProvider` in 26.8.2); the experimental SCIM of 26.6.4 asks for the JPA provider by its ID and only reads through it.
@@ -471,53 +640,68 @@ Those that do are under their requirement.
 - **A-63** Keycloak sends a request's response only after the transaction's after-completion callbacks have run, so the extension's dispatch completes before the client sees the answer; the plan verifies this per supported version (`R-PRX-44`).
 - **A-65** The node name of Keycloak's node info is the transport's `localNodeName()`, the string of the node's own address, so it matches the members of the transport's view, also with `jboss.node.name` set and with any JGroups stack, verified in 26.6.4 to 26.8.2 with Infinispan 16.0.
 - **A-66** Keycloak's table `JGROUPS_PING` names each member with its cache cluster, and from 26.7 its last update; it is Keycloak's internal schema, so the extension's tests cover it on each supported version.
-- **A-82** The rows of one entity grow while a destination is down for days, one for each change, which is expected and ends when the relay sends them.
-- **A-83** Concurrent failures for one entity are rare, so several nodes writing the entries of one entity do not contend in practice.
-- **A-85** A first version favours a correct result over speed: a send of an entity that has an entry waits for the relay, and a relay that holds a lock delays the next send.
-- **A-86** Keycloak's own drainer, its retention purges and its cleanup act only on rows of their own `ENTRY_KIND`.
+- **A-82** (restated, 031) The obligations of one entity grow while a destination is down for days, one for each transaction that changes it, which is expected and ends when they are confirmed.
+  Restated in 031 from rows written on failure (caught by the T-440 fold).
+- **A-83** (obsolete, 031) Concurrent failures for one entity are rare, so several nodes writing the entries of one entity do not contend in practice.
+  Obsolete since 031: each transaction inserts its own obligation, so writers never contend on another's row (caught by the T-440 fold).
+- **A-85** (obsolete, 031) A first version favours a correct result over speed: a send of an entity that has an entry waits for the relay, and a relay that holds a lock delays the next send.
+  Obsolete since 031: a send waits only for an attempt in flight on a shared owner (`R-SPI-76`), and direct sends run in the background (`R-SPI-118`) (caught by the T-440 fold).
+- **A-86** (obsolete, 031) Keycloak's own drainer, its retention purges and its cleanup act only on rows of their own `ENTRY_KIND`.
+  Obsolete since 031: Switchyard no longer writes Keycloak's `OUTBOX_ENTRY` table (`R-SPI-112`) (caught by the T-440 fold).
   Verified by: the source of 26.8 (`OutboxStore.lockDueForDrain`, `promoteStaleQueuedToDeadLetter` and the purges take the kind), and a run of 26.8.2 with the shared signals feature on (the plan's investigation 2); `OutboxIT` keeps it tested.
 - **A-87** Keycloak calls the extension's shutdown lifecycle for both a serving node and a separate import process.
   Verified by: `NodeDepartureIT` observes both processes report and depart on Keycloak 26.6.4 and 26.8.2, with each import running alongside a serving process while Switchyard sleeps.
+- **A-99** (031) Each supported Keycloak version can persist obligations and receipts atomically with the changes it captures and applies respectively.
+  Verified by: `WriterBoundaryIT` for the source side on 26.6.4, 26.7.5 and 26.8.3 ([source boundary evidence](../specs/031-recoverable-recording-and-replication/plan.md#source-boundary-evidence-t-405)); for the target side on the same versions for the apply's own transaction, while session writes that Keycloak defers past the commit keep Keycloak's semantics ([target application evidence](../specs/031-recoverable-recording-and-replication/plan.md#target-application-evidence-t-406)).
+- **A-100** (031) Source nodes have clocks synchronized closely enough to measure the initial dispatch grace period (`R-SPI-110`).
+  Verified by: `R-PRE-17` checks reported clock offsets at wake and cutover, not continuously during delivery.
+- **A-102** (031) On PostgreSQL, a transaction with an uncaptured write that its node no longer waits for holds a transaction ID until its commit is visible, so a snapshot taken after the node's confirmation shows it as in progress.
+  Verified by: T-407; the configured transaction timeout bounds only the start of a commit, not its end, so the timeout is not the bound.
 
 ## Verification
 
 | Requirements | Verified by |
 |---|---|
-| `R-CAP-1` … `R-CAP-6` | `CaptureSwitchTest` for the record, route and post-commit notification; `CaptureStateTest`, `OperatingIT` steps 1–3, `ApplyIT` |
-| `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest`, `CaptureBarrierTest` (the pending start, the release after recording stopped), `CutoverRunTest` (refusing to stop recording before every proxy applied a return, `R-PRX-140`) |
+| `R-CAP-1` … `R-CAP-6` | `CaptureSwitchTest` for the record, route and post-commit notification; `StateStoreTest`, `CaptureStateViewTest`, `OperatingIT` steps 1–3, `ApplyIT` |
+| `R-CAP-7` … `R-CAP-11` | `RoutingDecisionsTest`, `CloneEvidenceTest`, `CutoverTest`, `CaptureAdoptionTest`, `CaptureBarrierTest` (the pending start, the release after recording stopped), `CutoverRunTest` (refusing to stop recording before every proxy applied a return, `R-PRX-140`) |
+| `R-CAP-25`, `R-CAP-28`, `R-CAP-29`, `R-CAP-32` | `DecisionWriterTest`, `RoutingDecisionsTest`, `CycleStoreTest`, `StateStoreTest`, `RouteRecoveryTest`, `SwitchRecoveryIT`, `CaptureIT`, `OutboxIT` |
+| `R-CAP-26`, `R-CAP-27`, `R-CAP-31` | `CloneBarrierTest` (extension and controller, `aClusterOfTheEpochWithoutTheSourcesMarkerIsNotEligible`), `CloneEvidenceTest`, `CloneMarkerIT`, `CloneBoundaryIT`, `RecordingDrainTest`, `WriterCaptureTest` (`aTransactionThatStartedAsleepHoldsTheConfirmationUntilItCompletes`), `AdviceTest` |
 | `R-CAP-23`, `R-CAP-24` | `CaptureBarrierTest` (the start pending and frozen until every proxy applied the freeze, a joining or unavailable proxy, cancelling, a restart keeps the pending start, the release only after the stop was answered), `StatusResponseTest` (the blocking proxies), `ManagementLogTest` (`aFenceThroughTheEndpointLetsAStartBlockedByASilentProxyFinish`), `ProxyHaIT` (`aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect`) |
 | `R-CAP-12` … `R-CAP-17` | `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT` step 2, `StatelessIT` |
 | `R-CAP-15` report ordering | `NodeReportsTest` (backward clock with a newer sequence, duplicates and reordered reports without refreshing liveness, timestamp fallback across a restart or without metadata) |
 | `R-CAP-18` | `StatusTest`, `StatusPageTest`, `StateFileTest`, `AdviceTest`, `OperatingIT` |
-| `R-CAP-19`, `R-CAP-21`, `A-87` | `NodeReporterTest`, `OutboxRelayTest`, `WireContractTest`, `NodeDepartureIT` (serving and import processes on both supported versions) |
-| `R-CAP-20`, `R-CAP-22`, `R-CAP-15` | `NodeReportsTest` (matching, absent and mismatched departures, final counts, authentication and the silent fallback), `RouteRoutesTest`, `NodeDepartureIT` |
+| `R-CAP-19`, `R-CAP-21`, `A-87` | `NodeReporterTest`, `WireContractTest`, `NodeDepartureIT` (serving and import processes on both supported versions) |
+| `R-CAP-20`, `R-CAP-22`, `R-CAP-15` | `NodeReportsTest` (matching, absent and mismatched departures, authentication and the silent fallback), `RouteRoutesTest`, `NodeDepartureIT` |
 | `R-SPI-16` | `SwitchyardConfigTest` (`missingOptionDisablesSwitchyard`, `controllerUrlIsTheBaseOfTheEndpoints`) |
-| `R-SPI-8` … `R-SPI-11` | `CaptureIT`, `CaptureContextTest`, `DispatcherTest`, `GuardIT` |
-| `R-SPI-25` | `ResyncIT`, `ShutdownReportTest`, `DispatcherTest`, `WireContractTest` |
-| `R-SPI-45` | `CaptureContextTest`, `ResyncTest` |
+| `R-SPI-8` … `R-SPI-11`, `R-SPI-102`, `R-SPI-118` | `CaptureIT`, `WriterCaptureTest`, `GroupDispatchTest`, `DispatcherTest`, `DirectDeliveryTest`, `DirectDeliveryIT`, `DirectRouteIT`, `GuardIT` |
+| `R-SPI-45` | `ResyncTest` |
 | `R-SPI-4`, `R-SPI-5`, `R-SPI-59` | `ApplyIT`, `OperatingIT` step 5 |
-| `R-SPI-28` … `R-SPI-32`, `R-SPI-43` | `GuardTest`, `GuardIT`, `MultiNodeIT`, `CaptureContextTest` |
-| `R-SPI-1` … `R-SPI-3`, `R-SPI-9`, `R-SPI-19` … `R-SPI-23`, `R-SPI-26`, `R-SPI-27` | `CaptureIT`, `CaptureContextTest`, `FullFidelityIT` steps 4–7, `CompletenessIT`, `FederatedUsersIT` step 6 |
-| `R-SPI-33` | `FlowsIT` step 1, `CaptureContextTest` |
-| `R-SPI-51`, `R-SPI-52` | `CaptureContextTest`, `CompletenessIT` steps 3–4 |
-| `R-SML-3` | `SamlIT`, `CaptureIT` |
+| `R-SPI-28` … `R-SPI-32`, `R-SPI-43` | `GuardTest`, `GuardIT`, `MultiNodeIT`, `GuardedDispatchIT` |
+| `R-SPI-1` … `R-SPI-3`, `R-SPI-9`, `R-SPI-19` … `R-SPI-23`, `R-SPI-26`, `R-SPI-27` | `CaptureIT`, `WriterCaptureTest`, `FullFidelityIT` steps 4–7, `CompletenessIT`, `FederatedUsersIT` step 6 |
+| `R-SPI-33` | `FlowsIT` step 1, `SingleUseWritesTest` |
+| `R-SPI-51`, `R-SPI-52` | `CompletenessIT` steps 3–4 |
+| `R-SML-3` | `SamlIT`, `CaptureIT`, `WriterCaptureTest` (`deletingAUserSessionRowSealsItsLogout`) |
 | `R-SPI-6`, `R-SPI-7`, `R-SPI-71` | `FullFidelityIT`, `CaptureIT`, `ApplyIT` |
 | `R-SPI-46` … `R-SPI-50` | `UserProviderProxyTest`, `CompletenessIT` steps 1–2, `StatelessIT`, `FlowsIT` |
 | `R-SPI-56` … `R-SPI-58` | `UserProviderProxyTest`, `UserModelProxyTest`, `FederatedUsersIT` step 5, `StatelessIT` |
-| `R-SPI-24`, `R-SPI-60` … `R-SPI-64` | `FederatedStorageProxyTest`, `CaptureContextTest`, `FederatedUsersIT` steps 1–4 and 8, `LdapIT` |
+| `R-SPI-24`, `R-SPI-60` … `R-SPI-64` | `FederatedStorageProxyTest`, `FederatedUsersIT` steps 1–4 and 8, `LdapIT` |
 | `R-SPI-68` … `R-SPI-70` | `VerifiableCredentialsIT`, `FederatedUsersIT` step 7 |
-| `R-SPI-34`, `R-SPI-35`, `R-SPI-41`, `R-SPI-44` | `FlowsIT` steps 2–3, `StatelessIT`, `CaptureContextTest` |
-| `R-SPI-53` … `R-SPI-55` | `CaptureContextTest`, `CompletenessIT` step 5 |
+| `R-SPI-34`, `R-SPI-35`, `R-SPI-41`, `R-SPI-44` | `FlowsIT` steps 2–3, `StatelessIT`, `SingleUseWritesTest` |
+| `R-SPI-53` … `R-SPI-55` | `StoredEventsTest`, `CompletenessIT` step 5 |
 | `R-SPI-98` … `R-SPI-100` | `EventTypesTest` (the compiled `EventTypes` loaded with an enum and with an interface `EventType`: built-in identity, a non-enum custom type named like a built-in, names, lookups and an unexpected failure); `NightlyEventsIT` with the pinned nightly (login, refresh and logout with their stored fields in both directions, a custom event stored through Keycloak's event store, its rollback, and no session item for it); the existing capture tests on the pinned nightly (`R-TST-22`); the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records the runs |
-| `R-SPI-66`, `R-SPI-67` | `ItemCipherTest`, `CaptureContextTest`, `FederatedUsersIT` steps 10–11 |
-| `R-SPI-72`, `R-SPI-76`, `R-SPI-84` | `CaptureContextTest`, `OutboxIT` step 1 |
-| `R-SPI-73` … `R-SPI-75`, `R-SPI-77` … `R-SPI-79` | `OutboxRelayTest`, `OutboxIT` step 2 |
-| `R-SPI-80` … `R-SPI-83` | `OutboxTimingTest`, `OutboxRelayTest`, `OutboxIT` step 3 |
-| `R-SPI-85` … `R-SPI-87` | `OutboxIT` step 4, `CloneIT` |
-| `R-SPI-88` … `R-SPI-92` | `DirectRouteIT`, `DispatcherTest` |
-| `R-SPI-93` | `ApplyResourceTest` |
-| `R-SPI-94`, `R-SPI-95` | `PeerProbeTest`, `NodeReporterTest`, `DispatcherTest`, `OutboxRelayTest` |
-| `A-86` | `OutboxIT` with the shared signals feature on |
+| `R-SPI-66`, `R-SPI-67` | `ItemCipherTest`, `FederatedUsersIT` steps 10–11 |
+| `R-SPI-112`, `R-SPI-84`, `R-SPI-87` | `SchemaIT`, `SwitchyardSchemaTest`, `OutboxIT` |
+| `R-SPI-101`, `R-SPI-108`, `R-SPI-114`, `R-SPI-119`, `R-SPI-72` | `WriterCaptureTest` (`refusesToRemoveAllSessionsOfARealmOnlyWhileRecording`, `aRolledBackWriterLeavesNoCollectorBehind`), `WriterBoundaryIT`, `ItemCipherTest`, `OutboxIT` |
+| `R-SPI-73` … `R-SPI-75`, `R-SPI-78` … `R-SPI-83` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `DispatchClaimIT`, `OutboxIT` |
+| `R-SPI-76`, `R-SPI-77`, `R-SPI-90`, `R-SPI-109` … `R-SPI-111`, `R-SPI-113` | `GroupDispatchTest` (`aDirectSendWaitsForAQueuedChangeOfItsOwnerUntilItIsConfirmed`, `aQueuedChangeThatTheControllerLostIsSentDirectlyBeforeTheLaterChangeOfItsOwner`), `DispatchStoreTest`, `DispatcherTest`, `GuardedDispatchIT`, `DispatchClaimIT`, `OutcomeResourceTest`, `OutboxIT` |
+| `R-SPI-103`, `R-SPI-104` | `RecoveryIT`, `SwitchRecoveryIT`, `OutboxIT` |
+| `R-SPI-105`, `R-SPI-116`, `R-SPI-85`, `R-SPI-86` | `CycleStoreTest`, `DispatchStoreTest`, `SchemaIT`, `OutboxIT` |
+| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-SPI-117` | `DispatcherTest`, `DispatchStoreTest`, `GroupDispatchTest`, `NodeRepliesTest`, `NodeReportsTest`, `OutcomeResourceTest`, `RecoveryIT` |
+| `R-SPI-120`, `R-SPI-121` | `DispatcherTest` (`aRefusalBehindTheSpillKeepsTheControllerNotReadyUntilABatchIsAnsweredOtherwise`), `DispatchStoreTest` (`aSingleUseKeysLaterGroupWaitsForTheEarlierOneUntilItIsResolved`), `SpillIT` |
+| `R-SPI-88` … `R-SPI-92` | `DirectRouteIT`, `DirectDeliveryTest`, `DirectDeliveryIT`, `DispatcherTest` |
+| `R-SPI-93` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `ApplyResourceTest` |
+| `R-SPI-94` | `PeerProbeTest`, `NodeReporterTest`, `DispatcherTest` (`reportsKeepTheProcessIdentityAndIncreaseTheirSequence`), `NodeReportsTest` |
+| `A-99` | `WriterBoundaryIT` on 26.6.4, 26.7.5 and 26.8.3 |
 
 ## History
 
@@ -535,3 +719,6 @@ Those that do are under their requirement.
 - [027](../specs/027-proxy-high-availability/spec.md) moved the capture state's receiving side to the controller (`CA-28`): it added the freeze barrier before recording and its pending, cancellable start (`R-CAP-23`, `R-CAP-24`) and restated `R-CAP-7`, `R-CAP-10`, `R-CAP-12`, `R-CAP-18` and `R-SPI-16`, with `D-315`.
 - [029](../specs/029-node-departure/spec.md) added orderly node departure (`R-CAP-19` to `R-CAP-22`, `A-87`), with `D-309` and `D-310`, and restated `R-CAP-15`.
 - [030](../specs/030-event-type-compatibility/spec.md) added the capture with either shape of Keycloak's `EventType` (`R-SPI-98` to `R-SPI-100`) and amended `A-42` with the nightly's event store; `D-332` stays in the decision log, as it shapes the apply too.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) replaced the failure outbox with a transactional outbox in Switchyard's own table, recording cycles and clone readiness: it added `R-CAP-25` to `R-CAP-29`, `R-CAP-31`, `R-CAP-32`, `R-SPI-101` to `R-SPI-121`, `A-99`, `A-100` and `A-102`, restated `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-11`, `R-CAP-18`, `R-CAP-20`, `R-SPI-8`, `R-SPI-10`, `R-SPI-30`, `R-SPI-72`, `R-SPI-76`, `R-SPI-77`, `R-SPI-84`, `R-SPI-85`, `R-SPI-87`, `R-SPI-89`, `R-SPI-90` and `R-SPI-93`, and `R-SPI-12`, which [Observability](observability.md) holds, and withdrew `R-SPI-25`, `R-SPI-31` and `R-SPI-95`.
+  The fold also caught requirements that 031 made false without restating them: it restated `R-CAP-15`, `R-SPI-1`, `R-SPI-21`, `R-SPI-51`, `R-SPI-52`, `R-SML-3`, `R-SPI-73` to `R-SPI-75`, `R-SPI-78` to `R-SPI-81`, `R-SPI-83` and `A-82`, withdrew `R-SPI-2`, `R-SPI-3`, `R-SPI-20`, `R-SPI-22`, `R-SPI-23`, `R-SPI-26`, `R-SPI-27`, `R-SPI-33`, `R-SPI-82`, `R-SPI-86`, `R-SPI-98` and `R-SPI-100`, as sessions come from row writes (`D-369`) and the 031 outbox replaces the 026 one, and marked `A-36`, `A-83`, `A-85` and `A-86` obsolete and `A-3`, `A-13`, `A-20` and `A-23` as applying to the event capture.
+  It folded `D-371` into `R-SPI-90`, `D-372` into `R-SPI-113`, `D-373` into `R-SPI-76`, `D-374` into `R-SPI-77`, `D-375` into `R-SPI-118` and `D-380` into `R-SML-3`; `D-357` to `D-369` and `D-376` stay in the decision log, as they span requirements.

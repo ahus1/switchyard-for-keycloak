@@ -1,6 +1,6 @@
 # 031 Recoverable recording and replication: tasks
 
-Status: approved; implementation in progress.
+Status: accepted; all tasks done; frozen.
 
 Implement the accepted [plan](plan.md) for the [specification](spec.md) one task at a time in the order below.
 Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping), including the full scenarios in the named test requirements.
@@ -24,9 +24,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 
 ## Handover
 
-The specification, plan and task list are accepted.
-Next: T-440, which folds the feature into the living capabilities.
-Record the evidence for each feasibility gate before proceeding.
+Next: none; the feature is frozen, and the capability files hold its requirements.
 
 ## Verification gates
 
@@ -377,7 +375,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-451.
   Outcome: the maintainer approved the feature on 2026-12-25 and asked to proceed with the fold.
 
-- [ ] **T-440 Fold the accepted feature into living capabilities.**
+- [x] **T-440 Fold the accepted feature into living capabilities.**
   Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.
   Verify the retired `L-4`, `L-17`, `L-31` and `L-47` and verify the revised remedies for `L-32` and `L-50`.
   Retire `L-17`: a single-use record that could not be delivered now waits in its source's outbox, sealed, and goes again after a controller restart or a requeue of its dead letter, so no resync needs to find it by its hash; restate the operations guide and the threat model so that only a removed dead letter loses the record, and leave the drop behind a spill to `L-40`.
@@ -386,3 +384,4 @@ Default `verify` includes the module tests and the shared-environment continuati
   Review the feature's commits against [Keeping the documents current](../../../docs/development/keeping-docs-current.md), including README, PRFAQ, release notes, Keycloak follow-ups, personas, feedback, roadmap, slides, threat model and developer guide.
   Done when: documentation checks, phase verification and `java .github/scripts/CheckIds.java` pass, every requirement resolves and the specification, plan and tasks are accepted and frozen.
   Prerequisites: T-439 and all other tasks.
+  Outcome: the capability files hold the feature, also the requirements it made false without naming them; the user docs, release notes and roadmap follow, see the plan.

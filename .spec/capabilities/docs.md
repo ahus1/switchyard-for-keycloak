@@ -1,9 +1,9 @@
 # User docs
 
-Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md) and the security guidance of [037](../specs/037-openssf-scorecard/spec.md) folded in.
+Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`), with the roles of [027](../specs/027-proxy-high-availability/spec.md), the security guidance of [037](../specs/037-openssf-scorecard/spec.md) and the recoverable recording of [031](../specs/031-recoverable-recording-and-replication/spec.md) folded in.
 
 This is the current contract of the user-facing documentation: `README.md`, `SECURITY.md` and the pages in `docs/` that operators, application owners, security reviewers and evaluators read, apart from the spike reports.
-It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [037](../specs/037-openssf-scorecard/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), restated as the docs hold them now.
+It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [031](../specs/031-recoverable-recording-and-replication/spec.md), [037](../specs/037-openssf-scorecard/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), restated as the docs hold them now.
 Where an older requirement below says the proxy for the state, the queue, the status or the management interface, the docs now name the controller (`R-DOC-62`).
 Those specs stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-DOC-n`)", and none of these means it is live.
@@ -56,8 +56,10 @@ Out of scope:
 - **R-DOC-33** THE README SHALL list the five limitations that matter most when judging Switchyard, with a link to the full list in the operations guide.
 - **R-DOC-63** (037) WHEN the feature is delivered, THE README SHALL display one badge labelled "OpenSSF Scorecard" for `ahus1/switchyard-for-keycloak`, link it to that repository's public Scorecard viewer, and explain that it assesses repository practices rather than certifying the software.
   Why: readers need to inspect the findings and understand the limits of the score.
-- **R-DOC-57** (restated, 027) THE README SHALL describe briefly that a controller restart can lose the queue even though public proxies can be rolled (`L-4`), without needing to mention the spill, because the queue spills to disk only to save memory and a restart still loses it; THE PRFAQ SHALL answer what happens while the new cluster is built for hours; and the feedback page's question on a lost queue SHALL also ask whether the defaults, `64M` in memory and `2G` in all, fit the time a build of the new cluster takes, and say that the spill is there.
-  Why: the spill bridges a build that takes hours, but it is no store; the README's reader needs to know only that a controller restart loses the queue (user input, 023 review; was: the README says that the queue spills).
+- **R-DOC-57** (restated, 031) THE README SHALL say briefly that a failed send, a crashed Keycloak node or a controller restart delays a change but does not lose it, without needing to mention the spill; THE PRFAQ SHALL answer what happens while the new cluster is built for hours, with the queue's defaults, `64M` in memory and `2G` in all, and that a full queue only delays changes, which wait in the source cluster's outbox.
+  Why: the spill bridges a build that takes hours, but it is no store; the outbox is (user input, 023 review; was: the README says that the queue spills).
+  (The 027 text said that a controller restart can lose the queue, `L-4`, and had the feedback page ask about a lost queue; 031 removed `L-4`, and the feedback page no longer asks.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
 
 ### SECURITY.md
 
@@ -73,7 +75,8 @@ Out of scope:
 
 ### Operations guide: concepts and preconditions
 
-- **R-DOC-1** (restated, 015) THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), what happens with refresh token rotation on (`CA-13`), the cutover procedure, the sizing of the queue (`R-DLV-10`), the replicated credential material and the TLS configuration between the components (`CA-7`), the trusted proxy options, how to find failed dispatches in the logs and resync them, and each open [known limitation](../known-limitations.md) that users or operators may notice, in full: what happens, when, whom it affects and what to do, without its status, the plans to remove it or the Keycloak improvements that would, which stay in `.spec/`.
+- **R-DOC-1** (restated, 031) THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the cutover procedure, the sizing of the queue (`R-DLV-10`), the replicated credential material and the TLS configuration between the components (`CA-7`), the trusted proxy options, how to find failed dispatches in the logs and resync them, and each open [known limitation](../known-limitations.md) that users or operators may notice, in full: what happens, when, whom it affects and what to do, without its status, the plans to remove it or the Keycloak improvements that would, which stay in `.spec/`.
+  (031 removed the section on refresh token rotation: rotation works without a caveat, as the session carries its state and the outbox no longer loses an update; the 015 text said what happens with refresh token rotation on, `CA-13`.)
 - **R-DOC-16** THE operations guide SHALL hold one checklist through an upgrade, in the order an operator acts, from installing the extension asleep to removing Switchyard, each step with how to check that it worked and a link to its details.
   It SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.
 - **R-DOC-20** (restated, 027) THE operations guide SHALL name as a prerequisite that each cluster's URL, which the proxy and controller call, is a load balancer that routes only to nodes whose `/health/ready` answers `200`, as Keycloak's own guides set it up; it and its diagrams SHALL show one URL per cluster for each role, and name Keycloak's management port only for Keycloak's own probes (`R-DLV-11`).
@@ -102,11 +105,40 @@ Out of scope:
 - **R-DOC-3** (restated, 027) THE operations guide SHALL describe installing Switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting until the status shows that every node of the running cluster records (`R-CAP-12`) before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting Switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the controller's state file on a persistent volume, replacing a controller safely, rolling public proxies, and enabling tracing in Keycloak, the proxy and the controller.
 - **R-DOC-37** (restated, 027) THE operations guide SHALL tell the operator to clear the timeline before each new migration, after handing the last one's report to the sign-off, and to update Switchyard versions only while it sleeps and without changing the mode or capture state during the update.
   Public proxies of the same version can be rolled while recording.
-- **R-DOC-53** THE operations guide SHALL say what happens to the writes of the unserved cluster while it is behind its spill: sign-outs, revokes and deletes of users reach the serving cluster at once, other changes once the cluster has caught up, through a resync that the proxy asks for, and changes of single-use records not at all; how to find their cause from the counter and the log; that a change of the same user or session from the serving cluster in the spill wins over it; and that operators pause Keycloak's workflows on that cluster during the window, as a workflow that deletes users it finds inactive on a cluster hours behind deletes them on the serving cluster too (`L-28`).
+- **R-DOC-66** (031) THE guides and examples SHALL explain wake, clone, repeated switches, sleep and re-cloning, source database capacity for the whole backlog, and recovery after controller loss in both directions.
+  Keep the upgrade checklist and examples to what operators must do, what they will see and how to tell when to proceed (`R-DOC-16`, `R-STA-46`).
+  When Switchyard recovers automatically, describe the visible effect and the sign of recovery, not the internal steps or a manual equivalent.
+  For example, after a controller restart, show how to tell that both directions are catching up without asking operators to replay changes, reconcile data or clone again solely because the queue was lost.
+  Keep safety prerequisites and exceptions at the step they affect.
+  Link symptoms that require intervention to the runbook, which SHALL distinguish when to wait from when and how to act.
+  Explain how recovery works in the architecture guide.
+  Explain that without membership views a node that never reports could miss changes, and tell operators to compare reporting nodes with their deployment before cloning.
+  Explain that a pre-recording write committed after the snapshot could be absent from both the clone and the outbox.
+  For databases other than PostgreSQL, instruct operators to check that no database transaction that started before the clone-ready time is still open before cloning, and show how for each supported database.
+  Show how to correct the cause and requeue dead letters, distinct from deliberately reconciling current state through the administrative resync API.
+  Demonstrate toggling recording without a standby and rebuilding the standby before switching in a new cycle, without a demo bypass.
+  Explain that a purged buffer can refill from either source's outbox.
+  For an unreadable spill, direct operators to inspect the controller logs, correct the underlying problem, restart the controller and monitor recovery in both directions.
+  Spill corruption alone does not require a new clone: outstanding changes recover automatically after restart.
+  Source outbox removal still targets explicit IDs or all dead letters (`R-APL-33`), not all pending work.
+  For forced cutover (`L-32`) and early acknowledgement during route handover (`L-50`), explain how to inspect the identified entries and determine which cluster has the correct state.
+  Remove only confirmed obsolete obligations by ID to stop further source retries.
+  Removal cannot recall a queued or in-flight copy, and purging the queue alone cannot prevent replay.
+  Once outstanding copies have settled or been safely discarded, verify both sides and use administrative resync from the authoritative cluster for affected users and sessions that still differ.
+  Explain the rebuild procedure of `R-CAP-29` and why operators must not restore an older standby snapshot: it may lack changes already delivered that Switchyard will not send again.
+  Warn that Switchyard cannot reliably detect an older snapshot from the same recording cycle.
+- **R-DOC-53** (restated, 031) THE operations guide SHALL say what happens to the writes of the unserved cluster while it is behind its spill: sign-outs, revoked grants, used single-use records and deletes of users reach the serving cluster at once; other changes of users and sessions and new or changed single-use records once the cluster has caught up, as the controller refuses them with `BEHIND_SPILL` and the cluster's outbox sends them again with the current state, without the wait counting toward their retry time or a controller restart losing them (`R-PRX-164`); how to find their cause from the counter and the log; that a change of the same user or session from the serving cluster in the spill wins over it; and that operators pause Keycloak's workflows on that cluster during the window, as a workflow that deletes users it finds inactive on a cluster hours behind deletes them on the serving cluster too (`L-28`).
+  (The 018 text said that other changes arrive through a resync that the proxy asks for, and changes of single-use records not at all; 031 replaced the parked keys and that resync with the refusal of `R-PRX-164`.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
 - **R-DOC-23** THE operations guide SHALL say that the proxy stays in the traffic path after the upgrade until Switchyard is removed, and that the team that operates Keycloak owns it from the handover: its monitoring, its restarts and its removal.
   Why: a migration consultant hands the upgrade over, and an unowned proxy in the traffic path is a risk nobody watches.
 - **R-DOC-17** THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database (`R-CAP-1`).
   The guide said that a small record of the capture state stays, which the code never did; it now says that a sleeping cluster keeps none.
+- **R-DOC-68** (031) THE operations guide SHALL describe the schema changes, required permissions, why operators must put Switchyard to sleep before upgrading Switchyard itself, and how to remove the retained database objects manually after retiring the extension.
+  Tell operators to verify `SLEEPING` before upgrading rather than rely on startup to refuse an unsafe upgrade: recreating the outbox while recording would discard outstanding changes.
+  Preserve the controller state file across an upgrade from a version without routing generations: the cluster cannot recover the route on its own until the first decision is committed there.
+  Distinguish installing the extension from automatic schema creation and upgrades under Keycloak's default migration strategy.
+  The threat model shall cover identifiers visible in outbox rows and receipts, encrypted values retained in dead letters and copies carried into database clones.
 
 ### Operations guide: replication and the freeze
 
@@ -117,7 +149,13 @@ Out of scope:
   The section says, in operators' terms, that a replaced single-use object provider works when its order is below 100, and is bypassed with a `WARN` line when selected by option; and that a replaced session provider works when it keeps Keycloak's persistent sessions in the database.
 - **R-DOC-39** THE operations guide SHALL describe the freeze as the proxy enforces it: what it refuses and forwards, what an administrator and a resource server see, the unknown writes and how to find them while Switchyard sleeps, the rules file and its reload, and how to make an urgent edit while Switchyard records: the same edit on both clusters directly from the internal network, with explicit values where Keycloak would generate one, such as a client secret.
 - **R-DOC-44** THE architecture guide SHALL list the holds with what each request names, including the device and CIBA polls; THE operations guide and the page for application owners SHALL state how device and CIBA polls are held, which removed `L-19`; THE threat model SHALL describe that the headers the proxy sends are trusted by Keycloak from whoever reaches it, and that the IDs the holds read are unverified and only delay a request.
-- **R-DOC-60** THE operations guide SHALL describe the outbox, its calls and its dead letters, the routes and their choice, the handover in the drain, the clone step, the dependency on Keycloak's table, and that on Keycloak 26.6 a failed direct send is only logged where the proxy's queue would have kept it; THE architecture guide SHALL describe the outbox relay, the gate of `R-SPI-76` and the fence of the direct route; THE threat model SHALL cover the calls between the clusters.
+- **R-DOC-60** (restated, 031) THE operations guide SHALL describe the Switchyard-owned outbox, its calls and its dead letters, and automatic retries on both routes on all supported versions, the routes and their choice, the handover in the drain and the clone step; THE architecture guide SHALL describe the outbox relay, the gate of `R-SPI-76` and the fence of the direct route; THE threat model SHALL cover the calls between the clusters.
+  (The 026 text described the dependency on Keycloak's table and that on Keycloak 26.6 a failed direct send is only logged where the proxy's queue would have kept it.)
+- **R-DOC-67** (031) THE operations guide SHALL explain how to estimate outbox storage from measured database growth and the longest expected interruption to delivery or confirmation, and how to monitor free space, backlog age and growth on both sources.
+  Include the initial clone and an unavailable rollback target.
+  Size target receipt storage for all protected items applied over the entire recording cycle, not just the outstanding backlog.
+  Before space runs out, expand storage or, if abandoning the upgrade or rollback window, put Switchyard to sleep while the database can still commit cleanup.
+  If the database is full, restore write capacity first: protected writes can fail and clearing the outbox itself requires writes.
 
 ### Operations guide: Kubernetes notes
 
@@ -130,12 +168,19 @@ Out of scope:
 ### Operations guide: runbook
 
 - **R-DOC-25** THE operations guide SHALL hold a runbook: a table from each symptom an on-call SRE sees, in the status JSON, on the status page or in the logs, to its action, such as wait, roll back, purge or resync, with a link to the steps.
-- **R-DOC-26** THE runbook SHALL sort the counters of the status JSON into lost unless resynced (`rejected`, `failed`, a batch discarded on shutdown, a guard timeout), delayed (`pending`) and superseded on purpose (`droppedItems`), and say that the proxy's counters and its list of failed batches reset when it restarts, with its queue.
-- **R-DOC-27** THE runbook SHALL say that with a full state volume routing keeps working, while cutover and capture changes are refused, and that a Keycloak node that dies between its commit and its dispatch loses that batch without a log line (`L-31`), so the users it changed need a resync.
-- **R-DOC-36** THE operations guide SHALL describe the bypass at the load balancer or DNS name when no public proxy can serve while Switchyard records: send all traffic to the active cluster, which loses the queue toward the other one and the routing of logins in progress, and restart the migration by cloning the active cluster's database again, as for `L-4`.
+- **R-DOC-26** (restated, 031) THE runbook SHALL sort the counters of the status JSON into lost unless resynced (`rejected`, `failed`, a guard timeout), delayed (`pending`) and superseded on purpose (`droppedItems`), and say that the proxy's counters and its list of failed batches reset when it restarts, with its queue.
+  (The earlier text also listed a batch discarded on shutdown as lost; since 031 a shutdown loses no recorded change, `R-DLV-30`.)
+- **R-DOC-27** (restated, 031) THE runbook SHALL say that with a full state volume routing keeps working, while cutover and capture changes are refused, and that a Keycloak node that dies leaves its recorded changes in its cluster's outbox, which the cluster's other nodes or the node after its restart send again, so nothing needs a resync.
+  (The 008 text said that a node dying between its commit and its dispatch loses that batch without a log line, `L-31`, which 031 removed.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
+- **R-DOC-36** (restated, 031) THE operations guide SHALL describe the bypass at the load balancer or DNS name when no public proxy can serve while Switchyard records: send all traffic to the active cluster, which loses the routing of logins in progress, and treat the other cluster as no safe switch or rollback target until a controller runs again and both clusters' outboxes have sent what they hold.
   Amended in the capability: since 027 several public proxies serve and established proxies keep routing while the controller is lost (`R-PRX-115`), so the bypass applies only when no proxy can serve.
-- **R-DOC-58** (restated, 027) THE operations guide SHALL say what to do when the controller's desired mode names a cluster that is not the one the users have been working on: do not switch with a cutover, which `R-CAP-11` refuses while a cluster does not record, with or without `force`, because the users would land on a cluster that lacks their changes; safely stop the controller and check or fence established proxies before restarting it without its state file and with `switchyard.initial-mode` set to the cluster that holds the current state, and continue as after a controller crash (`R-DOC-61`).
-  Why (user decision, 2026-11): a cutover that skipped the recording check would send users to a cluster without their changes, which is what Switchyard exists to prevent (`C-9`); restarting is a deliberate choice that costs the queue, which `L-4` already states.
+  (The 009 text said the bypass loses the queue toward the other cluster and restarts the migration with a new clone, as for `L-4`; since 031 the outboxes keep every change, so no new clone is needed, `R-DLV-30`.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
+- **R-DOC-58** (restated, 031) THE operations guide SHALL say what to do when the controller's desired mode names a cluster that is not the one the users have been working on: do not switch with a cutover, which `R-CAP-11` refuses while a cluster does not record, with or without `force`, because the users would land on a cluster that lacks their changes; safely stop the controller and check or fence established proxies before restarting it without its state file and with `switchyard.initial-mode` set to the cluster that holds the current state, and continue as after a controller crash (`R-DOC-61`).
+  Why (user decision, 2026-11): a cutover that skipped the recording check would send users to a cluster without their changes, which is what Switchyard exists to prevent (`C-9`); restarting is a deliberate choice that empties the queue, whose changes the clusters send again from their outboxes (`R-DLV-30`).
+  (Restated, 031: the 027 text said the restart costs the queue, as `L-4` stated, which 031 removed.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
   Rejected: letting `force` skip the recording refusals, and letting a cutover while Switchyard sleeps change only the mode, because both diverge the clusters.
 - **R-DOC-61** (027) THE operator guidance SHALL explain that a controller whose state storage is lost may no longer know about established proxies, including isolated ones that still serve, and that the operator must check or fence those proxies before relying on a replacement controller (user decision).
   This recovery relies on the operator; the controller does not enforce a separate lost-membership recovery gate.
@@ -147,7 +192,8 @@ Out of scope:
 ### Reference
 
 - **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the options of the rules file and the refusal's message, the file's YAML format, the reload's endpoint, the built-in rules by a link to the file `builtin-rules.yaml`, and the timeline's entries for the rules file and for the proxy's starts and stops; the release ZIP SHALL ship `builtin-rules.yaml` at its root, unchanged from the proxy's resource, as the reference for the built-in rules and an example for the operator's own rules, instead of a listing in the reference (user decision).
-- **R-DOC-55** THE reference SHALL list `switchyard.queue.memory-size` and `switchyard.queue.spill-directory`, the default `2G` of `switchyard.queue.max-size`, the code `BACKLOG_SPILLED`, the spill's metrics, the counter of items of a cluster behind its spill, the gauge of parked keys, the counter of resyncs, and the extension's endpoint for the proxy's resync.
+- **R-DOC-55** (restated, 031) THE reference SHALL list `switchyard.queue.memory-size` and `switchyard.queue.spill-directory`, the default `2G` of `switchyard.queue.max-size`, the codes `BACKLOG_SPILLED` and `BEHIND_SPILL`, the spill's metrics, and the counter of items of a cluster behind its spill as `R-MET-24` restates it.
+  (The 018 text listed the gauge of parked keys, the counter of resyncs and the extension's endpoint for the proxy's resync, which 031 removed with `R-PRX-164`.)
 
 ### Architecture guide
 
@@ -169,7 +215,9 @@ Out of scope:
 ### Threat model
 
 - **R-DOC-38** THE threat model SHALL cover, in the same change as each, the extension's preflight endpoint, the proxy's endpoint for the per-node reports, the forced cutover, the option that requires the shared secret for the status (`R-STA-12`), and the user and session IDs in the proxy's log.
-- **R-DOC-56** THE threat model SHALL cover the spill files: the bodies stay encrypted end to end (`D-97`), and the clear fields, such as user and session IDs (`D-179`), are encrypted under the proxy's key in memory; the extension's endpoint for the proxy's resync: a caller with the shared secret can make a cluster send the current state of named users and sessions to the proxy, which it can already make it apply (`C-8`), and the bodies stay encrypted end to end; and that a flooded queue fills the spill's disk up to `switchyard.queue.max-size` instead of the heap, and the queue of the serving cluster up to `switchyard.queue.memory-size`.
+- **R-DOC-56** (restated, 031) THE threat model SHALL cover the spill files: the bodies stay encrypted end to end (`D-97`), and the clear fields, such as user and session IDs (`D-179`), are encrypted under the controller's key in memory; that an administrator's resync, which needs `manage-users` of the realm, records outbox entries that the cluster sends as any change (`D-383`); and that a flooded queue fills the spill's disk up to `switchyard.queue.max-size` instead of the heap, and the queue of the serving cluster up to `switchyard.queue.memory-size`.
+  (The 018 text covered the extension's endpoint for the proxy's resync, through which a caller with the shared secret could make a cluster send the current state of named users and sessions; 031 removed that endpoint with the parked keys, `R-PRX-164`.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
 
 - **R-DOC-59** THE distribution ZIP's READMEs of the examples SHALL NOT hold what only a checkout can do, such as the developer mode's build with the Maven wrapper: a README marks such a part between the lines `<!-- checkout-only:start -->` and `<!-- checkout-only:end -->`, `StageDist.java` leaves it out of the ZIP, and fails the build when the markers do not pair.
   Why: the ZIP has no wrapper and no sources, so the steps fail there, and a reader who does not know the developer mode takes them for part of the example; one README with marked parts stays one copy, where a second README would drift.
@@ -193,6 +241,8 @@ Those that do are under their requirement.
 
 - `A-62` ([Sandbox and tests](sandbox-and-tests.md)): a review of each page against its persona is enough to check the docs; apart from `R-CI-19`, `R-CMP-4` and `R-K8S-2`, the docs have no automated test (`C-15`).
 - `A-48` ([Apply and resync](apply-and-resync.md)): the ID of a user without import names the same user on both clusters.
+- **A-101** (031) Operators upgrade Switchyard itself only while it sleeps, with no recording cycle or outstanding obligations to carry across versions.
+  Verified by: operators check the sleeping state before the upgrade (`R-DOC-68`).
 
 ## Verification
 
@@ -206,6 +256,7 @@ Those that do are under their requirement.
 | `R-DOC-63`, `R-DOC-64` | README badge and viewer check, and a maintainer walkthrough of `SECURITY.md`, `CONTRIBUTING.md` and the [security baseline](../../docs/development/security-baseline.md) |
 | `R-DOC-65` | review of the operations and architecture guides, release notes and threat model against the administrator and on-call SRE personas, and `dev/ci.sh docs` |
 | `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57`, `R-DOC-58`, `R-DOC-62` (027) | `dev/ci.sh compose docs lint` and the review of the pages against the spec and the personas: TLS, safe rollout, state loss and the operator's recovery |
+| `R-DOC-1`, `R-DOC-26`, `R-DOC-27`, `R-DOC-36`, `R-DOC-53`, `R-DOC-55` … `R-DOC-58`, `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` (031) | `dev/ci.sh docs`, the Compose and Kubernetes walkthroughs (`dev/ci.sh compose kubernetes`), and the review of a first upgrade and an incident against the administrator and on-call SRE personas (T-438) |
 | every other `R-DOC-*` here | the review of each page against its persona, markdownlint, lychee and `CheckIds` |
 
 ## History
@@ -229,3 +280,5 @@ Those that do are under their requirement.
   In the capability, `R-DOC-36` was amended so that the bypass applies when no public proxy can serve.
 - [037](../specs/037-openssf-scorecard/spec.md) added the linked Scorecard badge and security-baseline guidance (`R-DOC-63`, `R-DOC-64`).
 - [038](../specs/038-coordinated-shutdown/spec.md) added the operator guidance for the shared shutdown budget, unconfirmed departure and late-request window (`R-DOC-65`).
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the guidance for recording, recovery and re-cloning, outbox sizing and upgrading Switchyard itself (`R-DOC-66` to `R-DOC-68`) with `A-101`, and restated the outbox on every supported version (`R-DOC-60`), the runbook's counters (`R-DOC-26`), the reference without parked keys and resyncs (`R-DOC-55`) and the operations guide without the section on refresh token rotation (`R-DOC-1`).
+  The fold of T-440 also restated `R-DOC-27`, `R-DOC-36`, `R-DOC-53`, `R-DOC-56`, `R-DOC-57` and `R-DOC-58`, which the 031 spec left stale: a lost queue or batch, a new clone after a bypass, and the controller's resync of parked keys and its endpoint.

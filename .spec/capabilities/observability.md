@@ -3,7 +3,7 @@
 Status: living; second pilot of the living specs (`D-278`).
 
 This is the current contract of what operators can measure and trace in Switchyard: the metrics of the extension, the proxy and the controller, their dashboard and example alerts, and the traces of a batch.
-It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span), [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends) and [027](../specs/027-proxy-high-availability/spec.md) (the metrics of each role), as they hold now.
+It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span), [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends), [027](../specs/027-proxy-high-availability/spec.md) (the metrics of each role) and [031](../specs/031-recoverable-recording-and-replication/spec.md) (the outbox on every version and the refusal behind the spill), as they hold now.
 Where an older requirement below says the proxy for the queue, the delivery, the mode or the capture state, the controller role now reports it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)), and `R-MET-35` names the metrics of each role.
 The 011 spec is frozen history; the other three keep requirements of other capabilities and stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-TRC-8`)", and none of these means it is live.
@@ -55,13 +55,17 @@ Out of scope:
   Why: the extension's meters live in one holder created once at start, a no-op when Keycloak has no registry, with fields per tag value (`D-215`); the capture code reaches it as it reaches the capture state.
   Rejected: `Metrics.counter(name, tags)` at each event, which looks up the meter on every call; checking the registry on every event.
   Revisit: when Keycloak gives providers a registry of their own.
-- **R-SPI-12** (restated, 011 and 026; severity amended by `CA-29`) IF the dispatch fails, times out or is rejected, THEN THE SPI SHALL let the end-user request complete normally and count it in the counter of `R-MET-6` (`C-5`); it SHALL write outbox entries for it (`R-SPI-72`), and log one `ERROR` line with batch ID, realm and item identifiers (no credential material) and the resync body only on Keycloak 26.6 or when the outbox entry cannot be written (`R-SPI-84`).
+- **R-SPI-12** (restated, 031) IF post-commit dispatch fails, times out or is rejected, THEN THE SPI SHALL let the client request complete normally, count the failure in the counter of `R-MET-6` (`C-5`) and retain the obligation for retry (`R-SPI-72`).
+  (The 011 and 026 texts, with the severity amended by `CA-29`, wrote outbox entries after the failure and logged one `ERROR` line with the resync body on Keycloak 26.6 or when the outbox entry could not be written; since 031 the obligation exists before the dispatch on every supported version.)
   The requirement belongs to the capture capability; this line records its link to the metric.
-- **R-MET-27** THE extension SHALL publish the number of pending entries and dead letters of its cluster and the age of the oldest, read from the database and labelled as cluster-wide so that the nodes' values are not summed, and counters of entries written, sent, dead-lettered and removed by an administrator.
-- **R-MET-29** THE extension SHALL report the age of the oldest pending outbox entry of its cluster as a cluster-wide gauge, separately from the age of the oldest entry of either status (`R-MET-27`).
-  THE gauge SHALL be zero when there is no pending entry, before the first count and on Keycloak 26.6.
-- **R-MET-32** THE extension SHALL expose the direct batch send attempts of `R-SPI-95` as per-node counters with origin and outcome tags.
-  THE Grafana dashboard SHALL show their rates per source cluster, summing the rates across nodes, and SHALL distinguish acknowledgements, refusals, timeouts and other failures.
+- **R-MET-27** (restated, 031) THE extension SHALL publish the number of pending entries and dead letters of its cluster and the age of the oldest, read from the database and labelled as cluster-wide so that the nodes' values are not summed, and counters of entries written, confirmed, dead-lettered and removed by an administrator.
+  (The 026 text counted entries sent; T-434 renamed `switchyard_outbox_sent_total` to `switchyard_outbox_confirmed_total`, as an entry counts once the target confirms it, not when it is sent.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
+- **R-MET-29** (restated, 031) THE extension SHALL report the age of the oldest pending outbox entry of its cluster as a cluster-wide gauge, separately from the age of the oldest entry of either status (`R-MET-27`).
+  THE gauge SHALL be zero when there is no pending entry and before the first count, on every supported version, without a zero substituted for a Keycloak version.
+  (Restated, 031; the 026 text also made it zero on Keycloak 26.6, which had no outbox.)
+- **R-MET-32** (withdrawn, 031, with `R-SPI-95` and `R-STA-34`) The extension no longer counts its direct send attempts by origin and outcome: every change waits in its source's outbox until confirmed, so the outbox's counts, its committed and confirmed rates and its dead letters show both routes' health (`R-STA-45`, `R-MET-27`), and the resync origin sends nothing since the controller asks no resync (`R-PRX-164`, maintainer decision).
+  (The 026 text exposed the direct batch send attempts as per-node counters with origin and outcome tags, with their rates per source cluster on the dashboard.)
 
 ### Proxy and controller
 
@@ -69,8 +73,8 @@ Out of scope:
   The status page is on the controller's regular interface (`R-PRX-142`).
   Why: as the status page (`D-84`) and the health endpoints (`R-PRX-49`), the port stays on the internal network, the metrics hold no secret (`R-MET-20`), and Prometheus sends no bearer token; Prometheus trusts the port's certificate as it trusts Keycloak's.
   `R-PRX-144`, that each role's management port serves its health checks and metrics and the proxy's no API of the controller, lives in [State and status](state-and-status.md#the-controllers-listeners).
-- **R-MET-10** THE proxy SHALL report per target, for the whole queue, the number of pending batches, their JSON size in bytes as the queue counts it against its limit, the age of the oldest one and the target's limit in force (`R-DLV-10`); and SHALL count the batches it receives in one counter with the tag `outcome` of `accepted`, `rejected`, because the queue is full, or `parked`, for a batch whose items it parked or dropped all (`R-PRX-84`), so the batches received still add up, its delivery attempts in one counter with the tag `outcome` of `delivered`, `retried` or `failed`, where a batch given up after the maximum retry time (`R-DLV-5`) counts as `failed`, and the items it drops because a logout overtook them.
-  (As restated by 018; the original 011 text had the limit `switchyard.queue.max-size` and no `parked` outcome.)
+- **R-MET-10** (restated, 031) THE proxy SHALL report per target, for the whole queue, the number of pending batches, their JSON size in bytes as the queue counts it against its limit, the age of the oldest one and the target's limit in force (`R-DLV-10`); and SHALL count the batches it receives in one counter with the tag `outcome` of `accepted`, `rejected`, because the queue is full, `refused`, because its cluster is behind its spill (`R-PRX-164`), or `superseded`, for a batch whose items `R-PRX-25` dropped all (`R-PRX-84`), so the batches received still add up, its delivery attempts in one counter with the tag `outcome` of `delivered`, `retried` or `failed`, where a batch given up after the maximum retry time (`R-DLV-5`) counts as `failed`, and the items it drops because a logout overtook them.
+  (As restated by 031, which replaced the outcome `parked` with `refused` and `superseded`; 018 added `parked`; the original 011 text had the limit `switchyard.queue.max-size` and no `parked` outcome.)
   Why: the size and the limit are both in bytes, so a dashboard draws the queued bytes against the limit, as gauges that need no state beyond the queue's own count; they cover the whole queue, so the spill (`R-MET-23`) adds only the metrics of the file.
   One counter with an outcome tag serves the log and the metric (`R-MET-6`, `R-MET-8`, `R-MET-10`, `R-MET-13`).
   The proxy's gauges read the state the proxy keeps for the status JSON, and new counters cover only what has no count yet (`D-218`), so the status page and the metrics cannot disagree and the store's seam (`C-12`) gains no Micrometer type.
@@ -112,7 +116,8 @@ Out of scope:
 
 - **R-MET-23** THE proxy SHALL report per target as gauges the JSON bytes of the batches in memory, the disk the segments take and the bytes in them not yet read back, and `switchyard.queue.memory-size` as the limit of the memory, time each write to a spill file as a sum, a count and a maximum, and count the batches it loses to an unreadable record (`R-PRX-80`), besides the metrics above, which already count the whole queue, memory and segments.
   Why so few: the bytes in memory against their limit size the heap, which the queue's bytes, memory and disk together, do not show; a disk above zero says that the target spills; the write time shows a slow disk before the batches waiting for the writer reach their bound (`R-PRX-86`); the disk against the unread bytes shows how far the reader lags; a failed write counts as a failed batch in `R-MET-10`'s counter, with its `ERROR` line (`R-PRX-79`); and the lost batches are the one count that the status shows and an alert needs.
-- **R-MET-24** THE proxy SHALL count the items of a cluster behind its spill in one counter with the tags of the source cluster, the item type and the `action` of `parked`, `dropped`, `forwarded` or `echoed`; SHALL report per source cluster the parked keys as a gauge; and SHALL count the resyncs it asks for with the `outcome` of `accepted`, `retried` or `failed`, and the keys it loses (`R-PRX-85`).
+- **R-MET-24** (restated, 031) THE controller SHALL count the items of a cluster behind its spill in one counter with the tags of the source cluster, the item type and the `action` of `refused`, `forwarded` or `echoed`, without a gauge of parked keys or a counter of resyncs.
+  (The 018 text had the actions `parked` and `dropped`, a gauge of parked keys per source cluster, and counters of the resyncs it asked for and of the keys it lost, `R-PRX-85`; 031 replaced parking with the refusal of `R-PRX-164`.)
 
 ### Dashboard and alerts
 
@@ -124,19 +129,25 @@ Out of scope:
   JSON files and not dashboards as code with an SDK: a few dashboards need no build step, and the sandbox and the tests read the same files.
   It assumes one controller, so the mode and the queue need no selector; the panels of the public proxies show each proxy's applied mode and connection to the controller by instance (`R-MET-34`).
   Amended in the capability: before 027 it assumed one proxy, which held the mode and the queue.
-- **R-MET-22** THE distribution SHALL ship example alerts as a Prometheus rules file, with thresholds as starting points that the operator tunes:
-  - page: the oldest queued batch older than 60 seconds for 5 minutes; the queued bytes above 80% of the queue's limit for 5 minutes; any rejected batch; failed deliveries; any batch lost to an unreadable line (`R-MET-26`);
+- **R-MET-22** (restated, 031) THE distribution SHALL ship example alerts as a Prometheus rules file, with thresholds as starting points that the operator tunes:
+  - page: the oldest queued batch older than 60 seconds for 5 minutes; the queued bytes above 80% of the queue's limit for 5 minutes; any rejected batch; failed deliveries; a spill that cannot be read (`R-MET-26`);
   - warn: more than 1% of the extension's sends timing out for 10 minutes; rejected applies; the mode draining for 15 minutes; delivery slots saturated, with a queue that grows, for 10 minutes; a cluster not ready while the mode needs it;
-  - info: a restart of the proxy, from the JVM's uptime, which loses the queue (`L-4`); more than one version within a cluster for 30 minutes; refused writes during the freeze, per rule.
+  - info: a restart of the controller or of a public proxy, from the JVM's uptime; more than one version within a cluster for 30 minutes; refused writes during the freeze, per rule.
   Why: the sandbox loads the rules file and exercises its alerts, so the operator copies alerts that run; the thresholds are first guesses that operators' feedback refines (`R-DOC-47`).
-- **R-MET-25** THE dashboard of `R-MET-21` SHALL show, for the selected target, the bytes in memory against their limit, the spill's disk against its unread bytes, the mean and maximum write time, an estimate of the time until the spill is read back, from the unread bytes and the rate at which they fall, the lost batches, the items of a cluster behind its spill by type and action, the parked keys and the resyncs by outcome, and its top row SHALL show whether the target spills; the test of `R-TST-5` covers the new queries as the others.
+  (The earlier text paged on a batch lost to an unreadable line, and its info alert said that a restart of the proxy loses the queue (`L-4`); since 031 a restart and an unreadable spill lose no recorded change, as the sources send it again (`R-DLV-30`).)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
+- **R-MET-25** (restated, 031) THE dashboard of `R-MET-21` SHALL show, for the selected target, the bytes in memory against their limit, the spill's disk against its unread bytes, the mean and maximum write time, an estimate of the time until the spill is read back, from the unread bytes and the rate at which they fall, the lost batches, the items of a cluster behind its spill by type and action, and its top row SHALL show whether the target spills; the test of `R-TST-5` covers the new queries as the others.
   Why the estimate: the on-call SRE sees when a cutover can start.
-- **R-MET-26** THE rules file of `R-MET-22` SHALL page on a lost batch, on a failed resync and on a lost key, and warn on items of a cluster behind its spill, which point to a workflow or a client calling that cluster directly, and on a forwarded `USER_DELETE` among them, and warn when the maximum write time shows a disk that stalls; the alert on a queue near its limit already covers a target that cannot spill, as its limit in force is `switchyard.queue.memory-size` (`R-MET-10`).
+  (The 018 text also showed the parked keys and the resyncs by outcome, which 031 removed with `R-PRX-164`.)
+- **R-MET-26** (restated, 031) THE rules file of `R-MET-22` SHALL page on a spill that cannot be read, and warn on items of a cluster behind its spill, which point to a workflow or a client calling that cluster directly, and on a forwarded `USER_DELETE` among them, and warn when the maximum write time shows a disk that stalls; the alert on a queue near its limit already covers a target that cannot spill, as its limit in force is `switchyard.queue.memory-size` (`R-MET-10`).
   The limit in force is `switchyard.queue.max-size` for the unserved cluster while the spill is on; and `switchyard.queue.memory-size` for the serving cluster, for both targets while draining, as neither spills then, and for both when the spill is off (`R-PRX-75`).
   Why: a bound of `switchyard.queue.max-size` in memory would let the default `2G` reach the heap; the serving cluster's queue rejects batches at the former `64M`, as it does today.
-- **R-MET-28** THE Grafana dashboard SHALL show the pending outbox entries and dead letters for each cluster, separately, using the maximum of the cluster-wide gauges reported by its nodes, not their sum.
+  (The 018 text paged on a lost batch, on a failed resync and on a lost key; since T-446 the controller parks no keys and asks no resync (`R-PRX-164`), and an unreadable spill stops the delivery until a restart without losing a recorded change.)
+  (The 031 spec does not restate it; the fold of T-440 caught it.)
+- **R-MET-28** (restated, 031) THE Grafana dashboard SHALL show the pending outbox entries and dead letters for each cluster, separately, using the maximum of the cluster-wide gauges reported by its nodes, not their sum.
   IF no gauge is available for a cluster, THEN THE dashboard SHALL show no data rather than zero.
-  THE dashboard SHALL explain that the maximum can lag changes and that a zero also appears before a node's first count and on Keycloak 26.6, which has no outbox.
+  THE dashboard SHALL explain that the maximum can lag changes and that a zero also appears before a node's first count, with the same semantics on every supported version.
+  (The 026 text also explained a zero on Keycloak 26.6, which had no outbox.)
   Why: nodes count the same outbox at different times, and a maximum does not hide a reported dead letter in a fractional average (user input).
 - **R-MET-30** THE Grafana dashboard SHALL show for each cluster the age of its oldest outbox entry, pending or dead letter, and the rates of entries written, sent, dead-lettered and removed, summing the per-node counter rates for each cluster.
   THE dashboard SHALL use the maximum of the cluster-wide age gauges across nodes and SHALL show no data, not zero, when a gauge or counter is unavailable.
@@ -216,11 +227,13 @@ Those that do are under their requirement.
 | Requirements | Verified by |
 |---|---|
 | `R-MET-1`, `R-MET-2`, `R-MET-18`, `R-TST-6` | `MetricsIT` (names, types, tags) |
-| `R-MET-3`, `R-MET-4`, `R-MET-5`, `R-MET-6`, `R-SPI-12` | `SwitchyardMetricsTest`, `CaptureContextTest` (per type, merge, asleep), `DispatcherTest` (outcomes), `ApplyIT` (counts on a node's scrape) |
-| `R-MET-7` | `CaptureContextTest` (`commitSendsTheBatchUnderTheLock` and `lockHeldPastTheDispatchTimeoutSendsUnguarded` check the timer's count and measured time), `SwitchyardMetricsTest` (the timer exists from the start); gap: no test checks that the timer has no buckets |
+| `R-MET-3`, `R-MET-4`, `R-MET-5`, `R-MET-6`, `R-SPI-12` | `SwitchyardMetricsTest`, `DispatcherTest` (outcomes), `GroupDispatchTest` (the obligation kept for retry after a failed dispatch), `ApplyIT` (counts on a node's scrape) |
+| `R-MET-7` | `SwitchyardMetricsTest` (the timer exists from the start); gap: no test checks the measured wait or that the timer has no buckets, since `CaptureContextTest` went (`GroupDispatchTest` advances the clock for the lock's wait but does not read the timer) |
 | `R-MET-8` | `ApplyIT` |
 | `R-MET-9`, `R-MET-17`, `R-MET-20` | `ManagementMetricsTest` (proxy, Quarkus test: path on the management port, no secret, no HTTP metrics), `MetricsIT` |
-| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DeliveryTest` (the seconds the delivery slots are in use), `QueueMetricsTest` |
+| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DeliveryTest` (the seconds the delivery slots are in use), `QueueMetricsTest`, `IngestionTest` (the outcomes `refused` and `superseded`) |
+| `R-MET-24`, `R-MET-25` (031) | `BehindSpillTest`, `IngestionTest`, `SpillIT`, `MetricsIT` |
+| `R-MET-22`, `R-MET-26`, `R-MET-27` (031) | `MetricsIT` (the outbox names the queries use, including `switchyard_outbox_confirmed_total`), `SwitchyardMetricsTest`, `dev/promtool.sh` (the example alerts) |
 | `R-MET-13`, `R-MET-14`, `R-MET-15`, `R-MET-16` | `StateMetricsTest`, `IngestionMetricsTest`, `RequestHoldTest`, `WriteGateTest`; `ProxyMetricsTest` (the split between the roles) |
 | `R-MET-33` … `R-MET-35` | `ProxyMetricsTest` (role-local state, no identity tag, no controller queue on a proxy), `ProxyMembershipTest` (the gauge of proxies without contact), `StatusResponseTest`, `ManagementMetricsTest`, `TracingIT`, `dev/promtool.sh` (the alerts on isolated proxies and proxies without contact) |
 | `R-MET-19` | `SwitchyardMetricsTest` (no-op without a registry) |
@@ -229,8 +242,9 @@ Those that do are under their requirement.
 | `R-DOC-45` … `R-DOC-50` | review, markdownlint, lychee, `CheckIds` |
 | `R-TRC-1` … `R-TRC-6` | `TracingIT` (a login's trace from Jaeger, through the controller) |
 | `R-MET-23` … `R-MET-26`, `R-TRC-7`, `R-TRC-8` | see the verification of [018](../specs/018-queue-spill/plan.md) and [019](../specs/019-queue-complexity/plan.md); for `R-TRC-8`'s call to the controller, `RoleRoutesTest`, `HttpControllerTransportTest` and `TracingIT` |
-| `R-MET-27`, `R-MET-29` | `SwitchyardMetricsTest`, `JpaOutboxTest`, `MetricsIT` |
-| `R-MET-28`, `R-MET-30` … `R-MET-32` | `MetricsIT`, the Prometheus rule and query fixtures |
+| `R-MET-27`, `R-MET-29` | `SwitchyardMetricsTest`, `DispatchStoreTest`, `GroupDispatchTest`, `MetricsIT` |
+| `R-MET-28`, `R-MET-30`, `R-MET-31` | `MetricsIT`, the Prometheus rule and query fixtures |
+| `R-MET-32` | Withdrawn in 031 |
 | `R-TRC-9` | `OutboxIT` |
 | `R-TRC-10` | `LogTraceIdTest` (current span and no span), configuration review (default and override) |
 | `R-TRC-11` | `HoldTest` (public request's single context and span parentage), `RoutingTest` and `TracePassthroughTest` (disabled SDK and HTTP instrumentation), `dev/ci.sh kubernetes` (proxy and Keycloak access logs) |
@@ -243,3 +257,5 @@ Those that do are under their requirement.
 - [019](../specs/019-queue-complexity/spec.md) replaced the hold's attributes with the hold's span (`R-TRC-8`, replacing `R-TRC-5`) and restated `R-MET-11` (`D-263`).
 - [026](../specs/026-durable-replication/spec.md) added the outbox's metrics, dashboard row and alerts, the direct sends' counters and the outbox's span links (`R-MET-27` to `R-MET-32`, `R-TRC-9`), and restated `R-SPI-12`.
 - [027](../specs/027-proxy-high-availability/spec.md) split the metrics and spans by role: restated `R-MET-9`, `R-MET-13`, `R-MET-14`, `R-TRC-2` and `R-TRC-8`, added the metrics of the proxies and their contact with the controller (`R-MET-33` to `R-MET-35`), and amended `R-MET-21`'s assumption of one proxy.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) restated the outbox's gauge and dashboard for every supported version (`R-MET-28`, `R-MET-29`), the received batches' outcomes and the items of a cluster behind its spill without parked keys or resyncs (`R-MET-10`, `R-MET-24`, `R-MET-25`) and the failed dispatch that keeps its obligation (`R-SPI-12`), and withdrew `R-MET-32`.
+  The fold of T-440 also restated `R-MET-22`, `R-MET-26` and `R-MET-27`, which the 031 spec left stale: the confirmed counter, and the alerts on a lost queue, a lost batch, a failed resync and a lost key.
