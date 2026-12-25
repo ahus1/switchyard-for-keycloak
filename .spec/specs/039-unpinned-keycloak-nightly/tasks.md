@@ -1,6 +1,6 @@
 # 039 Unpinned Keycloak nightly: tasks
 
-Status: approved; in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and the checks appropriate to its complexity pass.
@@ -8,7 +8,7 @@ The coordinator then ticks the box, updates the handover, and commits with a fir
 
 ## Handover
 
-Next: T-453, the fold into the capability files.
+Done: the feature is frozen; its requirements live in [CI and release](../../capabilities/ci-and-release.md) and [Sandbox and tests](../../capabilities/sandbox-and-tests.md).
 
 ## Phase 1: the unpinned nightly
 
@@ -18,7 +18,8 @@ Next: T-453, the fold into the capability files.
   Prerequisites: none.
   Outcome: the pin, its update workflow and CI's gate are gone; `keycloak-nightly-digest.sh` writes the tested digest to the run summary; `NightlyEventsIT` passed in 1m49s against `quay.io/keycloak/keycloak@sha256:e54e9ec0552d289473e822b95d8f81828291f251f9a908daecb0758ec3c9847f` and `999.0.0-SNAPSHOT`.
 
-- [ ] **T-453 Fold into the capability files.**
+- [x] **T-453 Fold into the capability files.**
   The restated and withdrawn requirements move into their capability files; `D-335` and `D-336` move to the superseded decisions; the testing guide, `CONTRIBUTING.md`, the architecture guide, the security baseline, the threat model, the persona and the roadmap are current.
   Done when: `java .github/scripts/CheckIds.java` passes and the spec, plan and tasks are `frozen`.
   Prerequisites: T-452.
+  Outcome: the capability files hold the restated and withdrawn requirements, `D-335` and `D-336` are superseded, the guides, the threat model, the persona and the roadmap are current; the release notes need no line, as the change is internal to CI.

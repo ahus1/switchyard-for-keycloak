@@ -1,6 +1,6 @@
 # 039 Unpinned Keycloak nightly
 
-Status: accepted; not frozen.
+Status: accepted; frozen.
 
 ## Goal
 

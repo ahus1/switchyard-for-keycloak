@@ -258,15 +258,17 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
 
 ### Keycloak nightly compatibility
 
-030 made the existing behaviour pass against a pinned Keycloak 27 nightly without declaring Keycloak 27 supported (`A-93`).
-`R-TST-22`, `R-TST-24` and `R-TST-27` were the gates of 030's acceptance, which the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records as met; `R-CI-23` in [CI and release](ci-and-release.md#scheduled-runs) checks each later pin.
+030 made the existing behaviour pass against a pinned Keycloak 27 nightly without declaring Keycloak 27 supported (`A-93`); 039 replaced the pin with the moving tag.
+`R-TST-22`, `R-TST-24` and `R-TST-27` were the gates of 030's acceptance, which the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records as met; `R-CI-11` in [CI and release](ci-and-release.md#scheduled-runs) tests each later nightly daily.
 
 - **R-TST-22** (030) BEFORE 030 is accepted, THE existing applicable default and extended tests SHALL pass with the latest supported Keycloak 26 version and a Keycloak 27 nightly in the test configurations that exercise both versions and both replication directions.
 - **R-TST-23** (030) WHEN a test cannot apply to that version pair, THE verification SHALL identify the test and its version-specific reason, and SHALL retain coverage of its existing behaviour on an applicable supported version pair.
   THE tests SHALL NOT be skipped, removed or weakened merely to make the nightly run pass.
 - **R-TST-24** (030) BEFORE 030 is accepted, THE existing tests SHALL pass on the supported Keycloak 26 versions and upgrade paths under their existing CI and extended-test rules.
-- **R-TST-25** (030) THE verification SHALL record the nightly image digest and the test results, so the results identify the build tested even when the nightly tag moves.
-  Why: `pom.xml` pins the nightly's image index, its platform digests and the matched test providers, `E2eSettings` and `SwitchyardEnvironment` use that pin for shared, rebuilt and independent environments, and each run writes its inputs to an evidence file that a second run compares against, so the default and extended results come from one build (`D-335`, which stays in the decision log because it shapes the CI too).
+- **R-TST-25** (restated, 039) WHEN a suite of the Keycloak nightly workflow ends, THE workflow SHALL record in the run's summary the image digest that the suite tested, so a result identifies the build even after the tag has moved.
+  Why: quay.io keeps a nightly image only until the next one replaces it, so the digest names the build but cannot rerun it; the run's results stay in the run (`D-385`).
+  Rejected: the pin and evidence files of 030 (`D-335`), whose image stopped resolving within a day.
+  (030 recorded the pinned inputs in an evidence file that a second run compared against.)
 - **R-TST-26** (030) THE compatibility checks SHALL exercise the extension built against the oldest supported Keycloak version with both the enum and interface forms of `EventType`, including event dispatch, stored-event capture and type lookup.
 - **R-TST-27** (030) BEFORE 030 is accepted, THE tests SHALL verify the same extension JAR on real Keycloak 26 and 27 containers, with user event storage enabled, in both directions.
   They SHALL cover login, token refresh, logout, a known stored event and an unknown event type, and SHALL check that an unrelated item in a batch with an unknown stored event still applies.
@@ -389,8 +391,9 @@ The test environments and the sandbox wake Switchyard through the proxy right af
   It holds for the example on the default upgrade path without the fallback (008's task); the single-node cluster is minikube since 009 (`D-170`), not kind as 008 wrote, and needs about 8 GB of memory locally.
   The Keycloak Operator supports one Keycloak version per Operator, so the example's guide advises an Operator per version in production.
 
-- **A-93** (030) A Keycloak 27 nightly image is available, but its snapshot version and contents can change before the release.
-  Passing tests against one nightly does not establish support for Keycloak 27.
+- **A-93** (restated, 039) A Keycloak nightly image is available under the tag `nightly`, and its snapshot artifacts are published from the same build, but its version and contents can change before the release, and quay.io keeps only the latest image.
+  Verified by: the pin of 030 stopped resolving within a day (user input).
+  Passing tests against one nightly does not establish support for the next Keycloak version.
 - **A-97** (038) The orchestrator allows the configured grace period to elapse during an orderly shutdown.
   A force deletion, node loss or a shorter operator-configured grace period may still end the process before its departure is confirmed.
   Kubernetes also counts a `preStop` hook against the grace period, and a terminating Pod may stop receiving new Service connections before its process stops.
@@ -426,9 +429,9 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-20` | `SpillTest` and `HoldTest` with their assertions unchanged, and their runtime before and after |
 | `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand; for 027's restatements `dev/ci.sh compose docs lint` and a review of the guide against the spec and the personas |
 | `R-TST-22` … `R-TST-24` | The default and extended suites with 26.8.2 and the pinned nightly on the same recorded inputs, the inventory of version-specific skips with the supported paths that retain them, the full verify, the extended profile and `dev/ci.sh upgrade-paths`; the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records the commands, results and exclusions |
-| `R-TST-25`, `A-93` | `NightlyPinTest` (the pinned index for every environment, malformed pins, a moved or unmatched provider, the host's platform digest, and changed inputs between two runs), and the evidence files of the acceptance runs |
+| `R-TST-25`, `A-93` | `test-keycloak-nightly.sh` (the digest step after each suite, also on failure, and its line with and without a pulled image); the summary of a dispatched run of `keycloak-nightly.yml` |
 | `R-TST-26` | `EventTypesTest` |
-| `R-TST-27` | `NightlyEventsIT` with the pinned nightly; the hosted runs of `keycloak-nightly.yml` that the 030 plan records |
+| `R-TST-27` | `NightlyEventsIT` with the nightly; the hosted runs of `keycloak-nightly.yml` that the 030 plan records |
 | `R-TST-21` | `ProxyHaIT` (extended profile: two public proxies and a controller with real Keycloak), `ProxyMembershipTest`, `ControllerClientTest`, `CaptureBarrierTest`, `ControllerHoldTest`, `ProxyRulesTest`, `RoleRoutesTest`, `RoleConfigTest` and `SwitchyardConfigTest` (extension) |
 | `R-TST-28`, `R-SBX-32`, `A-97` | `ControllerShutdownLifecycleTest`, `ControllerClientTest`, `ShutdownBudgetTest`, `RoleStartupTest`, `RoleShutdownDefaultsTest`, `dev/ShutdownDefaultsCheck.java` (packaged lifecycle), `.github/scripts/test-kubernetes-diagnostics.sh`, and `dev/ci.sh kubernetes` (observed overlapping replacement, confirmed departures, applied state and traffic) |
 | `R-TST-29` | `.github/scripts/test-kubernetes-diagnostics.sh` (probe and failure diagnostics), `dev/ci.sh kubernetes` (request correlation and rollout) |
@@ -482,3 +485,4 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [030](../specs/030-event-type-compatibility/spec.md) added the tests against a pinned Keycloak 27 nightly (`R-TST-22` to `R-TST-27`, `A-93`) and folded `D-333` into `R-TST-27`; `D-335` stays in the decision log, as it shapes the CI too.
 - [031](../specs/031-recoverable-recording-and-replication/spec.md) added the tests of recoverable recording and replication with their rules (`R-TST-30` to `R-TST-49`); it restated and withdrew nothing here and folded no decision into this file.
 - [038](../specs/038-coordinated-shutdown/spec.md) added the coordinated-shutdown checks and Kubernetes grace-period requirement (`R-TST-28`, `R-SBX-32`, `A-97`).
+- [039](../specs/039-unpinned-keycloak-nightly/spec.md) restated `R-TST-25` and `A-93` for the moving nightly; `D-385` supersedes `D-335` and remains in the decision log.

@@ -47,43 +47,22 @@ Audit every mutable fixture, port, clock, logger and global setting before optin
 
 ## The Keycloak nightly
 
-The end-to-end tests run against a pinned Keycloak nightly, never the moving tag (`D-335`).
-`pom.xml` holds the pin in the `keycloak.nightly.*` properties: the image index digest, the digests of its `amd64` and `arm64` platform images, and the version and SHA-256 of the published test providers (`999.0.0-<timestamp>-<build>`), which only the tests use.
-It also pins the matching nightly private API and services artifacts, which compile the nightly-only custom event provider; their snapshot build numbers can differ from the remote providers'.
-`E2eSettings.keycloakImage` returns `quay.io/keycloak/keycloak@<index digest>` for the snapshot version, so shared, rebuilt and independent environments, such as the X-Forwarded one, build from the same image; releases keep their tag.
-The profile `keycloak-nightly` copies the pinned provider snapshot, and the tests fail before a container starts when the pin is malformed, the providers resolve to another version, or their JAR's SHA-256 differs, for example a stale local `999.0.0-SNAPSHOT` build in `switchyard-e2e/target/test-providers`.
-Delete that file to fetch the pinned one.
+The profile `keycloak-nightly` upgrades from the latest supported version to Keycloak's nightly build: the image `quay.io/keycloak/keycloak:nightly` and the snapshots `999.0.0-SNAPSHOT` from the Maven Central snapshot repository, which it alone adds to the build (`R-CI-11`, `D-385`).
+The snapshots are the test framework's remote providers and the private API and services artifacts that compile the nightly-only custom event provider.
+Nothing pins them: quay.io keeps a nightly image only until the next one replaces it, so a pin would stop resolving within a day.
 
-Each nightly run writes its inputs to `switchyard-e2e/target/nightly-evidence.properties`: the index digest, the platform digest for the host's architecture, and the providers' version and actual SHA-256.
-The platform digest comes from the pin, because Docker resolves the index itself and the tests do not read the platform image back; the evidence file says so.
-To show that two runs, such as the default and the extended one, tested the same inputs, pass the first run's file to the second with `-Dswitchyard.nightly.evidence.previous=<file>`; a difference fails the run and names the changed inputs.
-For acceptance, keep the first file outside `target`, pass it to the second run, and verify the platform digest against the pinned index rather than treating the declared value as a Docker observation.
-The workflow Keycloak nightly runs the default and the extended end-to-end tests read-only, on a branch you dispatch it on and, through CI, on every pull request that changes a `keycloak.nightly.*` property.
-Every job uses the commit of the dispatch or the triggering pull request head, even if the branch advances.
-The optional `-f head=<full SHA>` and `-f digest=<index digest>` require that commit and its pinned digest; a mismatch or a provider JAR that differs from the pin fails the run.
-One job downloads the pinned provider JAR and uploads it; both suites take that copy and check its SHA-256 before and after the tests, and the final job compares the two suites' evidence with the pin and with each other.
-It uploads each suite's file as `keycloak-nightly-default-inputs` and `keycloak-nightly-extended-inputs`, and lists the run, head, image, provider and results in the run summary.
-For a pin change, CI's `summary` fails unless this check succeeded; a failed, skipped, cancelled or missing check is not green.
-`.github/scripts/test-keycloak-nightly.sh` tests the pin helper, the workflows and the summary without GitHub.
-Change the pin only together with the evidence of a new, matched index and provider, and rerun the tests.
+```bash
+./mvnw -B -U verify -pl switchyard-e2e -am -Pkeycloak-nightly -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+```
 
-The workflow Keycloak nightly update proposes the pin daily and on request; it never merges (`D-336`).
-It reads `quay.io/keycloak/keycloak:nightly` and, when its index digest differs from the pin, finds the one successful `Release Nightly` run of `keycloak-rel/keycloak-rel` that pushed that index.
-The run's commit must be the `org.opencontainers.image.revision` of both platform images, and the run's Maven job must log the three artifact versions with one timestamp inside the run's time window; the snapshot build numbers are numbered independently, so the script never takes the latest artifact.
-Any missing, ambiguous or mismatching evidence fails the run and changes nothing.
-Only on the default branch, one job with `contents`, `pull-requests` and `actions: write` pushes the branch `automation/keycloak-nightly-pin` without force, opens or updates its pull request, and dispatches the read-only verification for the pushed head and digest; it runs no code from the pull request.
-It continues only a branch and a pull request that it owns, and fails instead of overwriting a commit of a person, another pull request or a moved head.
-Its commits are signed off by `github-actions[bot]`, as the DCO check requires.
-Before each change of the pull request, and before and after the dispatch, it reads the pull request again and fails when its repository, branch, author, head or body differ from what it saw; it reuses a verification run only when that run's repository, branch, head, workflow and event match.
-The workflow opens the pull request as a draft, so mark it ready for review before you merge it.
-A seal line below the marker holds a hash of the title and the rest of the body; the workflow refuses to touch a pull request whose title or body a person edited before the run, and it does not overwrite it.
-The seal and the rereads before each step narrow the window for a later edit, but GitHub's update is not atomic, so an edit in the instant between the last read and the write can still be lost.
-The body of the pull request follows `.github/pull_request_template.md` with all its comments, the automation marker below its first line, the spec of feature 030, a statement that no issue is linked, the release-notes box unchecked (a pin needs no note) and the sign-off box checked after the workflow has checked its commits, followed by the old and new pin.
-The update run reports in its summary a failure, a block by a missing permission or setting (the repository must allow Actions to create pull requests), a verification that waits for approval, and an unchanged pin; it has no other write job, and a failed scheduled run is visible in the run list.
-The update run only dispatches the verification and does not wait for it: the verification's result is in its own run and in the pull request's checks, and the update run never counts a dispatched verification as passed.
-Merge the pull request only after the verification of its head and the required checks pass.
-The script reads the job log of the foreign repository with the workflow's token; if GitHub refuses it, the run fails closed.
-`.github/scripts/test-nightly-update.sh` tests the mapping, the branch rules, the dispatch and the failures with fakes for `skopeo`, `curl` and `gh` and a local Git remote.
+`-U` takes the latest snapshots, and `docker pull quay.io/keycloak/keycloak:nightly` the latest image; without them, a run tests what your machine has from an earlier day.
+
+The workflow Keycloak nightly runs the default and the extended suites every day and when you start it, on the latest commit of the branch.
+It has read access only; on a scheduled failure its report job opens an issue per failed job, or comments on the open one (`R-CI-12`).
+After each suite, also a failed one, it writes the digest of the image it tested to the run summary, as the tag moves on the next day (`R-TST-25`).
+The two suites of a run may see different builds when Keycloak publishes one between them; the two digests in the summary show it.
+A failure there does not block a snapshot or a release (`R-CI-13`).
+`.github/scripts/test-keycloak-nightly.sh` checks the workflow and the digest step without GitHub.
 
 ## Fake time
 

@@ -66,7 +66,7 @@ Reviews the requests to Keycloak, judges which internals Switchyard depends on, 
 
 - Needs: one list of the Keycloak internals that Switchyard uses with how each is guarded, follow-ups that read well upstream, and a nightly run against Keycloak's next version.
 - Reads: `docs/architecture.md`, `.spec/keycloak-follow-ups.md`.
-- Specified in: [007](specs/007-release/spec.md) (nightly run), [030](specs/030-event-type-compatibility/spec.md) (a pinned nightly with proposed updates), [008](specs/008-adoption/spec.md) (list of internals), [010](specs/010-public/spec.md) (a draft: follow-ups for upstream readers).
+- Specified in: [007](specs/007-release/spec.md) (nightly run), [030](specs/030-event-type-compatibility/spec.md) (the nightly's compatibility), [039](specs/039-unpinned-keycloak-nightly/spec.md) (the daily run on the moving nightly), [008](specs/008-adoption/spec.md) (list of internals), [010](specs/010-public/spec.md) (a draft: follow-ups for upstream readers).
   The maintainers file the follow-ups upstream themselves.
 
 ## Community evangelist
