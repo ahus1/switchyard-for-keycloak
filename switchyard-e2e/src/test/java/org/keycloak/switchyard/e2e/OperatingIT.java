@@ -57,12 +57,12 @@ class OperatingIT {
         Secrets secrets = environment.secrets();
         String clientSecret = secrets.clientSecret();
 
-        // Step 1: before the environment woke switchyard, BLUE slept without a record, and the proxy without a state file knew no state.
+        // Step 1: before the environment woke switchyard, the controller's first use committed a sleeping decision on BLUE (R-PRX-157).
         JsonNode beforeWaking = environment.statusBeforeWaking();
         JsonNode blueBefore = beforeWaking.get("targets").get("BLUE").get("capture");
         assertEquals("SLEEPING", blueBefore.get("state").asText());
-        assertFalse(blueBefore.get("stored").asBoolean(), "no capture record before waking");
-        assertTrue(beforeWaking.path("capture").isMissingNode(), "the desired state is unknown while GREEN is not running and BLUE sleeps");
+        assertTrue(blueBefore.get("stored").asBoolean(), "BLUE stores the first decision before waking");
+        assertEquals("SLEEPING", beforeWaking.path("capture").asText(), "the first decision sleeps");
 
         // Step 2: asleep, a login creates no batch.
         ProxyNode proxy = environment.proxy();

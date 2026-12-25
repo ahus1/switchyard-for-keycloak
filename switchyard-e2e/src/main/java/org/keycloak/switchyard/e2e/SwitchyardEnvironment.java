@@ -338,12 +338,17 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * Wakes switchyard through the proxy as an operator would (D-80): it keeps the proxy's status from before, waits until
+     * Wakes switchyard through the proxy as an operator would (D-80): it waits until the controller has committed its first, sleeping decision on
+     * {@code BLUE} and {@code BLUE} reports it (R-PRX-157), so the status it keeps from before does not depend on that race; then it waits until
      * {@code BLUE} stores the {@code RECORDING} record, and returns, so a clone of the {@code BLUE} database carries the record to {@code GREEN}.
      */
     private void wake() {
-        Await.until(Duration.ofMinutes(1), "the proxy has read the capture report of BLUE",
-                () -> proxy.status().path("targets").path("BLUE").path("capture").has("state"));
+        Await.until(Duration.ofMinutes(1), "the controller has committed its first decision on BLUE, and BLUE reports it", () -> {
+            JsonNode status = proxy.status();
+            JsonNode capture = status.path("targets").path("BLUE").path("capture");
+            return "SLEEPING".equals(status.path("capture").asText()) && "SLEEPING".equals(capture.path("state").asText())
+                    && capture.path("stored").asBoolean();
+        });
         capturedBeforeWaking = proxy.status();
         proxy.capture("RECORDING");
         Await.until(Duration.ofMinutes(1), "BLUE reports a stored RECORDING record to the proxy", () -> {
@@ -429,7 +434,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
     }
 
-    /** The proxy's status as it was after {@code BLUE} started and before switchyard was woken: {@code BLUE} sleeps without a record. */
+    /** The proxy's status as it was after {@code BLUE} started and before switchyard was woken: {@code BLUE} stores the first, sleeping decision. */
     public JsonNode statusBeforeWaking() {
         return capturedBeforeWaking;
     }
