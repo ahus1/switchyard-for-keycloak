@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-438, rehearse the operator procedures.
+Next: T-445, fence an uncertain routing commit before resolving it; then T-446, refuse instead of park; then T-438, rehearse the operator procedures.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -314,11 +314,27 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-443.
   Outcome: after a sleep the controller discards the ended epoch's batches, parked keys and failed batches by itself, so the queues drain to `0` without a purge, which stays as an escape hatch.
 
+- [ ] **T-445 Fence an uncertain routing commit before resolving it.**
+  `DrainingIT` failed at its setup: a status request blocked the event loop on the membership lock while a wake's commit waited for BLUE, so the commit timed out; the read then found generation 1, the controller abandoned the wake, the delayed commit landed afterwards, and BLUE refused every later generation as a conflict.
+  The status routes no longer block the event loop (`51fa4012`); a delayed commit can still land after any timeout.
+  Add `R-PRX-163` (user decision): the extension keeps a fenced generation in its own single-row table and refuses every commit and copy at or below it; the decision route fences and reads in one transaction; `DecisionWriter.resolve()` fences the proposal's generation at its site before it decides from the read.
+  Update the reference where it describes the decision route, and the release notes.
+  Done when: `StateStoreTest` covers a fenced generation refused before and after the first decision and a higher one accepted, `DecisionWriterTest` covers a resolve that fences before it reads, abandons a fenced proposal, adopts a stored one and stays uncertain when the fence does not answer, and `DrainingIT`, `SwitchRecoveryIT` and `RecoveryIT` pass.
+  Prerequisites: T-444.
+
+- [ ] **T-446 Refuse instead of park while a cluster is behind its spill.**
+  While a cluster is behind its spill, the controller parks the keys of the unserved cluster's user and session snapshots and drops its single-use records (`R-PRX-82`), and resyncs the parked keys after the catch-up (`R-RSY-7`, `R-RSY-9`); this was needed while its queue was the only copy, and causes `L-40` and `L-41`.
+  Every change now waits in its source's outbox until the controller confirms it, so the controller can refuse such a batch as when its window is full, and the source sends it again, whole and in order, once the cluster has caught up (user decision).
+  Restate `R-PRX-82` and `R-PRX-83` as that refusal, withdraw `R-RSY-7` and `R-RSY-9`'s parked-key resync, supersede `D-221` and `D-227`, and retire `L-40` and `L-41`; the spill itself stays.
+  Remove `ParkedKeyResync`, the key files and parking in the store, and the parked keys in the shutdown report, status, status page, metrics, cutover refusal and advice; update the operations guide, the reference, the threat model, the roadmap and the release notes.
+  Done when: `IngestionTest` covers the refusal of a batch from a cluster behind its spill and its acceptance after the catch-up, a source test shows that a refused group is sent again in order, and `SpillIT` shows a single-use record and a user change of the unserved cluster reaching the serving cluster after the catch-up without a resync.
+  Prerequisites: T-445.
+
 - [ ] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
   Cover automatic recovery without unnecessary intervention, fresh clones, sleep, both directions, measured sizing, permissions, cleanup, unsupported restores, dead letters, spill repair and the distinct remedies for `L-32` and `L-50`.
   Done when: `dev/ci.sh compose kubernetes lint docs` passes in dedicated example environments, and the sandbox demonstrates recording without a standby and rebuilding without bypasses.
-  Prerequisites: T-437 and T-444.
+  Prerequisites: T-437, T-444, T-445 and T-446.
 
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
