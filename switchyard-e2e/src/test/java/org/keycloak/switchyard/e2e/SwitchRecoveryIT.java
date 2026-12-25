@@ -503,6 +503,9 @@ class SwitchRecoveryIT {
             }
 
             restarted.awaitMode(target);
+            // the kept state lists the proxy as active before it has polled the restarted controller, and until then it holds requests
+            Await.until(TIMEOUT, "the proxy polls the restarted controller", () -> restarted.status().path("controller").path("proxies").valueStream()
+                    .allMatch(p -> "CURRENT".equals(p.path("counters").path("availability").asText())));
             assertNotNull(session(node(target), user.id(), sid), "the lost change reached " + target + " before the switch completed");
             tokens = new Browser(restarted.publicUrl(), restarted.publicUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret);
             assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session on " + target);
