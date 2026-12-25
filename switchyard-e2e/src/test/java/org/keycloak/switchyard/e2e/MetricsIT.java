@@ -134,8 +134,8 @@ class MetricsIT {
     }
 
     /**
-     * Each outbox and direct-send selector of the dashboard and the rules matches a series of a real scrape of a node of each cluster, apart from the
-     * {@code cluster} label, which the scrape configuration adds (R-MET-28, R-MET-30 to R-MET-32); the dashboard has a stat panel for each cluster and status.
+     * Each outbox selector of the dashboard and the rules matches a series of a real scrape of a node of each cluster, apart from the
+     * {@code cluster} label, which the scrape configuration adds (R-MET-28, R-MET-30, R-MET-31); the dashboard has a stat panel for each cluster and status.
      */
     @Test
     void outboxSelectorsMatchScrapedSeries() throws IOException {
@@ -144,7 +144,7 @@ class MetricsIT {
         scrapes.put("GREEN", outboxLines(scrape(environment.greenNode().managementUrl() + "/metrics")));
         List<String> queries = new ArrayList<>(dashboardQueries(MAPPER.readTree(Files.readString(DASHBOARD))));
         queries.addAll(ruleExpressions(Files.readAllLines(RULES)));
-        Pattern selector = Pattern.compile("(switchyard_(?:outbox|direct_send)_\\w+)(?:\\{([^}]*)})?");
+        Pattern selector = Pattern.compile("(switchyard_outbox_\\w+)(?:\\{([^}]*)})?");
         Pattern matcher = Pattern.compile("(\\w+)=\"([^\"]*)\"");
         Set<String> used = new TreeSet<>();
         List<String> problems = new ArrayList<>();
@@ -177,7 +177,7 @@ class MetricsIT {
         assertTrue(problems.isEmpty(), String.join("\n", problems));
         assertEquals(Set.of("switchyard_outbox_entries", "switchyard_outbox_oldest_age_seconds", "switchyard_outbox_oldest_pending_age_seconds",
                 "switchyard_outbox_written_total", "switchyard_outbox_confirmed_total", "switchyard_outbox_dead_lettered_total",
-                "switchyard_outbox_removed_total", "switchyard_direct_send_attempts_total"), used, "the outbox and direct-send names that the queries use");
+                "switchyard_outbox_removed_total"), used, "the outbox names that the queries use");
 
         List<String> dashboard = dashboardQueries(MAPPER.readTree(Files.readString(DASHBOARD)));
         for (String cluster : List.of("BLUE", "GREEN")) {
@@ -189,7 +189,7 @@ class MetricsIT {
     }
 
     private static List<String> outboxLines(String scrape) {
-        return scrape.lines().filter(line -> line.startsWith("switchyard_outbox_") || line.startsWith("switchyard_direct_send_")).toList();
+        return scrape.lines().filter(line -> line.startsWith("switchyard_outbox_")).toList();
     }
 
     /** The replication lag carries the trace of a delivery as its exemplar, which OpenMetrics, the format of a scrape without an Accept header, shows (D-230). */

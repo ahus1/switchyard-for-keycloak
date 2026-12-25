@@ -12,20 +12,19 @@ import java.util.TreeSet;
 
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 
 /**
- * The status page's view of the replication route, the peers, the outboxes and the observed direct attempts (R-STA-30 … R-STA-34).
+ * The status page's view of the replication route, the peers, and the outboxes (R-STA-30 … R-STA-33).
  * It names no node, peer URL, secret or entry, only counts and states, so the page shows it without the secret while that is allowed (R-STA-32);
  * every state that is not known says so instead of showing zero.
  */
 final class ReplicationSection {
 
     /** What the page needs of one cluster. */
-    record Cluster(List<NodeReports.Entry> nodes, List<CacheClusterSummary> summary, OutboxStatus outbox, NodeReports.DirectTotals direct,
+    record Cluster(List<NodeReports.Entry> nodes, List<CacheClusterSummary> summary, OutboxStatus outbox,
             NodeReports.Progress progress) {
     }
 
@@ -56,23 +55,7 @@ final class ReplicationSection {
                 + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty."
                 + " Outstanding work shrinks when the other cluster confirms more changes per second than the nodes record, and grows when they record more;"
                 + " it stays steady when both rates differ by no more than 5%. Retries and removed entries do not count.</p>\n");
-        page.append("<h3>Direct send attempts observed</h3>\n");
-        page.append("<div class=\"scroll\"><table><caption>Direct send attempts by the nodes, as the controller accumulated them from their reports</caption><tr><th>Source cluster</th><th>Origin</th><th>Acknowledged</th><th>Rejected</th><th>Timeout</th><th>Failure</th><th>Totals</th></tr>\n");
-        for (var entry : clusters.entrySet()) {
-            var totals = entry.getValue().direct();
-            boolean first = true;
-            for (DirectSendCounts.Origin origin : DirectSendCounts.Origin.values()) {
-                page.append("<tr><td>").append(escape(entry.getKey().name())).append("</td><td>").append(origin.tag().replace('_', ' '));
-                for (DirectSendCounts.Outcome outcome : DirectSendCounts.Outcome.values()) {
-                    page.append("</td><td>").append(attempts(totals, origin, outcome));
-                }
-                page.append("</td><td>").append(first ? totalsNote(totals) : "").append("</td></tr>\n");
-                first = false;
-            }
-        }
-        page.append("</table></div>\n");
-        page.append("<p>These totals come from the reports of the nodes: they miss attempts before a node's first report and after its last one,"
-                + " retries count again, a timeout does not say whether the peer applied the batch, and the totals start again at zero when the controller restarts.</p>\n</section>\n");
+        page.append("</section>\n");
         return page.toString();
     }
 
@@ -198,24 +181,4 @@ final class ReplicationSection {
         return String.format(Locale.ROOT, "%.1f", perSecond);
     }
 
-    private static long attempts(NodeReports.DirectTotals totals, DirectSendCounts.Origin origin, DirectSendCounts.Outcome outcome) {
-        return totals.counts().stream().filter(c -> c.origin() == origin && c.outcome() == outcome).mapToLong(DirectSendCounts.Count::attempts).sum();
-    }
-
-    private static String totalsNote(NodeReports.DirectTotals totals) {
-        if (totals.complete()) {
-            return "as reported";
-        }
-        var reasons = new ArrayList<String>();
-        for (NodeReports.Incomplete reason : totals.incomplete()) {
-            reasons.add(switch (reason) {
-                case NO_REPORTS -> "no node has reported";
-                case SILENT_NODES -> "a node stopped reporting";
-                case MISSING_NODES -> "a node has not reported";
-                case UNSUPPORTED_NODES -> "a node does not count direct attempts";
-                case CHECKPOINT_LIMIT -> "the proxy no longer tracks new nodes";
-            });
-        }
-        return "incomplete: " + escape(String.join(", ", reasons));
-    }
 }

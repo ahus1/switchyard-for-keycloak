@@ -1052,7 +1052,7 @@ Deviations:
 - Addition, a fix outside the task: a routing pass held the cutover's state lock while it read both clusters, so a paused cluster held it for the readiness timeout on every pass and a capture change starved past the client's 10 s; this was the sleep timeout of `SwitchRecoveryIT` that T-444 observed.
   The pass now commits under the lock, reads outside it and uses the reads only if the decision record is unchanged; `RoutingDecisionsTest.aClusterThatDoesNotAnswerDoesNotHoldTheStateLock` fails without the fix.
 - Addition: `SwitchRecoveryIT` waits after a controller restart with its state kept until the proxy has polled the restarted controller, as the kept state lists the proxy as active before, and a login submit in the next direction could time out.
-- `DirectSendCounts.Origin.RESYNC` stays, as `R-SPI-95` names it, but no send counts towards it now.
+- `DirectSendCounts.Origin.RESYNC` stays, as `R-SPI-95` names it, but no send counts towards it now; T-448 removes the counts with `R-SPI-95`.
 
 Results: the controller's module verify passes (3:18 min); the extension's module verify passes (3:46 min); `SpillIT` (2 tests, 77 s, `-Pextended`), `ResyncIT` (6 tests, 67 s), `SwitchRecoveryIT` (8 tests, 197 s), `RecoveryIT`, `MetricsIT`, `ApplyIT`, `CaptureIT`, `CompletenessIT`, `FederatedUsersIT`, `WriterBoundaryIT` and `DrainingIT` pass; `CheckIds` and `dev/ci.sh lint docs` pass.
 
@@ -1091,6 +1091,16 @@ It is not a preflight check: the status shows it within one capture refresh inte
 Tests: `CloneBarrierTest.aClusterOfTheEpochWithoutTheSourcesMarkerIsNotEligible` (no marker and another marker give the code; an eligible standby, the source itself, another epoch, a sleeping cluster and a source without a marker do not) and `AdviceTest.aStandbyClonedBeforeTheMarkerBlocksTheNextSwitchAndTheRequestForcedOrNot` (blocker, `BLOCKED`, the advice sentence and the refusal; none for an eligible standby).
 
 Results: the proxy's module verify passes (3:11 min).
+
+### T-448 Drop the direct-send counts
+
+The extension no longer counts direct sends by origin and outcome: `DirectSendCounts`, the counters and the metric `switchyard_direct_send_attempts_total` are gone, and the node report carries the node's process identity (an incarnation and a sequence that increases with each report) instead of the counts (`R-CAP-15`, `R-CAP-20` restated).
+The controller orders a node's reports and matches a departure by that identity (`NodeReports`), and no longer accumulates totals; the status JSON loses each target's `directSends`, the status page its table of direct send attempts, the dashboard its panel (id 44) and promtool its series (`R-SPI-95`, `R-STA-34`, `R-MET-32` withdrawn).
+The outbox counts and metrics (`R-STA-30` to `R-STA-33`, `R-MET-28` to `R-MET-31`) show what is still to send and what failed.
+
+Tests: `DispatcherTest.reportsKeepTheProcessIdentityAndIncreaseTheirSequence` replaces the five count tests; `NodeReportsTest` orders by incarnation and sequence and `departureRemovesOnlyTheMatchingIncarnation`; `StatusPageTest` asserts the page has no direct send attempts; `MetricsIT` selects only `switchyard_outbox_*`.
+
+Results: the common module installs (3 s), the extension's module verify passes (35 s), the controller's (3:28 min), `dev/ci.sh lint docs` passes (1:57 min) and `CheckIds` passes; `git grep` finds the counts only in the 0.4.0 release notes and the specifications.
 
 ## Design
 

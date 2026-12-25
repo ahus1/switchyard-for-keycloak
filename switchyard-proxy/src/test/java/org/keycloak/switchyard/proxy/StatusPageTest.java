@@ -25,7 +25,6 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -283,32 +282,25 @@ class StatusPageTest {
         assertTrue(body.contains("<h3>Migration status</h3><p><strong class=\"Problem\">Problem</strong></p>"), body);
     }
 
-    private void greenNode(String node, CaptureRoute route, boolean configured, Boolean reachable, DirectSendCounts direct) {
+    private void greenNode(String node, CaptureRoute route, boolean configured, Boolean reachable) {
         var report = new NodeReport(ClusterName.GREEN, node, CaptureState.SLEEPING, route, configured, reachable, null, 3_600_000L, null, null, List.of(),
                 new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), 1);
-        nodeReports.put(direct == null ? report : report.withDirectSends(direct));
+        nodeReports.put(report);
     }
 
-    // R-STA-30, R-STA-31, R-STA-34, R-STA-32
+    // R-STA-30, R-STA-31, R-STA-32
     @Test
-    void pageShowsTheRoutePeersOutboxesAndDirectTotalsWithoutNodesOrUrlsAndWithOrWithoutTheSecret() throws Exception {
-        var incarnation = UUID.randomUUID();
-        var ack = DirectSendCounts.Origin.LIVE;
-        greenNode("secret-green-a", CaptureRoute.DIRECT, true, true, new DirectSendCounts(incarnation, 1,
-                List.of(new DirectSendCounts.Count(ack, DirectSendCounts.Outcome.ACKNOWLEDGED, 2))));
-        greenNode("secret-green-a", CaptureRoute.DIRECT, true, true, new DirectSendCounts(incarnation, 2,
-                List.of(new DirectSendCounts.Count(ack, DirectSendCounts.Outcome.ACKNOWLEDGED, 7))));
-        greenNode("secret-green-b", CaptureRoute.PROXY, false, null, null);
+    void pageShowsTheRoutePeersAndOutboxesWithoutNodesOrUrlsAndWithOrWithoutTheSecret() throws Exception {
+        greenNode("secret-green-a", CaptureRoute.DIRECT, true, true);
+        greenNode("secret-green-b", CaptureRoute.PROXY, false, null);
         for (String authorization : new String[] {null, SECRET}) {
             String body = get("/?view=diagnostics", authorization).body();
             assertTrue(body.contains("Chosen route: <strong>proxy</strong>"), body);
             String route = row(body, "<th>Route of its nodes</th>", "GREEN");
             assertTrue(route.contains("<td>mixed: 1 direct, 1 proxy</td><td>mixed: 1 yes, 1 not configured</td>"), route);
             assertTrue(route.contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"), "GREEN has not reported counts: " + route);
-            assertTrue(row(body, "<th>Origin</th>", "GREEN").startsWith("<tr><td>GREEN</td><td>live</td><td>5</td><td>0</td><td>0</td><td>0</td><td>incomplete: a node does not count direct attempts</td>"),
-                    row(body, "<th>Origin</th>", "GREEN"));
-            assertTrue(body.contains("start again at zero when the controller restarts"), body);
-            for (String forbidden : new String[] {"secret-green", incarnation.toString(), "26.6.4"}) {
+            assertFalse(body.contains("Direct send attempts"), body);
+            for (String forbidden : new String[] {"secret-green", "26.6.4"}) {
                 assertFalse(body.contains(forbidden), forbidden);
             }
         }

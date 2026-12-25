@@ -40,7 +40,7 @@ class StatusPageViewTest {
 
     private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict) {
         return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, List.of(),
-                new ReplicationSection.Cluster(List.of(), List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of()), UNOBSERVED));
+                new ReplicationSection.Cluster(List.of(), List.of(), outbox, UNOBSERVED));
     }
 
     private static final OutboxStatus EMPTY = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 0, null));
@@ -155,12 +155,12 @@ class StatusPageViewTest {
         assertFalse(overview.contains("oldest none"), overview);
         assertTrue(overview.contains("Desired state and migration checks, not end-to-end availability"), overview);
         assertEquals(1, overview.split("not end-to-end availability", -1).length - 1, "the disclaimer is said once");
-        for (String detail : new String[] {"curl", "secret-url", "<th>Delivered</th>", "Direct send attempts", "Bytes on disk", "<th>URL</th>"}) {
+        for (String detail : new String[] {"curl", "secret-url", "<th>Delivered</th>", "Bytes on disk", "<th>URL</th>"}) {
             assertFalse(overview.contains(detail), detail);
         }
 
         String diagnostics = StatusPage.html(View.DIAGNOSTICS, false, model);
-        for (String detail : new String[] {"curl -sS", "secret-url-BLUE", "<th>Delivered</th>", "<th>Pending batches</th>", "Direct send attempts", "Bytes on disk",
+        for (String detail : new String[] {"curl -sS", "secret-url-BLUE", "<th>Delivered</th>", "<th>Pending batches</th>", "Bytes on disk",
                 "Switch to GREEN.", "When you no longer need the rollback", "since the controller started"}) {
             assertTrue(diagnostics.contains(detail), detail);
         }

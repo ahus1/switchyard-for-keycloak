@@ -15,7 +15,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -33,8 +32,6 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.DirectSendCounts;
-import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -318,45 +315,6 @@ class StatusTest {
         assertFalse(unavailable.get("capture").has("outbox"));
         assertFalse(strings(unavailable.get("codes")).contains("OUTBOX_PENDING"));
         assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>unavailable</td><td>unavailable</td><td>unavailable</td>.*"), pageRow(page(), "BLUE"));
-    }
-
-    // R-STA-34
-    @Test
-    void showsTheObservedDirectTotalsPerSourceClusterAndWhyTheyAreIncomplete() throws Exception {
-        var incarnation = UUID.randomUUID();
-        JsonNode initial = status().get("targets");
-        long before = directTotal(initial.get("GREEN"), "live", "acknowledged");
-        long blueBefore = directTotal(initial.get("BLUE"), "live", "acknowledged");
-        nodeReports.put(directReport("secret-node-name", incarnation, 1, 2));
-        nodeReports.put(directReport("secret-node-name", incarnation, 2, 5));
-        nodeReports.put(new NodeReport(ClusterName.GREEN, "old-node", CaptureState.RECORDING, 3_600_000L, null, null, List.of(),
-                new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1));
-
-        var response = get("Bearer test-secret-at-least-32-bytes-long");
-        JsonNode green = mapper.readTree(response.body()).get("targets").get("GREEN").get("directSends");
-        assertEquals(before + 3, directTotal(mapper.readTree(response.body()).get("targets").get("GREEN"), "live", "acknowledged"));
-        assertEquals(12, green.get("counts").size());
-        assertFalse(green.get("complete").asBoolean());
-        assertTrue(green.get("incomplete").toString().contains("UNSUPPORTED_NODES"));
-        assertFalse(green.get("incomplete").toString().contains("CHECKPOINT_LIMIT"));
-        assertFalse(response.body().contains(incarnation.toString()), "the status never shows an incarnation");
-        assertEquals(blueBefore, directTotal(mapper.readTree(response.body()).get("targets").get("BLUE"), "live", "acknowledged"), "the other cluster has its own totals");
-    }
-
-    private NodeReport directReport(String node, UUID incarnation, long sequence, long live) {
-        return new NodeReport(ClusterName.GREEN, node, CaptureState.RECORDING, 3_600_000L, null, null, List.of(),
-                new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1)
-                .withDirectSends(new DirectSendCounts(incarnation, sequence,
-                        List.of(new DirectSendCounts.Count(DirectSendCounts.Origin.LIVE, DirectSendCounts.Outcome.ACKNOWLEDGED, live))));
-    }
-
-    private static long directTotal(JsonNode target, String origin, String outcome) {
-        for (JsonNode count : target.get("directSends").get("counts")) {
-            if (origin.equals(count.get("origin").asText()) && outcome.equals(count.get("outcome").asText())) {
-                return count.get("attempts").asLong();
-            }
-        }
-        throw new AssertionError("no count for " + origin + " " + outcome);
     }
 
     @Test

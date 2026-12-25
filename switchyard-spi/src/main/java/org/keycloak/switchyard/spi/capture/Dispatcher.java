@@ -10,7 +10,6 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -18,7 +17,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicLongArray;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,10 +28,6 @@ import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CloneEvidence;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.DirectSendCounts;
-import org.keycloak.switchyard.common.DirectSendCounts.Count;
-import org.keycloak.switchyard.common.DirectSendCounts.Origin;
-import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -61,7 +55,6 @@ public final class Dispatcher {
     private final ItemCipher cipher;
     private final UUID incarnation = UUID.randomUUID();
     private final ObligationCounter obligations = new ObligationCounter(incarnation);
-    private final AtomicLongArray directAttempts = new AtomicLongArray(Origin.values().length * Outcome.values().length);
     private long reportSequence;
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
     private volatile GroupDispatch.QueueView queue = () -> null;
@@ -115,25 +108,14 @@ public final class Dispatcher {
         return metrics;
     }
 
-    synchronized DirectSendCounts directSends() {
-        var counts = new ArrayList<Count>();
-        for (Origin origin : Origin.values()) {
-            for (Outcome outcome : Outcome.values()) {
-                counts.add(new Count(origin, outcome, directAttempts.get(index(origin, outcome))));
-            }
-        }
-        return new DirectSendCounts(incarnation, ++reportSequence, counts);
+    /** This node process's identity, which orders its reports and matches its departure (R-CAP-15, R-CAP-20). */
+    UUID incarnation() {
+        return incarnation;
     }
 
-    private static int index(Origin origin, Outcome outcome) {
-        return origin.ordinal() * Outcome.values().length + outcome.ordinal();
-    }
-
-    private void directAttempt(boolean direct, Origin origin, Outcome outcome) {
-        if (direct) {
-            directAttempts.incrementAndGet(index(origin, outcome));
-            metrics.directSend(origin, outcome);
-        }
+    /** The next sequence of this process's reports (R-CAP-15). */
+    synchronized long nextReportSequence() {
+        return ++reportSequence;
     }
 
     /** The controller's queue as the node reports name it, which a resync on the proxy route expects (R-SPI-115); set once in {@code postInit}. */
@@ -171,7 +153,7 @@ public final class Dispatcher {
         Tracing.describe(span, batch.batchId(), batch.realm(), batch.sourceCluster(), config.cluster().peer(), batch.sourceVersion(), batch.items(),
                 !Boolean.TRUE.equals(batch.unguarded()));
         long start = System.nanoTime();
-        GroupDispatch.Answer answer = send(origin, direct, batch, deadline, timeoutMillis, expectedQueue);
+        GroupDispatch.Answer answer = send(direct, batch, deadline, timeoutMillis, expectedQueue);
         metrics.send(System.nanoTime() - start);
         String outcome = answer.status() / 100 == 2 ? "sent" : answer.status() > 0 ? "rejected" : "failed";
         Tracing.outcome(span, outcome);
@@ -184,12 +166,9 @@ public final class Dispatcher {
         return answer;
     }
 
-    private GroupDispatch.Answer send(GroupDispatch.Origin origin, boolean direct, SwitchyardBatch batch, long deadline, long timeoutMillis,
-            String expectedQueue) {
-        Origin counted = origin == GroupDispatch.Origin.LIVE ? Origin.LIVE : Origin.OUTBOX_RELAY;
+    private GroupDispatch.Answer send(boolean direct, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue) {
         URI destination = destination(batch.realm(), direct);
         if (destination == null) {
-            directAttempt(direct, counted, Outcome.FAILURE);
             return GroupDispatch.Answer.unsent("the other cluster's peer-url is not configured");
         }
         byte[] body;
@@ -206,7 +185,6 @@ public final class Dispatcher {
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
             reached(direct, true);
-            directAttempt(direct, counted, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
             if (!direct) {
                 boolean refused = response.statusCode() == 503 && BEHIND_SPILL.equals(refusalCode(response.body()));
                 if (behindSpill && !refused) {
@@ -235,7 +213,6 @@ public final class Dispatcher {
             return new GroupDispatch.Answer(response.statusCode(), ingested.outcome(), ingested.queueId(),
                     ingested.outcome() == DeliveryOutcome.FAILED ? "the proxy could not deliver the batch" : null, true);
         } catch (TimeoutException e) {
-            directAttempt(direct, counted, Outcome.TIMEOUT);
             exchange.cancel(true);
             reached(direct, false);
             return GroupDispatch.Answer.none(NO_ANSWER + timeout);
@@ -243,13 +220,10 @@ public final class Dispatcher {
             reached(direct, false);
             Throwable cause = e.getCause() == null ? e : e.getCause();
             if (timedOut(cause)) {
-                directAttempt(direct, counted, Outcome.TIMEOUT);
                 return GroupDispatch.Answer.none(NO_ANSWER + timeout);
             }
-            directAttempt(direct, counted, Outcome.FAILURE);
             return GroupDispatch.Answer.none(cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()));
         } catch (InterruptedException e) {
-            directAttempt(direct, counted, Outcome.FAILURE);
             exchange.cancel(true);
             Thread.currentThread().interrupt();
             reached(direct, false);

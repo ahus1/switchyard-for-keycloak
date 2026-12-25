@@ -1,4 +1,4 @@
-# Fixtures for the outbox and direct-send queries of the example dashboard and the outbox alerts of the example rules (R-MET-28, R-MET-30 to R-MET-32).
+# Fixtures for the outbox queries of the example dashboard and the outbox alerts of the example rules (R-MET-28, R-MET-30, R-MET-31).
 # dev/promtool.sh runs them with the Prometheus image of the end-to-end environment.
 rule_files:
   - ../../examples/metrics/prometheus/switchyard-rules.yaml
@@ -121,7 +121,7 @@ tests:
         eval_time: 12m
         exp_samples: []
 
-  # Counter rates sum across the nodes of a cluster and keep the origin and the outcome of a direct send.
+  # Counter rates sum across the nodes of a cluster.
   - interval: 1m
     input_series:
       - series: 'switchyard_outbox_written_total{cluster="BLUE", instance="blue-1"}'
@@ -138,16 +138,6 @@ tests:
         values: "0+6x10"
       - series: 'switchyard_outbox_removed_total{cluster="BLUE", instance="blue-2"}'
         values: "0+12x10"
-      - series: 'switchyard_direct_send_attempts_total{cluster="BLUE", instance="blue-1", origin="live", outcome="acknowledged"}'
-        values: "0+60x10"
-      - series: 'switchyard_direct_send_attempts_total{cluster="BLUE", instance="blue-2", origin="live", outcome="acknowledged"}'
-        values: "0+120x10"
-      - series: 'switchyard_direct_send_attempts_total{cluster="BLUE", instance="blue-1", origin="live", outcome="timeout"}'
-        values: "0+6x10"
-      - series: 'switchyard_direct_send_attempts_total{cluster="BLUE", instance="blue-1", origin="outbox_relay", outcome="acknowledged"}'
-        values: "0+12x10"
-      - series: 'switchyard_direct_send_attempts_total{cluster="GREEN", instance="green-1", origin="live", outcome="acknowledged"}'
-        values: "0x10"
     promql_expr_test:
       - expr: sum by (cluster)(rate(switchyard_outbox_written_total[5m]))
         eval_time: 8m
@@ -171,18 +161,6 @@ tests:
         exp_samples:
           - labels: '{cluster="BLUE"}'
             value: 0.2
-      - expr: sum by (cluster, origin, outcome)(rate(switchyard_direct_send_attempts_total[5m]))
-        eval_time: 8m
-        exp_samples:
-          - labels: '{cluster="BLUE", origin="live", outcome="acknowledged"}'
-            value: 3
-          - labels: '{cluster="BLUE", origin="live", outcome="timeout"}'
-            value: 0.1
-          - labels: '{cluster="BLUE", origin="outbox_relay", outcome="acknowledged"}'
-            value: 0.2
-          - labels: '{cluster="GREEN", origin="live", outcome="acknowledged"}'
-            value: 0
-
   # The warning needs the oldest pending entry above 60 seconds for 5 minutes on any node; a dead letter's age is no pending age.
   - interval: 1m
     input_series:

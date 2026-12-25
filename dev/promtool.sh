@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Checks the example alert rules and the dashboard's queries against the fixtures in dev/promtool/ with promtool, from the Prometheus image
-# of the end-to-end environment, and validates the rules file and the dashboard's JSON (R-MET-28, R-MET-30 to R-MET-32).
+# of the end-to-end environment, and validates the rules file and the dashboard's JSON (R-MET-28, R-MET-30, R-MET-31).
 # Usage: dev/promtool.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."

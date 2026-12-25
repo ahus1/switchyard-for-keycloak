@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-448 to T-450, which the maintainer asked for before acceptance after T-447: the removal of the direct-send counts, of the shutdown report, and (T-450) of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
+Next: T-449 and T-450, which the maintainer asked for before acceptance after T-447: the removal of the shutdown report and of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -344,11 +344,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-438.
   Outcome: `STANDBY_NOT_ELIGIBLE` shows in the status, on the page and as a blocker and refusal of a switch, forced or not; not a preflight check (maintainer agreed).
 
-- [ ] **T-448 Drop the direct-send counts.**
+- [x] **T-448 Drop the direct-send counts.**
   Remove the extension's direct send counts by origin and outcome, their field in the node report, the controller's accumulated totals, their status fields and page, the metric and any dashboard panel or alert (`R-SPI-95`, `R-STA-34`, `R-MET-32` withdrawn, `R-CAP-20` restated); update the reference, the observability guide, the code map and the release notes.
   Done when: no code, test or user document names the counts, and the module verifies of the common, extension and controller modules pass.
   Prerequisites: T-447.
-  Outcome:
+  Outcome: the node report carries the process identity instead of the counts, and the controller orders reports and matches departures by it; the counts, their status field, page table, metric and dashboard panel are gone; module verifies and lint pass, see the plan.
 
 - [ ] **T-449 Remove the shutdown report.**
   Remove `ShutdownReport`, the store's discard summary and its tests, and log at `INFO` when each role completes its graceful shutdown (`R-DLV-9` withdrawn, `R-PRX-52`, `R-LOG-11`, `R-DOC-26` restated); update the end-to-end tests that read the report's line, the operations guide, the code map, `docs/feedback.md` and the release notes.

@@ -17,9 +17,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
@@ -28,9 +25,6 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.DirectSendCounts;
-import org.keycloak.switchyard.common.DirectSendCounts.Origin;
-import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ObligationCounts;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
@@ -240,103 +234,52 @@ class NodeReportsTest {
         assertTrue(never.hasNodesNotRecording());
     }
 
-    private static NodeReport counting(ClusterName cluster, String node, UUID incarnation, long sequence, long live, long relay, CaptureState state) {
-        var counts = List.of(new DirectSendCounts.Count(Origin.LIVE, Outcome.ACKNOWLEDGED, live), new DirectSendCounts.Count(Origin.OUTBOX_RELAY, Outcome.FAILURE, relay));
+    private static NodeReport process(ClusterName cluster, String node, UUID incarnation, long sequence, CaptureState state) {
         return new NodeReport(cluster, node, state, 1000L, "kc", new NodeReport.View("v1", List.of("n1", "n2")), List.of(),
-                new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1).withDirectSends(new DirectSendCounts(incarnation, sequence, counts));
+                new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1).withProcess(incarnation, sequence);
     }
 
-    private static NodeReport counting(ClusterName cluster, String node, UUID incarnation, long sequence, long live, long relay) {
-        return counting(cluster, node, incarnation, sequence, live, relay, CaptureState.RECORDING);
-    }
-
-    private static long total(NodeReports.DirectTotals totals, Origin origin, Outcome outcome) {
-        return totals.counts().stream().filter(c -> c.origin() == origin && c.outcome() == outcome).findFirst().orElseThrow().attempts();
-    }
-
-    private static long live(NodeReports.DirectTotals totals) {
-        return total(totals, Origin.LIVE, Outcome.ACKNOWLEDGED);
+    private static NodeReport process(ClusterName cluster, String node, UUID incarnation, long sequence) {
+        return process(cluster, node, incarnation, sequence, CaptureState.RECORDING);
     }
 
     @Test
-    void departureRemovesOnlyTheMatchingIncarnationAndCountsItsFinalAttemptsOnce() {
+    void departureRemovesOnlyTheMatchingIncarnation() {
         var old = UUID.randomUUID();
         var current = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", old, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", current, 1, 10, 0).withSentAt(2));
+        unit.put(process(ClusterName.BLUE, "n1", old, 1));
+        unit.put(process(ClusterName.BLUE, "n1", current, 1).withSentAt(2));
 
-        unit.depart(counting(ClusterName.BLUE, "n1", old, 2, 20, 0).asDeparture());
-        assertEquals(current, unit.reports(ClusterName.BLUE).get(0).report().directSends().incarnation());
-        assertEquals(0, live(unit.directTotals(ClusterName.BLUE)));
+        unit.depart(process(ClusterName.BLUE, "n1", old, 2).asDeparture());
+        assertEquals(current, unit.reports(ClusterName.BLUE).get(0).report().incarnation());
 
-        var departure = counting(ClusterName.BLUE, "n1", current, 2, 14, 2).asDeparture();
+        var departure = process(ClusterName.BLUE, "n1", current, 2).asDeparture();
         unit.depart(departure);
         unit.depart(departure);
         assertTrue(unit.reports(ClusterName.BLUE).isEmpty());
-        assertEquals(4, live(unit.directTotals(ClusterName.BLUE)));
-        assertEquals(2, total(unit.directTotals(ClusterName.BLUE), Origin.OUTBOX_RELAY, Outcome.FAILURE));
     }
 
     @Test
     void departureDoesNotRemoveAnotherClusterOrHideAnExpectedMember() {
         var departing = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", departing, 1, 0, 0));
-        unit.put(counting(ClusterName.GREEN, "n1", departing, 1, 0, 0));
+        unit.put(process(ClusterName.BLUE, "n1", departing, 1));
+        unit.put(process(ClusterName.GREEN, "n1", departing, 1));
         unit.put(viewed("n2", "kc", "v1", List.of("n1", "n2"), CaptureState.RECORDING, List.of()));
 
-        unit.depart(counting(ClusterName.BLUE, "n1", departing, 2, 0, 0).asDeparture());
+        unit.depart(process(ClusterName.BLUE, "n1", departing, 2).asDeparture());
 
         assertEquals(List.of("n2"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
         assertEquals(List.of("n1"), unit.summary(ClusterName.BLUE).get(0).notReporting());
         assertEquals(1, unit.reports(ClusterName.GREEN).size());
     }
 
-    // R-STA-34
-    @Test
-    void directTotalsStartAtZeroForEveryOriginAndOutcome() {
-        var totals = unit.directTotals(ClusterName.BLUE);
-
-        assertEquals(Origin.values().length * Outcome.values().length, totals.counts().size());
-        assertTrue(totals.counts().stream().allMatch(c -> c.attempts() == 0));
-        assertEquals(List.of(NodeReports.Incomplete.NO_REPORTS), totals.incomplete());
-    }
-
-    @Test
-    void theFirstReportIsABaselineAndLaterOnesAddTheDifference() {
-        var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 5, 40, 7));
-        assertEquals(0, live(unit.directTotals(ClusterName.BLUE)));
-
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 6, 43, 7));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 7, 44, 9));
-
-        var totals = unit.directTotals(ClusterName.BLUE);
-        assertEquals(4, live(totals));
-        assertEquals(2, total(totals, Origin.OUTBOX_RELAY, Outcome.FAILURE));
-        assertEquals(0, total(totals, Origin.RESYNC, Outcome.TIMEOUT));
-    }
-
-    @Test
-    void aDuplicateOrReorderedReportAddsNothing() {
-        var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 10, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 3, 15, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 3, 15, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 12, 0));
-        assertEquals(5, live(unit.directTotals(ClusterName.BLUE)));
-
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 4, 16, 0));
-        assertEquals(6, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
     @Test
     void aNewerSequenceAfterAClockResetReplacesTheReportAndKeepsTheNodeLive() {
         var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0).withSentAt(100));
+        unit.put(process(ClusterName.BLUE, "n1", incarnation, 1).withSentAt(100));
         clock.now = clock.now.plusSeconds(3);
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 3, 0).withSentAt(50));
+        unit.put(process(ClusterName.BLUE, "n1", incarnation, 2).withSentAt(50));
 
-        assertEquals(3, live(unit.directTotals(ClusterName.BLUE)));
         var entry = unit.reports(ClusterName.BLUE).get(0);
         assertEquals(50, entry.report().sentAt());
         assertEquals(clock.now, entry.receivedAt());
@@ -346,11 +289,11 @@ class NodeReportsTest {
     @Test
     void aDuplicateOrLowerSequenceCannotRestoreStaleStateOrRefreshLiveness() {
         var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 0, 0, CaptureState.RECORDING).withSentAt(50));
+        unit.put(process(ClusterName.BLUE, "n1", incarnation, 2, CaptureState.RECORDING).withSentAt(50));
         Instant received = clock.now;
         clock.now = clock.now.plusSeconds(3);
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0, CaptureState.SLEEPING).withSentAt(100));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 0, 0, CaptureState.SLEEPING).withSentAt(101));
+        unit.put(process(ClusterName.BLUE, "n1", incarnation, 1, CaptureState.SLEEPING).withSentAt(100));
+        unit.put(process(ClusterName.BLUE, "n1", incarnation, 2, CaptureState.SLEEPING).withSentAt(101));
 
         var entry = unit.reports(ClusterName.BLUE).get(0);
         assertEquals(CaptureState.RECORDING, entry.report().captureState());
@@ -362,196 +305,13 @@ class NodeReportsTest {
     void aRestartedProcessUsesTimestampsInsteadOfThePreviousProcessesSequence() {
         var before = UUID.randomUUID();
         var after = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", before, 100, 0, 0).withSentAt(50));
-        unit.put(counting(ClusterName.BLUE, "n1", after, 1, 0, 0, CaptureState.SLEEPING).withSentAt(60));
-        unit.put(counting(ClusterName.BLUE, "n1", before, 101, 0, 0).withSentAt(55));
+        unit.put(process(ClusterName.BLUE, "n1", before, 100).withSentAt(50));
+        unit.put(process(ClusterName.BLUE, "n1", after, 1, CaptureState.SLEEPING).withSentAt(60));
+        unit.put(process(ClusterName.BLUE, "n1", before, 101).withSentAt(55));
 
         var entry = unit.reports(ClusterName.BLUE).get(0);
-        assertEquals(after, entry.report().directSends().incarnation());
+        assertEquals(after, entry.report().incarnation());
         assertEquals(CaptureState.SLEEPING, entry.report().captureState());
-    }
-
-    @Test
-    void aCountThatShrinksOrIsMissingDoesNotDecreaseTheTotal() {
-        var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 10, 4));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 14, 4));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 3, 2, 4));
-        unit.put(viewed("n1", "kc", "v1", List.of("n1", "n2"), CaptureState.RECORDING, List.of())
-                .withDirectSends(new DirectSendCounts(incarnation, 4, List.of())));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 5, 15, 4));
-
-        assertEquals(5, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void aRestartedNodeWithTheSameNameStartsANewBaselineAndKeepsTheTotal() {
-        unit.put(counting(ClusterName.BLUE, "n1", UUID.randomUUID(), 1, 100, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", UUID.randomUUID(), 1, 100, 0).withSentAt(2));
-        var second = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", second, 1, 2, 0).withSentAt(3));
-        assertEquals(0, live(unit.directTotals(ClusterName.BLUE)));
-
-        unit.put(counting(ClusterName.BLUE, "n1", second, 2, 5, 0).withSentAt(4));
-
-        assertEquals(3, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void theTotalsOfSourceClustersAreSeparate() {
-        var blue = UUID.randomUUID();
-        var green = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", blue, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", blue, 2, 4, 0));
-        unit.put(counting(ClusterName.GREEN, "n1", green, 1, 0, 0));
-        unit.put(counting(ClusterName.GREEN, "n1", green, 2, 9, 0));
-
-        assertEquals(4, live(unit.directTotals(ClusterName.BLUE)));
-        assertEquals(9, live(unit.directTotals(ClusterName.GREEN)));
-    }
-
-    @Test
-    void anIncarnationIsCountedOnceAcrossNodesOfOneCluster() {
-        var a = UUID.randomUUID();
-        var b = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", a, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n2", b, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", a, 2, 3, 0));
-        unit.put(counting(ClusterName.BLUE, "n2", b, 2, 4, 0));
-
-        assertEquals(7, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void concurrentReportsOfDifferentNodesAreAllCounted() throws Exception {
-        int nodes = 8;
-        int steps = 200;
-        var incarnations = new UUID[nodes];
-        for (int i = 0; i < nodes; i++) {
-            incarnations[i] = UUID.randomUUID();
-            unit.put(counting(ClusterName.BLUE, "c" + i, incarnations[i], 0, 0, 0));
-        }
-        var pool = Executors.newFixedThreadPool(nodes);
-        var start = new CountDownLatch(1);
-        try {
-            for (int i = 0; i < nodes; i++) {
-                int node = i;
-                pool.submit(() -> {
-                    start.await();
-                    for (int step = 1; step <= steps; step++) {
-                        unit.put(counting(ClusterName.BLUE, "c" + node, incarnations[node], step, step, 0));
-                    }
-                    return null;
-                });
-            }
-            start.countDown();
-        } finally {
-            pool.shutdown();
-        }
-        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
-
-        assertEquals((long) nodes * steps, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void concurrentReportsOfOneIncarnationCountEachAttemptOnce() throws Exception {
-        var incarnation = UUID.randomUUID();
-        int threads = 8;
-        int steps = 300;
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 0, 0, 0));
-        var pool = Executors.newFixedThreadPool(threads);
-        var start = new CountDownLatch(1);
-        try {
-            for (int i = 0; i < threads; i++) {
-                pool.submit(() -> {
-                    start.await();
-                    for (int step = 1; step <= steps; step++) {
-                        unit.put(counting(ClusterName.BLUE, "n1", incarnation, step, step, 0));
-                    }
-                    return null;
-                });
-            }
-            start.countDown();
-        } finally {
-            pool.shutdown();
-        }
-        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
-
-        assertEquals(steps, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void aRemovedNodeKeepsItsTotalAndALateReportCountsNothingTwice() {
-        var gone = UUID.randomUUID();
-        var staying = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", gone, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", gone, 2, 5, 0));
-        clock.now = clock.now.plusSeconds(10);
-        // n2 is the only live node and its view no longer lists n1, so n1's stored report is removed
-        unit.put(viewed("n2", "kc", "v2", List.of("n2"), CaptureState.RECORDING, List.of())
-                .withDirectSends(new DirectSendCounts(staying, 1, List.of(new DirectSendCounts.Count(Origin.LIVE, Outcome.ACKNOWLEDGED, 1)))));
-        assertEquals(List.of("n2"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
-        assertEquals(5, live(unit.directTotals(ClusterName.BLUE)));
-
-        unit.put(counting(ClusterName.BLUE, "n1", gone, 2, 5, 0));
-        assertEquals(5, live(unit.directTotals(ClusterName.BLUE)));
-        unit.put(counting(ClusterName.BLUE, "n1", gone, 3, 6, 0));
-        assertEquals(6, live(unit.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void theLimitOfCheckpointsKeepsKnownIncarnationsAndMarksTheTotalsIncomplete() {
-        var limited = new NodeReports(clock, 2);
-        var a = UUID.randomUUID();
-        var b = UUID.randomUUID();
-        var c = UUID.randomUUID();
-        limited.put(counting(ClusterName.BLUE, "n1", a, 1, 0, 0));
-        limited.put(counting(ClusterName.BLUE, "n2", b, 1, 0, 0));
-        assertFalse(limited.directTotals(ClusterName.BLUE).incomplete().contains(NodeReports.Incomplete.CHECKPOINT_LIMIT));
-
-        limited.put(counting(ClusterName.BLUE, "n3", c, 1, 0, 0));
-        limited.put(counting(ClusterName.BLUE, "n3", c, 2, 50, 0));
-        limited.put(counting(ClusterName.BLUE, "n1", a, 2, 2, 0));
-        limited.put(counting(ClusterName.BLUE, "n2", b, 2, 3, 0));
-
-        var totals = limited.directTotals(ClusterName.BLUE);
-        assertEquals(5, live(totals));
-        assertTrue(totals.incomplete().contains(NodeReports.Incomplete.CHECKPOINT_LIMIT));
-        assertFalse(limited.directTotals(ClusterName.GREEN).incomplete().contains(NodeReports.Incomplete.CHECKPOINT_LIMIT));
-
-        limited.put(counting(ClusterName.GREEN, "g1", UUID.randomUUID(), 1, 0, 0));
-        assertFalse(limited.directTotals(ClusterName.GREEN).incomplete().contains(NodeReports.Incomplete.CHECKPOINT_LIMIT));
-    }
-
-    @Test
-    void theTotalsSurviveSleepingAndSilenceAndAProxyRestartResetsThem() {
-        var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0));
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 2, 6, 0, CaptureState.SLEEPING));
-        clock.now = clock.now.plusSeconds(3600);
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 3, 8, 0, CaptureState.SLEEPING));
-
-        assertEquals(8, live(unit.directTotals(ClusterName.BLUE)));
-
-        var restarted = new NodeReports(clock);
-        restarted.put(counting(ClusterName.BLUE, "n1", incarnation, 4, 9, 0));
-        assertEquals(0, live(restarted.directTotals(ClusterName.BLUE)));
-    }
-
-    @Test
-    void theTotalsSayWhyTheyAreIncomplete() {
-        var incarnation = UUID.randomUUID();
-        unit.put(counting(ClusterName.BLUE, "n1", incarnation, 1, 0, 0));
-        assertEquals(List.of(NodeReports.Incomplete.MISSING_NODES), unit.directTotals(ClusterName.BLUE).incomplete());
-
-        unit.put(viewed("n2", "kc", "v1", List.of("n1", "n2"), CaptureState.RECORDING, List.of()));
-        assertEquals(List.of(NodeReports.Incomplete.UNSUPPORTED_NODES), unit.directTotals(ClusterName.BLUE).incomplete());
-
-        unit.put(counting(ClusterName.BLUE, "n2", UUID.randomUUID(), 1, 0, 0));
-        assertTrue(unit.directTotals(ClusterName.BLUE).complete());
-
-        clock.now = clock.now.plusSeconds(5);
-        assertEquals(List.of(NodeReports.Incomplete.SILENT_NODES), unit.directTotals(ClusterName.BLUE).incomplete());
     }
 
     @ConfigProperty(name = "quarkus.http.test-port")
@@ -611,7 +371,7 @@ class NodeReportsTest {
     @Test
     void departureRequiresAuthenticationAndAProcessIncarnation() throws Exception {
         var node = "http-departure";
-        var normal = counting(ClusterName.BLUE, node, UUID.randomUUID(), 1, 0, 0);
+        var normal = process(ClusterName.BLUE, node, UUID.randomUUID(), 1);
         assertEquals(200, post(mapper.writeValueAsString(normal), SECRET).statusCode());
         var departure = mapper.writeValueAsString(normal.asDeparture());
 

@@ -547,7 +547,7 @@ A compact comparison shows each cluster's readiness, capture state, pending batc
 The migration verdict is not an end-to-end availability check: a standby that has not started can prevent a switch while the selected cluster remains available.
 Current cluster problems, lost spill data and proxy coordination warnings remain visible in the overview.
 
-Choose **Diagnostics**, at `/?view=diagnostics`, for the cluster URLs, replication routes and peers, outboxes, direct-send attempts, queue storage and full counters.
+Choose **Diagnostics**, at `/?view=diagnostics`, for the cluster URLs, replication routes and peers, outboxes, queue storage and full counters.
 Its delivery table counts, for each cluster, pending, delivered, in-flight, failed and rejected batches and the items dropped because a logout supersedes them, and shows how long ago the controller accepted the oldest pending batch.
 The following table shows requests held and holds that timed out for each cluster.
 Cumulative counters are historical observations, separate from unresolved failures.
@@ -1977,7 +1977,7 @@ The row shows whether the spill has a fault, and the items that the target clust
 The cluster behind its spill is the one whose queue spills, so that panel shows the target cluster's own writes.
 
 The row **Outboxes and direct replication** shows both clusters side by side, whatever the target variable says.
-It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, confirmed as applied by the other cluster, dead-lettered and removed, and the rates of direct sends by origin and outcome.
+It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, confirmed as applied by the other cluster, dead-lettered and removed.
 The nodes count the entries only up to one more than `switchyard.drain.max-backlog`, so a count at that value means at least that many.
 The panels of the queue, the delivery and the replication lag, and the oldest queued batch, name the proxy route in their titles: they measure replication through the proxy, not the direct route.
 
@@ -1985,7 +1985,7 @@ Read the row with these three caveats:
 
 - **Maximum, not sum**: every node of a cluster reads the same outbox, so the counts and ages show the highest value that a cluster's nodes report, and summing them would count each entry once per node.
   Each node counts at its own pace, so a value can lag a change by a node's refresh.
-  The rates of entries and of direct sends are per node, so they show the sum of the nodes' rates.
+  The rates of entries are per node, so they show the sum of the nodes' rates.
 - **Zero is not always zero**: a node reports `0` before its first count, so a zero is a real count only on a cluster whose nodes have counted.
 - **No data is not zero**: a cluster with no scraped node, or a metric that no node reports, shows no data in the panels; the pending entries and the dead letters have a panel for each cluster, so each cluster's missing data shows by itself, as a gray No data tile; green means a count of zero, and a gray tile never means healthy.
   Check the scrape targets of that cluster before you read it as an empty outbox.

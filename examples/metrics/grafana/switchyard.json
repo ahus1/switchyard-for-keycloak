@@ -2159,7 +2159,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Each cluster's nodes read the same outbox table, so the counts and ages show the **maximum** of the nodes' values, not their sum, and the rates of the entries and of the direct sends show the **sum** of the nodes' rates. These panels do not depend on the target cluster.\n\n**No data** means that no node of the cluster has a scrape, not that the outbox is empty. A **zero** is a real count, but it also appears before a node's first count. A node counts the entries only up to one more than `switchyard.drain.max-backlog`, so a count at that value means at least that many. The maximum can lag a change by a node's refresh. The panels of the proxy route, here and above, do not measure the direct route."
+        "content": "Each cluster's nodes read the same outbox table, so the counts and ages show the **maximum** of the nodes' values, not their sum, and the rates of the entries show the **sum** of the nodes' rates. These panels do not depend on the target cluster.\n\n**No data** means that no node of the cluster has a scrape, not that the outbox is empty. A **zero** is a real count, but it also appears before a node's first count. A node counts the entries only up to one more than `switchyard.drain.max-backlog`, so a count at that value means at least that many. The maximum can lag a change by a node's refresh. The panels of the proxy route, here and above, do not measure the direct route."
       }
     },
     {
@@ -2506,7 +2506,7 @@
       },
       "gridPos": {
         "h": 10,
-        "w": 10,
+        "w": 24,
         "x": 0,
         "y": 101
       },
@@ -2568,61 +2568,6 @@
         "legend": {
           "displayMode": "list",
           "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 44,
-      "type": "timeseries",
-      "title": "Direct sends per second (direct route)",
-      "description": "The batches that a cluster's nodes send straight to the other cluster, per second by origin (live, outbox relay or resync) and outcome (acknowledged, rejected, timeout or failure), retries included: the sum of the nodes' rates. The proxy route's panels do not show them. No data when no node of the cluster is scraped.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 14,
-        "x": 10,
-        "y": 101
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (cluster, origin, outcome)(rate(switchyard_direct_send_attempts_total[$__rate_interval]))",
-          "legendFormat": "{{cluster}} {{origin}} {{outcome}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull"
-          ]
         },
         "tooltip": {
           "mode": "multi"

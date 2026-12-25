@@ -19,7 +19,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,9 +46,6 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.DirectSendCounts;
-import org.keycloak.switchyard.common.DirectSendCounts.Origin;
-import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -371,104 +367,13 @@ class DispatcherTest {
         assertEquals(accepted, dispatcher.readySince(CaptureRoute.PROXY), "ready again once a batch is answered without the code");
     }
 
+    // R-CAP-15
     @Test
-    void directAttemptsCountAllOriginsAndOutcomesWithoutMetrics() throws Exception {
+    void reportsKeepTheProcessIdentityAndIncreaseTheirSequence() {
         Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
-        DirectSendCounts first = dispatcher.directSends();
-
-        for (int status : List.of(204, 422)) {
-            peerStatus.set(status);
-            send(dispatcher);
-            send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-        }
-        DirectSendCounts second = dispatcher.directSends();
-
-        assertEquals(first.incarnation(), second.incarnation());
-        assertTrue(second.sequence() > first.sequence());
-        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
-            assertEquals(0, attempts(first, origin, Outcome.ACKNOWLEDGED));
-            assertEquals(1, attempts(second, origin, Outcome.ACKNOWLEDGED));
-            assertEquals(1, attempts(second, origin, Outcome.REJECTED));
-            assertEquals(0, attempts(second, origin, Outcome.TIMEOUT));
-            assertEquals(0, attempts(second, origin, Outcome.FAILURE));
-        }
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.PROXY, null, null, null, null));
-        send(dispatcher);
-        send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-        assertEquals(second.counts(), dispatcher.directSends().counts());
-    }
-
-    @Test
-    void directAttemptsDistinguishTimeoutAndConnectionFailure() throws Exception {
-        peerDelayMillis = 1_000;
-        Dispatcher slow = dispatcher(CaptureRoute.DIRECT, Duration.ofMillis(100));
-        send(slow);
-        send(slow, GroupDispatch.Origin.RELAY, 100);
-        DirectSendCounts timedOut = slow.directSends();
-        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
-            assertEquals(1, attempts(timedOut, origin, Outcome.TIMEOUT), origin.toString());
-        }
-
-        int closedPort;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            closedPort = socket.getLocalPort();
-        }
-        Dispatcher refused = dispatcher(ingestion.getAddress().getPort(), closedPort, Duration.ofSeconds(1), CaptureRoute.DIRECT,
-                SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW);
-        send(refused);
-        send(refused, GroupDispatch.Origin.RELAY, 1_000);
-        DirectSendCounts failed = refused.directSends();
-        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
-            assertEquals(1, attempts(failed, origin, Outcome.FAILURE), origin.toString());
-        }
-    }
-
-    @Test
-    void directAttemptsAreAlsoPublishedAsMetrics() {
-        Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        dispatcher.metrics(SwitchyardMetrics.of(registry));
-        peerStatus.set(204);
-
-        send(dispatcher);
-
-        assertEquals(1, attempts(dispatcher.directSends(), Origin.LIVE, Outcome.ACKNOWLEDGED));
-        assertEquals(1, registry.get("switchyard.direct.send.attempts").tag("origin", "live").tag("outcome", "acknowledged").counter().count());
-    }
-
-    @Test
-    void missingPeerCountsAsFailureForEachOrigin() {
-        Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), SECRET, Duration.ofSeconds(2),
-                SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
-                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
-                null, SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW));
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, null, null, null, null));
-        send(dispatcher);
-        send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-        DirectSendCounts counts = dispatcher.directSends();
-        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
-            assertEquals(1, attempts(counts, origin, Outcome.FAILURE), origin.toString());
-        }
-    }
-
-    @Test
-    void concurrentDirectAttemptsAreNotLost() {
-        Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
-        peerStatus.set(204);
-        try (var executor = Executors.newFixedThreadPool(8)) {
-            var requests = new ArrayList<CompletableFuture<Void>>();
-            for (int i = 0; i < 24; i++) {
-                requests.add(CompletableFuture.runAsync(() -> send(dispatcher), executor));
-            }
-            CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new)).join();
-        }
-        assertEquals(24, attempts(dispatcher.directSends(), Origin.LIVE, Outcome.ACKNOWLEDGED));
-    }
-
-    private static long attempts(DirectSendCounts counts, Origin origin, Outcome outcome) {
-        return counts.counts().stream().filter(count -> count.origin() == origin && count.outcome() == outcome)
-                .findFirst().orElseThrow().attempts();
+        long first = dispatcher.nextReportSequence();
+        assertTrue(dispatcher.nextReportSequence() > first);
+        assertEquals(dispatcher.incarnation(), dispatcher.incarnation());
     }
 
     @Test
