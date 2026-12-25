@@ -19,7 +19,8 @@ The new version migrates the database schema and cannot share an Infinispan clus
 Operators schedule maintenance windows in which nobody can log in or refresh a token, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
 Switchyard for Keycloak runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
-A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard controller, which replays them on the other cluster moments later, and during a switch before the user's request completes.
+A small Keycloak extension on each cluster records logins, token refreshes, logouts and user changes, and sends them to the other cluster moments later, through the Switchyard controller or directly, and during a switch before the user's request completes.
+Each cluster keeps every change in its own database until the other cluster has applied it, so a network failure, a crashed node or a restart of the controller delays a change, but does not lose it.
 Switchyard proxies sit in front of both clusters, and the controller lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
 Users keep their sessions and refresh tokens, and applications need no changes.
@@ -29,7 +30,7 @@ Because the clusters keep synchronizing in both directions, sessions created on 
 
 "An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the Switchyard maintainers.
 
-To try it, clone the database of the running cluster, start the new version on the clone with the Switchyard extension, put Switchyard proxies in front of both, and switch through the controller when the new cluster is ready.
+To try it, wake Switchyard on the running cluster, clone its database once Switchyard says it is ready to clone, start the new version on the clone with the Switchyard extension, put Switchyard proxies in front of both, and switch through the controller when the new cluster has caught up.
 Developers can explore all of this locally in a sandbox that starts both clusters, a controller and a proxy with one script.
 
 ## External FAQ
@@ -69,7 +70,9 @@ Rollback uses exactly the same mechanism as the forward switch.
 **What do I have to do before and during the migration window?**
 
 - Send all traffic to the clusters through the proxy, including back-channel and admin calls.
-- Take the database copy after installing and configuring the extension on every node.
+- Wake Switchyard, and take the database copy once the status says the database is ready to clone.
+- Give each cluster's database space for the changes it keeps until the other cluster has applied them.
+- Keep online sessions in the database, which is Keycloak's default.
 - Don't rotate realm keys.
 - Use the same public hostname on both clusters.
 - Keep the clocks of the proxy and the nodes in sync within 2 seconds.
@@ -90,7 +93,7 @@ Realm settings, clients, roles, groups and the other structural configuration ar
 
 **What is Switchyard not?**
 
-- It is not a multi-region setup: one cluster serves at a time, and around a switch each change reaches the controller before the user's request completes, and the other cluster before it while the switch drains.
+- It is not a multi-region setup: one cluster serves at a time; on the proxy route, and on either route around a switch, each change reaches the controller before the user's request completes, and the other cluster before it while the switch drains.
   It suits a planned switchover between regions, not running in both regions concurrently.
 - It is not permanent: it is meant for an upgrade, and the freeze on structural edits is too restrictive to run two clusters side by side for long.
 - It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
@@ -100,13 +103,44 @@ Realm settings, clients, roles, groups and the other structural configuration ar
 
 **What happens if Switchyard is down?**
 If one public proxy is down, the others keep serving.
-If the controller is unreachable, an established proxy keeps serving with its last configuration, but a new proxy waits for the controller before it serves.
-The controller's queue can be lost when the controller is lost, and during a switch a request may reach a cluster before a change it needs.
-Both clusters keep running, and the Switchyard extension never fails a Keycloak request because the controller is unreachable.
-On Keycloak 26.7 and later, changes made while the controller couldn't take them wait in the cluster's database and are sent once it is back; with the direct route, the clusters send their changes to each other and don't need the controller for them at all, except during a switch.
-On Keycloak 26.6, such changes aren't replicated and are logged so they can be reconciled.
-In an emergency, the load balancer can send traffic straight to the active cluster; the queue toward the other cluster is lost then, unless the direct route kept it empty, and otherwise the migration starts again from a new clone.
+If the controller is unreachable, an established proxy keeps serving with its last configuration, but a new proxy waits for the controller before it serves, and no switch starts or completes.
+Each cluster keeps every change in its own database until the other cluster has applied it, and sends it again until then, so a restart of the controller or of a Keycloak node delays changes, but loses none.
+With the direct route, the clusters send their changes to each other without the controller, except during a switch.
+The Switchyard extension never fails a Keycloak request because the controller or the other cluster is unreachable; a request fails only if its own database cannot store the change.
+During a switch, a request may reach a cluster before a change it needs.
+In an emergency, the load balancer can send traffic straight to the active cluster; the other cluster becomes a safe target of a switch again once a controller runs and both clusters have sent what they hold.
 Existing single sign-on sessions keep working, but logins in progress have to start over, because their cookies and codes still carry the proxy's cluster markers.
+
+**When can I clone the database, and can I switch more than once?**
+Wake Switchyard on the serving cluster, wait until the status page says it is ready to clone, then start the new cluster on a fresh clone.
+Users keep working during the wait.
+If Switchyard cannot see the cluster's membership, check that every deployed node reports before you clone.
+To rebuild the new cluster before it first serves traffic, take another fresh clone of the serving database: Switchyard refuses a clone taken before the wake's mark, but cannot tell an older snapshot of the same cycle, which lacks changes already delivered.
+You can switch and roll back as often as you need until Switchyard sleeps; after the next wake, the other cluster needs a fresh clone.
+
+**Do users wait for the other cluster?**
+With the direct route, outside a switch, no: Keycloak records the change in its own database and answers, and the other cluster follows a little behind.
+On the proxy route, a request waits for the controller to take the change, not for the other cluster.
+Before it sends users to the other cluster, Switchyard checks that the cluster has caught up.
+During a switch, a request may wait briefly for the delivery, because the user's next request can reach the other cluster.
+
+**How do I know whether I can roll back?**
+After a switch to green, the status page says whether you can request the rollback to blue now, what blocks it, and whether blue catches up.
+Switchyard checks again when you request it.
+If the new cluster goes down during a switch, you can cancel the drain and return to the cluster you left.
+
+**What if the controller restarts during the upgrade?**
+Both clusters send their outstanding changes again by themselves, and a change applied twice takes effect once.
+The status page shows the progress in both directions.
+A controller that lost its state file reads the routing decision from the clusters' databases, and stays unready rather than guess when one cluster alone cannot prove which cluster serves.
+Once Switchyard sleeps on green, it recovers from green alone, even after you retired blue.
+A change that fails for good stays in its cluster as a dead letter until you fix the cause and requeue it; no failure of the controller alone needs a new clone.
+
+**What does it cost?**
+While Switchyard records, each change costs extra database writes and space on both clusters until the other cluster has applied it, including the changes made while the new cluster is built.
+If Keycloak cannot store a change, it rolls the change back and the request fails; an unreachable controller or cluster does not.
+With its default settings, Keycloak creates or updates the extension's tables at startup, and they stay when you remove the extension.
+Upgrade Switchyard itself only while it sleeps.
 
 **Is it safe to expose?**
 Only the reverse proxy faces the public, and it answers `404` for the Switchyard extension's own endpoints in Keycloak; if you run the extension without the proxy in front, your load balancer blocks them.
@@ -150,65 +184,25 @@ The queue remains the fallback when the peer is slow or down.
 **What happens while the new cluster is built for hours?**
 The controller queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
 Once the new cluster is ready, the controller delivers the queue in order, and a switch waits until it has caught up.
+A full queue only delays changes, which wait in the source cluster's database; plan that database's space for the hours the new cluster takes.
 The files only save memory: a restart of the controller empties the queue, and the clusters send its changes again from their outboxes.
 <!-- R-PRX-68, D-206 -->
 
 **What could make this fail?**
 
 - Ignoring the operational preconditions, especially key rotation and structural edits.
-- The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
+- The multi-node edge cases accepted in the known limitations, for example both clusters changing the same user or session at the same moment while a switch drains.
 - The controller: while it is down, no switch starts or completes, and the changes on the proxy route wait in the clusters' outboxes until it is back; a restart keeps its mode in a state file and loses no recorded change.
 
 **What are we deliberately not doing yet?**
 Switchyard switches all users at once, and leaves these directions for later:
 
-- A surviving controller queue and a highly available controller: the public proxies can keep serving, but a controller restart can lose queued changes.
 - Canary routing: the proxy sends chosen users, applications or sessions to the new version before the switch, while everyone else stays on the old one.
   Application teams try the new version with real logins, and return to the old one without logging in again if something breaks.
 - Comparing the two versions: the proxy sends the same requests to both clusters and compares the tokens and responses they return.
   A claim that a mapper now fills differently, or an error that changed, shows up before any user meets it; the design leaves room for it.
 
 The [roadmap](../.spec/roadmap.md#not-scheduled) lists these with what they would cost.
-
-**What would change with the proposed recording cycle?**
-An operator would wake only the serving cluster, wait for the status page to say it is ready to clone, then start the standby on a fresh clone.
-Users could keep working during the wait.
-If Switchyard cannot see the full cluster membership, operators would need to check that every deployed node is reporting before cloning.
-If transactions can exceed the reported Keycloak timeout, operators would also need to check that earlier writes have finished.
-To rebuild the standby before it first serves traffic, take another fresh, consistent clone of the serving database.
-Switchyard would reject a clone from an earlier cycle but could miss an older snapshot from the same cycle that lacks changes already delivered.
-Operators could switch and roll back repeatedly, but after sleep a new cycle would require a fresh clone.
-
-**Would users have to wait for the standby?**
-With the direct route, outside a switch, Keycloak would record changes locally and respond without waiting for the other cluster.
-The standby would normally follow a little behind.
-Before sending users there, Switchyard would check that it had caught up.
-During the switch, requests could still wait briefly for delivery because the next request might reach the other cluster.
-
-**How would I know whether I can roll back?**
-After a switch to GREEN, the status page would say whether you could request rollback to BLUE, what was blocking it and whether BLUE was catching up.
-Switchyard would check again when you requested rollback.
-If the destination went down during a switch, you could still cancel the drain and return to the original cluster.
-
-**What if the controller restarts during the upgrade?**
-Both clusters would automatically retry outstanding changes, even if the controller lost its queue.
-You could watch progress in both directions on the status page.
-A lost confirmation would not cause the same change to take effect twice.
-If the controller also lost its state file while recording after cloning, it would need to hear from both clusters before it could confirm which cluster should serve traffic.
-It would stay unready rather than guess which cluster should serve traffic.
-Once Switchyard was asleep on GREEN, it could recover from GREEN alone, even after you retired BLUE.
-
-If the controller could not read a queue file, operators would inspect the logs, fix the cause and restart the controller.
-No new clone would be needed for that failure alone.
-If delivery failed permanently or retries ran out, operators would fix the cause and requeue the failed changes on the source.
-
-**What would this cost?**
-On every supported Keycloak version, recording would require extra database writes and storage on both clusters, including space for changes made while the standby is being built.
-If Keycloak could not record a change locally, it would roll back the change and the request would fail.
-An unreachable controller or peer alone would not prevent the change.
-With its default settings, Keycloak would create or update the extension's tables at startup.
-Put Switchyard to sleep before upgrading Switchyard itself to avoid losing outstanding changes.
-Removing the extension would leave its tables in place for manual cleanup.
 
 **When can I download a release?**
 Now: the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) hold each version's extension and proxy, with their checksums and SBOMs ([007 spec](../.spec/specs/007-release/spec.md)).

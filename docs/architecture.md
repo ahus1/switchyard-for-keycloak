@@ -125,7 +125,7 @@ The extension fences each apply against that:
 
 A later batch of the same user waits for the lock until an earlier apply that started in time has committed, and an earlier apply that gets the rows only after a later one is past its time and changes nothing.
 
-A direct send carries the same header, the time of the send plus `direct-apply-window`, `5s` by default, while the user's request waits only for the dispatch timeout.
+A direct send carries the same header, the time of the send plus `direct-apply-window`, `5s` by default, while the user's request does not wait for it outside a switch. <!-- R-SPI-118 -->
 When a direct send gets no answer, it may still run in the other cluster until that time, so the outbox keeps the attempt's fence, that time plus 5 seconds, and starts no other attempt on the same users or sessions, nor the same group again, before it. <!-- R-SPI-90 -->
 The time is the sender's clock, and the target compares it with its own, so the preflight check refuses a wake and a switch on the direct route while the clocks of two live nodes differ by more than half the smallest window.
 The extension answers only after its transaction has committed.
@@ -485,7 +485,7 @@ So the clone neither sends the original's work nor applies it a second time when
 The controller keeps its mode, the desired capture state, the chosen route and known proxy membership in a state file in a directory of its own, which an operator mounts from a persistent volume, and its decisions also in the clusters' databases, see [Recording epochs and decisions](#recording-epochs-and-decisions).
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted controller retains the mode the operator last chose.
 The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
-The [spill](#the-spill-of-the-queue) only saves memory: the controller empties its files when it starts, so a restart still loses the queue.
+The [spill](#the-spill-of-the-queue) only saves memory: the controller empties its files when it starts, so a restart still loses the queue, but no change, as the clusters send its changes again.
 Each start begins a new incarnation of the queues, and the sources send again every change that the lost queue held, as their outboxes keep it until its outcome, see [Outcomes and queue incarnations](#outcomes-and-queue-incarnations), an administrator's resync included. <!-- R-DLV-30 -->
 With the [direct route](#the-direct-route) in a steady mode, the nodes send nothing to the controller, so its queue stays empty, and a restart loses no change.
 

@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-439, the maintainer's acceptance.
+Next: T-451, which leaves the order of a route change to the extension; then T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -362,11 +362,19 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-449.
   Outcome: the controller no longer logs a batch answered before it was applied during a route switch, as `R-SPI-76` keeps later changes of its entities back; the reference, the architecture guide, the threat model and the release notes follow; the verify passes, see the plan.
 
+- [ ] **T-451 Leave the order of a route change to the extension.**
+  Remove the controller's route handover: the `EMPTYING` phase and `QUEUE_NOT_EMPTY`, delivery before answering in `CONFIRMING` and `LEAVING` and from `Ingestion`'s choice, and the wait for empty queues before the nodes return to `direct` after a drain; keep `ROUTE_NOT_READY`, `ROUTE_NOT_CONFIRMED`, `ROUTE_CHANGE_RUNNING` and the move to `proxy` before a drain (`R-PRX-114`, `R-DLV-8`, `R-PRX-44`, `R-PRX-139` restated, `D-384`).
+  Show with an extension test that a direct send of an owner waits while a batch of it is accepted by the controller's queue and not confirmed, also after the controller lost that queue, and is sent once it is confirmed or recovered.
+  Update the reference, the operations guide, the architecture guide and the release notes.
+  Done when: no code, test or user document names `QUEUE_NOT_EMPTY` or the handover's phases, the extension and controller module verifies pass, and `dev/ci.sh compose` passes its route switch.
+  Prerequisites: T-450.
+  Outcome:
+
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-450.
+  Prerequisites: T-451.
 
 - [ ] **T-440 Fold the accepted feature into living capabilities.**
   Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.

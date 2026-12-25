@@ -107,7 +107,7 @@ In preview: try it in your test environment and [tell us what breaks](https://gi
 <!--
 Point to the sandbox guide; if a demo slot follows, switch to the terminal now.
 Ask for feedback: what would you need to try Switchyard in your setup?
-If asked about availability: several public proxies can serve, but one controller coordinates them and a controller restart can lose queued changes.
+If asked about availability: several public proxies can serve, but one controller coordinates them; a controller restart loses no change, as the clusters send them again.
 
 ***
 **By 2:45**, end by 3:00

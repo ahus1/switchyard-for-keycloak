@@ -208,10 +208,10 @@ Changes made directly in the database, rather than through Keycloak, reach the o
 Immediate workflows run on the serving cluster; scheduled steps may run twice or be missed after a switch.
 The freeze: during the upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers and authentication flows must not change, as Switchyard syncs users and sessions, not the configuration; the proxy refuses such edits, so the team does not have to police the freeze.
 Several public proxies can serve; if the controller is lost, established proxies keep serving their last state.
-A controller restart loses changes queued for the other cluster; on the optional direct route, an empty controller queue has no changes to lose.
+A controller restart loses no change: the clusters send the changes of its queue again.
 During a switch, the controller also coordinates the proxies and their holds, so keep it available throughout.
 Every change waits in its cluster's outbox until the other cluster has applied it, so a failed send or a restart delays it but does not lose it.
-Switchyard is not multi-region: one cluster serves at a time, and around a switch each change waits for the controller before the request completes.
+Switchyard is not multi-region: one cluster serves at a time, and on the proxy route, and on either route around a switch, each change waits for the controller before the request completes.
 It is not permanent: it runs for an upgrade, as the freeze is too restrictive for longer; and it is not active-active, as each user and session is served by one cluster at a time.
 The README's Limitations section lists these; the operations guide lists all of them.
 
