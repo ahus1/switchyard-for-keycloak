@@ -245,7 +245,7 @@ final class SharedEnvironment {
             return batch;
         }
         return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), source.peer(), batch.sourceVersion(), batch.keyId(), batch.realm(),
-                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(),
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.unguarded(),
                 batch.recordingEpoch(), batch.attemptId());
     }
 

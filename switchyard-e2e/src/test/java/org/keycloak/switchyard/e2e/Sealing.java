@@ -33,25 +33,24 @@ final class Sealing {
 
     /**
      * A batch for the shared environment's realm in its current recording epoch, sealed with the key that both clusters share, as the outbox seals
-     * it: a new attempt, and every item with an obligation of its own in the batch's one group, or none for a resync (R-WIRE-1, R-APL-36).
+     * it: a new attempt, and every item with an obligation of its own in the batch's one group, (R-WIRE-1, R-APL-36).
      */
     static SwitchyardBatch batch(ClusterName source, String sourceVersion, List<String> userIds, List<String> sessionIds, List<String> singleUseKeys,
-            List<? extends SwitchyardPayload> payloads, Boolean resync, Boolean unguarded) {
+            List<? extends SwitchyardPayload> payloads, Boolean unguarded) {
         return batch(SharedEnvironment.get().secrets().encryptionKey(), SharedEnvironment.epoch(), source, sourceVersion, userIds, sessionIds,
-                singleUseKeys, payloads, resync, unguarded);
+                singleUseKeys, payloads, unguarded);
     }
 
     static SwitchyardBatch batch(String base64Key, String epoch, ClusterName source, String sourceVersion, List<String> userIds, List<String> sessionIds,
-            List<String> singleUseKeys, List<? extends SwitchyardPayload> payloads, Boolean resync, Boolean unguarded) {
+            List<String> singleUseKeys, List<? extends SwitchyardPayload> payloads, Boolean unguarded) {
         byte[] key = Base64.getDecoder().decode(base64Key);
         String keyId = keyId(key);
-        boolean obligations = !Boolean.TRUE.equals(resync);
-        UUID groupId = obligations ? UUID.randomUUID() : null;
+        UUID groupId = UUID.randomUUID();
         List<SwitchyardItem> items = payloads.stream()
-                .map(payload -> seal(key, keyId, sourceVersion, payload, epoch, obligations ? UUID.randomUUID().toString() : null, groupId))
+                .map(payload -> seal(key, keyId, sourceVersion, payload, epoch, UUID.randomUUID().toString(), groupId))
                 .toList();
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, sourceVersion, keyId, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), userIds, sessionIds, singleUseKeys, items, resync, unguarded, epoch, UUID.randomUUID());
+                System.currentTimeMillis(), userIds, sessionIds, singleUseKeys, items, unguarded, epoch, UUID.randomUUID());
     }
 
     /**
@@ -69,7 +68,7 @@ final class Sealing {
             items.add(seal(key, keyId, sourceVersion, payloads.get(i), epoch, obligationId, groupId));
         }
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, sourceVersion, keyId, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), userIds, sessionIds, null, items, null, null, epoch, UUID.randomUUID());
+                System.currentTimeMillis(), userIds, sessionIds, null, items, null, epoch, UUID.randomUUID());
     }
 
     /** D-108: the first 8 bytes of HMAC-SHA256 over the label, keyed with the key. */

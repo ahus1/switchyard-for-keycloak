@@ -50,6 +50,13 @@ public class Ingestion {
         }
     }
 
+    /** The batch's cluster is behind its spill and not served, and the batch holds an item that the controller does not forward late; it was not stored (R-PRX-164). */
+    public static final class BehindSpillException extends RuntimeException {
+        BehindSpillException(String message) {
+            super(message, null, false, false);
+        }
+    }
+
     private final SwitchyardEventStore store;
     private final Deliverer deliverer;
     private final DeliveryWorker worker;
@@ -150,8 +157,9 @@ public class Ingestion {
      * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
      * it fails with {@link QueueFullException} when the target's queue is at its limit in force or its spill's writer is behind (R-DLV-10, R-PRX-86).
-     * It completes with {@code null}, to be answered with {@code 204} and no {@code seqId}, for a batch of a cluster behind its spill whose items the store parked or
-     * dropped all (R-PRX-84), while a batch with items left is answered with its {@code seqId} as any batch; the split itself happens in the store, under its lock (R-PRX-82).
+     * It completes with the {@code seqId} 0 and the outcome {@code APPLIED} for a batch whose items the rules of R-PRX-25 dropped all (R-PRX-84), and fails with
+     * {@link BehindSpillException} for a batch that holds a state snapshot, a single-use put or an item of an unknown type from a cluster behind its spill and not
+     * served (R-PRX-164); the check happens in the store, under its lock.
      *
      * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
@@ -198,24 +206,23 @@ public class Ingestion {
                 tracing.endIngest(traced, "refused");
                 return Future.failedFuture(new AdmissionRefusedException(stored.rejection(), queueId));
             }
-            if (stored.parked()) {
-                metrics.receivedParked(target);
-                tracing.endIngest(traced, "parked");
-                if (batch.attemptId() == null) {
-                    return Future.succeededFuture();
-                }
-                // R-DLV-30: a protected batch learns that its parked items wait for the callback, or that nothing of it is left to deliver
-                if (!stored.withheld()) {
-                    store.answeredDirectly(batch);
-                }
-                return Future.succeededFuture(new IngestResponse(0, stored.withheld() ? DeliveryOutcome.QUEUED : DeliveryOutcome.APPLIED, queueId));
+            if (stored.rejection() == SwitchyardEventStore.Rejection.BEHIND_SPILL) {
+                metrics.receivedRefused(target);
+                tracing.endIngest(traced, "refused");
+                return Future.failedFuture(new BehindSpillException("cluster " + batch.sourceCluster() + " is behind its spill, so the controller takes no state snapshot, "
+                        + "single-use put or unknown item from it until it has caught up"));
+            }
+            if (stored.superseded()) {
+                metrics.receivedSuperseded(target);
+                tracing.endIngest(traced, "superseded");
+                // R-DLV-30: nothing of the batch is left to deliver, so its source learns the outcome from this answer
+                store.answeredDirectly(batch);
+                return Future.succeededFuture(new IngestResponse(0, DeliveryOutcome.APPLIED, queueId));
             }
             if (!stored.accepted()) {
                 String reason;
                 if (stored.rejection() == SwitchyardEventStore.Rejection.WRITER_BEHIND) {
                     reason = "the spill's disk for " + target + " is behind: too many batches wait for its writer";
-                } else if (stored.rejection() == SwitchyardEventStore.Rejection.OUTCOMES_FULL) {
-                    reason = "too many outcomes wait for " + batch.sourceCluster() + "'s acknowledgement";
                 } else {
                     reason = "the queue for " + target + " is full (switchyard.queue." + (limits.maySpill() ? "max-size" : "memory-size") + ")";
                 }
@@ -264,14 +271,11 @@ public class Ingestion {
                         tracing.endIngest(traced, "queued");
                     }
                 });
-        boolean withheld = stored.withheld();
         deliverer.send(target, claimed.get()).onSuccess(outcome -> {
             synchronous.get(target).decrementAndGet();
             vertx.cancelTimer(timer);
-            // R-DLV-30: the parked items of a batch wait for their resync, so the answer leaves its outcome to the callback
-            DeliveryOutcome answered = withheld ? DeliveryOutcome.QUEUED : outcome;
-            if (promise.tryComplete(new IngestResponse(seqId, answered, queueId))) {
-                if (answered != DeliveryOutcome.QUEUED) {
+            if (promise.tryComplete(new IngestResponse(seqId, outcome, queueId))) {
+                if (outcome != DeliveryOutcome.QUEUED) {
                     store.answeredDirectly(batch);
                 }
                 tracing.endIngest(traced, outcome.name().toLowerCase(Locale.ROOT));

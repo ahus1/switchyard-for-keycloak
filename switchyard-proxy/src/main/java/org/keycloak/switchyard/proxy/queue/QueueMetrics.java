@@ -9,7 +9,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.FunctionCounter;
@@ -25,7 +24,7 @@ import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 
 /**
- * The meters of the queue, the delivery, the spill and the parked keys, registered at start with fixed tag values; the gauges read the
+ * The meters of the queue, the delivery and the spill, registered at start with fixed tag values; the gauges read the
  * state the queue keeps already (R-MET-10 … R-MET-12, R-MET-23, R-MET-24, D-218, D-293).
  */
 @ApplicationScoped
@@ -51,35 +50,21 @@ public class QueueMetrics {
     static final String SPILL_WRITE = "switchyard.spill.write";
     static final String SPILL_FAULT = "switchyard.spill.fault";
     static final String BEHIND_SPILL_ITEMS = "switchyard.behind.spill.items";
-    static final String PARKED_KEYS = "switchyard.parked.keys";
-    static final String PARKED_RESYNC = "switchyard.parked.resync";
-    static final String PARKED_KEYS_LOST = "switchyard.parked.keys.lost";
 
     private final Map<ClusterName, Timer> spillWrites = new EnumMap<>(ClusterName.class);
     private final Map<BehindKey, FunctionCounter> behindItems = new ConcurrentHashMap<>();
     private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
     private final Clock clock;
-    /** Read through this bean, as a function counter holds its object weakly and nothing else holds the method reference passed in. */
-    private final BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs;
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
-    private final Map<ClusterName, Counter> parked = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Counter> refused = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Counter> superseded = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Map<DeliveryOutcome, Counter>> attempts = new EnumMap<>(ClusterName.class);
 
     @Inject
-    public QueueMetrics(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config, Clock clock, ParkedKeyResync resync) {
-        this(registry, store, config, clock, resync::resyncs);
-    }
-
-    QueueMetrics(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
-        this(registry, store, config, clock, (cluster, outcome) -> 0L);
-    }
-
-    QueueMetrics(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
-            BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
+    public QueueMetrics(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
         this.clock = clock;
-        this.resyncs = resyncs;
         registerQueues(registry, store, config, clock);
         registerSpill(registry, store, config);
     }
@@ -89,9 +74,14 @@ public class QueueMetrics {
         (accepted ? this.accepted : rejected).get(target).increment();
     }
 
-    /** Counts a batch from a cluster behind its spill whose items the queue parked or dropped all, so that it took no {@code seqId} (R-PRX-84, R-MET-10). */
-    public void receivedParked(ClusterName target) {
-        parked.get(target).increment();
+    /** Counts a batch refused because its cluster is behind its spill (R-PRX-164, R-MET-10). */
+    public void receivedRefused(ClusterName target) {
+        refused.get(target).increment();
+    }
+
+    /** Counts a batch whose items the rules of R-PRX-25 dropped all, so that it took no {@code seqId} (R-PRX-84, R-MET-10). */
+    public void receivedSuperseded(ClusterName target) {
+        superseded.get(target).increment();
     }
 
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
@@ -129,7 +119,8 @@ public class QueueMetrics {
                     .description("The queue's limit, switchyard.queue.max-size").register(registry);
             accepted.put(target, receivedCounter(registry, tag, "accepted"));
             rejected.put(target, receivedCounter(registry, tag, "rejected"));
-            parked.put(target, receivedCounter(registry, tag, "parked"));
+            refused.put(target, receivedCounter(registry, tag, "refused"));
+            superseded.put(target, receivedCounter(registry, tag, "superseded"));
             FunctionCounter.builder(QUEUE_DROPPED, store, s -> s.stats(target).droppedItems()).tag("target", tag)
                     .description("Items dropped because a logout overtook them").register(registry);
             Map<DeliveryOutcome, Counter> perOutcome = new EnumMap<>(DeliveryOutcome.class);
@@ -166,15 +157,6 @@ public class QueueMetrics {
                     .description("The time each write of a batch to the target's spill took").register(registry));
             Gauge.builder(SPILL_FAULT, () -> store.stats(cluster).spillFault() == null ? 0 : 1).tag("target", tag)
                     .description("1 while the target's spill has a record that could not be read, which stops its delivery until the controller restarts").register(registry);
-            Gauge.builder(PARKED_KEYS, () -> store.stats(cluster).parkedKeys()).tag("source", tag)
-                    .description("The keys parked while the cluster was behind its spill and not yet answered").register(registry);
-            FunctionCounter.builder(PARKED_KEYS_LOST, store, s -> s.stats(cluster).lostKeys()).tag("source", tag)
-                    .description("The keys that could not be parked").register(registry);
-            for (ParkedKeyResync.Outcome outcome : ParkedKeyResync.Outcome.values()) {
-                FunctionCounter.builder(PARKED_RESYNC, this, m -> m.resyncs.apply(cluster, outcome)).tag("source", tag)
-                        .tag("outcome", outcome.name().toLowerCase(Locale.ROOT))
-                        .description("The resync requests for parked keys, by outcome").register(registry);
-            }
         }
         store.onSpillWrite((target, nanos) -> spillWrites.get(target).record(nanos, TimeUnit.NANOSECONDS));
         for (ClusterName source : ClusterName.values()) {

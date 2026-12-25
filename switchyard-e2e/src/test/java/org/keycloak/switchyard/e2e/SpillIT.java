@@ -50,6 +50,7 @@ import org.testcontainers.images.builder.Transferable;
 class SpillIT {
 
     private static final int MAX_SIGN_INS = 300;
+    private static final String DEVICE_CLIENT = "switchyard-device";
     private static final String SPILL_DIRECTORY = "/home/build/spill";
     private static final Pattern GREEN_SEGMENT = Pattern.compile("spill-GREEN-(\\d+)\\.seg");
 
@@ -138,6 +139,8 @@ class SpillIT {
         TestUser updated = createUser(blue);
         TestUser signedOut = createUser(blue);
         TestUser deleted = createUser(blue);
+        TestUser approving = createUser(blue);
+        JsonNode device = new Browser(environment.publicUrl(), blue.baseUrl()).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
         String signedOutSid = sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(signedOut.username(), signedOut.password(), clientSecret));
         awaitDelivered(environment);
         assertNotNull(session(green, signedOut.id(), signedOutSid), "the session on GREEN before the spill");
@@ -161,27 +164,31 @@ class SpillIT {
         green.admin().delete(REALM_PATH + "/users/" + deleted.id());
         Await.until(TIMEOUT, "BLUE applies the sign-out and the delete that GREEN forwarded",
                 () -> session(blue, signedOut.id(), signedOutSid) == null && blue.admin().get(REALM_PATH + "/users/" + deleted.id()) == null);
-        Await.until(TIMEOUT, "the proxy parks the key of the update", () -> spill(proxy).get("parkedKeys").asLong() > 0);
-        assertEquals("Test", blue.admin().get(updatedPath).get("firstName").asText(), "BLUE waits for the resync of the parked update");
+        new Browser(environment.publicUrl(), green.baseUrl()).client(DEVICE_CLIENT)
+                .approveDevice(device.get("verification_uri_complete").asText(), approving.username(), approving.password());
+        // R-PRX-164, R-SPI-120: the controller refuses the update and the approval, and GREEN's outbox keeps them
+        Await.until(TIMEOUT, "GREEN's outbox keeps the batches that the controller refused", () -> Integer.parseInt(environment.queryGreenDatabase(
+                "SELECT count(*) FROM switchyard_dispatch WHERE source_cluster = 'GREEN' AND reason = 'rejected 503'").strip()) > 0);
+        assertEquals("Test", blue.admin().get(updatedPath).get("firstName").asText(), "BLUE waits for the update until GREEN has caught up");
 
         // 3. a cutover toward a cluster whose queue spills is refused
         HttpResponse<String> cutover = proxy.requestCutover("GREEN");
         assertEquals(409, cutover.statusCode(), cutover.body());
         assertTrue(cutover.body().contains("BACKLOG_SPILLED"), cutover.body());
 
-        // 4. GREEN reads its spill back, catches up, and resyncs the parked key
+        // 4. GREEN reads its spill back and catches up, and its outbox sends the refused batches again
         environment.relayToGreen(true);
-        Await.until(TIMEOUT, "GREEN has caught up with its spill and its parked keys", () -> {
+        Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> {
             JsonNode spill = spill(proxy);
-            return !spill.get("spilling").asBoolean() && !spill.get("behindSpill").asBoolean() && spill.get("parkedKeys").asLong() == 0
-                    && !spill.get("resyncRunning").asBoolean();
+            return !spill.get("spilling").asBoolean() && !spill.get("behindSpill").asBoolean();
         });
+        Await.until(TIMEOUT, "GREEN's outbox has sent the refused batches", () -> Integer.parseInt(environment.queryGreenDatabase(
+                "SELECT count(*) FROM switchyard_dispatch WHERE source_cluster = 'GREEN' AND reason = 'rejected 503'").strip()) == 0);
         awaitDelivered(environment);
 
         // 5. both clusters agree
         JsonNode spill = spill(proxy);
         assertFalse(spill.has("fault"), spill.toString());
-        assertEquals(0, spill.get("lostKeys").asLong(), spill.toString());
         for (String sid : spilledSids) {
             assertNotNull(session(green, signingIn.id(), sid), "a session of a spilled batch on GREEN: " + sid);
         }
@@ -190,6 +197,9 @@ class SpillIT {
             assertNull(session(node, signedOut.id(), signedOutSid), "the signed-out session on " + node.name());
             assertNull(node.admin().get(REALM_PATH + "/users/" + deleted.id()), "the deleted user on " + node.name());
         }
+        // the approval of the device on GREEN reached BLUE
+        JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).client(DEVICE_CLIENT).pollDevice(device.get("device_code").asText(), clientSecret);
+        assertEquals(approving.id(), Browser.claims(tokens.get("access_token").asText()).get("sub").asText());
         HttpResponse<String> retried = proxy.requestCutover("GREEN");
         assertFalse(retried.body().contains("BACKLOG_SPILLED"), retried.body());
     }

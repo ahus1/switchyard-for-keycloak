@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
  *
  * @param users    the users that the items name, the owners of sessions included
  * @param sessions the sessions that the items name
- * @param entries  the obligation IDs of the items, which the source's outbox administration lists and takes (R-APL-33); none for a resync
+ * @param entries  the obligation IDs of the items, which the source's outbox administration lists and takes (R-APL-33)
  */
 public record BatchSummary(UUID batchId, String realm, List<String> items, List<String> users, List<String> sessions, List<String> entries) {
 

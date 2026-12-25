@@ -75,10 +75,6 @@ final class ReceiptGate {
             throw new NotActive(refusal);
         }
         List<SwitchyardItem> items = batch.items() == null ? List.of() : batch.items();
-        if (Boolean.TRUE.equals(batch.resync())) {
-            // an administrative resync carries no obligations, so it has no receipts
-            return Set.of();
-        }
         Set<Integer> skip = new HashSet<>();
         SortedSet<String> obligations = new TreeSet<>();
         for (int i = 0; i < items.size(); i++) {

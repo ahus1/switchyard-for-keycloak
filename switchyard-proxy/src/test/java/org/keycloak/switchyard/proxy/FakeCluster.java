@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
@@ -36,18 +35,9 @@ public final class FakeCluster {
     /** What a delivery of a batch to {@code /switchyard/apply} is answered with; 404 unless a test sets it. */
     public volatile int applyStatus = 404;
     public final java.util.concurrent.atomic.AtomicInteger applies = new java.util.concurrent.atomic.AtomicInteger();
-    public final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
     /** The decision route; a stored cluster starts with {@link FakeDecisions#seed} toward BLUE in its capture state. */
     public final FakeDecisions decisions;
     public final FakeCut cut = new FakeCut();
-    public volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
-
-    /** A request to the resync endpoint of the extension (R-RSY-8). */
-    public record ResyncCall(String realm, String authorization, String body) {
-    }
-
-    public record ResyncAnswer(int status, String body) {
-    }
 
     public FakeCluster(Vertx vertx, ClusterName name, int port, CaptureState state, boolean stored) {
         this.vertx = vertx;
@@ -71,20 +61,6 @@ public final class FakeCluster {
     public void start() throws Exception {
         server = vertx.createHttpServer().requestHandler(request -> {
             request.body().onSuccess(body -> {
-                var resync = java.util.regex.Pattern.compile("/realms/([^/]+)/switchyard/resync").matcher(request.path());
-                if (request.method().name().equals("POST") && resync.matches()) {
-                    ResyncCall call = new ResyncCall(java.net.URLDecoder.decode(resync.group(1), java.nio.charset.StandardCharsets.UTF_8),
-                            request.getHeader("Authorization"), body.toString());
-                    resyncs.add(call);
-                    resyncAnswer.apply(call).whenComplete((answer, failure) -> {
-                        if (failure != null) {
-                            request.connection().close();
-                        } else {
-                            request.response().setStatusCode(answer.status()).end(answer.body());
-                        }
-                    });
-                    return;
-                }
                 if (cut.handle(request)) {
                     return;
                 }

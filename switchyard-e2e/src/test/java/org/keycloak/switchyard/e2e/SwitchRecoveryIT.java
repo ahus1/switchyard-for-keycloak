@@ -373,7 +373,7 @@ class SwitchRecoveryIT {
 
     private static SwitchyardBatch withEpoch(SwitchyardBatch batch, String epoch) {
         return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(),
-                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(), batch.unguarded(), epoch,
+                batch.createdAt(), batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.unguarded(), epoch,
                 batch.attemptId());
     }
 

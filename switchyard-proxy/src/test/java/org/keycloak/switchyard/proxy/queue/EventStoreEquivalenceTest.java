@@ -89,7 +89,7 @@ class EventStoreEquivalenceTest {
 
     static SwitchyardBatch withoutId(SwitchyardBatch b) {
         return new SwitchyardBatch(b.schemaVersion(), null, b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(), b.sessionIds(),
-                b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId());
+                b.singleUseKeys(), b.items(), b.unguarded(), b.recordingEpoch(), b.attemptId());
     }
 
     static List<FailedBatch> withoutId(List<FailedBatch> failed) {
@@ -284,7 +284,7 @@ class EventStoreEquivalenceTest {
         if (random.nextInt(4) == 0) {
             List<String> keys = List.of(KEYS[random.nextInt(KEYS.length)]);
             return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(),
-                    batch.createdAt(), batch.userIds(), batch.sessionIds(), keys, batch.items(), batch.resync(), batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
+                    batch.createdAt(), batch.userIds(), batch.sessionIds(), keys, batch.items(), batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
         }
         return batch;
     }

@@ -13,8 +13,7 @@ public final class WireValidation {
     }
 
     /**
-     * The violations of the strict contract, empty for a valid batch. An administrative resync carries no obligation or group IDs, and an echo no
-     * attempt ID.
+     * The violations of the strict contract, empty for a valid batch. An echo carries no attempt ID.
      */
     public static List<String> strict(SwitchyardBatch batch) {
         List<String> violations = new ArrayList<>();
@@ -26,17 +25,14 @@ public final class WireValidation {
         } else if (!isUuid(batch.recordingEpoch())) {
             violations.add("recordingEpoch is not a UUID");
         }
-        boolean resync = Boolean.TRUE.equals(batch.resync());
         List<SwitchyardItem> items = batch.items() == null ? List.of() : batch.items();
         // an echo the controller queues back to the source carries no attempt ID, as its delivery resolves no obligation; its items keep theirs
-        if (batch.attemptId() == null && (resync || items.isEmpty())) {
+        if (batch.attemptId() == null && items.isEmpty()) {
             violations.add("missing attemptId");
         }
         for (int i = 0; i < items.size(); i++) {
             SwitchyardItem item = items.get(i);
-            if (resync && (item.obligationId() != null || item.groupId() != null)) {
-                violations.add("item " + i + " of a resync carries an obligationId or groupId");
-            } else if (!resync && (item.obligationId() == null || item.groupId() == null)) {
+            if (item.obligationId() == null || item.groupId() == null) {
                 violations.add("item " + i + " has no obligationId or groupId");
             }
         }

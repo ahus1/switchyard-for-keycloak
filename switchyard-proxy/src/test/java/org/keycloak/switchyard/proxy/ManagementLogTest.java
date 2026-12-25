@@ -273,7 +273,7 @@ class ManagementLogTest {
         assertEquals(200, post("/q/switchyard/queue/purge", "{\"target\":\"GREEN\"}", SECRET).statusCode());
         assertSingle(matching("Purge by"), "INFO Purge by 127.0.0.1: target GREEN, ");
         assertTrue(matching("Purge by").get(0).contains(" batches dropped"));
-        assertTrue(matching("Purge by").get(0).endsWith(" parked keys dropped, 0 failed batches cleared"), matching("Purge by").get(0));
+        assertTrue(matching("Purge by").get(0).endsWith(" 0 failed batches cleared"), matching("Purge by").get(0));
     }
 
     private void awaitReadyKeepingBlue() {
@@ -293,7 +293,7 @@ class ManagementLogTest {
     @Test
     void quotesTheVersionOfARefusedBatch() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "log-realm", 1L,
-                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY, null, null)), null, null, TestIngest.epoch(decisions), null);
+                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY, null, null)), null, TestIngest.epoch(decisions), null);
         var request = TestIngest.admitted(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events")), store, ClusterName.BLUE)
                 .header("Authorization", SECRET).header("Content-Type", "application/json").header("Switchyard-Version", "0.0.1\" FORGED\tTAB")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch)));

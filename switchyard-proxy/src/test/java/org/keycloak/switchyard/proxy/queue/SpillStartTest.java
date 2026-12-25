@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -57,19 +55,6 @@ class SpillStartTest {
         return lines;
     }
 
-    private static byte[] records(int count, boolean truncateLast) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        var out = new DataOutputStream(bytes);
-        for (int i = 0; i < count; i++) {
-            byte[] rest = new byte[12 + 5 + 16];
-            out.writeLong(i + 1);
-            out.writeLong(rest.length);
-            out.write(rest);
-        }
-        byte[] all = bytes.toByteArray();
-        return truncateLast ? java.util.Arrays.copyOf(all, all.length - 10) : all;
-    }
-
     // R-CFG-16
     @Test
     void refusesAMemorySizeBelow1K() {
@@ -113,9 +98,7 @@ class SpillStartTest {
 
     // R-PRX-81
     @Test
-    void deletesTheFilesOfAPreviousRunAndCountsTheParkedKeys() throws IOException {
-        Files.write(dir.resolve("keys-BLUE.dat"), records(3, false));
-        Files.write(dir.resolve("keys-GREEN.dat"), records(2, true));
+    void deletesTheSpillFilesOfAPreviousRun() throws IOException {
         Files.write(dir.resolve("spill-GREEN-0.seg"), new byte[100]);
         Files.write(dir.resolve("spill-GREEN-7.seg"), new byte[100]);
         Files.writeString(dir.resolve("other.txt"), "keep");
@@ -127,7 +110,7 @@ class SpillStartTest {
         }
         var deleted = lines.stream().filter(l -> l.startsWith("INFO ") && l.contains("spill files of a previous run")).toList();
         assertEquals(1, deleted.size(), lines.toString());
-        assertTrue(deleted.get(0).contains("4 parked keys") && deleted.get(0).contains("send them again"), deleted.get(0));
+        assertTrue(deleted.get(0).contains("Deleted 2 spill files") && deleted.get(0).contains("send them again"), deleted.get(0));
     }
 
     @Test
@@ -150,11 +133,10 @@ class SpillStartTest {
     void theSpaceCountsTheSpillFilesAndNotOtherFiles() throws IOException {
         var start = new SpillDirectory(dir.toString(), 1024, 64 * MIB);
         Files.write(dir.resolve("spill-GREEN-1.seg"), new byte[300]);
-        Files.write(dir.resolve("keys-GREEN.dat"), new byte[20]);
         Files.write(dir.resolve("other.txt"), new byte[5000]);
 
         var space = start.space();
-        assertEquals(320, space.files());
+        assertEquals(300, space.files());
         assertEquals(1024, space.maxSize());
         assertTrue(space.usable() > 0);
         assertNull(space.error());

@@ -89,7 +89,7 @@ class StatusPageTest {
     private long queue(String realm, String user, String session) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
                 "0123456789abcdef", realm, 1L, List.of(user), List.of(session), null,
-                List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null, null));
+                List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY, null, null)), null, null, null));
     }
 
     private static String row(String body, String table, String cluster) {
@@ -179,18 +179,16 @@ class StatusPageTest {
 
     // R-STA-23
     @Test
-    void pageShowsPerClusterWhetherItSpillsItsSpilledBatchesAndBytesItsParkedKeysAndTheResync() throws Exception {
+    void pageShowsPerClusterWhetherItSpillsItsSpilledBatchesAndBytes() throws Exception {
         store.purge(ClusterName.GREEN);
         for (int i = 0; i < 4; i++) {
             store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "page-spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true), false);
         }
-        store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("page-parked-u")), 1,
-                new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
         try {
             String page = get("/?view=diagnostics").body();
-            assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"), page);
-            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>1</td><td>no</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
-            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>0</td><td>no</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
+            assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th>"), page);
+            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
+            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
             assertFalse(page.contains("its spill cannot be read"), page);
         } finally {
             store.purge(ClusterName.GREEN);

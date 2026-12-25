@@ -92,18 +92,18 @@ public class InMemoryEventStoreTest {
 
     public static SwitchyardBatch batch(ClusterName source, String... users) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of(users), List.of(), null, List.of(), null, null, null, null);
+                List.of(users), List.of(), null, List.of(), null, null, null);
     }
 
     /** The batch as recorded in the recording epoch {@code epoch}. */
     public static SwitchyardBatch inEpoch(SwitchyardBatch b, String epoch) {
         return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(),
-                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), epoch, b.attemptId());
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.unguarded(), epoch, b.attemptId());
     }
 
     static SwitchyardBatch sessionBatch(String user, String... sessions) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of(user), List.of(sessions), null, List.of(), null, null, null, null);
+                List.of(user), List.of(sessions), null, List.of(), null, null, null);
     }
 
     private static boolean fresh(List<QueuedBatch> claimed, long seqId) {
@@ -166,7 +166,7 @@ public class InMemoryEventStoreTest {
 
     static SwitchyardBatch keyBatch(String user, String... hashes) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of(user), List.of(), List.of(hashes), List.of(), null, null, null, null);
+                List.of(user), List.of(), List.of(hashes), List.of(), null, null, null);
     }
 
     static List<Long> ids(List<QueuedBatch> batches) {
@@ -302,8 +302,8 @@ public class InMemoryEventStoreTest {
 
         var discarded = store.followEpoch("e2");
 
-        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(2, backedOff, pending, 0, 1),
-                ClusterName.BLUE, new SwitchyardEventStore.Purged(1, other, other, 0, 0)), discarded);
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(2, backedOff, pending, 1),
+                ClusterName.BLUE, new SwitchyardEventStore.Purged(1, other, other, 0)), discarded);
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
         assertEquals(1, store.stats(ClusterName.GREEN).inFlight(), "the batch in delivery finishes first");
         assertEquals(List.of(), store.failed(ClusterName.GREEN));
@@ -325,7 +325,7 @@ public class InMemoryEventStoreTest {
         store.followEpoch("e1");
         long recorded = store.store(inEpoch(batch(ClusterName.BLUE, "b"), "e1"));
 
-        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(1, recorded, recorded, 0, 0)), store.followEpoch(null));
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(1, recorded, recorded, 0)), store.followEpoch(null));
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
     }
 
@@ -386,7 +386,7 @@ public class InMemoryEventStoreTest {
 
     private static SwitchyardBatch realmKeyBatch(String realm, String user, String... hashes) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", realm, 0L,
-                List.of(user), List.of(), hashes.length == 0 ? null : List.of(hashes), List.of(), null, null, null, null);
+                List.of(user), List.of(), hashes.length == 0 ? null : List.of(hashes), List.of(), null, null, null);
     }
 
     @Test
@@ -419,7 +419,7 @@ public class InMemoryEventStoreTest {
         long user = store.store(sessionBatch("x"));
         long session = store.store(sessionBatch("y", "x"));
         long noSessions = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                "0123456789abcdef", "realm", 0L, List.of("z"), null, null, List.of(), null, null, null, null));
+                "0123456789abcdef", "realm", 0L, List.of("z"), null, null, List.of(), null, null, null));
 
         assertEquals(List.of(user, session, noSessions), ids(store.claimNext(ClusterName.GREEN, 10)));
     }
@@ -541,7 +541,7 @@ public class InMemoryEventStoreTest {
         long original = storeDraining(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u"), new UserLogout("v")));
         long keyless = store.store(batch(ClusterName.GREEN));
         long later = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of("w"), List.of("s1"), null, List.of(), null, null, null, null));
+                List.of("w"), List.of("s1"), null, List.of(), null, null, null));
         long echo = store.open(ClusterName.BLUE).stream().filter(q -> q.seqId() > original).findFirst().orElseThrow().seqId();
 
         assertEquals(List.of(earlier, keyless), ids(store.claimNext(ClusterName.BLUE, 10)));
@@ -600,7 +600,7 @@ public class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, false, null, 0, 0, 0, java.util.Map.of(), null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, false, null, java.util.Map.of(), null),
                 store.stats(ClusterName.GREEN));
     }
 
@@ -783,7 +783,7 @@ public class InMemoryEventStoreTest {
     public static SwitchyardBatch itemBatch(ClusterName source, SwitchyardPayload... items) {
         List<String> users = java.util.Arrays.stream(items).map(SwitchyardPayload::userId).filter(java.util.Objects::nonNull).distinct().toList();
         List<String> sessions = java.util.Arrays.stream(items).map(i -> ClearFields.of(i).sessionId()).filter(java.util.Objects::nonNull).distinct().toList();
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "realm", 0L, users, sessions, null, items(items), null, null, null, null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "realm", 0L, users, sessions, null, items(items), null, null, null);
     }
 
     public static List<SwitchyardItem> items(SwitchyardPayload... payloads) {
@@ -941,7 +941,7 @@ public class InMemoryEventStoreTest {
         assertEquals(items(snapshot), itemsOf(ClusterName.BLUE, claimed));
         assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
 
-        assertTrue(ingest(itemBatch(ClusterName.GREEN, snapshot)).parked());
+        assertTrue(ingest(itemBatch(ClusterName.GREEN, snapshot)).superseded());
         assertEquals(1, store.stats(ClusterName.BLUE).droppedItems());
     }
 
@@ -1004,7 +1004,7 @@ public class InMemoryEventStoreTest {
     void aBatchWithAllItemsDroppedAtIngestTakesNoSeqIdAndIsNotQueued() {
         long logout = store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
 
-        assertTrue(ingest(itemBatch(ClusterName.BLUE, sync("s1", "u", false))).parked());
+        assertTrue(ingest(itemBatch(ClusterName.BLUE, sync("s1", "u", false))).superseded());
 
         assertEquals(Set.of(logout), Set.copyOf(ids(store.claimNext(ClusterName.BLUE, 5))));
         assertEquals(List.of(), ids(store.open(ClusterName.GREEN)));
@@ -1109,7 +1109,7 @@ public class InMemoryEventStoreTest {
 
         assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, later), "a logout in delivery still drops");
         SwitchyardEventStore.Stored emptied = ingest(itemBatch(ClusterName.BLUE, victim));
-        assertTrue(emptied.parked(), "a batch emptied at ingest takes no seqId and is not queued (R-PRX-25, R-PRX-84)");
+        assertTrue(emptied.superseded(), "a batch emptied at ingest takes no seqId and is not queued (R-PRX-25, R-PRX-84)");
         assertEquals(1, ids(store.open(ClusterName.GREEN)).size());
         assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
         store.complete(claimed, DeliveryOutcome.APPLIED, null);
@@ -1169,9 +1169,9 @@ public class InMemoryEventStoreTest {
         SwitchyardItem kept = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s2", "u", false)), bytes("n-kept"), bytes("b-kept"), null, null);
         SwitchyardItem logout = new SwitchyardItem(SessionLogout.TYPE, ClearFields.of(new SessionLogout("s1", "u")), bytes("n-logout"), bytes("b-logout"), null, null);
         SwitchyardBatch original = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "fedcba9876543210",
-                "realm", 0L, List.of("u"), List.of("s1"), null, List.of(logout), null, null, null, null);
+                "realm", 0L, List.of("u"), List.of("s1"), null, List.of(logout), null, null, null);
         long queued = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "fedcba9876543210",
-                "realm", 0L, List.of("u"), List.of("s1", "s2"), null, List.of(snapshot, kept), null, null, null, null));
+                "realm", 0L, List.of("u"), List.of("s1", "s2"), null, List.of(snapshot, kept), null, null, null));
 
         storeDraining(original);
 

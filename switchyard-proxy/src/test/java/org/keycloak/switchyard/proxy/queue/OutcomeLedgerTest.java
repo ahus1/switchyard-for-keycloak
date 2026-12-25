@@ -34,12 +34,10 @@ import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptKey;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger.AttemptOutcome;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
-import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Rejection;
-import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Stored;
 
 /**
- * The original items of an attempt through queueing, suppression, spill, parking, echo and the separate resync of parked keys (R-DLV-26, R-DLV-27, R-DLV-30,
+ * The original items of an attempt through queueing, suppression, spill, refusal and echo (R-DLV-26, R-DLV-27, R-DLV-30,
  * R-PRX-84, R-TST-32, R-TST-36).
  */
 public class OutcomeLedgerTest {
@@ -48,7 +46,6 @@ public class OutcomeLedgerTest {
     private static final ClusterName GREEN = ClusterName.GREEN;
     private static final Limits THREE = new Limits(300, 16L * 1024 * 1024 + 100_000, true);
     private static final Limits FROM_BEHIND = new Limits(1_000_000, 1_000_000, false, true);
-    private static final Limits FROM_SERVED = new Limits(1_000_000, 1_000_000, false, false);
 
     @TempDir
     Path dir;
@@ -75,12 +72,7 @@ public class OutcomeLedgerTest {
             items.add(new SwitchyardItem(item.type(), item.clear(), item.nonce(), item.body(), obligations[i], group));
         }
         return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(),
-                b.sessionIds(), b.singleUseKeys(), items, b.resync(), b.unguarded(), "epoch-1", UUID.randomUUID());
-    }
-
-    static SwitchyardBatch resync(SwitchyardBatch b) {
-        return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(),
-                b.sessionIds(), b.singleUseKeys(), b.items(), Boolean.TRUE, b.unguarded(), "epoch-1", null);
+                b.sessionIds(), b.singleUseKeys(), items, b.unguarded(), "epoch-1", UUID.randomUUID());
     }
 
     static AttemptKey key(SwitchyardBatch attempt) {
@@ -139,13 +131,12 @@ public class OutcomeLedgerTest {
         assertEquals(store.queueId(GREEN), store.direction(BLUE).queueId(), "R-ING-8: the queue toward the source's peer");
 
         spillGreen();
-        SwitchyardBatch parked = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
-        assertTrue(store.store(parked, 1, FROM_BEHIND, false).parked());
-        assertFalse(idle(GREEN), "a parked key waits for its resync");
+        SwitchyardBatch refused = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
+        assertEquals(Rejection.BEHIND_SPILL, store.store(refused, 1, FROM_BEHIND, false).rejection());
+        assertTrue(idle(GREEN), "a refused batch leaves nothing of GREEN tracked");
         assertFalse(idle(BLUE), "GREEN's spill holds BLUE's batches");
         catchUpGreen();
         assertTrue(idle(BLUE), "delivered without attempts, nothing of BLUE is left");
-        assertFalse(idle(GREEN), "the key stays parked after GREEN caught up");
     }
 
     static Failure failure(String obligation, UUID group, String reason) {
@@ -218,75 +209,20 @@ public class OutcomeLedgerTest {
     }
 
     @Test
-    void aFullySupersededAttemptSettlesWithoutDeliveryWhileAFullyParkedOneStaysPending() {
+    void aFullySupersededAttemptSettlesWithoutDeliveryWhileARefusedOneIsNotTracked() {
         store(itemBatch(GREEN, new SessionLogout("s1", "u1")));
         UUID g = UUID.randomUUID();
         SwitchyardBatch superseded = attempt(itemBatch(BLUE, sync("s1", "u1", false)), g, "o1");
-        assertTrue(store.store(superseded, 10, Limits.inMemory(Long.MAX_VALUE), false).parked(), "nothing left to deliver");
+        assertTrue(store.store(superseded, 10, Limits.inMemory(Long.MAX_VALUE), false).superseded(), "nothing left to deliver");
 
         AttemptOutcome outcome = ledger.drain().getFirst();
         assertTrue(outcome.confirmed(), "R-PRX-84: a fully superseded attempt is confirmed");
 
         spillGreen();
-        UUID p = UUID.randomUUID();
-        SwitchyardBatch parked = attempt(itemBatch(GREEN, upsert("u2")), p, "o2");
-        assertTrue(store.store(parked, 1, FROM_BEHIND, false).parked(), "nothing left to deliver either");
-        assertEquals(List.of(), ledger.drain(), "R-PRX-84: an empty delivery list alone never confirms pending work");
-        assertEquals(Set.of("o2"), ledger.unresolved(key(parked)));
-    }
-
-    @Test
-    void aParkedItemWithholdsTheAttemptUntilItsSeparateResyncIsApplied() {
-        spillGreen();
-        UUID g = UUID.randomUUID();
-        SwitchyardBatch split = attempt(itemBatch(GREEN, upsert("u1"), new SessionLogout("s2", "u2")), g, "o1", "o2");
-        store.store(split, 1, FROM_BEHIND, false).seqIdOrThrow();
-
-        catchUpGreen();
-        assertEquals(Set.of("o1", "o2"), ledger.unresolved(key(split)), "the echo of the logout to GREEN is not the original");
-        deliver(BLUE);
-        assertEquals(Set.of("o1"), ledger.unresolved(key(split)), "the forwarded logout is applied");
-        assertEquals(List.of(), ledger.drain(), "the parked snapshot withholds the attempt");
-
-        List<ParkedKey> keys = List.of(new ParkedKey("realm", "u1", null));
-        store.expectResync(GREEN, keys);
-        long resync = store.store(resync(itemBatch(GREEN, upsert("u1"))), 1, FROM_SERVED, false).seqIdOrThrow();
-        store.resyncAnswered(GREEN, keys);
-        assertEquals(List.of(), ledger.drain(), "a queued resync is not yet applied");
-        assertTrue(store.claim(BLUE, resync).isPresent());
-        store.complete(resync, DeliveryOutcome.APPLIED, null);
-
-        assertTrue(ledger.drain().getFirst().confirmed());
-    }
-
-    @Test
-    void aFailedParkedResyncFailsOnlyItsObligationsAndLeavesTheAttemptUnconfirmed() {
-        spillGreen();
-        UUID g = UUID.randomUUID();
-        UUID h = UUID.randomUUID();
-        SwitchyardBatch first = attempt(itemBatch(GREEN, upsert("u1"), new SessionLogout("s2", "u2")), g, "o1", "o2");
-        SwitchyardBatch other = attempt(itemBatch(GREEN, sync("s3", "u3", false)), h, "o3");
-        store.store(first, 1, FROM_BEHIND, false).seqIdOrThrow();
-        store.store(other, 1, FROM_BEHIND, false);
-        catchUpGreen();
-        deliver(BLUE);
-
-        List<ParkedKey> keys = List.of(new ParkedKey("realm", "u1", null));
-        store.expectResync(GREEN, keys);
-        store.resyncAnswered(GREEN, keys);
-
-        AttemptOutcome outcome = ledger.drain().getFirst();
-        assertFalse(outcome.confirmed(), "R-TST-36: the original attempt stays unconfirmed");
-        assertEquals(List.of(failure("o1", g, "no resync")), outcome.failures(), "only the failed resync's obligation, with its group and reason");
-        assertEquals(Set.of("o3"), ledger.unresolved(key(other)), "another parked key is unaffected");
-
-        List<ParkedKey> session = List.of(new ParkedKey("realm", "u3", "s3"));
-        store.expectResync(GREEN, session);
-        long resync = store.store(resync(itemBatch(GREEN, new SessionLogout("s3", null))), 1, FROM_SERVED, false).seqIdOrThrow();
-        store.resyncAnswered(GREEN, session);
-        assertTrue(store.claim(BLUE, resync).isPresent());
-        store.complete(resync, DeliveryOutcome.APPLIED, null);
-        assertTrue(ledger.drain().getFirst().confirmed(), "an ended session comes back as its logout, matched by the session alone");
+        SwitchyardBatch refused = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
+        assertEquals(Rejection.BEHIND_SPILL, store.store(refused, 1, FROM_BEHIND, false).rejection());
+        assertEquals(List.of(), ledger.drain(), "R-PRX-164: a refused batch confirms nothing");
+        assertEquals(Set.of(), ledger.unresolved(key(refused)), "the source keeps the batch and sends it again");
     }
 
     @Test
@@ -347,7 +283,7 @@ public class OutcomeLedgerTest {
 
     private static SwitchyardBatch inRealm(String realm, SwitchyardBatch b) {
         return new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), realm, b.createdAt(), b.userIds(),
-                b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId());
+                b.sessionIds(), b.singleUseKeys(), b.items(), b.unguarded(), b.recordingEpoch(), b.attemptId());
     }
 
     /** The ledger with a window of {@code capacity} slots, for the batches stored from now on. */
@@ -357,7 +293,7 @@ public class OutcomeLedgerTest {
         return small;
     }
 
-    /** R-DLV-31: a full window pauses its direction's attempts only; echoes, resyncs and the other direction go on, and the acknowledgement resumes it. */
+    /** R-DLV-31: a full window pauses its direction's attempts only; echoes and the other direction go on, and the acknowledgement resumes it. */
     @Test
     void aFullWindowPausesOnlyTheAttemptsOfItsDirectionUntilTheSourceAcknowledges() {
         OutcomeLedger small = window(1);
@@ -368,14 +304,13 @@ public class OutcomeLedgerTest {
         long a = store(first);
         long b = store(second);
         long echo = store(itemBatch(GREEN, upsert("u3")));
-        long resynced = store(resync(itemBatch(GREEN, upsert("u4"))));
         long other = store(attempt(itemBatch(BLUE, upsert("u5")), UUID.randomUUID(), "o5"));
         for (int i = 0; i < 5; i++) {
             assertTrue(store.store(attempt(itemBatch(GREEN, upsert("q" + i)), UUID.randomUUID(), "q" + i), 10, Limits.inMemory(Long.MAX_VALUE), false).accepted(),
                     "the window bounds the outcomes, not the queue");
         }
 
-        assertEquals(List.of(a, echo, resynced), seqIds(store.claimNext(BLUE, 3)), "the second attempt waits for a slot, the batches behind it pass");
+        assertEquals(List.of(a, echo), seqIds(store.claimNext(BLUE, 3)), "the second attempt waits for a slot, the batches behind it pass");
         assertEquals(List.of(other), seqIds(store.claimNext(GREEN, 10)), "the other direction has its own window");
         assertTrue(store.claim(BLUE, b).isEmpty());
         store.complete(a, DeliveryOutcome.APPLIED, null);
@@ -411,29 +346,6 @@ public class OutcomeLedgerTest {
         List<AttemptOutcome> promoted = small.take(GREEN, 10);
         assertEquals(List.of(key(gone)), keys(promoted));
         assertTrue(promoted.getFirst().confirmed());
-    }
-
-    /** R-DLV-30, R-DLV-31: a batch that parks an item takes its slot at admission, and is refused with nothing parked when none is free. */
-    @Test
-    void aBatchThatParksTakesItsSlotAtAdmissionOrIsRefused() {
-        OutcomeLedger small = window(1);
-        spillGreen();
-        long held = store(attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
-        store.claimNext(BLUE, 10);
-        SwitchyardBatch parks = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
-
-        Stored refused = store.store(parks, 10, FROM_BEHIND, false);
-        assertEquals(Rejection.OUTCOMES_FULL, refused.rejection());
-        assertEquals(0, store.stats(GREEN).parkedKeys());
-        assertEquals(Set.of(), small.unresolved(key(parks)));
-
-        store.complete(held, DeliveryOutcome.APPLIED, null);
-        small.acknowledged(keys(small.take(GREEN, 10)));
-        Stored parked = store.store(parks, 10, FROM_BEHIND, false);
-        assertTrue(parked.parked());
-        assertTrue(parked.withheld(), "the source learns of a parked item only by the callback");
-        assertEquals(1, small.slotsHeld(GREEN));
-        assertEquals(Set.of("o2"), small.unresolved(key(parks)));
     }
 
     /** R-DLV-32: a failed attempt stays negative and pending until the source acknowledged its callback. */

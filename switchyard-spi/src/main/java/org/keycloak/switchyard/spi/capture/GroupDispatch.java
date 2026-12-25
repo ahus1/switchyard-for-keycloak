@@ -645,7 +645,7 @@ public final class GroupDispatch {
             }
             return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), settings.source(), settings.sourceVersion(), cipher.keyId(),
                     realmName, clock.getAsLong(), BatchItems.userIds(payloads), BatchItems.sessionIds(payloads),
-                    BatchItems.singleUseKeys(payloads), items, null, null, epoch, UUID.fromString(claim.attemptId()));
+                    BatchItems.singleUseKeys(payloads), items, null, epoch, UUID.fromString(claim.attemptId()));
         }
 
         private void add(List<SwitchyardItem> items, List<SwitchyardPayload> payloads, Parsed part, SwitchyardPayload payload, String realmName) {

@@ -20,12 +20,12 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
-import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CloneEvidence;
@@ -59,7 +59,6 @@ public final class Dispatcher {
     private final CaptureSwitch capture;
     private final HttpClient http;
     private final ItemCipher cipher;
-    private final AtomicLong withoutRows = new AtomicLong();
     private final UUID incarnation = UUID.randomUUID();
     private final ObligationCounter obligations = new ObligationCounter(incarnation);
     private final AtomicLongArray directAttempts = new AtomicLongArray(Origin.values().length * Outcome.values().length);
@@ -69,8 +68,12 @@ public final class Dispatcher {
     private volatile boolean proxyReachable = true;
     private final AtomicLong outages = new AtomicLong();
     private volatile boolean peerReachable;
+    /** The controller's refusal code for a batch of a cluster behind its spill (R-PRX-164). */
+    static final String BEHIND_SPILL = "BEHIND_SPILL";
     // R-SPI-81: since when each destination has answered without a break, or -1 while it does not
     private volatile long proxyReadySince = -1;
+    /** The controller refused the last batch because this cluster is behind its spill (R-SPI-120). */
+    private volatile boolean behindSpill;
     private volatile long peerReadySince = -1;
     private volatile boolean peerEligible = true;
     private final AtomicLong peerOutages = new AtomicLong();
@@ -204,6 +207,14 @@ public final class Dispatcher {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
             reached(direct, true);
             directAttempt(direct, counted, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
+            if (!direct) {
+                boolean refused = response.statusCode() == 503 && BEHIND_SPILL.equals(refusalCode(response.body()));
+                if (behindSpill && !refused) {
+                    // the time behind the spill does not count towards a group's retry time
+                    proxyReadySince = Time.currentTimeMillis();
+                }
+                behindSpill = refused;
+            }
             if (response.statusCode() / 100 != 2) {
                 String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
                 return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
@@ -314,9 +325,12 @@ public final class Dispatcher {
         peerReached(reachable);
     }
 
-    /** Since when the route's destination has answered without a break, or now if it does not (R-SPI-81). */
+    /**
+     * Since when the route's destination has answered without a break, or now if it does not (R-SPI-81); the controller counts as not ready
+     * while it refuses batches because this cluster is behind its spill, until it answers a batch without that code (R-SPI-120).
+     */
     public long readySince(CaptureRoute route) {
-        long since = route == CaptureRoute.DIRECT ? (peerEligible ? peerReadySince : -1) : proxyReadySince;
+        long since = route == CaptureRoute.DIRECT ? (peerEligible ? peerReadySince : -1) : (behindSpill ? -1 : proxyReadySince);
         return since < 0 ? Time.currentTimeMillis() : since;
     }
 
@@ -325,47 +339,6 @@ public final class Dispatcher {
             peerReached(reachable);
         } else {
             reached(reachable);
-        }
-    }
-
-    /**
-     * Sends a resync batch to the route's destination and returns its response; unlike {@link #attempt}, a failure reaches the caller (R-RSY-2).
-     * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269). It holds the direct gate
-     * until the send ends, as a resync has no durable fence: the node leaves the direct route only after a direct resync finished (T-430).
-     */
-    HttpResponse<String> resync(String realm, byte[] body, String expectedQueue) throws IOException, InterruptedException {
-        try (GroupDispatch.Held held = capture.initiating()) {
-            return resyncHeld(realm, body, expectedQueue);
-        }
-    }
-
-    private HttpResponse<String> resyncHeld(String realm, byte[] body, String expectedQueue) throws IOException, InterruptedException {
-        boolean direct = capture.route() == CaptureRoute.DIRECT;
-        // R-SPI-111: the controller accepts by the same window that the other cluster applies by
-        long applyBy = Time.currentTimeMillis() + config.directApplyWindow().toMillis();
-        URI destination = destination(realm, direct);
-        if (destination == null) {
-            directAttempt(direct, Origin.RESYNC, Outcome.FAILURE);
-            peerReached(false);
-            throw new IOException("the other cluster's peer-url is not configured");
-        }
-        try {
-            HttpResponse<String> response = http.send(request(destination, body, config.dispatchTimeout(), direct ? WireHeaders.APPLY_BY : WireHeaders.ACCEPT_BY,
-                    applyBy, direct ? null : expectedQueue), HttpResponse.BodyHandlers.ofString());
-            directAttempt(direct, Origin.RESYNC, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
-            return response;
-        } catch (IOException e) {
-            directAttempt(direct, Origin.RESYNC, e instanceof HttpTimeoutException ? Outcome.TIMEOUT : Outcome.FAILURE);
-            if (direct) {
-                peerReached(false);
-            }
-            throw e;
-        } catch (InterruptedException e) {
-            directAttempt(direct, Origin.RESYNC, Outcome.FAILURE);
-            if (direct) {
-                peerReached(false);
-            }
-            throw e;
         }
     }
 
@@ -386,6 +359,19 @@ public final class Dispatcher {
         }
         Tracing.inject(request);
         return request.build();
+    }
+
+    /** The code of a refusal of the controller, or {@code null}. */
+    private static String refusalCode(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode code = MAPPER.readTree(body).get("code");
+            return code == null || !code.isTextual() ? null : code.asText();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /** The queue that a refusal of the controller names as current, as a hint to refresh, or {@code null} (R-SPI-115). */
@@ -425,15 +411,5 @@ public final class Dispatcher {
 
     private static String abbreviate(String text) {
         return text.length() <= 500 ? text : text.substring(0, 500) + "...";
-    }
-
-    // R-SPI-29
-    void sentWithoutRows(BatchSummary summary) {
-        long count = withoutRows.incrementAndGet();
-        LOG.debugf("No stored rows to lock for %s, sending it unguarded; batches without rows: %d", summary, count);
-    }
-
-    public long sentWithoutRows() {
-        return withoutRows.get();
     }
 }

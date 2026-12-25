@@ -38,7 +38,7 @@ class AdviceTest {
 
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
         var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L, null, null, null, null, null), true, 5L, REFRESH);
-        var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, 0, 0, 0, java.util.Map.of(), null);
+        var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, java.util.Map.of(), null);
         return new Advice.ClusterInput(ready, new ObservedCapture(report, ready, null), stats, pending);
     }
 
@@ -123,7 +123,7 @@ class AdviceTest {
 
     @Test
     void aNodeWhoseClockDiffersBlocksTheWakeAndTheSwitch() {
-        var skewed = new Advice.ClusterInput(true, healthy().observed(), healthy().stats(), 0, List.of(), false, 0, false, true);
+        var skewed = new Advice.ClusterInput(true, healthy().observed(), healthy().stats(), 0, List.of(), false, 0, true);
         var wake = step(advice(state(Mode.BLUE, CaptureState.SLEEPING, null), healthy(), skewed), StatusCode.WAKE);
         assertEquals(List.of(new Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)), wake.blockedBy());
         assertEquals("Wake Switchyard before an upgrade. Not yet: the clock of a node of GREEN differs from the proxy's.", Advice.sentence(wake, c -> 0, NOW));
@@ -227,12 +227,12 @@ class AdviceTest {
     // D-283
     @Test
     void clearedFailedBatchesNoLongerAdviseAResyncOrBlockTheSwitch() {
-        var stats = new TargetStats(0, 0, 0, 7, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, 0, 0, 0, java.util.Map.of(), null);
+        var stats = new TargetStats(0, 0, 0, 7, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, java.util.Map.of(), null);
         var cleared = new Advice.ClusterInput(true, healthy().observed(), stats, 0);
         var state = state(Mode.BLUE, CaptureState.RECORDING, null);
         assertTrue(advice(state, healthy(), cleared).stream().noneMatch(s -> s.code() == StatusCode.RESYNC));
         assertTrue(step(advice(state, healthy(), cleared), StatusCode.SWITCH).blockedBy().isEmpty());
-        var omittedOnly = new TargetStats(0, 0, 0, 107, 7, 7, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, 0, 0, 0, java.util.Map.of(), null);
+        var omittedOnly = new TargetStats(0, 0, 0, 107, 7, 7, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false, null, java.util.Map.of(), null);
         var open = new Advice.ClusterInput(true, healthy().observed(), omittedOnly, 0);
         assertEquals(ClusterName.GREEN, advice(state, healthy(), open).get(0).cluster());
         assertEquals(List.of(new Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), step(advice(state, healthy(), open), StatusCode.SWITCH).blockedBy());
@@ -358,7 +358,7 @@ class AdviceTest {
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of()));
         assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN)),
                 CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> dead, c -> List.of(), c -> null, c -> c == ClusterName.GREEN));
-        var large = new Advice.ClusterInput(true, dead, healthy().stats(), 0, List.of(), false, 0, false, false, true);
+        var large = new Advice.ClusterInput(true, dead, healthy().stats(), 0, List.of(), false, 0, false, true);
         var blocked = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), large), StatusCode.SWITCH);
         assertEquals(List.of(new Blocker(StatusCode.BACKLOG_TOO_LARGE, ClusterName.GREEN), new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, ClusterName.GREEN)), blocked.blockedBy());
         assertTrue(Advice.sentence(blocked, c -> 0, NOW).contains("the outbox of GREEN holds more entries than switchyard.drain.max-backlog"));
@@ -427,7 +427,7 @@ class AdviceTest {
     }
 
     private static Advice.ClusterInput reported(OutboxSummary outbox, boolean backlogTooLarge) {
-        return new Advice.ClusterInput(true, withOutbox(outbox), healthy().stats(), 0, List.of(), false, 0, false, false, backlogTooLarge);
+        return new Advice.ClusterInput(true, withOutbox(outbox), healthy().stats(), 0, List.of(), false, 0, false, backlogTooLarge);
     }
 
     private static Advice.NextSwitch next(StateStore.State state, Advice.ClusterInput blue, Advice.ClusterInput green) {

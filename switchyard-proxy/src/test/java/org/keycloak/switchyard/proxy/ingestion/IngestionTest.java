@@ -46,7 +46,6 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.WireHeaders;
-import org.keycloak.switchyard.proxy.Refusals;
 import org.keycloak.switchyard.proxy.TestIngest;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
@@ -59,7 +58,6 @@ import org.keycloak.switchyard.proxy.queue.Deliverer;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest;
-import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
 import org.keycloak.switchyard.proxy.queue.QueueMetricsTest;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
@@ -108,9 +106,6 @@ class IngestionTest {
     CutoverRun cutover;
 
     @Inject
-    ParkedKeyResync parkedKeyResync;
-
-    @Inject
     Tracing tracing;
 
     @Inject
@@ -140,12 +135,8 @@ class IngestionTest {
     }
 
     private String envelope(ClusterName source) throws Exception {
-        return envelope(source, null);
-    }
-
-    private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), resync, null, epoch, null));
+                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, epoch, null));
     }
 
     private long pending(ClusterName target) {
@@ -257,7 +248,7 @@ class IngestionTest {
         }
         String withKeys = mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
                 ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
-                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, null, null));
+                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, null));
         assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));
@@ -285,44 +276,6 @@ class IngestionTest {
             assertEquals(202, post(SECRET, body).statusCode(), body);
             assertEquals(before + 1, pending(ClusterName.GREEN));
         }
-    }
-
-    // R-RSY-3: an administrator's resync is recorded, so a flagged batch is no longer accepted in any mode without a parked-key resync (D-383)
-    @Test
-    void refusesAResyncBatchInEveryModeWhileNoParkedKeysResync() throws Exception {
-        try {
-            for (Mode mode : Mode.values()) {
-                for (ClusterName source : ClusterName.values()) {
-                    assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
-                    long before = pending(source.peer());
-
-                    var response = post(SECRET, envelope(source, true));
-
-                    Refusals.assertRefusal(response, 409, StatusCode.RESYNC_WRONG_MODE, "is accepted only while the controller resyncs its parked keys",
-                            "nothing, if the resync of its parked keys has ended");
-                    assertEquals(before, pending(source.peer()), mode + " " + source);
-                }
-            }
-        } finally {
-            modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
-        }
-    }
-
-    @Test
-    void acceptsAResyncBatchOfTheClusterWhileItsParkedKeysResync() throws Exception {
-        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
-        long before = pending(ClusterName.BLUE);
-        assertEquals(409, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode());
-
-        parkedKeyResync.setRunning(ClusterName.GREEN, true);
-        try {
-            assertEquals(202, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode(), "while the run lasts");
-        } finally {
-            parkedKeyResync.setRunning(ClusterName.GREEN, false);
-        }
-
-        assertEquals(409, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode(), "not after it");
-        assertEquals(before + 1, pending(ClusterName.BLUE));
     }
 
     /** An ingestion of its own over one stub that serves the apply endpoint of both clusters, so that the answer per mode and step is observable (R-DLV-8). */
@@ -544,7 +497,7 @@ class IngestionTest {
             assertTrue(harness.states.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
             // another realm and user, as a batch behind one of its own user's in flight is queued
             var after = harness.ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                    "0123456789abcdef", "other", 1L, List.of("u2"), List.of("s2"), null, List.of(SwitchyardItem.of(new SessionLogout("s2", "u2"), NONCE, BODY, null, null)), null, null, null, null), 40);
+                    "0123456789abcdef", "other", 1L, List.of("u2"), List.of("s2"), null, List.of(SwitchyardItem.of(new SessionLogout("s2", "u2"), NONCE, BODY, null, null)), null, null, null), 40);
             assertEquals(2, harness.own.stats(ClusterName.GREEN).inFlight(), "the batch after the transition is under delivery too");
 
             assertTrue(!before.isComplete() && !after.isComplete(), "neither is answered before its delivery ends");
@@ -582,8 +535,9 @@ class IngestionTest {
         }
     }
 
+    // R-PRX-164
     @Test
-    void answersWithoutASeqIdAndCountsParkedForABatchWhoseItemsAreAllParkedOrDropped(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+    void refusesWithoutASeqIdAndCountsRefusedForABatchWithASnapshotFromAClusterBehindItsSpill(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
         try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
             harness.gate = Promise.promise();
             for (int i = 0; i < 3; i++) {
@@ -591,14 +545,14 @@ class IngestionTest {
             }
             assertTrue(harness.own.behindSpill(ClusterName.GREEN));
             SwitchyardBatch snapshots = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef",
-                    "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null, null, null);
+                    "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null, null);
 
-            assertEquals(null, harness.ingest(snapshots), "the answer without a seqId, which the route sends as 204");
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class, () -> harness.ingest(snapshots));
 
-            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "parked").counter().count());
+            assertInstanceOf(Ingestion.BehindSpillException.class, e.getCause());
+            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "refused").counter().count());
             assertEquals(0, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "accepted").counter().count());
             assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
-            assertEquals(1, harness.own.stats(ClusterName.GREEN).parkedKeys());
             harness.gate.complete();
         }
     }
@@ -608,25 +562,7 @@ class IngestionTest {
         UUID group = UUID.randomUUID();
         List<SwitchyardItem> items = java.util.Arrays.stream(payloads).map(p -> SwitchyardItem.of(p, NONCE, BODY, UUID.randomUUID().toString(), group)).toList();
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "master", 1L,
-                List.of("u1"), List.of(), null, items, null, null, "epoch-1", UUID.randomUUID());
-    }
-
-    /** R-DLV-30: a protected batch whose items are all parked learns that their outcome comes by the callback, which the answer without a body cannot say. */
-    @Test
-    void answersQueuedForAProtectedBatchWhoseItemsAreAllParked(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
-        try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
-            harness.gate = Promise.promise();
-            for (int i = 0; i < 3; i++) {
-                assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome());
-            }
-            assertTrue(harness.own.behindSpill(ClusterName.GREEN));
-
-            IngestResponse answer = harness.ingest(protectedBatch(InMemoryEventStoreTest.upsert("u1")));
-
-            assertEquals(DeliveryOutcome.QUEUED, answer.outcome());
-            assertEquals(1, harness.own.stats(ClusterName.GREEN).parkedKeys());
-            harness.gate.complete();
-        }
+                List.of("u1"), List.of(), null, items, null, "epoch-1", UUID.randomUUID());
     }
 
     /** R-PRX-25, R-DLV-30: a protected batch that a queued deletion superseded as a whole is done, and the answer says so. */
@@ -635,11 +571,13 @@ class IngestionTest {
         try (Harness harness = new Harness(Mode.BLUE, "10s")) {
             harness.gate = Promise.promise();
             harness.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
-                    List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(new org.keycloak.switchyard.common.UserDelete("u1")), null, null, null, null));
+                    List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(new org.keycloak.switchyard.common.UserDelete("u1")), null, null, null));
 
             IngestResponse answer = harness.ingest(protectedBatch(InMemoryEventStoreTest.upsert("u1")));
 
             assertEquals(DeliveryOutcome.APPLIED, answer.outcome());
+            assertEquals(0, answer.seqId(), "R-PRX-84: no seqId was taken");
+            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "superseded").counter().count());
             assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
             harness.gate.complete();
         }
@@ -647,7 +585,7 @@ class IngestionTest {
 
     private SwitchyardBatch epochBatch(String epoch) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
-                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, null, epoch, null);
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY, null, null)), null, epoch, null);
     }
 
     private static IngestResponse admit(Harness harness, SwitchyardBatch batch, SwitchyardEventStore.Admission admission) throws Exception {

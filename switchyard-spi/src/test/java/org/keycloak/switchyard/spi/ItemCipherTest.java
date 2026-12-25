@@ -122,7 +122,7 @@ class ItemCipherTest {
 
     private static SwitchyardBatch batch(String keyId, String realm, SwitchyardItem... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", keyId, realm, 1L, List.of(), null, null,
-                List.of(items), null, null, null, null);
+                List.of(items), null, null, null);
     }
 
     private static SwitchyardItem sealRaw(ItemCipher cipher, String type, ClearFields clear, String body) {
@@ -185,7 +185,7 @@ class ItemCipherTest {
 
     private static SwitchyardBatch epochBatch(ItemCipher cipher, String epoch, SwitchyardItem... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", cipher.keyId(), "switchyard", 1L, List.of(),
-                null, null, List.of(items), null, null, epoch, UUID.randomUUID());
+                null, null, List.of(items), null, epoch, UUID.randomUUID());
     }
 
     private static SwitchyardItem withIds(SwitchyardItem item, String obligationId, UUID groupId) {
@@ -217,7 +217,7 @@ class ItemCipherTest {
         assertThrows(AuthenticationException.class, () -> cipher.open(batch, swapped), "the IDs of another item");
 
         SwitchyardBatch otherSchema = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION - 1, batch.batchId(), batch.sourceCluster(), batch.sourceVersion(),
-                batch.keyId(), batch.realm(), batch.createdAt(), batch.userIds(), null, null, batch.items(), null, null, EPOCH, batch.attemptId());
+                batch.keyId(), batch.realm(), batch.createdAt(), batch.userIds(), null, null, batch.items(), null, EPOCH, batch.attemptId());
         assertThrows(AuthenticationException.class, () -> cipher.open(otherSchema, first), "another schema version");
     }
 

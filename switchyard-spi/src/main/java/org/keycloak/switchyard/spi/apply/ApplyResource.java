@@ -68,7 +68,6 @@ import org.keycloak.switchyard.spi.capture.Applying;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
-import org.keycloak.switchyard.spi.resync.ResyncResource;
 import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.Cycles;
 import org.keycloak.switchyard.spi.store.DispatchStore;
@@ -79,7 +78,6 @@ import org.keycloak.switchyard.spi.store.StateStore;
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in a transaction of its own per attempt (R-APL-1, D-265);
  * {@code GET /realms/master/switchyard/capture}: reports the cluster's capture state (R-CAP-1, R-CAP-5, D-73);
  * {@code GET /realms/master/switchyard/preflight}: reports the facts that the cluster's database holds (R-PRE-8, D-172);
- * {@code POST /realms/{realm}/switchyard/resync}: the proxy's resync of parked keys (R-RSY-8);
  * {@code POST /realms/{realm}/switchyard/outcomes}: the controller's outcomes of delivered batches (R-APL-37, R-SPI-113).
  */
 final class ApplyResource implements RealmResourceProvider {
@@ -135,19 +133,6 @@ final class ApplyResource implements RealmResourceProvider {
         } finally {
             span.end();
         }
-    }
-
-    /** The proxy's resync of parked keys, with the body and handling of the administrator's resync (R-RSY-8, R-RSY-7). */
-    @POST
-    @Path("resync")
-    @Consumes(MediaType.APPLICATION_JSON)
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response resync(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
-        if (!authorized("resync", authorization)) {
-            return Response.status(Response.Status.UNAUTHORIZED).build();
-        }
-        int maxEntries = config.map(SwitchyardConfig::resyncMaxEntries).orElse(SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES);
-        return versioned(ResyncResource.handle(session, session.getContext().getRealm(), dispatcher, maxEntries, body, true));
     }
 
     /** The controller's outcomes of the batches this cluster delivered, stored before the answer (R-APL-37, D-376). */

@@ -55,7 +55,7 @@ final class StatusPage {
 
     /** What the page needs of one cluster. */
     record Cluster(ClusterName name, String url, boolean ready, String reported, TargetStats stats, ManagementRoutes.Verdict verdict,
-            List<CacheClusterSummary> nodes, boolean resyncing, ReplicationSection.Cluster replication) {
+            List<CacheClusterSummary> nodes, ReplicationSection.Cluster replication) {
     }
 
     /** What the page needs of the proxy; {@code controller} and {@code preflight} are null while unknown. */
@@ -491,14 +491,12 @@ final class StatusPage {
                 + "unavailable means that none reported.</p>\n</section>\n");
 
         page.append("<section id=\"spill\">\n<h2>Spill</h2>\n<div class=\"scroll\"><table><caption>The spill of each cluster's queue to disk, as it is now</caption>"
-                + "<tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"
-                + "<th>Resync of keys running</th><th>Fault</th></tr>\n");
+                + "<tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Fault</th></tr>\n");
         for (Cluster c : m.clusters()) {
             var s = c.stats();
             page.append("<tr><td>").append(escape(c.name().name())).append("</td><td>").append(s.spilling() ? "yes" : "no")
                     .append("</td><td>").append(s.spilledBatches()).append("</td><td>").append(s.spilledBytes()).append("</td><td>").append(s.diskBytes())
-                    .append("</td><td>").append(s.behindSpill() ? "yes" : "no").append("</td><td>").append(s.parkedKeys())
-                    .append("</td><td>").append(c.resyncing() ? "yes" : "no").append("</td><td>")
+                    .append("</td><td>").append(s.behindSpill() ? "yes" : "no").append("</td><td>")
                     .append(s.spillFault() == null ? "none" : escape(s.spillFault().cause()) + " since " + s.spillFault().since().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
                     .append("</td></tr>\n");
         }

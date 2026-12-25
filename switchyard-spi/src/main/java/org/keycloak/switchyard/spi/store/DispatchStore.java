@@ -16,6 +16,7 @@ import jakarta.persistence.LockModeType;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.switchyardforkeycloak.spi.store.Buckets;
 import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
@@ -207,7 +208,7 @@ public final class DispatchStore {
         }
         Map<String, Set<String>> owners = new TreeMap<>(ownersOf(em, List.of(candidate)));
         Set<String> blocked = blockedOwners(em, source, epoch, union(owners.values()), Set.of(candidate), now, route, incarnation);
-        if (!blocked.isEmpty()) {
+        if (!blocked.isEmpty() || !earlierSingleUse(em, source, epoch, candidate, union(owners.values())).isEmpty()) {
             return ClaimResult.refused(Refusal.BLOCKED);
         }
         List<SwitchyardDispatchEntity> claimed = new ArrayList<>(locked);
@@ -223,7 +224,8 @@ public final class DispatchStore {
                 Set<String> extraBlocked = blockedOwners(em, source, epoch, union(extraOwners.values()), claimedIds, now, route, incarnation);
                 for (SwitchyardDispatchEntity extra : extras) {
                     Set<String> touched = extraOwners.getOrDefault(extra.getGroupId(), Set.of());
-                    if (touched.stream().noneMatch(extraBlocked::contains)) {
+                    // R-SPI-121: a claim orders its groups by ID, so a single-use key's group goes in a claim of its own
+                    if (touched.stream().noneMatch(owner -> extraBlocked.contains(owner) || OwnerKeys.isSingleUse(owner))) {
                         claimed.add(extra);
                         owners.put(extra.getGroupId(), touched);
                     }
@@ -891,6 +893,30 @@ public final class DispatchStore {
                 .setParameter("pending", DispatchState.PENDING)
                 .setParameter("queued", DispatchState.QUEUED)
                 .setParameter("now", now)
+                .getResultList());
+    }
+
+    /**
+     * The single-use owners among {@code owners} for which a group recorded before {@code candidate}'s obligation of that owner, by creation time
+     * and then group ID, is still pending, reserved or in flight: a put and its removal are sealed, so the later one must not pass the earlier one
+     * (R-SPI-121). An earlier group accepted into a queue blocks under {@link #blockedOwners}, and a dead letter does not block.
+     */
+    private static Set<String> earlierSingleUse(EntityManager em, ClusterName source, String epoch, String candidate, Set<String> owners) {
+        Set<String> singleUse = new TreeSet<>();
+        owners.stream().filter(OwnerKeys::isSingleUse).forEach(singleUse::add);
+        if (singleUse.isEmpty()) {
+            return Set.of();
+        }
+        return new TreeSet<>(em.createQuery("SELECT DISTINCT o.ownerKey FROM SwitchyardObligationEntity b, SwitchyardOwnerEntity o,"
+                + " SwitchyardObligationEntity e, SwitchyardDispatchEntity d WHERE b.groupId = :candidate AND b.ownerKey IN :owners"
+                + " AND o.ownerKey = b.ownerKey AND e.obligationId = o.obligationId AND e.sourceCluster = :source AND e.epoch = :epoch"
+                + " AND e.groupId <> :candidate AND d.groupId = e.groupId AND d.state IN :open"
+                + " AND (e.createdAt < b.createdAt OR (e.createdAt = b.createdAt AND e.groupId < b.groupId))", String.class)
+                .setParameter("candidate", candidate)
+                .setParameter("owners", singleUse)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("open", List.of(DispatchState.PENDING, DispatchState.RESERVED, DispatchState.IN_FLIGHT))
                 .getResultList());
     }
 

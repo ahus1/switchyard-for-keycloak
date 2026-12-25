@@ -45,22 +45,6 @@ groups:
           summary: "The controller cannot read the spill for {{ $labels.target }}"
           description: "A record of the spill for {{ $labels.target }} could not be read, so the controller delivers nothing to {{ $labels.target }} until it restarts. Check the controller's log and the disk of the spill directory, correct the cause, then restart the controller and follow its shutdown line."
 
-      - alert: SwitchyardParkedResyncFailed
-        expr: increase(switchyard_parked_resync_total{outcome="failed"}[5m]) > 0
-        labels:
-          severity: page
-        annotations:
-          summary: "A resync of the parked keys of {{ $labels.source }} failed"
-          description: "The resync that the controller asked {{ $labels.source }} for after its spill failed, so snapshots that the cluster wrote may be stale on the other cluster. Check the controller's log and the cluster's readiness, then requeue the dead letters that the log line names in that cluster's outbox."
-
-      - alert: SwitchyardParkedKeyLost
-        expr: increase(switchyard_parked_keys_lost_total[5m]) > 0
-        labels:
-          severity: page
-        annotations:
-          summary: "The controller lost parked keys of {{ $labels.source }}"
-          description: "The controller could not keep the keys of snapshots that {{ $labels.source }} wrote while it was behind its spill, so they stay stale on the other cluster. Check the disk of the spill directory and the controller's log; the cluster's outbox sends their changes again."
-
       # The nodes of a cluster read the same outbox, so the rules take the maximum of their gauges, not the sum.
       # A cluster without a gauge has no value, so the rules never turn it into zero: no alert fires for it, and an alert that fired resolves
       # when its series goes missing, which does not mean the outbox is healthy.

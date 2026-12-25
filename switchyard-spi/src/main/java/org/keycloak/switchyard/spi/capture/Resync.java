@@ -1,26 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.capture;
 
-import java.io.IOException;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.context.Scope;
 import org.jboss.logging.Logger;
-import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
 import org.keycloak.events.EventStoreProvider;
 import org.keycloak.models.KeycloakSession;
@@ -29,38 +16,31 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
-import org.keycloak.switchyard.common.BatchSummary;
-import org.keycloak.switchyard.common.CaptureRecord;
-import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.StoredEventRef;
-import org.keycloak.switchyard.common.SwitchyardBatch;
-import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
-import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.events.StoredEvents;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 
 /**
  * Reads the current state of the users, sessions, revoked tokens and stored events that a resync names: an administrator's resync records it in
- * the outbox (R-RSY-1, R-RSY-2, D-383), and the controller's resync of parked keys sends it as a batch with the {@code resync} flag (R-RSY-7).
+ * the outbox (R-RSY-1, R-RSY-2, D-383).
  */
 public final class Resync {
 
     private static final String NOTHING = "the request names no users, sessions, revoked tokens or stored events";
 
     private static final Logger LOG = Logger.getLogger(Resync.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** The response for the administrator: the proxy's, or the SPI's own when there is none. */
+    /** The response for the administrator. */
     public record Outcome(int status, String contentType, String body) {
     }
 
@@ -159,7 +139,7 @@ public final class Resync {
     public static int record(KeycloakSession session, RealmModel realm, Recorder recorder, ResyncRequest request) {
         List<String> users = request.users() == null ? List.of() : request.users();
         List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
-        List<SwitchyardPayload> items = read(session, realm, users, sessions, null);
+        List<SwitchyardPayload> items = read(session, realm, users, sessions);
         addRevokedTokens(session, tokens(request), items);
         if (!events(request).isEmpty() || !adminEvents(request).isEmpty()) {
             items.addAll(storedEvents(session.getProvider(EventStoreProvider.class), realm.getId(), request));
@@ -182,98 +162,8 @@ public final class Resync {
         }
     }
 
-    /**
-     * Reads and sends the batch of the controller's resync of parked keys under the guard; a validated request is expected (R-RSY-7).
-     */
-    public static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
-        Span span = Tracing.startDispatch(session);
-        try (Scope ignored = span.makeCurrent()) {
-            Outcome outcome = guardAndSend(session, realm, dispatcher, request);
-            Tracing.outcome(span, outcome.status() / 100 == 2 ? "sent" : "rejected");
-            return outcome;
-        } finally {
-            span.end();
-        }
-    }
-
-    private static Outcome guardAndSend(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
-        List<String> users = request.users() == null ? List.of() : request.users();
-        List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
-        Set<String> lockedUsers = new LinkedHashSet<>(users);
-        sessions.stream().map(ResyncRequest.Session::userId).filter(Objects::nonNull).forEach(lockedUsers::add);
-        List<String> lockedSessions = sessions.stream().map(ResyncRequest.Session::id).toList();
-        long deadline = dispatcher.guard().deadline(dispatcher.config().dispatchTimeout());
-        List<ResyncRequest.RevokedToken> tokens = tokens(request);
-        AtomicReference<Outcome> outcome = new AtomicReference<>();
-        if (lockedUsers.isEmpty() && lockedSessions.isEmpty()) {
-            // R-SPI-43: revoked tokens and stored events name no user or session
-            dispatcher.guard().unguarded(session, realm.getId(),
-                    (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, tokens, request, null)));
-            return outcome.get() == null ? error(404, "not_found", "the realm no longer exists") : outcome.get();
-        }
-        boolean locked = dispatcher.guard().run(session, realm.getId(), lockedUsers, lockedSessions, deadline,
-                (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, tokens, request, rows)));
-        if (!locked) {
-            LOG.infof("Resync in realm %s: the guard timed out for users %s and sessions %s", realm.getName(), lockedUsers, lockedSessions);
-            return error(503, "locked", "the rows of the users or sessions stayed locked for the dispatch timeout; retry the request");
-        }
-        return outcome.get() == null ? error(404, "not_found", "the realm no longer exists") : outcome.get();
-    }
-
-    private static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, List<String> users,
-            List<ResyncRequest.Session> sessions, List<ResyncRequest.RevokedToken> tokens, ResyncRequest request, Guard.Rows rows) {
-        boolean withoutRows = rows != null && rows.isEmpty();
-        try {
-            List<SwitchyardPayload> items = read(session, realm, users, sessions, withoutRows ? null : rows);
-            addRevokedTokens(session, tokens, items);
-            if (!events(request).isEmpty() || !adminEvents(request).isEmpty()) {
-                items.addAll(storedEvents(session.getProvider(EventStoreProvider.class), realm.getId(), request));
-            }
-            UUID batchId = UUID.randomUUID();
-            SwitchyardBatch batch = batch(batchId, dispatcher, realm, items, withoutRows);
-            byte[] body = MAPPER.writeValueAsBytes(batch);
-            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), batch.items());
-            ClusterName source = dispatcher.config().cluster();
-            Tracing.describe(Span.current(), batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), !withoutRows);
-            if (withoutRows) {
-                dispatcher.sentWithoutRows(summary);
-            }
-            HttpResponse<String> response = dispatcher.resync(realm.getName(), body, dispatcher.expectedQueue());
-            LOG.infof("Resync of %s: the destination responded %d", summary, response.statusCode());
-            return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        } catch (HttpTimeoutException e) {
-            return error(502, "dispatch_failed", "the destination did not answer within the dispatch timeout; request the resync again");
-        } catch (IOException e) {
-            return error(502, "dispatch_failed", "the destination could not be reached: " + e.getClass().getSimpleName());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return error(502, "dispatch_failed", "interrupted while waiting for the destination");
-        }
-    }
-
-    // R-WIRE-17: a resync carries the epoch the node records in, and its items no obligation, as the source keeps none for them
-    private static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, boolean unguarded) {
-        CaptureRecord view = dispatcher.capture().view();
-        return batch(batchId, dispatcher.cipher(), dispatcher.config().cluster(), view == null ? null : view.recordingEpoch(), realm.getName(), items, unguarded);
-    }
-
-    /** A resync batch whose items authenticate with the recording epoch that it names. */
-    static SwitchyardBatch batch(UUID batchId, ItemCipher cipher, ClusterName source, String epoch, String realmName, List<SwitchyardPayload> items,
-            boolean unguarded) {
-        List<SwitchyardItem> sealed = items.stream()
-                .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realmName, Version.VERSION, epoch, null, null, item))
-                .toList();
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, source, Version.VERSION, cipher.keyId(), realmName,
-                Time.currentTimeMillis(), BatchItems.userIds(items), BatchItems.sessionIds(items), BatchItems.singleUseKeys(items), sealed, Boolean.TRUE,
-                unguarded ? Boolean.TRUE : null, epoch, UUID.randomUUID());
-    }
-
     // R-RSY-1: users with all their sessions first, then each session in both forms, a session's user ahead of its first SESSION_SYNC
-    // R-SPI-32: under the lock, a session without a row is gone
-    private static List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, List<String> users, List<ResyncRequest.Session> sessions,
-            Guard.Rows rows) {
+    private static List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, List<String> users, List<ResyncRequest.Session> sessions) {
         List<SwitchyardPayload> items = new ArrayList<>();
         Set<String> emittedUsers = new HashSet<>();
         Set<String> emittedSessions = new HashSet<>();
@@ -288,8 +178,7 @@ public final class Resync {
                 if (emittedSessions.contains(key(requested.id(), offline))) {
                     continue;
                 }
-                UserSessionModel userSession = rows != null && !rows.session(requested.id(), offline) ? null
-                        : offline
+                UserSessionModel userSession = offline
                         ? session.sessions().getOfflineUserSession(realm, requested.id())
                         : session.sessions().getUserSession(realm, requested.id());
                 if (userSession == null) {
@@ -379,13 +268,5 @@ public final class Resync {
             return SnapshotReader.federatedUser(session, realm, userId);
         }
         return new UserDelete(userId);
-    }
-
-    private static Outcome error(int status, String error, String reason) {
-        try {
-            return new Outcome(status, "application/json", MAPPER.writeValueAsString(Map.of("error", error, "reason", reason)));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

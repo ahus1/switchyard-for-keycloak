@@ -46,13 +46,13 @@ public final class CutoverCheck {
 
     /**
      * Why the target's spill refuses a cutover into draining, or null: a spill fault, which only a restart of the controller clears (R-PRX-80), or spilled batches,
-     * parked keys or a resync of them in progress, which the cutover waits for (R-PRX-12).
+     * which the cutover waits for (R-PRX-12).
      */
-    public static StatusCode spillRefusal(TargetStats stats, boolean resyncRunning) {
+    public static StatusCode spillRefusal(TargetStats stats) {
         if (stats.spillFault() != null) {
             return StatusCode.SPILL_FAULT;
         }
-        return stats.spilledBatches() > 0 || stats.parkedKeys() > 0 || resyncRunning ? StatusCode.BACKLOG_SPILLED : null;
+        return stats.spilledBatches() > 0 ? StatusCode.BACKLOG_SPILLED : null;
     }
 
     /** Whether the cluster's capture record names the proxy route; a cluster that does not report one is refused as not ready or not recording (R-PRX-111). */

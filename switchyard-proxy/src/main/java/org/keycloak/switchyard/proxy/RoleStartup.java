@@ -33,7 +33,6 @@ import org.keycloak.switchyard.proxy.ingestion.IngestionMetrics;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
 import org.keycloak.switchyard.proxy.queue.OutcomeCallbacks;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
-import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
 import org.keycloak.switchyard.proxy.queue.ShutdownReport;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
@@ -100,8 +99,6 @@ class RoleStartup {
     Instance<IngestionMetrics> ingestionMetrics;
     @Inject
     Instance<QueueMetrics> queueMetrics;
-    @Inject
-    Instance<ParkedKeyResync> parkedKeyResync;
     @Inject
     Instance<OutcomeLedger> outcomeLedger;
     @Inject
@@ -220,7 +217,6 @@ class RoleStartup {
         create(captureMonitor);
         create(ingestionMetrics);
         create(queueMetrics);
-        create(parkedKeyResync);
         create(stateMetrics);
         ControllerMetrics.register(registry, create(membership));
         create(cutover).start();

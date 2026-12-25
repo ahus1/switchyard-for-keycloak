@@ -8,9 +8,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Stream;
-import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.util.MultivaluedHashMap;
@@ -25,7 +23,6 @@ import org.keycloak.events.admin.OperationType;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
-import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
@@ -34,13 +31,11 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.StoredEventRef;
-import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
-import org.keycloak.switchyard.spi.ItemCipher;
 
 /** R-RSY-4 … R-RSY-6; the endpoint and its authorization are covered on the containers by {@code ResyncIT}. */
 class ResyncTest {
@@ -81,18 +76,6 @@ class ResyncTest {
                 Resync.validate(new ResyncRequest(null, null, null, null, List.of(new StoredEventRef(" ", 1L))), 2));
         assertEquals("the request names a stored event without an ID or time",
                 Resync.validate(new ResyncRequest(null, null, null, List.of(new StoredEventRef("e1", 0L)), null), 2));
-    }
-
-    @Test
-    void itemsOfAResyncAuthenticateWithTheEpochThatTheBatchNames() throws Exception {
-        ItemCipher cipher = new ItemCipher(new SecretKeySpec(new byte[32], "AES"));
-        StoredEvent event = new StoredEvent(new StoredEvent.Event("e1", 1000L, "LOGIN", "realm-1", null, null, null, null, null, null));
-        String epoch = UUID.randomUUID().toString();
-
-        SwitchyardBatch batch = Resync.batch(UUID.randomUUID(), cipher, ClusterName.BLUE, epoch, "realm", List.of(event), false);
-
-        assertEquals(epoch, batch.recordingEpoch());
-        assertEquals(event, cipher.open(batch, batch.items().get(0)));
     }
 
     @Test
