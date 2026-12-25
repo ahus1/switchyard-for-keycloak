@@ -11,7 +11,6 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
@@ -26,7 +25,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -148,60 +146,32 @@ class ResyncIT {
                 Arrays.stream(clientIds).map(clientId -> new ClientSessionSnapshot(clientId, null, null, now, now, Map.of())).toList(), offline);
     }
 
+    // R-RSY-1, R-RSY-2, D-383: the resync records its entries without waiting for the controller, and the outbox sends them once it runs
     @Test
-    void proxyRejectsAResyncFromTheInactiveCluster() {
-        TestUser user = createUser(environment.blueNode());
-        awaitDelivered();
-        String body = "{\"users\":[\"" + user.id() + "\"]}";
-
-        HttpResponse<String> fromGreen = environment.greenNode().admin().send("POST", RESYNC, body);
-        assertEquals(409, fromGreen.statusCode(), fromGreen.body());
-        assertTrue(fromGreen.body().contains("\"reason\"") && fromGreen.body().contains("\"next\""), fromGreen.body());
-    }
-
-    // R-RSY-2: unlike a captured batch, a resync fails when the guard times out
-    @Test
-    void resyncFailsWhileTheUsersRowStaysLocked() {
+    void resyncIsRecordedWhileTheControllerStallsAndSentOnceItRuns() {
         KeycloakNode blueNode = environment.blueNode();
-        TestUser user = createUser(blueNode);
-        awaitDelivered();
-        CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
-                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "4.2");
-        try {
-            HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
-            assertEquals(503, response.statusCode(), response.body());
-            assertTrue(response.body().contains("\"locked\""), response.body());
-        } finally {
-            lock.join();
-        }
-    }
-
-    // R-RSY-10, D-269: the resync waits for the proxy only as long as a live dispatch, so the user's live writes do not wait longer
-    @Test
-    void resyncAgainstAStalledProxyGivesUpWithinTheDispatchTimeout() {
-        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
         TestUser user = createUser(blueNode);
         awaitDelivered();
         String path = REALM_PATH + "/users/" + user.id();
+        apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null,
+                List.of(new UserUpsert(user.id(), null, null, null, "Stale", null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null)), null, null));
+        assertEquals("Stale", greenNode.admin().get(path).get("firstName").asText());
+
         environment.proxy().pause();
         try {
-            long start = System.nanoTime();
             HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
-            Duration took = Duration.ofNanos(System.nanoTime() - start);
-            assertEquals(502, response.statusCode(), response.body());
-            assertTrue(response.body().contains("request the resync again"), response.body());
-            // the tests' dispatch timeout is 2s; before R-RSY-10 the resync waited 10s
-            assertTrue(took.compareTo(Duration.ofSeconds(6)) < 0, "the resync took " + took);
-
-            ObjectNode representation = (ObjectNode) blueNode.admin().get(path);
-            representation.put("firstName", "Live");
-            blueNode.admin().put(path, representation);
-            assertEquals("Live", blueNode.admin().get(path).get("firstName").asText(), "the live write of the same user");
+            assertEquals(202, response.statusCode(), response.body());
+            // the user and its USER_SESSIONS
+            assertTrue(response.body().contains("\"recorded\":2"), response.body());
         } finally {
             environment.proxy().unpause();
             environment.proxy().awaitClockAgreement();
         }
         awaitDelivered();
+
+        assertEquals("Test", greenNode.admin().get(path).get("firstName").asText(), "the outbox sends the recorded resync once the controller runs");
     }
 
     @Test
@@ -225,9 +195,10 @@ class ResyncIT {
         }
     }
 
-    // R-RSY-8, D-228: the proxy's endpoint for parked keys, next to apply and behind the shared secret
+    // R-RSY-8, D-228, R-RSY-3: the proxy's endpoint for parked keys, next to apply and behind the shared secret; outside a resync of parked keys,
+    // which SpillIT runs, the controller refuses its batch
     @Test
-    void theProxysEndpointResyncsWithTheSharedSecret() {
+    void theProxysEndpointNeedsTheSharedSecretAndARunningParkedKeyResync() {
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         TestUser user = createUser(blueNode);
@@ -241,7 +212,11 @@ class ResyncIT {
         String body = "{\"users\":[\"" + user.id() + "\"]}";
         assertEquals(401, proxyResync(blueNode, "wrong-secret", body).statusCode());
         HttpResponse<String> response = proxyResync(blueNode, environment.secrets().switchyardSecret(), body);
-        assertEquals(202, response.statusCode(), response.body());
+        assertEquals(409, response.statusCode(), response.body());
+        assertTrue(response.body().contains("RESYNC_WRONG_MODE"), response.body());
+        assertEquals("Stale", greenNode.admin().get(path).get("firstName").asText());
+
+        assertEquals(202, blueNode.admin().send("POST", RESYNC, body).statusCode(), "the administrator's resync");
         awaitDelivered();
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 

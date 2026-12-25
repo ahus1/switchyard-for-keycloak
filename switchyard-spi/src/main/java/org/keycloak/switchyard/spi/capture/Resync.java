@@ -35,6 +35,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.StoredEventRef;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -42,14 +43,15 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.events.StoredEvents;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 
 /**
- * Builds a batch from the current state of the users, sessions, revoked tokens and stored events an administrator names, and sends it
- * to the proxy (R-RSY-1, R-RSY-2, R-RSY-4 … R-RSY-6).
+ * Reads the current state of the users, sessions, revoked tokens and stored events that a resync names: an administrator's resync records it in
+ * the outbox (R-RSY-1, R-RSY-2, D-383), and the controller's resync of parked keys sends it as a batch with the {@code resync} flag (R-RSY-7).
  */
 public final class Resync {
 
@@ -121,8 +123,67 @@ public final class Resync {
         return value == null || value.isBlank();
     }
 
+    /** Where a resync records its items: users and sessions as snapshots that the send reads again, the other items sealed as read (R-RSY-1). */
+    public interface Recorder {
+        void user(String realmId, String userId);
+
+        void session(String realmId, String userId, String sessionId, boolean offline);
+
+        void sealed(String realmId, SwitchyardPayload payload);
+    }
+
+    /** Records through the writer capture in the transaction of {@code session}. */
+    public static Recorder recorder(KeycloakSession session, WriterCapture writer) {
+        return new Recorder() {
+            @Override
+            public void user(String realmId, String userId) {
+                writer.user(session, realmId, userId);
+            }
+
+            @Override
+            public void session(String realmId, String userId, String sessionId, boolean offline) {
+                writer.session(session, realmId, userId, sessionId, offline);
+            }
+
+            @Override
+            public void sealed(String realmId, SwitchyardPayload payload) {
+                writer.sealed(session, realmId, payload);
+            }
+        };
+    }
+
     /**
-     * Reads and sends the batch under the guard; a validated request is expected (R-RSY-2).
+     * Records the current state that a validated request names in the request's transaction, without the guard, and returns the number of items
+     * (R-RSY-1, R-RSY-2, D-383); the outbox sends them like every recorded change.
+     */
+    public static int record(KeycloakSession session, RealmModel realm, Recorder recorder, ResyncRequest request) {
+        List<String> users = request.users() == null ? List.of() : request.users();
+        List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
+        List<SwitchyardPayload> items = read(session, realm, users, sessions, null);
+        addRevokedTokens(session, tokens(request), items);
+        if (!events(request).isEmpty() || !adminEvents(request).isEmpty()) {
+            items.addAll(storedEvents(session.getProvider(EventStoreProvider.class), realm.getId(), request));
+        }
+        record(realm.getId(), items, recorder);
+        LOG.infof("Resync in realm %s recorded %d entries", realm.getName(), items.size());
+        return items.size();
+    }
+
+    // a deletion is read again too, as the send reads a user without a row as its deletion
+    static void record(String realmId, List<SwitchyardPayload> items, Recorder recorder) {
+        for (SwitchyardPayload item : items) {
+            switch (item) {
+                case UserUpsert user -> recorder.user(realmId, user.userId());
+                case FederatedUserUpsert user -> recorder.user(realmId, user.userId());
+                case UserDelete user -> recorder.user(realmId, user.userId());
+                case SessionSync sync -> recorder.session(realmId, sync.userId(), sync.sessionId(), Boolean.TRUE.equals(sync.offline()));
+                default -> recorder.sealed(realmId, item);
+            }
+        }
+    }
+
+    /**
+     * Reads and sends the batch of the controller's resync of parked keys under the guard; a validated request is expected (R-RSY-7).
      */
     public static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
         Span span = Tracing.startDispatch(session);

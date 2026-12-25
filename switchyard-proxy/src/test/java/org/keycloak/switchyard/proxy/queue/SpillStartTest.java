@@ -125,9 +125,9 @@ class SpillStartTest {
         try (var files = Files.list(dir)) {
             assertEquals(List.of("other.txt"), files.map(f -> f.getFileName().toString()).toList());
         }
-        var warns = lines.stream().filter(l -> l.startsWith("ERROR ")).toList();
-        assertEquals(1, warns.size(), lines.toString());
-        assertTrue(warns.get(0).contains("4 parked keys"), warns.get(0));
+        var deleted = lines.stream().filter(l -> l.startsWith("INFO ") && l.contains("spill files of a previous run")).toList();
+        assertEquals(1, deleted.size(), lines.toString());
+        assertTrue(deleted.get(0).contains("4 parked keys") && deleted.get(0).contains("send them again"), deleted.get(0));
     }
 
     @Test

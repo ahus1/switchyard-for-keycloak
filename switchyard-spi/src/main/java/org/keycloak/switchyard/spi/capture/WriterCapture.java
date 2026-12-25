@@ -190,6 +190,13 @@ public final class WriterCapture {
         }
     }
 
+    /** A session that an administrator's resync names, read again when sent, so a session gone by then is sent as its logout (R-RSY-1). */
+    public void session(KeycloakSession session, String realmId, String userId, String sessionId, boolean offline) {
+        if (sessionId != null && !mirrored(session)) {
+            collector(source(session), session).snapshot(SessionSync.TYPE, realmId, userId, sessionId, offline);
+        }
+    }
+
     /** The sessions of a bulk refresh of their timestamps, which raises no row events. */
     public void sessionsRefreshed(KeycloakSession session, String realmId, Iterable<String> sessionIds, boolean offline) {
         if (mirrored(session)) {

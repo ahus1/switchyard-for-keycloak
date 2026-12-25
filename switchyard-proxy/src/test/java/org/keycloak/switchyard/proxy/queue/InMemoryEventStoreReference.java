@@ -680,10 +680,10 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
                 }
             }
             long inDelivery = queue.open.values().stream().filter(e -> e.claimed).count();
-            long protectedBatches = queue.open.values().stream().filter(e -> e.batch.attemptId() != null).count()
-                    + spill.spilled.values().stream().filter(Spilled::protectedBatch).count();
+            long echoes = queue.open.values().stream().filter(e -> e.batch.attemptId() == null).count()
+                    + spill.spilled.values().stream().filter(spilled -> !spilled.protectedBatch()).count();
             return Optional.of(new DiscardReport(queue.open.size(), inDelivery, spill.spilled.size(), queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys,
-                    protectedBatches));
+                    echoes));
         }
     }
 

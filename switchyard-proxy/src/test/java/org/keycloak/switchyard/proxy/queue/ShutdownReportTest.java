@@ -34,7 +34,7 @@ class ShutdownReportTest {
 
     // R-PRX-52
     @Test
-    void warnsAboutShuttingDownWhileTheClustersRecordEvenWithAnEmptyQueue() {
+    void notesShuttingDownWhileTheClustersRecordEvenWithAnEmptyQueue() {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         StateStore states = states();
         assertTrue(new ShutdownReport(store, states).recordingLine().isEmpty());
@@ -43,13 +43,13 @@ class ShutdownReportTest {
         states.setCapture(CaptureState.RECORDING, "test");
         var report = new ShutdownReport(store, states);
         assertEquals(List.of(), report.discardLines());
-        assertEquals("The proxy shuts down while the clusters record; changes they capture until a proxy runs again do not reach the peer cluster",
+        assertEquals("The controller shuts down while the clusters record; they keep the changes that need it in their outboxes and send them once a controller runs again",
                 report.recordingLine().orElseThrow());
     }
 
-    // R-LOG-10: a discarded queue is lost work for the operator; the recording-only notice needs none
+    // R-LOG-10, R-DLV-9: nothing in a discarded queue is lost, so neither line asks the operator to act
     @Test
-    void theDiscardedQueueLogsAtErrorAndTheRecordingNoticeAtWarn(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+    void theDiscardedQueueAndTheRecordingNoticeLogAtInfo(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         var levels = new java.util.ArrayList<java.util.logging.Level>();
         var logger = java.util.logging.Logger.getLogger(ShutdownReport.class.getName());
         var handler = new java.util.logging.Handler() {
@@ -76,7 +76,7 @@ class ShutdownReportTest {
             StateStore states = states();
             states.setCapture(CaptureState.RECORDING, "test");
             new ShutdownReport(store, states).onShutdown();
-            assertEquals(List.of(java.util.logging.Level.SEVERE, java.util.logging.Level.WARNING), levels);
+            assertEquals(List.of(java.util.logging.Level.INFO, java.util.logging.Level.INFO), levels);
         } finally {
             logger.removeHandler(handler);
             store.close();
@@ -103,8 +103,8 @@ class ShutdownReportTest {
             assertEquals(1, lines.size());
             assertTrue(lines.getFirst().startsWith("Shutdown discards the queue of GREEN: 3 batches in memory, 1 of them in delivery, and 2 spilled batches, of 500 bytes, seqId 1 to 5, "
                     + "the oldest queued at "), lines.getFirst());
-            assertTrue(lines.getFirst().endsWith(", and 1 parked keys; they are lost, so clone the database of BLUE again "
-                    + "or resync the users who changed since then"), lines.getFirst());
+            assertTrue(lines.getFirst().endsWith(", and 1 parked keys; the clusters keep these changes in their outboxes and send them again to the next controller, "
+                    + "apart from 5 echoes of sign-outs and deletions that GREEN already holds"), lines.getFirst());
         } finally {
             store.close();
         }
@@ -129,15 +129,15 @@ class ShutdownReportTest {
         assertEquals(1, lines.size());
         assertTrue(lines.getFirst().startsWith("Shutdown discards the queue of GREEN: 2 batches in memory, 1 of them in delivery, and 0 spilled batches, of "), lines.getFirst());
         assertTrue(lines.getFirst().contains("seqId 1 to 2"), lines.getFirst());
-        assertTrue(lines.getFirst().contains(", and 0 parked keys; they are lost, so clone the database of BLUE again"), lines.getFirst());
+        assertTrue(lines.getFirst().contains(", and 0 parked keys; the clusters keep these changes"), lines.getFirst());
         assertFalse(lines.getFirst().contains("secret"), lines.getFirst());
         assertFalse(lines.getFirst().contains(id.toString()), lines.getFirst());
         assertFalse(lines.getFirst().contains("to resync, send"), lines.getFirst());
     }
 
-    // R-DLV-9: a batch with an attempt is not lost, as its source keeps its obligations and sends them again to the next controller
+    // R-DLV-9, L-56: a batch with an attempt comes back from its source; an echo, which has none, repeats what its target already holds
     @Test
-    void separatesTheBatchesWhoseSourcesSendThemAgainFromTheLostOnes(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+    void countsTheEchoesApartFromTheBatchesTheirSourcesSendAgain(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         var store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
         try {
             var report = new ShutdownReport(store, states());
@@ -146,16 +146,13 @@ class ShutdownReportTest {
                 store.store(OutcomeLedgerTest.attempt(InMemoryEventStoreTest.itemBatch(ClusterName.BLUE, InMemoryEventStoreTest.upsert("u" + i)), UUID.randomUUID(), "o" + i),
                         100, limits, false);
             }
-            assertEquals(List.of(true), report.discards().stream().map(ShutdownReport.Discard::recoverable).toList());
-            assertTrue(report.discardLines().getFirst().endsWith("; all of them carry an attempt, so their sources send them again to the next controller"),
+            assertTrue(report.discardLines().getFirst().endsWith("; the clusters keep these changes in their outboxes and send them again to the next controller"),
                     report.discardLines().getFirst());
 
-            store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "plain"), 100, limits, false);
+            store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "echo"), 100, limits, false);
 
-            var mixed = report.discards().getFirst();
-            assertFalse(mixed.recoverable());
-            assertTrue(mixed.text().endsWith("; 4 of them carry an attempt, so their sources send them again to the next controller, but the other 1 batches and the parked keys "
-                    + "are lost, so clone the database of BLUE again or resync the users who changed since then"), mixed.text());
+            assertTrue(report.discardLines().getFirst().endsWith("send them again to the next controller, apart from 1 echoes of sign-outs and deletions that GREEN already holds"),
+                    report.discardLines().getFirst());
         } finally {
             store.close();
         }

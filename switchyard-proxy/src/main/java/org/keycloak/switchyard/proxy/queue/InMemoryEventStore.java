@@ -997,9 +997,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 to = to == null ? lastSpilledSeqId(spill) : Math.max(to, lastSpilledSeqId(spill));
                 oldest = oldest == null || first.acceptedAt().isBefore(oldest) ? first.acceptedAt() : oldest;
             }
-            long protectedBatches = spill.protectedCount + queue.open.values().stream().filter(entry -> entry.batch.attemptId() != null).count();
+            // an echo is the only batch without an attempt (R-PRX-27)
+            long echoes = spill.spilledCount - spill.protectedCount + queue.open.values().stream().filter(entry -> entry.batch.attemptId() == null).count();
             return Optional.of(new DiscardReport(inMemory, queue.inFlightCount, spill.spilledCount, queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys,
-                    protectedBatches));
+                    echoes));
         }
     }
 

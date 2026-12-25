@@ -139,7 +139,7 @@ The extension adds these endpoints to each cluster; reach them on the internal n
 
 | Endpoint | Purpose | Answers |
 |---|---|---|
-| `POST /admin/realms/<realm>/switchyard/resync` | An administrator resends users, sessions, revoked tokens and stored events, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). | See the next table. |
+| `POST /admin/realms/<realm>/switchyard/resync` | An administrator records users, sessions, revoked tokens and stored events in the cluster's outbox, which sends them again, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). | See the next table. |
 | `GET /admin/realms/<realm>/switchyard/outbox` | An administrator with `manage-users` in the realm lists the cluster's outbox entries of the realm, the changes that wait to be sent and the dead letters, oldest first, with the entity, the type, the attempts, the last error and the times, never the data; `max`, at most 1000, sets how many, 100 by default. | `200` with `pending`, `deadLetters` and `truncated`, which is `true` when there may be more; `401` and `403` as for the resync; `503` when the extension is not configured. |
 | `POST /admin/realms/<realm>/switchyard/outbox/requeue` | Makes the entries that `id` names, repeated for more than one, or with `all=true` every dead letter of the realm, wait to be sent again, with their retry time restarted. | `200` with `requeued`, the number of entries; `400` unless the request names entries or `all=true`, not both; the other answers as for the list. |
 | `DELETE /admin/realms/<realm>/switchyard/outbox` | Removes the entries that `id` names, or with `all=true` every dead letter of the realm, which the other cluster then never receives. | `200` with `removed`, the number of entries; the other answers as for the requeue. |
@@ -148,12 +148,11 @@ The resync endpoint answers:
 
 | Response | Meaning |
 |---|---|
-| `202` | The controller accepted the resync; the body shows its `seqId` and its `outcome`: `applied` on the other cluster, `queued` for later delivery, or `failed` as not applicable there. |
+| `202` | The extension recorded the resync in the cluster's outbox; the body shows the number of entries it `recorded`, and the outbox sends them like every other change. |
 | `400` | The body is not a valid resync request. |
 | `401`, `403` | The token is missing or expired, or the administrator lacks `manage-users` in the realm. |
-| `409` | The controller refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, Switchyard sleeps on this node. |
-| `502` | The extension could not reach the controller, or the controller did not answer within the dispatch timeout; try again. |
-| `503` | The extension is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
+| `409` | With the error `sleeping`, Switchyard sleeps on this node and records nothing. |
+| `503` | The extension is not configured on this cluster. |
 
 ### Internal to Switchyard
 
@@ -183,7 +182,7 @@ A refused write on the public listener is the exception: its caller learns only 
 
 | Code | Reason | Fix |
 |---|---|---|
-| `RESYNC_WRONG_MODE` | `a resync batch from BLUE is accepted only in mode BLUE, the mode is …` | Resync from the cluster that the mode routes to, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
+| `RESYNC_WRONG_MODE` | `a resync batch from BLUE is accepted only while the controller resyncs its parked keys` | None, if the resync of the cluster's parked keys has ended; otherwise check that the cluster runs the controller's Switchyard release. |
 | `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Request the other cluster's mode: from `BLUE` request `GREEN`, from `GREEN` request `BLUE`; while a switch drains, request its target or the mode it left. |
 | `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …`, or `cluster GREEN did not answer the entry: …` when it did not answer the switch's cut within the entry step's 10 seconds. | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
 | `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING`; for a request that starts a switch also `no recording epoch is established`, or `cluster GREEN does not record the established epoch`, when the cluster refuses the switch's cut. | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval, or until all nodes of the cluster record. |
@@ -611,11 +610,11 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `The resync of parked keys of cluster … failed with …, retrying in … ms` | Check that the cluster is up and that it runs the same Switchyard release; the proxy retries. |
 | `Gave up resyncing parked keys of cluster … after … with …: realm …, users […], sessions […]; its outbox keeps their entries as dead letters` | Fix the cause, then [requeue](operations.md#dead-letters) the dead letters in the outbox of the cluster the line names. |
 | `USER_DELETE forwarded from cluster …, which is behind its spill, and it cannot be undone: batch …, realm …, user …` | Find the workflow or client that deleted the user on that cluster and stop it, see [While a cluster is behind its spill](operations.md#while-a-cluster-is-behind-its-spill). |
-| `Shutdown discards the queue of …: … batches in memory, … of them in delivery, and … spilled batches, of … bytes, seqId …, the oldest queued at …, and … parked keys; …` | Clone the database of the other cluster again, or resync the users who changed since the oldest was queued, by their IDs, see [After a controller restart](operations.md#after-a-controller-restart). |
-| `Deleted … spill files of a previous run from …, with … parked keys among them; …` | As for the shutdown line; the proxy deletes them at each start. |
+| `Shutdown discards the queue of …: … batches in memory, … of them in delivery, and … spilled batches, of … bytes, seqId …, the oldest queued at …, and … parked keys; …` | None: the clusters send these changes again to the next controller, see [After a controller restart](operations.md#after-a-controller-restart). |
+| `Deleted … spill files of a previous run from …, with … parked keys among them; …` | None: the controller deletes them at each start, and the clusters send their changes again. |
 | `The spill directory … has … bytes of free space, below switchyard.queue.max-size of … bytes; …` | Give the spill directory a larger volume, see [Memory and disk](operations.md#memory-and-disk). |
 | `The proxy cannot use the spill directory …: …; the proxy refuses to start, …` | Give the controller a directory it can write, or set `switchyard.queue.spill-directory` to an empty value to turn the spill off. |
-| `The proxy shuts down while the clusters record; …` | Start the proxy again soon; the clusters keep their changes in their outboxes meanwhile. |
+| `The controller shuts down while the clusters record; …` | Start the controller again soon; the clusters keep their changes in their outboxes meanwhile. |
 | `The state file … says that a cluster records; this is expected only after a restart of the single controller, …` | None after a restart of the controller; otherwise check that no other controller runs on the same clusters. |
 | `The nodes of cluster … report the capture state …, but the state file of the controller says …; …` | Check that no other controller runs on the same clusters; the controller pushes its own state. |
 | `Cutover by … refused: … -> …: …; the previous mode stays`, `Capture change by … refused: … -> …: …; the previous state stays` or `Timeline clearing by … refused: …; the timeline stays` | Make the state directory writable and request the change again. |

@@ -23,10 +23,11 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Resync;
 import org.keycloak.switchyard.spi.outbox.OutboxAdministration;
+import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 import org.keycloak.switchyard.spi.store.StoreOutboxAdministration;
 
 /**
- * {@code POST /admin/realms/{realm}/switchyard/resync}: sends the current state of the named users and sessions (R-RSY-1 … R-RSY-4);
+ * {@code POST /admin/realms/{realm}/switchyard/resync}: records the current state of the named users and sessions in the outbox (R-RSY-1 … R-RSY-4);
  * the proxy's resync of parked keys shares its handling through {@link #handle} (R-RSY-8); {@code outbox} holds the administrator's calls on
  * the outbox (R-APL-33).
  */
@@ -71,7 +72,8 @@ public final class ResyncResource {
     }
 
     /**
-     * Sends the current state that the body names, for the administrator's endpoint and for the proxy's (R-RSY-1, R-RSY-8).
+     * Records the current state that the body names in the outbox for the administrator's endpoint, answering {@code 202} with the number of
+     * entries (R-RSY-1, D-383), and sends it for the proxy's resync of parked keys (R-RSY-7, R-RSY-8).
      * For the proxy, a request over the maximum answers {@code 400} with the code {@code too_many} and the maximum, so it can send smaller ones (D-228).
      */
     public static Response handle(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
@@ -80,6 +82,17 @@ public final class ResyncResource {
     }
 
     static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
+        return outcome(session, realm, dispatcher, maxEntries, body, proxy, request -> Resync.record(session, realm,
+                Resync.recorder(session, SwitchyardSingleUseObjectProviderFactory.writer(session.getKeycloakSessionFactory())), request));
+    }
+
+    /** Records an administrator's validated request in the request's transaction and returns the number of entries. */
+    interface Recording {
+        int record(ResyncRequest request);
+    }
+
+    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy,
+            Recording recording) {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
         }
@@ -100,7 +113,10 @@ public final class ResyncResource {
         if (problem != null) {
             return error(400, "invalid_request", problem);
         }
-        return Resync.send(session, realm, dispatcher.get(), request);
+        if (proxy) {
+            return Resync.send(session, realm, dispatcher.get(), request);
+        }
+        return json(202, Map.of("recorded", recording.record(request)));
     }
 
     private static Resync.Outcome error(int status, String error, String reason) {

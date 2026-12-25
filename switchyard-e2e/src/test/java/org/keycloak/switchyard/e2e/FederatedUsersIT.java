@@ -324,15 +324,21 @@ class FederatedUsersIT {
 
     /**
      * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
-     * proxy's log; a graceful shutdown counts the batches it discards (R-DLV-9), and BLUE sends the discarded change again without a resync
-     * (R-SPI-103, R-SPI-104, R-TST-31). ItemCipherTest shows that the item's body hides it.
+     * proxy's log; a graceful shutdown counts the batches it discards at INFO, as nothing is lost (R-DLV-9), and BLUE sends the discarded change
+     * and the discarded administrator's resync again (R-SPI-103, R-SPI-104, R-TST-31, R-RSY-1). ItemCipherTest shows that the item's body hides it.
      */
     @Test
     void queuedBatchShowsNoCredentialMaterialAndItsDiscardedChangeComesBack() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
+        TestUser stale = createUser(blue);
         awaitDelivered();
+        String stalePath = REALM_PATH + "/users/" + stale.id();
+        apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(stale.id()), List.of(), null,
+                List.of(new UserUpsert(stale.id(), null, null, null, "Stale", null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null)), null, null));
+        assertEquals("Stale", green.admin().get(stalePath).get("firstName").asText());
         String password = "pw-" + UUID.randomUUID();
         green.pause();
         try {
@@ -344,6 +350,8 @@ class FederatedUsersIT {
             blue.admin().put(REALM_PATH + "/users/" + user.id() + "/reset-password", Map.of("type", "password", "value", password, "temporary", false));
             Await.until(SharedEnvironment.TIMEOUT, "the password change queued for GREEN",
                     () -> environment.proxy().status().get("targets").get("GREEN").get("pending").asLong() > 0);
+            assertEquals(202, blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + stale.id() + "\"]}").statusCode(),
+                    "the administrator's resync, queued for the paused GREEN");
             String hash = JSON.readTree(environment.queryBlueDatabase("SELECT secret_data FROM credential WHERE user_id = '" + user.id()
                     + "' AND type = 'password'").trim()).get("value").asText();
 
@@ -358,6 +366,8 @@ class FederatedUsersIT {
             // The delivery can time out between observing it in flight and the shutdown report.
             assertTrue(Long.parseLong(counts.group(2)) <= Long.parseLong(counts.group(1)), "the count in delivery: " + line);
             assertFalse(line.contains(user.id()), "the line names no user: " + line);
+            assertTrue(line.matches(".* INFO .*"), "nothing is lost, so the line is INFO: " + line);
+            assertFalse(line.contains("lost"), line);
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
             Await.until(SharedEnvironment.TIMEOUT, "the discarded password change on GREEN", () -> {
@@ -368,6 +378,8 @@ class FederatedUsersIT {
                     return false;
                 }
             });
+            Await.until(SharedEnvironment.TIMEOUT, "the discarded resync on GREEN",
+                    () -> "Test".equals(green.admin().get(stalePath).get("firstName").asText()));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         } finally {

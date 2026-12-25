@@ -287,22 +287,20 @@ class IngestionTest {
         }
     }
 
+    // R-RSY-3: an administrator's resync is recorded, so a flagged batch is no longer accepted in any mode without a parked-key resync (D-383)
     @Test
-    void acceptsAResyncBatchOnlyInTheModeOfItsSource() throws Exception {
+    void refusesAResyncBatchInEveryModeWhileNoParkedKeysResync() throws Exception {
         try {
             for (Mode mode : Mode.values()) {
                 for (ClusterName source : ClusterName.values()) {
                     assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
                     long before = pending(source.peer());
-                    boolean allowed = mode.name().equals(source.name());
 
                     var response = post(SECRET, envelope(source, true));
 
-                    assertEquals(allowed ? 202 : 409, response.statusCode(), mode + " " + source);
-                    if (!allowed) {
-                        Refusals.assertRefusal(response, 409, StatusCode.RESYNC_WRONG_MODE, "is accepted only in mode " + source, "resync again once the mode is " + source);
-                    }
-                    assertEquals(allowed ? before + 1 : before, pending(source.peer()), mode + " " + source);
+                    Refusals.assertRefusal(response, 409, StatusCode.RESYNC_WRONG_MODE, "is accepted only while the controller resyncs its parked keys",
+                            "nothing, if the resync of its parked keys has ended");
+                    assertEquals(before, pending(source.peer()), mode + " " + source);
                 }
             }
         } finally {

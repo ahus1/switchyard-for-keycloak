@@ -8,14 +8,19 @@ import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.capture.CaptureStates;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
@@ -35,6 +40,35 @@ class ResyncResourceTest {
         assertEquals(503, flagged.status());
         assertTrue(flagged.body().contains("\"locked\""), flagged.body());
         assertEquals(flagged, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, UNFLAGGED, true));
+    }
+
+    // R-RSY-1, R-RSY-4, D-383: the administrator's resync records its entries and answers with their number; a refused request records nothing
+    @Test
+    void anAdministratorsResyncAnswersWithTheNumberItRecordedAndARefusalRecordsNothing() {
+        List<ResyncRequest> recorded = new ArrayList<>();
+        ResyncResource.Recording recording = request -> {
+            recorded.add(request);
+            return 3;
+        };
+
+        Resync.Outcome outcome = ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, UNFLAGGED, false, recording);
+
+        assertEquals(202, outcome.status());
+        assertEquals("{\"recorded\":3}", outcome.body());
+        assertEquals(List.of("u1"), recorded.getFirst().users());
+
+        byte[] tooMany = ("{\"users\":[" + IntStream.range(0, 101).mapToObj(i -> "\"u" + i + "\"").collect(Collectors.joining(",")) + "]}")
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, tooMany, false, recording).status());
+        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, "{\"users\":[]}".getBytes(StandardCharsets.UTF_8), false,
+                recording).status());
+        Dispatcher sleeping = dispatcher();
+        CaptureStates.sleeping(sleeping);
+        Resync.Outcome refused = ResyncResource.outcome(null, realm(), Optional.of(sleeping), 100, UNFLAGGED, false, recording);
+        assertEquals(409, refused.status());
+        assertTrue(refused.body().contains("\"sleeping\""), refused.body());
+        assertEquals(503, ResyncResource.outcome(null, realm(), Optional.empty(), 100, UNFLAGGED, false, recording).status());
+        assertEquals(1, recorded.size(), "only the accepted request records");
     }
 
     // a guard whose lock always times out, so a send answers as today's resync does without touching the database

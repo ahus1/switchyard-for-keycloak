@@ -179,7 +179,7 @@ What the operator does by hand is to handle a [dead letter](#dead-letters) of th
 | The [hold](#the-hold) | Proxy | `switchyard.hold.timeout`, `2s` by default, and a limit on held requests | The proxy forwards the request. | The request may find the old state, for example a refresh that fails or a session that still works once after its sign-out. | Automatically, once the batch is delivered; a user whose refresh failed signs in again. |
 | Delivery retries | Controller | `switchyard.delivery.max-retry-time`, `5m` by default, while the cluster is ready | The controller marks the batch failed, lists it in the status, delivers the later batches of the same users, and reports the failure to the source, whose outbox keeps the change as a dead letter. | The other cluster misses the change until the dead letter is requeued; a switch that leaves the source waits for it. | By the operator, who fixes the cause and requeues the dead letter, or by the next change of the same user or session. |
 | The queue | Controller | `switchyard.queue.max-size` per cluster, and a window of attempts per source whose outcome the controller has not reported yet | The controller answers `503`, and the source's outbox sends the batch again with backoff. | The change arrives late. | Automatically, by the outbox. |
-| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late; a resync that an administrator requested and the parked keys are lost. <!-- L-4 --> | Automatically, by the outboxes; a lost resync by the operator, see [After a controller restart](operations.md#after-a-controller-restart). |
+| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late, an administrator's resync and the parked keys' changes included. <!-- L-4 --> | Automatically, by the outboxes, see [After a controller restart](operations.md#after-a-controller-restart). |
 | The entry step of a switch | Controller | 10 seconds for the queue of the drained-to cluster, for the nodes' handover to the proxy route on the direct route, and for the controller's queue to accept each source's [cut](#the-cut-of-a-switch); `switchyard.drain.max-backlog` for the size of an outbox | The controller refuses the switch and keeps its mode and the route. | The switch waits; no user notices. | By the operator, who requests the switch again. |
 | The closing step's check of the drained-from cluster | Controller | None: neither `force` nor the drain's deadline ends it | The switch waits in its closing step until the controller's queue has accepted the drained-from cluster's [cut](#the-cut-of-a-switch). | The switch takes longer; users are served by the drained-to cluster. | By the operator, who fixes a failing delivery and requeues its dead letters, or returns to the mode the switch came from. |
 | A sign-out while draining | Controller | None | The controller sends the sign-out back to the cluster it came from, after the batches queued there. | A session that the user started on that cluster at the same moment is removed too. | By the user, who signs in again; this errs on the side of security. |
@@ -263,7 +263,7 @@ Each group is rescheduled only if nothing changed it since it was read, and keep
 ### Receipts at the target
 
 The target inserts a receipt for each obligation in the transaction that applies it, and skips the items whose receipt exists already, so a group that arrives twice, for example after a lost answer, is applied once. <!-- R-APL-38 -->
-A resync's batches carry no obligations and get no receipts.
+The batches of the controller's resync of parked keys carry no obligations and get no receipts; an administrator's resync records ordinary obligations, which do. <!-- D-383 -->
 
 ### Dead letters
 
@@ -551,7 +551,7 @@ The controller therefore splits what a cluster behind its spill sends, by the [k
 - changed single-use records are dropped, as their keys reach the controller only hashed and cannot be resynced.
 
 Once the cluster has caught up, the controller reads the parked keys in order and asks the cluster's extension to resync them, per realm, one request of at most 100 keys at a time, through the extension's resync endpoint, with the shared secret. <!-- D-227 D-228 -->
-The extension reads the current state under the race guard, as for an administrator's resync, and sends it as ordinary batches for the other cluster.
+The extension reads the current state under the race guard, as the outbox does when it sends a recorded change, and sends it as ordinary batches for the other cluster.
 A cutover waits until no cluster spills, has parked keys or runs their resync.
 
 ## Routing
