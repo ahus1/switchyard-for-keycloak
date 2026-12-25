@@ -9,14 +9,6 @@ Each entry links to the [known limitation](../.spec/known-limitations.md) or the
 Tell us which Keycloak versions you upgraded from and to, on which database and platform, and whether you rolled back.
 Switchyard's CI tests the [supported upgrade paths](operations.md#supported-versions) every night, and the paths you use tell us which ones to add or keep.
 
-## Is a lost queue on a controller restart acceptable?
-
-Today a restart of the controller loses the changes queued for the other cluster until you resync them, and you [size the queue](operations.md#size-the-queue) for the time the clone and the start of the new cluster take (see the [known limitations](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-4 -->
-The queue spills to local files beyond its memory, so a long build of the new cluster costs disk instead of memory, but the files do not survive a restart.
-Tell us whether a queue that survives a restart matters for you, how long your clone and the start of the new cluster take, and whether the defaults, `64M` in memory and `2G` in all, fit that time.
-A graceful stop logs how many batches each cluster loses and the time the oldest was queued, but not which users they changed. <!-- R-DLV-9, D-286 -->
-If you had to resync after a stop while `GREEN` served, tell us whether you found the users who changed since then, and how.
-
 ## Would you try a new version on part of the traffic first?
 
 Canary routing would send chosen traffic, by client IP address, a cookie, a user or a session, to the new cluster before the switch, while the rest stays on the old one (roadmap: [canary routing](../.spec/roadmap.md#not-scheduled), [012](../.spec/specs/012-canary/spec.md)).

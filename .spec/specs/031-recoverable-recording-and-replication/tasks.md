@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-439, the maintainer's acceptance, with the controller parts the outbox makes unnecessary and the missing status reason for a standby cloned before the clone-ready marker.
+Next: T-447 to T-450, which the maintainer asked for before acceptance: the status reason for a standby that is not eligible, the removal of the direct-send counts, of the shutdown report, and (T-450) of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -338,15 +338,39 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-437, T-444, T-445 and T-446.
   Outcome: the guide sizes the outbox and receipts from measured figures, rebuilds a standby within the cycle and checks the clone point on every database, and the examples wait for `cloneReady` before they clone.
 
+- [ ] **T-447 Show a standby that is not eligible.**
+  Show a cluster that records the established epoch without the active source's clone-ready marker as `STANDBY_NOT_ELIGIBLE`, with the remedy to rebuild it, in the status JSON, the status page and the next switch's blockers (`R-STA-48`); update the reference, the operations guide and the release notes.
+  Done when: a controller test shows the code for a standby without the marker or with another one, and none for an eligible standby or one of another epoch, and the proxy's module verify passes.
+  Prerequisites: T-438.
+  Outcome:
+
+- [ ] **T-448 Drop the direct-send counts.**
+  Remove the extension's direct send counts by origin and outcome, their field in the node report, the controller's accumulated totals, their status fields and page, the metric and any dashboard panel or alert (`R-SPI-95`, `R-STA-34`, `R-MET-32` withdrawn, `R-CAP-20` restated); update the reference, the observability guide, the code map and the release notes.
+  Done when: no code, test or user document names the counts, and the module verifies of the common, extension and controller modules pass.
+  Prerequisites: T-447.
+  Outcome:
+
+- [ ] **T-449 Remove the shutdown report.**
+  Remove `ShutdownReport`, the store's discard summary and its tests, and log at `INFO` when each role completes its graceful shutdown (`R-DLV-9` withdrawn, `R-PRX-52`, `R-LOG-11`, `R-DOC-26` restated); update the end-to-end tests that read the report's line, the operations guide, the code map, `docs/feedback.md` and the release notes.
+  Done when: a test shows the completion line of each role, the controller's module verify passes, and the end-to-end tests that used the report pass.
+  Prerequisites: T-448.
+  Outcome:
+
+- [ ] **T-450 Drop the log line of a batch answered before it was applied.**
+  Remove the controller's `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, and what only it uses (`R-PRX-114`, `R-LOG-14` restated); update the reference, the operations guide and the release notes.
+  Done when: no code, test or user document names the line, and the controller's module verify passes.
+  Prerequisites: T-449.
+  Outcome:
+
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-438.
+  Prerequisites: T-450.
 
 - [ ] **T-440 Fold the accepted feature into living capabilities.**
   Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.
-  Narrow `L-4` and `L-31`, retire `L-47` and verify the revised remedies for `L-32` and `L-50`.
+  Verify the retired `L-4`, `L-17`, `L-31` and `L-47` and verify the revised remedies for `L-32` and `L-50`.
   Retire `L-17`: a single-use record that could not be delivered now waits in its source's outbox, sealed, and goes again after a controller restart or a requeue of its dead letter, so no resync needs to find it by its hash; restate the operations guide and the threat model so that only a removed dead letter loses the record, and leave the drop behind a spill to `L-40`.
   Drop `L-4` from the README's limitations, as the sources send queued changes again after a controller restart, and change its introduction from five to the four that remain.
   Drop the operations guide's section on refresh token rotation and the PRFAQ's sentence on it, and restate `R-DOC-1` without it: rotation just works, as the session carries its state and the outbox no longer loses an update, so the section's caveat about a lost update no longer applies; the constitution's note (`CA-13`) and `R-TST-13` stay.

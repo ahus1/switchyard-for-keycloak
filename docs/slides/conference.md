@@ -637,9 +637,9 @@ section: Fit
 <!--
 Frozen: Switchyard syncs users and sessions, not the configuration; the proxy refuses edits to realm settings, clients, roles, groups, organizations, identity providers and flows while it records.
 Not synced: user-managed access and workflow state; scheduled workflow steps may run twice or be missed after a switch.
-Several public proxies can serve while Switchyard records; keep the controller available during a switch, as it coordinates the proxies and their holds and can lose its queue on restart.
+Several public proxies can serve while Switchyard records; keep the controller available during a switch, as it coordinates the proxies and their holds; a restart loses no change, as the clusters send them again from their outboxes.
 Needs: the Switchyard extension in each Keycloak of both clusters; GREEN starts from a clone of BLUE's database taken after BLUE records; browsers, applications and admins all go through the proxy; users change through Keycloak, its APIs and its user federations, not directly in the database, and periodic LDAP syncs run only on the active cluster.
-Not multi-region: each change reaches the other cluster before the request completes; not permanent: it runs for an upgrade; not active-active: each user is served by one cluster at a time.
+Not multi-region: one cluster serves at a time, and around a switch each change waits for the controller; not permanent: it runs for an upgrade; not active-active: each user is served by one cluster at a time.
 Supported: Keycloak 26.6, 26.7 and 26.8, each path tested every night.
 
 ***
