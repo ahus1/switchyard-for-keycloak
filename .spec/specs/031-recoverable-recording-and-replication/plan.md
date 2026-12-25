@@ -1,6 +1,6 @@
 # 031 Recoverable recording and replication: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements the [accepted specification](spec.md) for Switchyard for Keycloak under the [constitution](../../constitution.md).
 The source database owns outstanding work, the destination database owns receipts and the single controller owns sequencing, not durability.
@@ -1137,6 +1137,28 @@ Tests:
 The reference, the operations guide, the architecture guide and the release notes follow.
 
 Results: the controller's module verify passes (3:38 min), the extension's (0:22 min); `dev/ci.sh compose` passes with its route switch (2:13 min); `dev/ci.sh lint docs` and `CheckIds` pass.
+
+### T-440 Fold the feature into the capabilities
+
+The capability files hold 031's added, restated and withdrawn requirements, with their verification; the decisions that shaped one requirement moved into it as its why, and `D-369`, `D-376` and `D-378`, which span requirements, joined the decision log.
+`L-4`, `L-17`, `L-31`, `L-40`, `L-47` and `L-50` are retired, `L-32` has its revised remedy and `L-41` is narrowed to a delay.
+
+The fold also restated or withdrew requirements that 031 made false without its spec naming them, each marked with a note that the fold caught it:
+
+- capture: the event-based session capture (`R-SPI-1` to `R-SPI-3`, `R-SPI-20` to `R-SPI-27`, `R-SPI-33`, `R-SPI-51`, `R-SPI-52`, `R-SPI-98`, `R-SPI-100`), now row writes (`D-369`), the 026 outbox (`R-SPI-73` to `R-SPI-86`) and `R-CAP-15`;
+- delivery and apply: the key file (`R-PRX-71`, `R-PRX-76`, `R-PRX-77`, `R-PRX-99`), a lost spill (`R-PRX-36`, `R-PRX-108`), resync bodies (`R-PRX-86`), `R-PRX-85`, `R-RSY-8` and `R-SPI-5`;
+- status, observability and docs: a restart or a lost queue that loses changes (`R-STA-2`, `R-STA-22`, `R-STA-25`, `R-MET-22`, `R-MET-26`, `R-MET-27`, `R-DOC-27`, `R-DOC-36`, `R-DOC-53`, `R-DOC-56` to `R-DOC-58`);
+- configuration: `R-CFG-21` for `switchyard.drain.max-backlog`, which the spec had left out.
+
+The user docs and examples follow: the operations guide's section on refresh token rotation and the PRFAQ's sentence on it are gone, the reference lists the endpoints that the controller calls (`clone-barrier`, `clone-marker`, `cut`) and the threat model their trust paths, and the alert `SwitchyardControllerRestarted`, the reference's `lastStopGraceful`, `TM-24` and the Kubernetes example no longer say that a restart loses changes.
+The outbox list no longer shows an attempt count, which the outbox of 031 does not keep.
+The release notes follow the template: highlights with titles, the actions before an upgrade, including the endpoints to allow, and the lines grouped by persona; lines on internal answers and log lines without an effect for operators are gone.
+The roadmap drops ideas that the controller's split and the outbox made obsolete and joins the two ideas for convergence while draining.
+The Kubernetes example's CI wakes again while the answer is `CLOCK_DIFFERS`, as a late first report of a node refuses the wake until its next report (`R-PRE-17`); CI saw a 2-second difference between two Pods on one node.
+
+Gaps recorded in the verification: no end-to-end step changes data on a 26.6 source while the controller's epoch is unknown (`R-TST-31`), and no test reads the measured lock wait (`R-MET-7`).
+
+Results: `java .github/scripts/CheckIds.java` passes; `dev/ci.sh lint docs` passes; `dev/ci.sh kubernetes` passes in 7:51; the full `./mvnw -B verify` passes in 11:58 (proxy 3:01, end-to-end 8:25), above the budget of 7:30, slowest `ApplyIT` 98 s and `SandboxIT` 93 s.
 
 ## Design
 

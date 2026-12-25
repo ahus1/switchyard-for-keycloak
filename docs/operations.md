@@ -306,12 +306,6 @@ When a cluster runs far from the controller, as in a switchover between regions,
 Measure the round trip from a node of each cluster to the controller's regular port, for example with `curl -w '%{time_total}'`, and add a margin.
 Each Keycloak request that changes users or sessions waits up to the dispatch timeout after its commit, and a dispatch that runs out of time leaves the change in the [outbox](#the-outbox), which sends it later, so a short timeout delays changes and a long one delays requests.
 
-### Refresh token rotation
-
-Refresh token rotation (**Revoke Refresh Token** in the realm's token settings) can stay on.
-Switchyard copies its state with the session to the other cluster, so it behaves as on a single cluster.
-If an update is lost, the other cluster accepts the previous refresh token once more until the next refresh of that client session reaches it, or until you resync the session.
-
 ## Install asleep
 
 The administrator installs Switchyard into the running deployment while it sleeps, without interrupting users: the extension on every node of the running cluster, here `BLUE`, then the proxy in front of it.
@@ -1990,7 +1984,7 @@ Read the row with these three caveats:
 | `SwitchyardSpillFault` | `page` | The controller could not read a record of a spill, so it delivers nothing to the cluster until it restarts. | Follow [An unreadable spill](#an-unreadable-spill). |
 | `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |
 | `SwitchyardOutboxPendingTooOld` | `warning` | The oldest pending entry in a cluster's outbox has waited more than a minute for 5 minutes, so its destination does not accept changes. | Check that the controller, or the other cluster on the direct route, is ready, and the nodes' log for failed sends. |
-| `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends time out, so those changes wait in the outbox or need a resync. | Check the destination's load and the network; the extension's `dispatch-timeout` sets the limit. |
+| `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends time out, so those changes wait in the outbox, which sends them again. | Check the destination's load and the network; the extension's `dispatch-timeout` sets the limit. |
 | `SwitchyardAppliesRejected` | `warning` | A cluster's nodes refuse batches from the controller or the peer cluster. | Read the reason in the Keycloak log, such as a wrong secret, key or version. |
 | `SwitchyardDrainingTooLong` | `warning` | The controller has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
 | `SwitchyardDeliverySaturated` | `warning` | All delivery slots are busy and the queue grows. | Check how fast the target applies, or raise `switchyard.delivery.concurrency`. |

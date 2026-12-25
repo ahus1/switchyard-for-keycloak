@@ -4,7 +4,7 @@ Status: living; moved from the specs 001 to 006, 009, 013, 015 and 018 (`D-278`)
 
 This is the current contract of the options operators set for the Switchyard extension and for the proxy and the controller, the two roles of one Switchyard JAR: the role itself, their names and defaults, how each component validates them and refuses to start or to run without the ones it needs, how they handle the shared secret and the encryption key, the operator's rules file, and the reference of the options.
 Its code home is `SwitchyardConfig` in the package `org.keycloak.switchyard.spi` of `switchyard-spi`, which reads the extension's Keycloak SPI options and reports the unknown ones, the provider ID in `Switchyard` and the factories that register it, and `SwitchyardConfig`, the `@ConfigMapping` with the prefix `switchyard`, in the package `org.keycloak.switchyard.proxy.common` of `switchyard-proxy`, with `Role` and `RoleStartup`, which start the services of one role, the check of unknown options, the controller's rules file and the proxy's applied rules in `ProxyRules`; [the reference](../../docs/reference.md#options-of-the-extension) lists every option for operators.
-It collects the configuration requirements (`R-CFG-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, with the latest restatement of each.
+It collects the configuration requirements (`R-CFG-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-CFG-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -60,6 +60,9 @@ Out of scope:
 - **R-CFG-16** (restated, 027) THE controller SHALL take `switchyard.queue.memory-size`, the bytes of the batches in memory per target, `64M` by default and accepting values down to `1K`, so tests force the spill with a few batches; and `switchyard.queue.spill-directory`, `spill` relative to its working directory by default; and `switchyard.queue.max-size` SHALL default to `2G`, up from `64M`.
   It offers no way to resize the queue at runtime.
   What the maximum bounds, the memory and the spill files together, is the queue's (`D-233`).
+- **R-CFG-21** (031, added at the fold) THE controller SHALL take `switchyard.drain.max-backlog`, the outstanding obligations of the recording epoch above which a source refuses a cutover or rollback, `100000` by default; it SHALL accept `0` and refuse to start with a negative value, naming the option.
+  It bounds a switch's entry step (`R-PRX-162`); the status counts each outbox only up to one more than the limit (`D-378`, `R-STA-47`), and the preflight check reports the exact count above it (`R-PRE-21`).
+  Why a requirement at the fold: 031 introduced the option through `R-PRX-162` without naming it among the options.
 
 ### Extension options
 
@@ -68,9 +71,10 @@ Out of scope:
   Why the base URL: the endpoints' paths are fixed by Switchyard, and the per-node reports use a second endpoint on the same controller.
   Why no previous key: the operator rotates the key while Switchyard sleeps with empty queues, when no batch needs the old key (`D-97`, in [wire format](wire-format.md#envelope)).
   What the extension does without the secret, the cluster name or the controller URL is `R-SPI-16`, in the [capture](capture.md#configuration), and with the removed `proxy-url` `R-SPI-97`.
-- **R-CFG-6** THE SPI SHALL register both its event listener, as a global listener that receives the events of every realm (`D-27`, in [capture](capture.md#sessions-from-events)), and its apply endpoint under the provider ID `switchyard`.
+- **R-CFG-6** THE SPI SHALL register both its event listener, as a global listener that receives the events of every realm (`D-27`, in [capture](capture.md#sessions-from-row-writes)), and its apply endpoint under the provider ID `switchyard`.
 - **R-CFG-8** IF the SPI has no encryption key configured, or the configured key is not a base64-encoded 256-bit key, THEN THE SPI SHALL capture nothing, reject every inbound batch, and log an `ERROR` line at startup that names the option, as for a missing secret (`C-11`, `CA-18`).
-- **R-CFG-17** THE extension SHALL take the options `outbox-send-timeout`, `outbox-max-retry-time` and `direct-apply-window`, and the base URL of the other cluster's apply endpoint, which the direct route needs and its check of `R-PRX-110` reports missing.
+- **R-CFG-17** (restated, 031) THE extension SHALL take the options `outbox-send-timeout`, `outbox-max-retry-time` and `direct-apply-window`, and the base URL of the other cluster's apply endpoint, which the direct route needs and its check of `R-PRX-110` reports missing.
+  THE SPI SHALL use the existing `direct-apply-window` for direct apply, controller admission and initial dispatch grace, without adding another option.
 
 ### Unknown and removed options
 
@@ -146,7 +150,7 @@ The reference page lists every option of both components, and a unit test per co
 | `R-CFG-18`, `R-CFG-19` | `RoleConfigTest` (no default role, an invalid role, the proxy's required controller URL and instance ID, a proxy without state file, spill, queue or control routes), `ReferencePageTest` |
 | `R-CFG-3`, `R-CFG-8` | `SwitchyardConfigTest` (extension, unit: missing, malformed and short keys, the controller URL), `ItemCipherTest` (no key in messages), `CaptureIT`, `ApplyIT` |
 | `R-SPI-97` | `SwitchyardConfigTest` (extension: `proxy-url` alone and with `controller-url` keeps the extension inactive and logs an `ERROR` naming `controller-url`), `NodeDepartureIT` (the controller URL in a running cluster) |
-| `R-CFG-4` | `SecretTest`, `SwitchyardConfigTest`, `ItemCipherTest`, `WireContractTest` (`BatchSummary`), `ShutdownReportTest`, `DispatcherTest` |
+| `R-CFG-4` | `SecretTest`, `SwitchyardConfigTest`, `ItemCipherTest`, `WireContractTest` (`BatchSummary`), `DispatcherTest` |
 | `R-CFG-5` | the store tests, such as `InMemoryEventStoreTest`; `RoleConfigTest` (the proxy creates no queue) |
 | `R-CFG-6` | `CaptureIT`, `ApplyIT` |
 | `R-CFG-7` | `ConfigTest` (the state directory and the state file's defaults, the connections' maximum lifetime), `ConnectionLifetimeTest`, `CaptureSwitchTest` (the capture refresh interval), `SwitchyardConfigTest` (the removed default capture state), `ReferencePageTest` (proxy and extension), `RoleConfigTest` |
@@ -156,7 +160,8 @@ The reference page lists every option of both components, and a unit test per co
 | `R-CFG-13`, `R-CFG-20` | `ProxyRulesTest` (validation, an invalid reload keeps the previous rules, propagation to the proxies, an isolated proxy keeps its rules, the hash, the timeline and the proxy's throttling reset) |
 | `R-CFG-14` | `WriteGateTest` (the configured or the rule's message) |
 | `R-CFG-16` | `ConfigTest`, `SpillStartTest`, `RoleConfigTest` |
-| `R-CFG-17` | `SwitchyardConfigTest` |
+| `R-CFG-21` | `ConfigTest` (the default and a configured value), `RoleConfigTest` (`0` accepted, a negative value refused naming the option), `SwitchEntryTest` (the limit refuses an entry), `PreflightTest` |
+| `R-CFG-17` | `SwitchyardConfigTest`; since 031 `GroupDispatchTest` and `DispatcherTest` (the grace and the admission's deadline from `direct-apply-window`) |
 
 ## History
 
@@ -171,5 +176,7 @@ The reference page lists every option of both components, and a unit test per co
 - [015](../specs/015-security-gaps/spec.md) added the rules file, its reload and the refusal's message (`R-CFG-12` to `R-CFG-14`), with `D-194`, `D-202` and `D-205`.
 - [018](../specs/018-queue-spill/spec.md) added the spill's options and the queue's new maximum (`R-CFG-16`).
 - [026](../specs/026-durable-replication/spec.md) added the extension's options of the outbox and the direct route (`R-CFG-17`).
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) restated `R-CFG-17` to use `direct-apply-window` also for the controller's admission and the initial dispatch grace, without another option.
+  `R-CFG-21`, the option `switchyard.drain.max-backlog`, was added at the fold, as 031 introduced it without a requirement among the options.
 - [027](../specs/027-proxy-high-availability/spec.md) split the process into a proxy and a controller role of one JAR and image (`R-CFG-18`, `R-CFG-19`), following `D-311`, which stays in the log; restated `R-CFG-1`, `R-CFG-5`, `R-CFG-7` and `R-CFG-16` for the role that takes each option, and `R-CFG-3` for the controller's URL, which replaces `proxy-url` (`R-SPI-97`); and moved the rules file to the controller, which distributes the rules to the proxies (`R-CFG-12`, `R-CFG-13`, `R-CFG-20`), with `D-313`.
   In the capability, `D-181` was amended to name the controller, which now holds the endpoints that both secrets would guard.

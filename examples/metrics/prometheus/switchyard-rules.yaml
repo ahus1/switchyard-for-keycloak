@@ -172,7 +172,7 @@ groups:
           severity: info
         annotations:
           summary: "The controller restarted {{ $value | humanizeDuration }} ago"
-          description: "A restart loses the queue. Check that the clusters still match, and resync if batches were queued."
+          description: "The restart emptied the queue, but loses no change: the clusters send its changes again from their outboxes, which delays them. Nothing to do; watch both clusters' queues and outboxes until they are empty again."
 
       - alert: SwitchyardProxyRestarted
         expr: process_uptime_seconds{job="switchyard-proxy"} < 300

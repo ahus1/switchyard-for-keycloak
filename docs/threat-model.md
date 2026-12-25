@@ -59,6 +59,8 @@ Out of scope:
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The controller; with the direct route, the other cluster's nodes | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The controller; with the direct route, the other cluster's nodes, to check that it is ready | Shared secret as a bearer token |
 | Extension decision endpoint (`/realms/master/switchyard/decision`, `/realms/master/switchyard/decision/fence`) | The controller | Shared secret as a bearer token |
+| Extension clone endpoints (`/realms/master/switchyard/clone-barrier`, `/realms/master/switchyard/clone-marker`) | The controller | Shared secret as a bearer token |
+| Extension cut endpoint (`/realms/master/switchyard/cut`, `/realms/master/switchyard/cut/{cut}`) | The controller | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The controller | Shared secret as a bearer token |
 | Extension outcome endpoint (`/realms/{realm}/switchyard/outcomes`) | The controller | Shared secret as a bearer token; the public listener answers `404` |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
@@ -300,7 +302,7 @@ Someone who reads the controller's disk or a copy of its volume, for example a b
 - Mitigation: each item's body stays encrypted end to end with the encryption key, which the controller never holds; <!-- D-97 --> each record, with the clear fields such as the user and session IDs, is encrypted and authenticated again with AES-GCM under a random key that the controller generates at start and keeps only in its memory, with the record's `seqId` as the associated data, so the files are unreadable once the controller stops and a record cannot be altered or swapped for another unnoticed. <!-- R-PRX-76, D-179 -->
 - Mitigation: the controller creates the files readable and writable by its own user only, in a directory apart from the state file's, and deletes them when it starts and when it stops gracefully. <!-- R-PRX-72, R-PRX-77, R-PRX-81 -->
 - Mitigation: a record that cannot be read, decrypted or parsed stops the delivery to the target until the controller restarts: the controller replays nothing it cannot authenticate, logs an `ERROR` line, shows the fault in the status, refuses to start a switch, and the example alerts page the operator. <!-- R-PRX-80, R-MET-26 -->
-- Residual: someone who can read the controller's memory reads the spill's key as well as the batches in memory, so the spill adds nothing for that attacker; someone who can write the spill directory stops the delivery to a cluster until the operator restarts the controller, and the batches without an attempt are lost then, so the operator clones that cluster again or resyncs, which delays the upgrade but replicates nothing false.
+- Residual: someone who can read the controller's memory reads the spill's key as well as the batches in memory, so the spill adds nothing for that attacker; someone who can write the spill directory stops the delivery to a cluster until the operator corrects the cause and restarts the controller, after which the clusters send the unread batches' changes again from their outboxes, so it delays the upgrade but loses no change and replicates nothing false; neither a new clone nor a resync is needed. <!-- R-DLV-30 -->
 
 ### TM-25 The calls between the clusters
 

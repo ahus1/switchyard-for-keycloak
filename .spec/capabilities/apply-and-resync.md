@@ -2,30 +2,31 @@
 
 Status: living; a capability file of the living specs (`D-278`).
 
-This is the current contract of how the Switchyard extension applies a batch that the proxy delivers to the target cluster, and how a resync brings the target level with the source again: the apply endpoint, the apply of each item type, the check of encrypted items, the guard against loops, the administrator's resync and the proxy's resync of parked keys.
-It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [030](../specs/030-event-type-compatibility/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
+This is the current contract of how the Switchyard extension applies a batch that the proxy delivers to the target cluster, and how a resync brings the target level with the source again: the apply endpoint, the apply of each item type, the check of encrypted items, the guard against loops, the check of the recording epoch, the receipts of applied items, the source's endpoint for the controller's outcomes, the administrator's resync and the administrator's calls on the outbox.
+It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [030](../specs/030-event-type-compatibility/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-APL-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 Since [027](../specs/027-proxy-high-availability/spec.md), references below to the proxy's queue, delivery, status and resync mean the controller; public proxies route traffic separately.
 
-The code lives in `switchyard-spi`, in the packages `org.keycloak.switchyard.spi.apply` (the apply endpoint, the proxy's resync endpoint and one writer per kind of data), `org.keycloak.switchyard.spi.resync` (the administrator's resync endpoint) and `org.keycloak.switchyard.spi.capture` (`Resync`, which reads and sends a resync batch under the race guard); the proxy's resync of parked keys lives in `ParkedKeyResync` of `switchyard-proxy` ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-spi`, in the packages `org.keycloak.switchyard.spi.apply` (the apply endpoint `ApplyResource`, `BatchApplier`, the receipts in `ReceiptGate`, the endpoint for the controller's outcomes `OutcomeResource`, and one writer per kind of data), `org.keycloak.switchyard.spi.resync` (the administrator's endpoints `ResyncResource` and `OutboxResource`), `org.keycloak.switchyard.spi.capture` (`Resync`, which reads the current state that an administrator's resync records in the outbox), and `org.keycloak.switchyard.spi.outbox` with `StoreOutboxAdministration` of `org.keycloak.switchyard.spi.store` (the administrator's calls on the outbox) ([code map](../../docs/development/code-map.md)).
 
 ## Goal
 
 The target cluster ends in the state of the source for every user, session, single-use record, revoked token and stored event that a batch carries, however often the batch arrives, without calling a user federation, sending back-channel logouts or sending the batch back (`C-6`, `C-7`).
 A batch that the target cannot apply as a whole changes nothing and names why.
-When a batch is lost, or a cluster falls behind its spill, a resync sends the current state of the named users, sessions, revoked tokens and stored events again, so both clusters converge without a new copy of the database.
+A batch is applied only within the recording epoch of both clusters and at most once per obligation, and the source retires an obligation only once the controller confirms it.
+The source's outbox keeps every change until it is confirmed, and an administrator's resync records the current state of the named users, sessions, revoked tokens and stored events in the outbox again, so both clusters converge without a new copy of the database.
 
-Personas: the [on-call SRE](../personas.md#on-call-sre), who runs a resync from an `ERROR` line, the [administrator](../personas.md#administrator-new-to-switchyard), who reads a rejected batch's reason in the status, and the [security reviewer](../personas.md#security-reviewer), who checks that the target applies only items sealed with the configured key.
+Personas: the [on-call SRE](../personas.md#on-call-sre), who runs a resync or requeues the outbox's dead letters, the [administrator](../personas.md#administrator-new-to-switchyard), who reads a rejected batch's reason in the status, and the [security reviewer](../personas.md#security-reviewer), who checks that the target applies only items sealed with the configured key.
 
 ## Scope
 
-In scope: the extension's apply endpoint and its answers, the apply of each item type, the decryption and check of items before the apply, the guard that keeps an apply from being captured again, the administrator's resync endpoint and the resync batch, the proxy's acceptance of a resync batch, and the proxy's resync of parked keys with the extension's endpoint for it; the answer to a model exception, the administrator's calls on the outbox, and the resync into the outbox.
+In scope: the extension's apply endpoint and its answers, the apply of each item type, the decryption and check of items before the apply, the guard that keeps an apply from being captured again, the check of the recording epoch, the receipts of applied items and the endpoint for the controller's outcomes, the administrator's resync endpoint and the resync into the outbox; the answer to a model exception and the administrator's calls on the outbox.
 
 Out of scope:
 
-- Recording a change on the source and dispatching its batch, including the race guard of the capture and the `ERROR` line that carries a resync body (the capture capability, `R-SPI-*`, `R-CAP-*`).
+- Recording a change on the source and dispatching its batch, including the race guard of the capture and the outbox that keeps an obligation until it is confirmed (the capture capability, `R-SPI-*`, `R-CAP-*`).
 - The batch's format, its envelope and the encryption of items (the wire format, `R-WIRE-*`, `R-SPI-66`, `R-SPI-67`).
 - The proxy's queue, its order of delivery and the apply's fence with `Switchyard-Apply-By` (`R-DLV-*`, `R-DLV-18`); its decision `D-265` is listed below, as it shapes how the apply runs.
 - The initial copy of the source's database that starts the target (`A-11`).
@@ -35,7 +36,14 @@ Out of scope:
 
 ### The apply endpoint
 
-- **R-APL-1** WHEN the SPI receives `POST /realms/{realm}/switchyard/apply` with a valid secret, THE SPI SHALL apply all items of the batch in order within one transaction, with `MIRROR_INBOUND_APPLY` set on the `KeycloakSession`, and respond `204`.
+- **R-APL-1** (restated, 031) WHEN the SPI receives `POST /realms/{realm}/switchyard/apply` with a valid secret, THE SPI SHALL require `R-APL-36` in addition to authentication before applying the batch, apply all items of the batch in order within one transaction, with `MIRROR_INBOUND_APPLY` set on the `KeycloakSession`, and respond `204`.
+- **R-APL-36** (031) WHEN receiving a batch on either route, THE target SPI SHALL independently check `recordingEpoch` against its own authorized recording cycle and reject the entire batch without applying any item or confirming success if the epoch is absent, mismatched or no longer active.
+  A matching epoch does not replace the clone-ready check.
+  Why: the apply admits a protected batch only with the strict wire contract, another source and `Switchyard-Apply-By`, and answers `400` with `invalid_batch` otherwise, and `409` with `epoch_not_active` for a batch outside the local epoch or before its clone-ready marker (`D-370`).
+  An apply locks its stripes without waiting and retries the whole transaction through the guard until its apply deadline, as the capture's lock waits do (`D-265`), and a concurrent receipt insert retries the same way; a wake or sleep locks the state row, then every stripe in order, and an apply never locks the state row, so the two cannot deadlock.
+  A refusal while sleeping or in another epoch is retryable, as the controller's retry budget and purge bound it, while a malformed batch is not; a relabelled item fails authenticated decryption with `422`.
+  Rejected: waiting on the stripe lock, which holds a database connection for as long as a sleep takes; an optional deadline, which would leave an apply without a bound on its retries.
+  Revisit: if contention on the stripes shows in the apply latency, or a supported database reads a stale state row under its stripe lock, as MySQL's repeatable read might.
 - **R-APL-2** IF the secret is missing or wrong, or the SPI has no secret configured, THEN THE SPI SHALL respond `401` and change nothing.
 - **R-APL-18** WHEN the SPI applies a batch, THE SPI SHALL pass its `sourceVersion` to every conversion between Keycloak versions, and IF the batch has no `sourceVersion`, THEN THE SPI SHALL reject it as malformed and change nothing.
 - **R-APL-7** IF an item references a user, realm role, client, client role, group, organization, organization group, client scope, identity provider, user federation provider or realm that does not exist on the target, or a `USER_UPSERT` username or email belongs to a different user ID, THEN THE SPI SHALL roll back the whole batch and respond with a not-applicable rejection that names the item and the missing reference.
@@ -46,6 +54,20 @@ Out of scope:
 - **R-APL-32** WHEN applying an item throws a `ModelException` other than a `ModelDuplicateException`, THE apply SHALL answer `409` with the reason, instead of `422`, and roll back the batch.
   Why: a model exception may be a race that one more attempt fixes; the proxy already retries every status but `204` and `422`, and the outbox relay retries it until its own limit.
   Rejected: `422` for every model exception, which dead-letters a race; `409` for a duplicate as well, which is permanent.
+
+### Receipts and outcomes
+
+- **R-APL-38** (031) WHEN applying a protected item on any supported Keycloak version, THE target SPI SHALL commit a receipt for its epoch, source, realm and obligation ID in the same transaction as the change.
+  Store only those identifiers in the receipt, never the item or its payload.
+  A failed transaction leaves neither change nor receipt.
+  A session write that Keycloak defers past the commit keeps Keycloak's semantics, as after a native write: the source sends it as a batch of its own, and if it fails on the target, the receipt stands and Switchyard does not reconcile the cache with the database.
+  After validating the request, acknowledge an already receipted item as applied without repeating its effects, including for concurrent retries on different nodes.
+  Apply all remaining items in order and commit their changes and new receipts together, or roll them all back.
+  Return one outcome for the delivered batch, never a partial success.
+  Keep receipts across restarts and switches until sleep ends the cycle, then clear them.
+- **R-APL-37** (031) WHEN any source node receives a delivery confirmation from the controller, THE SPI SHALL authenticate the call with the shared secret, retire only matching obligations for that source, realm, epoch and delivery attempt, and acknowledge success only after commit.
+  A repeated confirmation of completed work succeeds without another change; a stale confirmation cannot retire newer work.
+  The public proxy must not expose this endpoint.
 
 ### Encrypted items
 
@@ -109,6 +131,14 @@ Out of scope:
   Why: the apply replaces a session's notes with the snapshot's (`D-268`), as the source's notes are the whole state, as `R-SML-3` sends them, and Keycloak sets no note on the target alone.
   Rejected: keeping a note `mirrored_from_peer` as the target's own mark, as no code sets it; the apply marks itself through the session's attribute `MIRROR_INBOUND_APPLY` instead.
 - **R-APL-6** WHEN applying a `SESSION_LOGOUT`, THE SPI SHALL remove the user session with that ID if it exists, and treat an absent session as success.
+- **R-APL-39** (031) WHILE the target's outbox holds its own `SESSION_LOGOUT` of a session that the other cluster has not confirmed yet, THE target SPI SHALL apply a `SESSION_SYNC` of the same session ID and form without re-creating the session, and answer it as applied.
+  Update a session that exists as before; read the outbox in the apply's transaction.
+  The other cluster confirms the logout only after it removed its own copy, so a sync that crossed the logout cannot bring the session back while the entry stays, not even after a restart of the controller or as a dead letter; a sync still queued when the confirmation arrives stays with the controller's echo (`R-PRX-27`, `L-56`).
+  Why: the echo of `R-PRX-27` lives only in the controller's memory, so a restart of the controller, a dead letter or a drain that ended loses it, and a session that a sync crossing the logout re-created stays alive where the user signed out; the outbox entry is durable and stays until the other cluster confirms the logout (`D-381`).
+  The apply reads the outbox after `Guard` locked the session row; the logout's delete takes a pessimistic lock on that row and commits the outbox entry with it, so an apply either waits for the logout or sees both the missing row and the entry, also under MySQL's repeatable read; the query joins through `SWITCHYARD_OWNER`'s primary key, so it reads only the session's few entries.
+  It covers no `USER_LOGOUT` or `GRANT_REVOKE`, which need start times and stay with the tombstones of the roadmap (`L-56`); a new offline session that the other cluster creates under a logged-out ID arrives with its next sync after the confirmation.
+  Rejected: waiting for tombstones, which leaves `L-56` as wide as it is until release 1.0; reading the controller's queue, which the extension does not see.
+  Revisit: with the tombstones, which replace the check.
 - **R-APL-12** WHEN applying a `USER_LOGOUT`, THE SPI SHALL remove all online user sessions of that user and leave offline sessions unchanged, as Keycloak does on the source.
   Why: the target never sends back-channel logout requests while applying (`D-23`), as the source cluster already notified the clients, and the clients' back-channel URLs are the same for both clusters.
 - **R-APL-13** WHEN applying a `SESSION_SYNC` or `SESSION_LOGOUT` with the offline flag, THE SPI SHALL apply `R-APL-4` … `R-APL-6` to the offline session with that ID and leave the online session with the same ID unchanged, and vice versa.
@@ -116,7 +146,7 @@ Out of scope:
   With the `online` flag, it also removes the client's client sessions from the user's online sessions.
 - **R-APL-15** WHEN applying a `USER_SESSIONS`, THE SPI SHALL remove the user's online sessions and offline sessions whose IDs the item does not list in the same form (`D-28`).
   Why: a resync is authoritative for sessions: a user's resync lists all the user's sessions, and the target removes the ones not listed; a session's resync removes the client sessions the source no longer has (`D-28`, user decision).
-  A lost administrator sign-out or consent revocation names only the user, so an additive resync could not heal it; `R-RSY-3` accepts a resync only from the active cluster in a steady mode, so the target is the inactive cluster and has no sessions of its own that the source does not know.
+  A lost administrator sign-out or consent revocation names only the user, so an additive resync could not heal it; the operations guide tells administrators to resync on the cluster that serves, so the target is the inactive cluster and has no sessions of its own that the source does not know (`R-RSY-3` withdrawn in 031, which enforced this in the controller).
   Rejected: an additive resync, with the operator removing the sessions on the other cluster by hand.
 - **R-APL-16** WHEN applying a `SESSION_SYNC`, THE SPI SHALL also remove the session's client sessions whose clients the item does not list, for captured batches as for resync batches (`L-9`, `L-10`, `L-11`).
   (As restated by 003; the 002 text removed them only for a batch with the `resync` flag, `D-28`.)
@@ -154,29 +184,31 @@ Out of scope:
 - **R-APL-10** WHILE applying a batch, THE SPI SHALL write to the target's event store only the stored events that the batch carries (`R-APL-19`), and call no event listeners.
   (As restated by 005; the 001 text wrote no entries to the target's event store, specific to Milestone 1.)
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
-- **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
+- **R-SPI-5** (restated, 031) WHEN a user session that an inbound apply created is written again outside an inbound apply, THE SPI SHALL capture the write like that of any other session (`R-SPI-1`, `C-7`).
+  The T-440 fold caught that it still named the event capture of `R-SPI-2` and `R-SPI-3`, which `D-369` replaced with row writes; the 031 spec does not restate it.
 - **R-SPI-59** WHILE applying a batch (`C-7`), THE SPI SHALL capture nothing through the wrapped user provider, the user model proxies or the wrapped federated storage.
 - **R-SPI-16**, which also makes the extension reject every apply request while it lacks its shared secret, cluster name or controller URL, lives in the [capture capability](capture.md#configuration).
 
 ### The administrator's resync
 
-- **R-RSY-1** WHEN an administrator with the `manage-users` role of a realm sends `POST /admin/realms/{realm}/switchyard/resync` with a list of user IDs and a list of session IDs with their user IDs, THE SPI SHALL build one batch with the `resync` flag from the current state:
+- **R-RSY-1** (restated, 031) WHEN an administrator with the `manage-users` role of a realm sends `POST /admin/realms/{realm}/switchyard/resync` with a list of user IDs and a list of session IDs with their user IDs, THE SPI SHALL record, in the request's transaction, an outbox obligation for each of these items, and answer `202` with the number it recorded:
   - for each user with a row in `USER_ENTITY`, a `USER_UPSERT`; for each user without import, a `FEDERATED_USER_UPSERT`, with empty sets if the user has no federated user row; each followed by a `SESSION_SYNC` for each of the user's online and offline sessions and a `USER_SESSIONS` (`D-28`); for any other user, a `USER_DELETE`;
   - for each session, in both its online and offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`, preceded by its user's item as above.
 
-  (As restated by 006; the 002 text had a `USER_UPSERT` for each existing user and no user without import.)
-- **R-RSY-2** WHEN the SPI builds a resync batch, THE SPI SHALL read and send it under the guard of `R-SPI-28` … `R-SPI-30`, and respond to the administrator with the proxy's outcome; IF it cannot take the lock before the dispatch timeout or the dispatch fails, THEN THE SPI SHALL fail the administrator's request, unlike for a captured batch.
-  (As restated by 003; the 002 text sent it under the user locks of the withdrawn `R-SPI-13`.)
-- **R-RSY-10** WHEN a resync sends its batch to the proxy, THE SPI SHALL not hold the guard's row locks for longer than a live dispatch does (`R-SPI-28`), so live writes of the same users wait no longer during a resync than they do otherwise.
-  Why: a resync sends with the dispatch timeout (`D-269`), so its locks last no longer than those of a live write; an operator repeats a resync that timed out, while a user's write cannot wait 10 seconds.
-- **R-RSY-3** WHEN the proxy receives a batch with the `resync` flag, THE PROXY SHALL accept it under `R-ING-1` only while the mode is steady and names the batch's source cluster, or while it resyncs the parked keys of that cluster (`R-RSY-7`), and otherwise respond `409` with the reason and store nothing (`D-13`).
-  (As restated by 018; the 002 text had no resync of parked keys.)
-  Why: a batch that Keycloak could not send to the proxy is healed with a manual resync per user or session, triggered by an administrator from the extension's error log on the cluster that logged it (`D-13`, user decision); dispatch fails open, so this loss is expected; items are snapshots, so sending the current state is idempotent and replays nothing stale; healing only works in the original direction, because after a switch the other cluster may have newer writes.
-  Other losses are covered elsewhere: delivery from the controller to a cluster is retried from the controller's queue, and a controller restart loses the queue (`L-4`), whose batches the controller logs with their resync (`R-DLV-9`).
-  Rejected: a full reset by cloning the standby again, which is expensive and impossible towards `BLUE` after `GREEN` has migrated the schema; replaying the original batch from a transactional outbox in Keycloak's database, which adds a write per login and whose late replay can overwrite newer state; automatic reconciliation by comparing the clusters, which is expensive while the schemas differ across versions.
-  Revisit: if losses become frequent enough that scraping logs is impractical, or if the resync needs to run in a draining mode.
-- **R-RSY-4** IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without building a batch.
-  (As restated by 005; the 002 text named only users and sessions, and 003 added revoked tokens.)
+  Users and sessions are recorded as snapshots, which the send reads, so a user or session gone by then is sent as its deletion or logout; a session without a row when the request runs, its user's `USER_SESSIONS`, revoked tokens (`R-RSY-5`) and stored events (`R-RSY-6`) are sealed as read.
+  The obligations carry no `resync` flag; they are ordered behind the earlier changes of the same users and sessions, retried, confirmed and kept as dead letters like every recorded change, and survive a controller restart.
+  The resync is the only administrator's call that records entries, and only from the current state (`R-APL-33`).
+  (031 replaced the batch with the `resync` flag and the controller's answer; as restated by 006; the 002 text had a `USER_UPSERT` for each existing user and no user without import.)
+  Why: the outbox gives the resync what every recorded change has: order behind earlier changes of the same owner, retries, confirmation, dead letters and survival of a controller restart, and the request holds no locks while it waits for the controller; the controller's mode check of `R-RSY-3` no longer applies, as the batch is ordinary, and the operations guide tells administrators to resync on the cluster that serves (`D-383`, user decision).
+  Rejected: the synchronous send, which a controller restart loses; the extension refusing a resync unless its cluster serves, which needs the mode in the extension's view (user decision); keeping the flag for the controller's check, which turns a refused resync into retries that end as a dead letter.
+  Revisit: if administrators need a resync to answer only once the other cluster applied it.
+- **R-RSY-2** (restated, 031) WHEN the SPI records a resync, THE SPI SHALL take no guard; the send reads and sends its entries under the guard like every recorded change (`R-SPI-32`), and a failure leaves them for retry instead of failing the administrator's request.
+  (031 replaced the read and send under the guard with the proxy's outcome; as restated by 003; the 002 text sent it under the user locks of the withdrawn `R-SPI-13`.)
+- **R-RSY-10** (withdrawn, 031) A resync no longer sends while the request runs, so it holds no row locks for the administrator's request (`D-383`).
+- **R-RSY-3** (withdrawn, 031) No batch carries the `resync` flag any more: an administrator's resync is an ordinary recorded change, accepted in any mode (`R-RSY-1`), and the controller asks no cluster to resync parked keys (`R-PRX-164`).
+  The operations guide tells administrators to resync on the cluster that serves, as a resync on the other one sends its older state (user decision); the manual resync of a lost batch that `D-13` chose gave way to the outbox.
+- **R-RSY-4** (restated, 031) IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without recording anything; WHILE the cluster sleeps, THE SPI SHALL answer `409`.
+  (031 recorded nothing instead of building no batch, and added the answer while sleeping; as restated by 005; the 002 text named only users and sessions, and 003 added revoked tokens.)
 - **R-RSY-5** WHEN a resync request (`R-RSY-1`) also lists revoked token IDs with their expiry times, THE SPI SHALL add to the resync batch a `TOKEN_REVOKE` for each ID that `RevokedTokenProvider` on the source cluster contains and whose expiry time has not passed, and skip the other IDs; the IDs count towards the maximum of `R-RSY-4` (`D-36`).
   Why: a resync covers revoked tokens that still exist on the source, but not single-use records (`D-36`); a revoked token ID is a `jti`, or for a used action token the user ID, expiry, nonce and action, which grant nothing on their own and which Keycloak's events already log, and a resync of one only adds a denial that the target lacks, whatever expiry time the administrator sends; a single-use key can be a bearer secret, for example `dc.<deviceCode>`, so the logs carry only its hash, and `SingleUseObjectProvider` can neither list records nor find one by its hash.
   Rejected: logging single-use keys in clear, which lets anyone who reads the logs redeem a device code; a lookup table from hash to key on each node, which is lost on restart and keeps the secrets in memory longer; reading the expiry time from the source, which neither provider offers.
@@ -189,20 +221,21 @@ Out of scope:
 
 ### The resync of parked keys
 
-- **R-RSY-7** WHEN a cluster is no longer behind its spill and parked keys exist for it, THE proxy SHALL ask that cluster's extension to resync the parked keys, per realm and in requests of at most the extension's resync maximum, and remove the keys of each request the extension answers with the proxy's acceptance; the extension SHALL build each resync batch from the current state, under the race guard, as for an administrator's resync (`R-RSY-1`, `R-RSY-2`), and send it to the proxy, which SHALL queue it for the other cluster as any batch, under the same ordering keys and holds.
-  Why: once every spilled batch is applied, that cluster's state holds both clusters' changes, so what it reads again is current; a session or user that a terminal item ended in the meantime is resent as a `SESSION_LOGOUT` or `USER_DELETE`, so a parked key never brings an object back (`R-RSY-1`); where the spill carried a later change of the same object from the other cluster, the cluster's own change is overwritten there and the resync sends the other cluster's state back, so both converge as the last write wins (user input).
-  The proxy sends one request at a time per cluster, of at most 100 keys, and adapts to a lower maximum from the extension's answer (`D-227`), as one request at a time keeps the order of the keys and the load on the cluster low, and the proxy does not need to know the extension's option in advance.
-  Rejected: reporting the maximum in the extension's capture report, which adds a field to the wire for one value.
-- **R-RSY-8** THE extension SHALL take the proxy's resync requests with the body and the handling of the administrator's resync (`R-RSY-1`), on its realm resource next to the apply endpoint, authenticated with the shared secret as that one is.
-  Why: the administrator's endpoint lives under Keycloak's admin API, which admits only a user's token with `manage-users`, and the proxy holds no such user.
-  An extension asked for more entries than its maximum answers `400` with the code `too_many` and its maximum, on the proxy's endpoint only, and the administrator's endpoint keeps its answer (`D-228`), so the proxy adapts its request size without knowing the extension's option, and administrators' scripts see no change.
-  Rejected: the same answer on both endpoints, which changes the administrator's.
-- **R-RSY-9** IF a resync that the proxy asks for fails, for example because the cluster is not ready, THEN THE proxy SHALL retry it as a delivery, counting the time only while the cluster is ready (`R-DLV-5`), and once the maximum retry time has passed, log the request's resync body at `ERROR` (`R-SPI-31`, `R-LOG-10`) and remove its keys.
-- **R-RSY-11** WHEN the proxy asks the extension to resync keys with the flag `outbox`, THE extension SHALL write outbox entries for them instead of sending their state, on Keycloak 26.7 and later, and SHALL answer as for today's resync on 26.6.
+The controller parks no keys since 031, as it refuses the snapshots of a cluster behind its spill and the source's outbox keeps them (`R-PRX-164`).
+
+- **R-RSY-7** (withdrawn, 031) The controller parks no keys and asks no cluster to resync them; the source's outbox keeps the refused batch instead (`R-PRX-164`, `R-SPI-120`).
+  Its decision `D-227`, the size of the controller's requests, went with it.
+- **R-RSY-8** (withdrawn, 031) The extension has no endpoint for the resync of parked keys (`R-RSY-7`); its decision `D-228`, the extension's `too_many` answer, went with it.
+- **R-RSY-9** (withdrawn, 031) With no resync of parked keys there is none to retry or give up (`R-PRX-164`).
+- **R-RSY-11** (withdrawn, 031) The `outbox` resync flag served `R-DLV-20` only.
 
 ### The administrator's calls on the outbox
 
-- **R-APL-33** THE extension SHALL offer an administrator, with the token and the role of the resync endpoint, three calls under `/admin/realms/<realm>/switchyard/outbox` on the cluster's own entries, which any node answers: `GET` lists the entries by status, pending or dead letter, with the entity, the reason, the attempts and the age, never the payload; `POST requeue` with entry IDs, or `all` for the dead letters, makes them pending again with the time restarted; `DELETE` with entry IDs, or `all` for the dead letters, removes them; THE extension SHALL offer no call that creates an entry.
+- **R-APL-33** (restated, 031) THE extension SHALL offer an administrator, with the token and the role of the resync endpoint, three calls under `/admin/realms/<realm>/switchyard/outbox` on the cluster's own entries, which any node answers: `GET` lists the realm's entries of the current recording epoch, oldest first and at most `max`, split into pending and dead letters, each with its ID, the ID of its group, the entity, the type, the error of its last failed send, when it was recorded or last requeued and, for a pending entry, when it is sent next, never the payload, and with whether the list was cut short; `POST requeue` with entry IDs, or `all` for the dead letters, makes them pending again with the time restarted; `DELETE` with entry IDs, or `all` for the dead letters, removes them; THE extension SHALL offer no call that creates an entry.
+  WHEN an administrator requeues or removes an outbox entry by ID, THE extension SHALL act on every entry recorded in the same source transaction for the same realm.
+  A group is applied in one transaction with one outcome (`R-APL-38`), so it fails, waits and is sent again as a whole (`D-364`).
+  The resync is the only call that records entries, and only from the current state (`R-RSY-1`).
+  (The T-440 fold corrected the list's fields: 031's text still named the attempts, which the outbox of 031 does not count, so the list no longer has that field.)
 
 ## Decisions
 
@@ -226,6 +259,7 @@ Those that do are under their requirement.
   The copy is taken after every `BLUE` node records, and the operations guide names a promoted read replica as the usual production clone, with `BLUE`'s JGroups discovery rows and certificate removed before `GREEN` starts.
 - **A-15** The clone keeps component IDs, so a federation link names the same user federation provider on both clusters.
 - **A-17** An administrator reaches the resync endpoint through the proxy, which routes it to the active cluster; that is the cluster that logged the failed dispatch, as long as no switch happened since (`R-RSY-3`).
+  Since 031, the resync records in the outbox and no cluster logs a failed dispatch; the operations guide tells administrators to resync on the cluster that serves (`R-RSY-1`).
 - **A-18** Keycloak stores an organization membership as a membership of the organization's internal group, with the membership type as metadata, and organization groups are groups of the organization type (`JpaOrganizationProvider` in 26.8.2).
 - **A-19** The configuration of organizations does not change during a migration window (`C-14`, `CA-3`): the organizations themselves, their settings, domains, identity provider links and groups.
   It still holds, and the proxy now enforces it: its write freeze refuses these admin writes while Switchyard records, and passes memberships, which are user data ([Write freeze](write-freeze.md#classifying-writes)).
@@ -252,13 +286,14 @@ Those that do are under their requirement.
 | `R-APL-29` | `ApplyIT` step 9 |
 | `R-APL-30`, `R-APL-31` | `ApplyIT` (cleared email, names and federation link; removed notes and a cleared action) |
 | `R-SPI-4`, `R-SPI-59` | `ApplyIT` (an applied session and an apply of each user item capture nothing), `OperatingIT` step 5 |
-| `R-RSY-1` … `R-RSY-4` | `ResyncIT`; `IngestionTest` for `R-RSY-3`; `ResyncTest` and `FederatedUsersIT` step 9 for `R-RSY-1` |
+| `R-RSY-1`, `R-RSY-2`, `R-RSY-4` | `ResyncTest`, `ResyncResourceTest`, `ResyncIT`, `FederatedUsersIT` step 9 |
 | `R-RSY-4` … `R-RSY-6` | `ResyncIT`, `ResyncTest`, `CompletenessIT` step 6 |
-| `R-RSY-7` … `R-RSY-9`, `R-RSY-3` for parked keys | `ParkedKeyResyncTest` (grouping, order, `too_many`, retry, give-up, pause on a new spill), `ResyncIT` (the extension's endpoint and its secret) |
-| `R-RSY-10` | `ResyncIT` (a resync against a proxy that does not answer returns within the dispatch timeout, and a live write of the same user then succeeds) |
 | `R-APL-32` | `ApplyResourceTest` |
 | `R-APL-33` | `OutboxResourceTest`, `OutboxIT` step 3 |
-| `R-RSY-11` | `ResyncResourceTest`, `DelivererTest` |
+| `R-APL-36`, `R-APL-1` | `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`, `SwitchRecoveryIT` |
+| `R-APL-38` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`, `SwitchRecoveryIT` |
+| `R-APL-37` | `OutcomeResourceTest`, `DispatchStoreTest`, `OutboxIT`, `PublicBlockIT` |
+| `R-APL-39` | `DispatchStoreTest`, `WriterBoundaryIT` |
 
 ## History
 
@@ -273,4 +308,5 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the resync of parked keys (`R-RSY-7` to `R-RSY-9`) and restated `R-RSY-3`, with `D-227` and `D-228`.
 - [023](../specs/023-review-findings/spec.md) added the cleared user fields, the replaced session notes and the resync's lock time (`R-APL-30`, `R-APL-31`, `R-RSY-10`), with `D-265`, `D-266`, `D-268` and `D-269`.
 - [026](../specs/026-durable-replication/spec.md) answered a model exception with `409` and added the administrator's calls on the outbox and the resync into it (`R-APL-32`, `R-APL-33`, `R-RSY-11`).
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the check of the recording epoch, the receipts, the endpoint for the controller's outcomes and the apply of a sync after an unconfirmed logout (`R-APL-36` to `R-APL-39`), restated `R-APL-1` and `R-APL-33` for the epoch, the outbox's groups and the fields the list really reports and `R-RSY-1`, `R-RSY-2` and `R-RSY-4` to record the administrator's resync in the outbox, and withdrew the resync batch's flag, the resync of parked keys and the resync into the outbox for the controller (`R-RSY-3`, `R-RSY-7` to `R-RSY-11`); it folded in `D-370`, `D-381` and `D-383`; the fold also restated `R-SPI-5` for the capture of session rows.
 - [030](../specs/030-event-type-compatibility/spec.md) added the apply of stored events with either shape of Keycloak's `EventType` (`R-APL-34`, `R-APL-35`) and noted the review of `A-43`; `D-332` stays in the decision log, as it shapes the capture too.

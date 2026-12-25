@@ -1,11 +1,11 @@
 # Preflight and hardening
 
-Status: living; moved from the specs 009, 015, 018 and 023 (`D-278`).
+Status: living; moved from the specs 009, 015, 018, 023 and 031 (`D-278`).
 
-This is the current contract of what Switchyard checks before it is trusted with traffic, and of the log lines that protect it: the preflight check with its verdicts, its codes and the facts that a cluster's database holds, the checks that block a wake or a cutover, the audit lines and the failed authentication, the rate-limited and escaped log lines of refused and unknown writes and of a cluster behind its spill, and the SAML coverage of the hardening.
-Its code home is the proxy's `Preflight` (the checks and their codes), `NodeReports` (the per-node facts), `ManagementRoutes` (the refusals that the blocking checks cause and the audit lines), `RateLimitedLog`, `BearerCaller`, `WriteGate` and `WriteStats` (the lines about refused and unknown writes) and `InMemoryEventStore` (the lines of a cluster behind its spill) in `switchyard-proxy`; the extension's preflight endpoint in `ApplyResource`, with `DatabaseFactsReader`, its line about a failed authentication and `RateLimit` in `switchyard-spi`; and `DatabaseFacts`, `NodeReport` and `LogValues` in `switchyard-common` ([code map](../../docs/development/code-map.md)).
+This is the current contract of what Switchyard checks before it is trusted with traffic, and of the log lines that protect it: the preflight check with its verdicts, its codes and the facts that a cluster's database holds, the checks that block a wake or a cutover, the audit lines and the failed authentication, the rate-limited and escaped log lines of refused and unknown writes and of a cluster behind its spill, the identifiers that the lines of a failed batch and a forced cutover name instead of resync bodies, and the SAML coverage of the hardening.
+Its code home is the proxy's `Preflight` (the checks and their codes), `NodeReports` (the per-node facts), `ManagementRoutes` (the refusals that the blocking checks cause and the audit lines), `RateLimitedLog`, `BearerCaller`, `WriteGate` and `WriteStats` (the lines about refused and unknown writes), `InMemoryEventStore` (the lines of a cluster behind its spill), `FailedBatch` (the identifiers of a failed batch) and `CutoverRun` (those of a forced cutover) in `switchyard-proxy`; the extension's preflight endpoint in `ApplyResource`, with `DatabaseFactsReader`, its line about a failed authentication and `RateLimit`, and `NodeReporter`, which reports the node's facts, in `switchyard-spi`; and `DatabaseFacts`, `NodeReport` and `LogValues` in `switchyard-common` ([code map](../../docs/development/code-map.md)).
 The [threat model](../../docs/threat-model.md) holds the threats these requirements mitigate, chiefly `TM-7` (abuse of the management interface), `TM-13` (credential material in logs and status), `TM-17` (the status page without credentials) and `TM-22` (what a refused write tells its caller).
-It collects the preflight requirements (`R-PRE-*`) and the logging requirements (`R-LOG-*`) of [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md) and [027](../specs/027-proxy-high-availability/spec.md), as they hold now, and `R-SML-1` and `R-SML-2` of 009.
+It collects the preflight requirements (`R-PRE-*`) and the logging requirements (`R-LOG-*`) of [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [024](../specs/024-security-review/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), as they hold now, and `R-SML-1` and `R-SML-2` of 009.
 Where an older requirement below says the proxy runs the preflight check, the controller role now runs it, while each public proxy counts its own refused and unknown writes (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)).
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRE-n`)", and none of these means it is live.
@@ -21,7 +21,7 @@ Personas: the [administrator](../personas.md#administrator-new-to-switchyard), w
 
 ## Scope
 
-In scope: the preflight check, its statuses, codes and next steps, the facts it takes from the per-node reports and from the extension's preflight endpoint, the checks that block a wake or a cutover, the audit lines of the management interface, the lines about a failed authentication and about `http` URLs, the counting, rate limiting and escaping of the lines about refused and unknown writes and their reference, the lines of a cluster behind its spill, and the SAML coverage of the end-to-end tests with the SAML single logout across a switch.
+In scope: the preflight check, its statuses, codes and next steps, the facts it takes from the per-node reports and from the extension's preflight endpoint, the checks that block a wake or a cutover, the audit lines of the management interface, the lines about a failed authentication and about `http` URLs, the counting, rate limiting and escaping of the lines about refused and unknown writes and their reference, the lines of a cluster behind its spill, the identifiers of a failed batch and a forced cutover, and the SAML coverage of the end-to-end tests with the SAML single logout across a switch.
 
 Out of scope:
 
@@ -45,11 +45,11 @@ Out of scope:
   The controller SHALL subscribe before capture monitoring begins, stop scheduling when it shuts down, and not run this service in the public proxy role.
   Automatic runs SHALL not change the existing checks or replace the fresh checks before a wake or cutover.
   Why: starting or recovering the standby should replace a stale preflight warning without an operator having to request it; periodic checks on every poll or page refresh add unnecessary database reads.
-- **R-PRE-2** (restated, 023) THE preflight check SHALL block only three things, each as `ERROR`: a node whose extension runs a Switchyard version other than the proxy's, which refuses a wake and a cutover (`R-STA-10`), a node that does not record or has not reported while Switchyard records, which refuses a cutover (`R-CAP-11`), and a node whose clock differs from the proxy's by more than the tolerance of `R-PRE-17`, which refuses a wake and a cutover (`D-276`); every other check SHALL block nothing, and the status and the advice show it.
+- **R-PRE-2** (restated, 031) THE preflight check SHALL block only four things, each as `ERROR`: a node whose extension runs a Switchyard version other than the proxy's, which refuses a wake and a cutover (`R-STA-10`), a node that does not record or has not reported while Switchyard records, which refuses a cutover (`R-CAP-11`), a node whose clock differs from the proxy's by more than the tolerance of `R-PRE-17`, which refuses a wake and a cutover (`D-276`), and a node whose Keycloak writes user sessions in batches, which refuses a wake and a cutover (`R-PRE-20`); every other check SHALL block nothing, and the status and the advice show it.
   Why: these make a switch lose changes for certain, while the others can misjudge a deployment, and blocking on them would need an override with its own authentication and audit.
   Disagreement resolved in the capability: 009 named two blocking checks; `D-276` added the clock in 023 and amended `DV-2`.
   It deviates from `C-16`, which asks Switchyard to refuse a wake, drain or switch while any check fails (`DV-2`).
-  Since 023, `R-PRE-17` adds a third block, a node whose clock differs from the proxy's, which `DV-2` records (`D-276`).
+  Since 023, `R-PRE-17` adds a third block, a node whose clock differs from the proxy's, which `DV-2` records (`D-276`); since 031, `R-PRE-20` adds a fourth, sessions written in batches.
 - **R-PRE-3** (restated, 023) THE preflight check SHALL warn WHEN the encryption key IDs of the nodes differ, WHEN a cluster is not ready, and WHEN `BLUE` and `GREEN` share a member of a reported view, judged by the members and not by the cache clusters' names, which the two often share on purpose; the clock is checked, and blocks, under `R-PRE-17`.
   Why no check of the shared secret or of the trusted forwarded headers: the proxy cannot observe either without a probe of its own; a wrong secret shows as the failed authentication that both sides log (`R-LOG-2`).
   The clock's tolerance and its block are those of `R-PRE-17` since 023.
@@ -76,7 +76,18 @@ Out of scope:
   Why it blocks, as a version mismatch does, while the other checks still block nothing (`D-276`, amending `DV-2`): the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below.
   Rejected: marking the node or its cluster not ready, as it would stop the deliveries to a cluster that is otherwise healthy, and the target's `503` already refuses each late batch.
   Revisit: if operators report refusals on clocks that NTP keeps in sync, such as on virtual machines that pause.
-- **R-PRE-18** THE preflight check SHALL report whether each cluster writes outbox entries or only logs, by its Keycloak version, and, when the direct route is chosen, the clock difference between the nodes of the two clusters, failing when it exceeds half of the apply window.
+- **R-PRE-18** (amended in the capability, 031) THE preflight check SHALL report that each cluster writes outbox entries, as the extension does on every supported Keycloak version, and, when the direct route is chosen, the clock difference between the nodes of the two clusters, failing when it exceeds half of the apply window.
+  Before 031, a cluster on Keycloak 26.6 only logged its failed sends; since 031 every supported version captures through the extension's own outbox (`R-SPI-84`).
+- **R-PRE-19** (031) WHEN the preflight check runs and a node reports that the feature `persistent-user-sessions` is disabled, THE preflight check SHALL warn about its cluster that online sessions do not replicate and their users sign in again after a switch, naming the feature to enable.
+  Why: session obligations come from the session rows a transaction writes (`D-369`), and online sessions held only in memory write none; offline sessions and users still replicate, so an installation may accept signing its users in again (`L-54`).
+  The node reports the feature among its facts (`R-PRE-7`); a node that does not report it raises no warning.
+  Rejected: refusing to start, which would block such an installation; capturing in-memory sessions from events, a second capture path without the outbox's guarantees.
+- **R-PRE-20** (031) WHEN the preflight check runs and a node reports that Keycloak writes user sessions in batches (`spi-user-sessions--infinispan--use-batches`, on 26.6), THE preflight check SHALL report `ERROR` for its cluster, naming the option to remove, and THE controller SHALL refuse a wake and a cutover while any node reports it.
+  Why: the batch worker writes session rows outside the transaction of the change and of an inbound apply, so the capture can neither bind them to the change nor tell a mirrored write from a local one, and changes would be lost or echoed for certain; 26.7 and later removed the option.
+  Rejected: refusing to start, which would stop Keycloak where the extension is installed asleep for a fit check; a warning, which would let a switch lose changes.
+- **R-PRE-21** (031) WHEN the preflight check runs and a cluster's outbox holds more outstanding entries of the recording epoch than `switchyard.drain.max-backlog`, THE preflight check SHALL warn about that cluster with its exact counts of pending entries and dead letters, and name what brings it below the limit.
+  Why: the status counts the outbox only up to one more than the limit on every refresh, so it tells that a switch will be refused but not by how much (`D-378`); the preflight runs on request, so an exact count there costs the database only then.
+  Rejected: an `ERROR`, as the switch itself refuses the backlog (`R-PRX-162`) and `force` may skip it.
 
 ### Preflight check: workflows (extension, proxy)
 
@@ -114,7 +125,7 @@ Out of scope:
   Expected compatibility omissions and advisory risks remain `WARN` when they require no repair; expected refusals that enforce the freeze remain `INFO`, and ordinary requests and successful per-batch sends remain `DEBUG`.
   Why: `INFO` explains the lifecycle, `WARN` identifies handled problems, and `ERROR` identifies work left to an administrator (user decision).
   Rejected: choosing severity from the HTTP status or exception type alone, logging every retry at `ERROR`, or leaving manual resync at `WARN`.
-- **R-LOG-11** WHEN a proxy, controller or extension starts or begins its graceful shutdown, a proxy registers or confirms departure, or a component recovers its connection, THE component SHALL log the transition at `INFO`, with its role and available instance, incarnation and version identifiers.
+- **R-LOG-11** (restated, 031) WHEN a proxy, controller or extension starts, begins its graceful shutdown or completes it, a proxy registers or confirms departure, or a component recovers its connection, THE component SHALL log the transition at `INFO`, with its role and available instance, incarnation and version identifiers.
   WHEN a component loses contact and retries while retaining safe state, THE component SHALL log the transition at `WARN`, and SHALL NOT repeat it for each poll.
   WHEN a proxy's departure is not confirmed within its shutdown wait, or its registration is permanently rejected and it stops polling, THE proxy SHALL log at `ERROR` with the action to restore registration or verify fencing and clean up its membership, distinguishing a proxy without configuration from one that keeps serving its last applied configuration.
   Lifecycle and failure lines SHALL include the relevant mode, capture state, target, state version, operation or batch identifier and configured wait budget where available and needed to diagnose the event, and SHALL preserve the existing restrictions on secrets, user data, escaping and rate limiting.
@@ -146,8 +157,19 @@ Out of scope:
 
 ### A cluster behind its spill (proxy)
 
-- **R-LOG-9** THE proxy SHALL log an `ERROR` line, with the source cluster, the batch ID, the realm, the item's user and session ID and the trace ID if the batch carries one, only where a change of a cluster behind its spill is lost or cannot be undone: for each `USER_DELETE` it forwards, always, and for each `SINGLE_USE_PUT` it drops, at most a few lines per minute per source cluster and then one line with the number not logged; a resync that exhausts its retries logs its resync body at `ERROR` (`R-RSY-9`, `R-LOG-10`).
-  Why: the counter by item type and action (`R-MET-24`), with its alert, shows that the cluster writes, and the stored user and admin events, which reach the serving cluster, show who did what, so the items forwarded, echoed or parked need no line; a delete from a cluster hours behind cannot be undone and may rest on stale state, such as a workflow that deletes users it finds inactive, so the operator sees each one (user input).
+- **R-LOG-9** (restated, 031) WHEN the controller forwards a `USER_DELETE` from a cluster behind its spill, THE controller SHALL log an `ERROR` line with the source cluster, the batch ID, the realm, the user ID and the trace ID if the batch carries one (`R-LOG-10`).
+  Why: the counter by item type and action (`R-MET-24`), with its alert, shows that the cluster writes, and the stored user and admin events, which reach the serving cluster, show who did what, so the items refused, forwarded or echoed need no line; a delete from a cluster hours behind cannot be undone and may rest on stale state, such as a workflow that deletes users it finds inactive, so the operator sees each one (user input).
+  Since 031, the lines for dropped single-use puts and for a resync that gives up are gone, as the controller drops no put and asks no resync (`R-PRX-164`).
+
+### Failed batches and forced cutovers (controller)
+
+- **R-LOG-13** (031) WHEN reporting replication failures, THE SYSTEM SHALL retain diagnostic identifiers, failure reasons and available trace IDs without emitting resync request bodies in logs or failed-batch status.
+  Direct operators to the source outbox, not to replay requests from logs.
+- **R-LOG-14** (031) WHEN a forced cutover leaves pending batches, THE controller SHALL identify the source, realm, epoch, affected users and sessions and corresponding source outbox entry IDs in the diagnostic logs, without payloads or resync bodies.
+  Retain the same identifiers for a forced cutover in authenticated `forcedCutover` status, not on the public page.
+  The controller logs them at `ERROR` and lists at most 1,000 outbox entries, counting the rest; the status keeps them until the next cutover that is not forced or a restart.
+  The outbox entries that the controller had not yet accepted when a forced entry step passed them (`R-PRX-162`) carry no users or sessions, as the controller has not read them: it logs them at `WARN` by source, realm and epoch with their entry IDs, and lists them per source under `outbox` in `forcedCutover`.
+  Use the IDs accepted by the existing outbox administration calls (`R-APL-33`), not a controller sequence number.
 
 ### SAML
 
@@ -180,7 +202,7 @@ There is no end-to-end assertion of every startup or shutdown line, and the exis
 
 | Requirements | Verified by |
 |---|---|
-| `R-LOG-10`, `R-LOG-11` | `RoleStartupTest` (confirmed, unconfirmed, failed and timed-out departure), `ControllerClientTest` (registration, first configuration, failure and recovery, rejection and no poll spam), `ProxyMembershipTest` (arrival and departure), `PreflightTest` (summary levels), `DispatcherTest` (manual resync and connectivity transitions), `SwitchyardConfigTest` (missing configuration), `OutboxTimingTest` (dead letters and recoverable retries), `WriteGateTest`, `RateLimitedLogTest`, `CutoverRunTest` and the queue logging tests below; the startup and shutdown-start lines and each state-write failure's level have no dedicated assertion |
+| `R-LOG-10`, `R-LOG-11` | `RoleStartupTest` (confirmed, unconfirmed, failed and timed-out departure, the completed shutdown of each role), `ControllerClientTest` (registration, first configuration, failure and recovery, rejection and no poll spam), `ProxyMembershipTest` (arrival and departure), `PreflightTest` (summary levels), `DispatcherTest` (manual resync and connectivity transitions), `SwitchyardConfigTest` (missing configuration), `WriteGateTest`, `RateLimitedLogTest`, `CutoverRunTest` and the queue logging tests below; the startup and shutdown-start lines and each state-write failure's level have no dedicated assertion |
 | `R-PRE-1` … `R-PRE-4`, `R-PRE-6`, `R-PRE-7`, `R-PRE-9` | `PreflightTest` (each check from reports and facts, statuses, codes, the tested minor releases), `PreflightIT` step 3 |
 | `R-PRE-1` readiness trigger | `AutomaticPreflightTest` (transitions, coalescing, failures and shutdown), `AutomaticPreflightRunTest` (first readiness, stable polls and recovery), `RoleConfigTest` (no controller probes in the public proxy role), `PreflightTest` (last-result publication order) |
 | `R-PRE-5`, `R-PRE-8`, `A-64` | `PreflightIT` (a workflow with a delayed step, one with `schedule.after`, one that passes; `401` without the secret), on each supported version in the upgrade-path matrix |
@@ -192,9 +214,13 @@ There is no end-to-end assertion of every startup or shutdown line, and the exis
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest`, `LogValuesTest`, `ApplyIT` (the endpoint named, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-LOG-8` | `WriteGateTest` (the same reference for the same rule and another for another rule, the reference in the log line, the line at `DEBUG` per refusal) |
 | `R-LOG-9` | `BehindSpillTest` (the log lines), `InMemoryEventStoreTest` (`USER_DELETE` rules) |
+| `R-LOG-13` | `DeliveryTest`, `StatusTest` and `CutoverTest` (entry, user and session IDs and no request body or `resync` field in the lines and the status), `WireContractTest` (`BatchSummary`), `DrainingIT` (a rejected batch requeued by the entries that `failedBatches` and the `ERROR` line name) |
+| `R-LOG-14` | `CutoverRunTest` (a forced cutover's pending changes by user, session and entry, at most the limit of entries and the rest counted), `SwitchEntryTest` (`force` lists the blockers of every page), `DrainingIT` (removes exactly the entries that `forcedCutover` names from the source's outbox) |
 | `R-SML-1`, `R-SML-2` | `SamlIT` |
 | `R-PRE-17` (026) | `PreflightTest`, `OutboxIT`, `SamlIT` |
 | `R-PRE-18` | `PreflightTest` |
+| `R-PRE-2` (031), `R-PRE-19`, `R-PRE-20` | `PreflightTest` (sessions in memory or written in batches named per node in a cluster of mixed nodes, nothing for a node that reports neither, a wake and a cutover refused with `SESSIONS_IN_BATCHES`), `CutoverTest`, `AdviceTest`, `NodeReporterTest` (the use-batches option from the factory's operational info) |
+| `R-PRE-21` | `PreflightTest` (the exact count above the limit), `DispatchStoreTest` (the capped count of a refresh), `SourceCutIT` (the exact count's cost) |
 
 ## History
 
@@ -206,3 +232,5 @@ There is no end-to-end assertion of every startup or shutdown line, and the exis
 - [026](../specs/026-durable-replication/spec.md) added the outbox and the clock difference of the direct route to the preflight check (`R-PRE-18`), and restated `R-PRE-17` to count two reports in a row, with `D-307`.
 - [027](../specs/027-proxy-high-availability/spec.md) restated `R-PRE-12` for the unknown writes that each public proxy reports to the controller, with a warning while a proxy's sample is missing (`D-319`, in the decision log as it spans the status too), and added to `R-PRE-1` the controller's automatic preflight check when a cluster becomes ready.
   In the capability, `R-PRE-1` was amended so that the controller runs the preflight check through its management API, and `R-LOG-2` and `R-LOG-3` to name the controller's regular interface and `controller-url`.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the warnings about sessions kept only in memory and about an outbox above the backlog limit and the block of sessions written in batches (`R-PRE-19` to `R-PRE-21`), and the identifiers of a failed batch and a forced cutover in place of resync bodies (`R-LOG-13`, `R-LOG-14`); it restated `R-PRE-2` with the fourth block, `R-LOG-9` for the controller without the lines of dropped puts and resyncs, and `R-LOG-11` with the completed shutdown, citing `D-369` and `D-378`, which stay in the decision log.
+  In the capability, `R-PRE-18` was amended, as every supported version writes outbox entries.

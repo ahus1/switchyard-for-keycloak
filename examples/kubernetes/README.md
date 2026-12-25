@@ -154,7 +154,7 @@ The options are the Compose example's, set the Operator's way; its [guide](../co
 - The extension's `controller-url` is `https://controller:8443`, the Service `controller`, and the proxies' `SWITCHYARD_CONTROLLER_URL` is the same; both are calls inside the cluster, which the controller's certificate names.
 - The controller keeps its state file on the `ReadWriteOnce` PersistentVolumeClaim `controller-state`, so a restarted controller keeps the mode, the capture state and its members.
   The Deployment uses `Recreate`: the old pod stops before the new one starts, so two controllers don't write the state file.
-  While the controller restarts, the proxies keep serving with the state they applied; the queue in memory is lost, and the [operations guide](../../docs/operations.md) says what to do then.
+  While the controller restarts, the proxies keep serving with the state they applied; the queue in memory is lost, but no change, as the clusters send its changes again from their outboxes, see [After a controller restart](../../docs/operations.md#after-a-controller-restart).
   `Recreate` does not fence a controller on a partitioned node or one that you deleted by force: the old process may still run and write the state, so fence it, for example by powering off or isolating its node, before you force a replacement.
 - The proxies are a Deployment with two replicas and a rolling update: a new pod starts and turns ready once it applied the controller's first state, which is also so while Switchyard sleeps; the old pod turns not ready, waits for the Service to drop it, lets its requests finish and tells the controller that it departs.
   A proxy has no state volume.

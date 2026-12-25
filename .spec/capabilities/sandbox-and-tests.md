@@ -1,10 +1,10 @@
 # Sandbox and tests
 
-Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019, 022, 023 and 030 (`D-278`).
+Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019, 022, 023, 030 and 031 (`D-278`).
 
 This is the current contract of the places where people try Switchyard and where its tests run: the developer sandbox and its helper scripts, the container environment that the sandbox and the end-to-end tests share, the rules every test follows, the tests that later features asked for, the Docker Compose example with its smoke test, and the Kubernetes example.
 Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the modules `switchyard-e2e-providers` and `switchyard-e2e-nightly-providers`, `examples/compose/` with `examples/smoke-test.sh`, `examples/kubernetes/`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
-It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [030](../specs/030-event-type-compatibility/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), as they hold now, with the latest restatement of each.
+It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [027](../specs/027-proxy-high-availability/spec.md), [030](../specs/030-event-type-compatibility/spec.md), [031](../specs/031-recoverable-recording-and-replication/spec.md) and [038](../specs/038-coordinated-shutdown/spec.md), as they hold now, with the latest restatement of each.
 Where an older requirement below says the proxy for the state, the queue or the management interface, the controller role now holds it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)).
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SBX-n`)", and none of these means it is live.
@@ -171,6 +171,90 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
   The administrator example SHALL remain free of these CI-only diagnostic settings.
   Why: a missing application log cannot by itself distinguish a failed connection from incomplete logging; client and socket evidence complement request correlation without requiring a trace collector.
   They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
+
+### Recoverable recording and replication
+
+031 asked for the tests that show recording, replication and the switch recover from an interruption without an operator's repair.
+Prefer a simple, deterministic unit test whenever it can verify the behaviour.
+Use real Keycloak for SPI behaviour and end-to-end tests only for guarantees that depend on the components working together.
+No acceptance case depends on random faults, chaos runs or killing processes at just the right moment.
+
+- **R-TST-49** (031) THE tests SHALL hold direct delivery open and verify that the originating request completes with a committed obligation before releasing the peer.
+  With a controlled scheduler verify prompt first dispatch without waiting for grace, coalesced notifications under continuous writes, saturated workers and recovery after a missed notification.
+  Race two nodes changing the same key with handover in both directions of migration.
+  Verify no direct attempt starts after proxy-route acknowledgement, no unresolved direct attempt is overtaken and drain-time dispatch remains synchronous.
+- **R-TST-30** (031) THE tests SHALL cover wake retries, missing members, a premature clone, a previous epoch, copied outbox rows, delayed sends, a standby offline at sleep, repeated switches in one cycle and a new wake requiring a fresh clone.
+  Verify that standby startup turns copied pending entries and dead letters into receipts before accepting batches, without dispatch, that the original source's later delivery is acknowledged without a second apply and that the originals stay intact on the source.
+  Verify that missing known members or conflicting views block readiness even after a refresh interval.
+  With a controlled clock and no transport view, check just before and exactly one refresh interval after wake, including a known node still sleeping.
+  Verify that a node confirms only after bootstrap and once its transactions that decided not to record have completed, including one that fails, with a late first confirmation and repeated reports.
+  On PostgreSQL verify that a transaction older than the barrier's sample blocks the marker until it ends; elsewhere verify the unverified flag; verify that new requests continue during the wait.
+  Verify that neither status JSON nor the page indicates readiness before marker persistence and that both distinguish fallback readiness from verified membership.
+  Verify that a standby restart and a fresh rebuild before first serving both retain the epoch and still require catch-up before cutover.
+- **R-TST-31** (031) THE tests SHALL verify recovery after interruption between source commit and dispatch, loss of queued work after controller acceptance, and loss of confirmation after peer commit, including a lost reply.
+  Verify in real Keycloak that a protected change and its obligation commit or roll back together, and that the relay recovers committed work even if the initial dispatch never runs.
+  Inject a local outbox write failure and verify that the request fails, no business change or partial outbox entry commits and no rolled-back change is dispatched.
+  Verify cutover and rollback end to end after loss of the controller queue.
+  Cover both routes, both directions, changes during the outage, an initially absent standby and rollback of the source transaction on every supported minor.
+  Verify that a 26.6 source retains a change rejected while the controller's epoch is unknown and delivers it automatically once the same epoch is recovered.
+- **R-TST-40** (031) THE tests SHALL lose confirmation after apply, switch traffic, change the same key on the target and replay the original obligation after restart with a different batch ID.
+  Verify that the newer value survives, the retry succeeds and a distinct obligation for the same key still applies.
+  Cover both routes, concurrent duplicates, transaction rollback and receipt cleanup at sleep, including a 26.6 target.
+- **R-TST-32** (031) THE tests SHALL exercise overlapping live dispatch and relay, repeated changes to a key, terminal items, spill, the refusal behind a spill, echo and suppression, stale confirmations, queue saturation, dead letters and the switch checks under continuous traffic.
+  During a drain, delay the confirmation of a change accepted by the current queue and verify that a second change to the same key still dispatches synchronously and applies in order before the callback.
+  Verify that an uncertain earlier dispatch or acceptance by a replaced queue instead holds the dependent batch without delaying unrelated keys.
+  Verify that replay of a receipted obligation cannot undo a later password change or logout and a queue acknowledgement alone never retires protected work.
+- **R-TST-33** (031) THE tests SHALL verify that a valid current batch applies on each route, but a missing epoch, a batch delayed across sleep and wake, or an old batch relabelled with the current epoch changes nothing at the target and receives no success acknowledgement.
+  Include a direct send, a replay from the outbox and an echo.
+- **R-TST-34** (031) THE tests SHALL cover restart detection by an idle source, delayed replies from the old controller, a callback racing the `queued` response, a lost callback reply, duplicate confirmation on another source node and refusal of unauthenticated calls.
+  Replace the queue by restart or purge between the source's ordering check and admission of a later change to the same key.
+  Verify that missing and stale IDs return the current ID without consuming a sequence number or changing either queue, and that the earlier stored value is replayed before the later change.
+- **R-TST-48** (031) THE tests SHALL leave an obligation marked `queued` after its controller queue becomes idle without changing incarnation and verify automatic retry with the original ID and no repeated target effects.
+  Cover a busy opposite direction, an unready target, spill faults, in-flight delivery, a refusal behind a spill and delayed positive and negative callbacks.
+  Race reports from two nodes with a new acceptance, confirmation and dead-letter transition; verify that only the unchanged earlier attempt can be claimed once and that the idle signal alone never retires it.
+- **R-TST-35** (031) THE tests SHALL verify that an accepted purge triggers redelivery only for the affected queue's outstanding protected work, a refused purge changes neither ID, and sleep clears the cycle's obligations instead of triggering redelivery.
+  Commit an old obligation after sleep cleanup and bring back a cluster that missed sleep after the next wake.
+  Verify that obsolete work is neither replayed, counted nor treated as a switch blocker and that obsolete obligations, dead letters and receipts are removed automatically.
+  Verify that a delayed sleep instruction cannot disturb a newer cycle, its obligations, receipts or persisted route.
+- **R-TST-47** (031) THE tests SHALL simulate an unreadable spill and verify that only the affected queue stops delivery, neither incarnation changes automatically, status and logs identify the remedy and a switch is blocked.
+  Verify that a controlled restart replaces both incarnations and recovers outstanding work from the source outboxes without a new clone.
+- **R-TST-36** (031) THE tests SHALL verify whole-batch confirmation for mixed applied and superseded items and independent pause and resumption of delivery when a slow source fills its confirmation buffer.
+  Fail a later item in one apply request and verify that no new change or receipt from that request commits.
+- **R-TST-42** (031) THE tests SHALL verify automatic retry after spill failure, dead letters after permanent rejection or retry exhaustion, and refusal of a switch while the negative outcome is pending or unresolved at the source.
+  Cover a lost reply, a negative outcome before `queued`, and a duplicate after operator requeue without creating new obligations.
+  Verify that failure logs and failed-batch status omit resync bodies while an administrative resync still works.
+  For forced cutover and early handover acknowledgement, verify that diagnostic IDs select the original source entries and that removing one prevents its retry without removing a newer obligation for the same key.
+- **R-TST-37** (031) THE tests SHALL cover both routes with a controlled clock at the grace boundary, including a missing first attempt, a failed attempt within the grace period, a retry, a dead letter, an obsolete queue incarnation and a delayed confirmation after delivery.
+  Check just before and exactly at a non-default grace boundary, independently of the live dispatch timeout.
+  Cover late admission, delivery after timely admission and a lost response where the retry fence outlasts the grace period.
+- **R-TST-43** (031) THE tests SHALL suppress initial dispatch of a committed change and request a switch within the grace period, starting from each route.
+  Verify that the destination receives no public traffic before the change passes the entry checks, including when the queue accepts it after entry starts.
+  Cover successful recovery under continuous later writes, a delayed confirmation and a `409` with unchanged routing when the entry deadline expires.
+- **R-TST-46** (031) THE tests SHALL verify closing in both directions with a committed but undispatched change from an in-flight request and with loss of an accepted drain-time batch on controller restart.
+  Verify that an empty replacement queue cannot complete the switch, the destination continues serving, and closing completes after recovery and queue drain despite continuous destination writes and delayed confirmations.
+- **R-TST-38** (031) THE tests SHALL verify that refreshing status does not require a full outbox count and that a stale zero cannot authorize a switch when a blocker exists.
+- **R-TST-45** (031) THE tests SHALL verify explicit readiness for each destination before and after a switch, including catch-up, dead letters, stale evidence and a new blocker between displaying readiness and requesting rollback.
+  For clone preparation, healthy catch-up and blocked rollback, verify that the overview gives the next action and any blocker without opening diagnostics, that diagnostics explain the verdict and that neither HTML view exposes replication identifiers or raw errors.
+  Verify that refresh retains the selected view and that following the diagnostics link preserves a disabled refresh.
+  With a controlled clock, verify shrinking, steady and growing backlogs, no confirmations and insufficient samples without counting retries or manual removals as progress.
+- **R-TST-39** (031) THE tests SHALL cover missing controller state before cloning, during entry, after drain commit but before publication, during an expired drain, after rollback and while both clusters sleep.
+  Verify cancellation back to BLUE while GREEN is down, a failed or delayed copy and a lost destination commit reply.
+  For both outcomes of an uncertain deadline change or drain completion on GREEN, verify that cancellation commits a higher generation on BLUE before publication, even after a controller restart with its state file.
+  Verify that an unconfirmed cancellation is not published and that a late reply or GREEN's return cannot reverse a committed cancellation.
+  With GREEN still down, verify that an intact settled state file restores BLUE, but a missing file and BLUE's recording report alone cannot establish the latest route after cloning.
+  After sleep on GREEN and retirement of BLUE, verify that GREEN alone restores sleeping mode and routing to GREEN even when the configured initial mode is BLUE.
+  Reject a lone stale report, a default sleeping state and a sleeping decision naming the absent peer.
+  Verify that established proxies keep their mode until recovery and that uncommitted changes and conflicting decisions at the same generation cannot authorize a new route.
+  Sleep on GREEN while BLUE is offline, lose the controller state file and verify that GREEN's newer sleeping decision wins over BLUE's stale recording report even if the configured initial mode is BLUE.
+  Verify that the next wake advances the generation without authorizing the old standby.
+- **R-TST-44** (031) THE tests SHALL verify that reconstructible snapshots leave no stored payload, receipts contain only identifiers and a captured value that cannot be read again survives restart and replay without appearing in plaintext in the outbox or its clone.
+  Check failure and dead-letter paths for disclosure through the outputs of `R-SPI-114`, and verify rollback on a required sealing failure.
+- **R-TST-41** (031) THE tests SHALL verify automatic schema creation on fresh and existing Keycloak databases and automatic schema upgrade when only Switchyard is upgraded while sleeping, using real Keycloak with its default migration strategy and no operator SQL.
+  Include Keycloak 26.6 without Keycloak's own `OUTBOX_ENTRY` table.
+  Verify that a Switchyard upgrade preserves the sleeping destination and generation even when the outbox is recreated.
+  With no committed generation and BLUE configured as the initial mode, verify that the first publication persists BLUE on a fresh installation and GREEN when the controller restores GREEN from an existing state file.
+  Repeating either publication must not create another generation.
+  Verify that a restart and a Keycloak upgrade preserve locally owned obligations of the active cycle, changesets do not run twice and Keycloak's own outbox entries remain untouched.
 
 ### Keycloak nightly compatibility
 
@@ -348,6 +432,26 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-21` | `ProxyHaIT` (extended profile: two public proxies and a controller with real Keycloak), `ProxyMembershipTest`, `ControllerClientTest`, `CaptureBarrierTest`, `ControllerHoldTest`, `ProxyRulesTest`, `RoleRoutesTest`, `RoleConfigTest` and `SwitchyardConfigTest` (extension) |
 | `R-TST-28`, `R-SBX-32`, `A-97` | `ControllerShutdownLifecycleTest`, `ControllerClientTest`, `ShutdownBudgetTest`, `RoleStartupTest`, `RoleShutdownDefaultsTest`, `dev/ShutdownDefaultsCheck.java` (packaged lifecycle), `.github/scripts/test-kubernetes-diagnostics.sh`, and `dev/ci.sh kubernetes` (observed overlapping replacement, confirmed departures, applied state and traffic) |
 | `R-TST-29` | `.github/scripts/test-kubernetes-diagnostics.sh` (probe and failure diagnostics), `dev/ci.sh kubernetes` (request correlation and rollout) |
+| `R-TST-49` | `DirectDeliveryTest` (on a virtual clock: a first attempt without grace, coalesced signals, bounded saturation, a lost signal found by the periodic scan); `DirectDeliveryIT` (extended profile: a held peer blocks neither the request nor its committed obligation, a freed slot refills, shutdown with every slot busy); `GuardedDispatchIT` (extended profile: two nodes racing the same key); `DirectRouteIT` (drain and rollback through the proxy); `CutoverTest` |
+| `R-TST-30` | `CloneBarrierTest` (extension and controller), `CloneEvidenceTest`, `NodeReportsTest`, `CloneMarkerIT` (a delayed commit holds the marker, later transactions do not), `CloneBoundaryIT` (extended profile), `OutboxIT` (`cloneOfTheOtherClusterTurnsItsEntriesIntoReceipts`), `SwitchRecoveryIT` (extended profile: a sleep with the standby offline, repeated switches in one epoch) |
+| `R-TST-31` | `RecoveryIT` (the default scenario, in `verify`: work committed but not sent and work accepted before a controller restart reach the clone, and the session continues through the switch and the rollback); `WriterCaptureTest`; `WriterBoundaryIT` (extended profile, on 26.6, 26.7 and 26.8: writes commit and roll back with their obligations, a failed write commits neither row nor obligation); `OutboxIT` (`pausedProxyLeavesEntriesThatTheRelaySends`); `FederatedUsersIT`; the lost reply in `SwitchRecoveryIT` (extended profile); a change refused while the controller's epoch is unknown stays in the outbox and is sent again, in `GroupDispatchTest` (`anUnansweredSendWaitsForItsFenceWhileARejectionRetriesAfterTheBackoff`), and the same epoch recovered after a restart in `RecoveryIT`; no end-to-end step changes data on a 26.6 source while the epoch is unknown (a gap the T-440 fold found) |
+| `R-TST-40` | `ReceiptGateTest`; `WriterBoundaryIT` (extended profile: `aBatchRetriedOnBothNodesAppliesOnceWithOneReceiptPerObligation`, `aReplayWithANewBatchIdAfterRestartKeepsTheTargetsNewerChange`); `SwitchRecoveryIT` (extended profile: `aReplayAfterALostConfirmationDoesNotUndoALaterChange`) |
+| `R-TST-32` | `GroupDispatchTest`, `DispatchStoreTest`, `InMemoryEventStoreTest`, `OutcomeLedgerTest`, `GuardedDispatchIT` (extended profile), `DirectRouteIT` |
+| `R-TST-33` | `WireContractTest`, `ItemCipherTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `DirectRouteIT`; `WriterBoundaryIT` (extended profile: `staleRelabelledUnprotectedOrPrematureWorkChangesNothing`); `SwitchRecoveryIT` (extended profile: `aBatchDelayedAcrossSleepAndWakeOrRelabelledChangesNothingOnTheFreshClone`) |
+| `R-TST-34` | `OutcomeResourceTest`, `DispatchStoreTest`, `DispatcherTest`, `NodeRepliesTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutboxIT` (`outcomesNeedTheSecretAndAStaleOneIsAcknowledged`), `PublicBlockIT`, `RecoveryIT` |
+| `R-TST-48` | `NodeRepliesTest`, `NodeReportsTest`, `OutcomeLedgerTest` (each busy state keeps only its own direction from idle), `GroupDispatchTest` (stranded groups retried only on a fresh idle report) |
+| `R-TST-35` | `CycleStoreTest`, `InMemoryEventStoreTest`, `PurgeTest` (a refused purge changes neither ID), `DispatchClaimIT` (extended profile); `SwitchRecoveryIT` (extended profile: `aSleepEndsTheEpochsWorkAndAControllerWithoutItsStateFollowsTheSleepAndTheWake`, `anAcceptedPurgeRedeliversTheOutstandingChangeAndARefusedOneChangesNothing`) |
+| `R-TST-47` | `SpillTest`, `CutoverCheckTest` (`SPILL_FAULT` refuses even a forced switch); `SpillIT` (extended profile: `anUnreadableSpillStopsOnlyItsQueueUntilARestartAfterWhichTheSourcesSendTheirChangesAgain`) |
+| `R-TST-36` | `OutcomeLedgerTest` (only the full direction pauses until its source acknowledges), `DispatchStoreTest`; `WriterBoundaryIT` (extended profile: `aRejectedLaterItemCommitsNothingOfItsBatch`, `aFailedChangeCommitsNeitherTheReceiptNorAnyOtherChangeOfItsBatch`) |
+| `R-TST-42` | `OutcomeResourceTest`, `DispatchStoreTest`, `OutcomeLedgerTest`, `DeliveryTest` and `StatusTest` (entry, user and session IDs, no resync body), `OutboxIT` (`deadLettersAreRequeuedRemovedAndPurgedWhileLaterChangesGoThrough`), `DrainingIT` (requeue by the named entries, removal of the entries a forced cutover names) |
+| `R-TST-37` | `GroupDispatchTest` and `DispatchStoreTest` (a controlled clock at a non-default grace boundary, a missing against a failed outcome, the fence and the retry budget), `IngestionTest` |
+| `R-TST-43` | `SwitchEntryTest`, `CutClientTest`, `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT` |
+| `R-TST-46` | `ClosingCheckTest`, `SourceCutTest`, `SourceCutIT`, `CutoverTest`; `SwitchRecoveryIT` (extended profile: `closingWaitsForAnUndispatchedChangeAcrossAControllerRestartInBothDirections`) |
+| `R-TST-38` | `SourceCutCheckTest`, `SourceCutIT` (`timesTheRefreshSummaryAgainstTheExactCount`), `GroupDispatchTest`, `NodeReportsTest`, `StatusTest` |
+| `R-TST-45` | `NodeReportsTest` (shrinking, steady and growing backlogs, no confirmations, too few samples), `CutoverTest` (a request checks fresh evidence), `AdviceTest`, `StatusTest`, `StatusPageTest`, `StatusPageViewTest` |
+| `R-TST-39` | `RouteRecoveryTest` (each crash point), `DecisionWriterTest`, `StateStoreTest`; `SwitchRecoveryIT` (extended profile: `aControllerWithoutItsStateResumesAnExpiredDrainAndAdoptsARollback`, `aSleepEndsTheEpochsWorkAndAControllerWithoutItsStateFollowsTheSleepAndTheWake`) |
+| `R-TST-44` | `ItemCipherTest`, `OutboxIT`; `WriterBoundaryIT` (extended profile: `aSealingFailureRollsBackItsWriter`, `anImmediateEventAndASingleUseWriteSurviveTheRollbackInGroupsOfTheirOwn`) |
+| `R-TST-41` | `SchemaIT` (extended profile: a fresh and an existing database, 26.6 included, restarts and upgrades, `validate` and `manual`), `DecisionWriterTest` and `FileStateStoreTest` (the first publication) |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 | `R-K8S-3`, `R-SBX-30`, `R-SBX-31` | `dev/ci.sh kubernetes` (the roles, the Service, the Ingress, the volume, `Recreate` and the proxies' rolling update under load), `RoleRoutesTest` (the protected controller port and the management endpoints); review of the fencing and the port-forward in the guides |
 | `R-SBX-28` | `dev/ci.sh lint`; the scripts ran against the sandbox once, by hand |
@@ -376,4 +480,5 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [027](../specs/027-proxy-high-availability/spec.md) split the process into public proxies and a controller: restated the sandbox (`R-SBX-2`, `R-SBX-22`, `R-SBX-26`), the Compose example (`R-CMP-1`, `R-CMP-2`) and the Kubernetes example (`R-K8S-3`), added the controller's deployment and access in the Kubernetes example (`R-SBX-30`, `R-SBX-31`) and the tests of several proxies (`R-TST-21`), and amended the reason of `R-K8S-2`; during 027 the sandbox's final teardown also became concurrent (`R-SBX-6`).
   In the capability, `R-K8S-1` was amended to list the public proxies, the controller and its internal Ingress.
 - [030](../specs/030-event-type-compatibility/spec.md) added the tests against a pinned Keycloak 27 nightly (`R-TST-22` to `R-TST-27`, `A-93`) and folded `D-333` into `R-TST-27`; `D-335` stays in the decision log, as it shapes the CI too.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the tests of recoverable recording and replication with their rules (`R-TST-30` to `R-TST-49`); it restated and withdrew nothing here and folded no decision into this file.
 - [038](../specs/038-coordinated-shutdown/spec.md) added the coordinated-shutdown checks and Kubernetes grace-period requirement (`R-TST-28`, `R-SBX-32`, `A-97`).

@@ -1,10 +1,10 @@
 # Wire format
 
-Status: living; moved from the specs 001 to 006 (`D-278`).
+Status: living; moved from the specs 001 to 006 (`D-278`), with the changes of 031.
 
 This is the current contract of what travels between the Switchyard extension and the proxy, and between the proxy and the target clusters: the batch's envelope, its item types and their fields, the encryption of each item's body, and how readers treat fields and types they do not know.
 Its code home is `switchyard-common`, the module of records that both the extension and the proxy use.
-It collects the wire requirements (`R-WIRE-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md) and [006](../specs/006-federated-users/spec.md), as they hold now, with the latest restatement of each.
+It collects the wire requirements (`R-WIRE-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-WIRE-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -27,19 +27,23 @@ Out of scope:
 - The content of a `USER_UPSERT` and a `SESSION_SYNC` and when the extension captures each item, which belong to the capture (`R-SPI-*`).
 - How the extension encrypts and decrypts the bodies and derives the key's ID (`R-SPI-66`, `R-SPI-67`, `R-APL-22`, `R-APL-23`), and how the target applies each item (`R-APL-*`), which belong to the capture and the apply.
 - The ingestion endpoint and its answers (`R-ING-*`), the proxy's use of the clear fields (`R-PRX-41`), the queue and the delivery (`R-DLV-*`), and the resync request (`R-RSY-*`), which belong to the proxy and the resync.
-- The header `Switchyard-Version` and the status that reports both versions (`R-STA-6`, `R-STA-9`), and the header `Switchyard-Apply-By` (`D-265`).
+- The header `Switchyard-Version` and the status that reports both versions (`R-STA-6`, `R-STA-9`), and the headers `Switchyard-Apply-By` (`D-265`), `Switchyard-Accept-By` (`R-SPI-111`) and `Switchyard-Queue-Id` (`R-SPI-115`).
 - Other records of `switchyard-common`, such as `IngestResponse`, `BatchSummary`, `ResyncRequest` and `NodeReport`, whose requirements belong to the capabilities that use them.
 
 ## Requirements
 
 ### Envelope
 
-- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `sourceVersion`, `keyId` (the ID of the key that encrypted its items' bodies, `R-SPI-66`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds`, `sessionIds`, `singleUseKeys`, where an absent list means none, and an ordered list `items` (`C-6`, `C-8`, `CA-9`, `D-65`, `D-70`, `D-97`).
+- **R-WIRE-1** (restated, 031) THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `sourceVersion`, `keyId` (the ID of the key that encrypted its items' bodies, `R-SPI-66`), `realm` (realm name), `createdAt` (epoch milliseconds), the mandatory `recordingEpoch` of `R-WIRE-17`, `userIds`, `sessionIds`, `singleUseKeys`, where an absent list means none, and an ordered list `items` (`C-6`, `C-8`, `CA-9`, `D-65`, `D-70`, `D-97`).
   `sourceVersion` is the full Keycloak version of the source node, as Keycloak reports it, including the patch version; `userIds` are the IDs of all users its items name, `sessionIds` the IDs of all sessions its items touch, and `singleUseKeys` the single-use key hashes of all single-use records and revoked token IDs its items touch.
   An envelope without `sourceVersion` is malformed (`R-ING-4`).
   Why: every batch carries the version of the cluster that captured it, such as `26.6.4` from Keycloak's `Version.VERSION`, so the extension that applies it can decide on conversions between versions, like the one for single-use objects; the header of `R-WIRE-6` stays for the proxy's status (`D-65`).
   Rejected: the proxy forwards the header on delivery, which ties the version to the transport instead of the batch, and is lost for a batch that a later JDBC queue stores.
-- **R-WIRE-8** THE SYSTEM SHALL carry a `resync` flag in the envelope, where an absent flag means a batch captured from events.
+  The envelope also carries an `attemptId`, new for each attempt to send the same work, which outcomes and receipts match (`R-SPI-90`); version 4 of the contract (`SCHEMA_VERSION`) carries both fields.
+- **R-WIRE-17** (031) WHEN creating a replication batch, THE SYSTEM SHALL carry the originating recording epoch as `recordingEpoch` in the envelope on both routes and all supported Keycloak versions.
+  Resyncs use the epoch of the resync request; retries, outbox replays, spill read-back and controller-generated echoes retain the original epoch even if the batch ID changes.
+  Work from different epochs must never be combined or relabelled for a later cycle.
+- **R-WIRE-8** (withdrawn, 031) The envelope carries no `resync` flag, which served `R-RSY-3` only; the wire contract's version 4 drops it.
 - **R-WIRE-11** THE SYSTEM SHALL carry an `unguarded` flag in the envelope, where an absent flag means a guarded batch or a batch of Milestone 1 or 2a.
 - **R-WIRE-6** THE SPI SHALL send its Keycloak version in the header `Switchyard-Keycloak-Version` on every ingestion request and on every authenticated apply response.
 
@@ -54,13 +58,17 @@ Out of scope:
 - **R-WIRE-14** THE SYSTEM SHALL carry in a `STORED_ADMIN_EVENT` the event's ID, time, realm ID, authentication details (realm ID, client ID, user ID and IP address), operation type, resource type, resource path, error and details, and its representation only if the source stored it.
   Why for both: each carries the event as a nested object with the field names of Keycloak's `EventRepresentation` and `AdminEventRepresentation`, and answers `null` to `SwitchyardPayload.userId()`, so the envelope's `userIds` and `sessionIds` stay free of the event's user and session without a special case (`R-SPI-55`); types travel as strings, so a batch from a newer source parses and the apply decides on an unknown type (`R-APL-21`); a flat record would collide with the item's `type` discriminator and make `userId()` the event's user, and the representation's names are the ones administrators know from the admin API (`D-88`).
   Rejected: flat records with renamed fields, such as `eventType` and `eventUserId`; Keycloak's representation classes themselves, a Keycloak dependency in `switchyard-common` (`C-1`).
+- **R-WIRE-18** (031) WHEN sending a protected item, THE SYSTEM SHALL carry its immutable obligation ID on both routes, bound to the item by authenticated data.
+  Preserve the ID across retries, snapshot re-reads, spill, queue replacement and rebatching, even when the batch or attempt ID changes.
+  A later change to the same key gets a different ID.
+  The item carries it as `obligationId`, next to the `groupId` of the source transaction that recorded it (`R-APL-33`), and both are bound (`R-WIRE-16`).
 - **R-WIRE-15** THE SYSTEM SHALL carry in a `FEDERATED_USER_UPSERT` the user ID, its federation link, the not-before time, the attributes that federated storage holds, the required actions, the stored credentials in the user's order, the identity provider links, the directly assigned realm and client roles, the group memberships, the consents and the verifiable credentials (`R-SPI-68`), each in the form of `R-SPI-6`, and no username, email or other field that the federation provider supplies.
 
 ### Encrypted items
 
-- **R-WIRE-16** THE SYSTEM SHALL carry each item as its `type`, its clear fields, a `nonce` and a `body`, where `body` is all of the item's fields, its clear fields included, encrypted with AES-256-GCM, and the authenticated data is the batch's `schemaVersion`, `keyId`, `realm` and `sourceVersion` with the item's `type` and clear fields (`D-106`, `D-107`).
-  The authenticated data leaves out the batch's `batchId`, `sourceCluster` and `createdAt` and the item's position, because the proxy rebuilds batches by design (`R-PRX-24`, `R-PRX-25`, `R-PRX-27`) and is trusted to order, drop and replay them (`C-8`).
-  The clear fields are those the proxy needs to order, hold and drop items and to log each batch it rejects or discards with the resync request that heals it (`R-DLV-9`): the user ID; for a `SESSION_SYNC` and a `SESSION_LOGOUT`, the session ID, the offline flag and, for a `SESSION_SYNC`, the client IDs of its client sessions; for a `GRANT_REVOKE`, the client ID; for single-use records, the key's hash and the expiry; for a `TOKEN_REVOKE`, the token ID and the expiry; for stored events, the event's ID, its type or operation type, and its time.
+- **R-WIRE-16** (restated, 031) THE SYSTEM SHALL carry each item as its `type`, its clear fields, its `obligationId` and `groupId` (`R-WIRE-18`), a `nonce` and a `body`, where `body` is all of the item's fields, its clear fields included, encrypted with AES-256-GCM, and the authenticated data is the batch's `schemaVersion`, `keyId`, `realm`, `sourceVersion` and `recordingEpoch` with the item's `type`, `obligationId`, `groupId` and clear fields (`D-106`, `D-107`), so changing the envelope's epoch invalidates the item.
+  The authenticated data leaves out the batch's `batchId`, `attemptId`, `sourceCluster` and `createdAt` and the item's position, because the proxy rebuilds batches by design (`R-PRX-24`, `R-PRX-25`, `R-PRX-27`) and is trusted to order, drop and replay them (`C-8`).
+  The clear fields are those the proxy needs to order, hold and drop items and to log each batch it rejects or discards: the user ID; for a `SESSION_SYNC` and a `SESSION_LOGOUT`, the session ID, the offline flag and, for a `SESSION_SYNC`, the client IDs of its client sessions; for a `GRANT_REVOKE`, the client ID; for single-use records, the key's hash and the expiry; for a `TOKEN_REVOKE`, the token ID and the expiry; for stored events, the event's ID, its type or operation type, and its time.
   Why the item's shape: the wire item is `SwitchyardItem(type, clear fields, nonce, body)` with the clear fields as one flat record of nullable fields (`userId`, `sessionId`, `offline`, `clientIds`, `clientId`, `keyHash`, `expiry`, `tokenId`, `eventId`, `eventType`, `time`); the typed payloads stay in `switchyard-common` for the extension only, and `AssociatedData.of` builds the authenticated data from typed values, length-prefixed UTF-8 in a fixed order after the label `switchyard-item-1`, so the proxy's serialization of the JSON does not change it; the proxy handles items by type and clear fields only (`R-PRX-41`), a type it cannot read cannot leak, and the bound fields keep it from moving an item to another realm, user or session (`D-106`).
   Rejected: a per-item origin of source batch ID, cluster and position in the authenticated data, which binds an item only to a batch the proxy can replay anyway; typed payloads in the proxy with an encrypted field, which puts the body's types in the proxy's model.
   Revisit: if the proxy stops rebuilding batches, for example with the JDBC queue (`C-12`).
@@ -80,7 +88,8 @@ Out of scope:
 
 ### Capture state
 
-- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`), its route (`proxy` or `direct`) and the time it was stored, and a capture report as the reporting cluster's name, its capture record, how long ago the record was stored, and the cluster's capture refresh interval.
+- **R-WIRE-12** (restated, 031) THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`), its route (`proxy` or `direct`), the time it was stored, the committed generation and destination even while sleeping, and the recording epoch and clone-ready marker when present, and a capture report as the reporting cluster's name, its capture record, how long ago the record was stored, and the cluster's capture refresh interval.
+  The record also carries whether the clone was verified, the active source and the drain's phase, origin and deadline (`R-CAP-26`, `R-CAP-30`), and the report the outbox's summary and the node's protection capability (`R-CAP-5`, `R-SPI-93`).
   A record without a route SHALL use `proxy`, so a record from before the direct route was added remains readable (`D-304`).
 
 ### Module
@@ -104,7 +113,8 @@ Those that do are under their requirement.
   Why: compatibility code for releases nobody runs costs tests and keeps dead paths.
   Rejected: optional fields with a fallback for older senders.
   Revisit: with the first release that operators run, at the latest with Milestone 3; since 008, the proxy reports a mismatch of the Switchyard versions of the extension and the proxy, and since 009 refuses it (`D-168`).
-- `D-97` Each item's body is encrypted end to end with AES-256-GCM; the batch's header and each item's type and clear fields stay in the clear as authenticated data, and hold everything the proxy needs without the body: to order, hold and drop items, and to log each batch it rejects or discards, for example at shutdown, with the resync request that heals it (`R-DLV-9`, `BatchSummary`).
+- `D-97` Each item's body is encrypted end to end with AES-256-GCM; the batch's header and each item's type and clear fields stay in the clear as authenticated data, and hold everything the proxy needs without the body: to order, hold and drop items, and to log each batch it rejects or discards (`BatchSummary`).
+  Amended in 031, as the resync request that the log named is withdrawn with `R-DLV-9` and the source's outbox keeps the batch instead (caught by the T-440 fold).
   The key is a configured secret of the extension, the same on both clusters, never stored in the database and never given to the proxy; the key ID in the header shows a mismatch as rejected batches; the operator rotates it while Switchyard sleeps with empty queues, so no batch needs the old key and there is no option for a previous key, as for the shared secret (`L-15`).
   Why: user decision; the key stays out of the database, its dumps, backups and clones, so database access alone no longer reveals the replicated credential material; the operator manages it like the shared secret, from the same secret store; no code generates, stores or exchanges it; the proxy never holds it, which is the point of end-to-end encryption.
   Rejected: a key that the first node generates when the database has none, stored in the database and carried to the other cluster by the clone, which needs no secret to distribute, but dumps and backups carry the key.
@@ -121,8 +131,9 @@ Those that do are under their requirement.
 
 | Requirements | Verified by |
 |---|---|
-| `R-WIRE-1` … `R-WIRE-4`, `R-WIRE-7` … `R-WIRE-16` | `WireContractTest` (common, unit: round trip of every item type and field, of `SwitchyardItem` and of `FederatedUserUpsert`; absent fields and flags keep their meaning; unknown fields ignored; an unknown type fails the body; stored events with unknown types as strings and `userId()` `null`; the capture report; `ClearFields.of` per type; `AssociatedData` independent of the JSON's field order and of the batch ID, source, time and position) |
+| `R-WIRE-1` … `R-WIRE-4`, `R-WIRE-7`, `R-WIRE-9` … `R-WIRE-18` | `WireContractTest` (common, unit: round trip of every item type and field, of `SwitchyardItem` and of `FederatedUserUpsert`; absent fields and flags keep their meaning; unknown fields ignored; an unknown type fails the body; stored events with unknown types as strings and `userId()` `null`; the capture report; `ClearFields.of` per type; `AssociatedData` independent of the JSON's field order and of the batch ID, source, time and position) |
 | `R-WIRE-12` route | `CaptureSwitchTest` checks the stored route and the default for an older record. |
+| `R-WIRE-12`, `R-WIRE-16` … `R-WIRE-18` | `WireContractTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `ApplyIT`, `IngestionTest`, `ApplyResourceTest`, `DirectRouteIT`, `SwitchRecoveryIT` |
 | `R-WIRE-5` | The Enforcer rule, checked by `./mvnw verify` |
 | `R-WIRE-6` | `OperatingIT`: the status names both clusters' versions, `BLUE` reported on ingestion and `GREEN` on its apply responses |
 
@@ -135,4 +146,5 @@ Those that do are under their requirement.
 - [005](../specs/005-completeness/spec.md) added the stored events (`R-WIRE-13`, `R-WIRE-14`) and restated `R-WIRE-2`, with `D-88`.
 - [006](../specs/006-federated-users/spec.md) added `FEDERATED_USER_UPSERT` and the encrypted items (`R-WIRE-15`, `R-WIRE-16`), and restated `R-WIRE-1` and `R-WIRE-2`, with `D-97`, `D-106`, `D-107` and `D-123`.
 - [026](../specs/026-durable-replication/spec.md) added the direct route to the capture record (`D-304`); the capability now states the field and the default for older records.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the recording epoch and the obligation ID (`R-WIRE-17`, `R-WIRE-18`), restated `R-WIRE-1`, `R-WIRE-12` and `R-WIRE-16`, and withdrew `R-WIRE-8`, with version 4 of the contract; the fold also amended `D-97`, which still named the withdrawn `R-DLV-9`.
 - A change to the wire format adds its requirements to its own spec as a delta against this file, and the feature's last task folds it in here.
