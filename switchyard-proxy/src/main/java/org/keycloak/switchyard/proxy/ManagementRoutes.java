@@ -384,7 +384,7 @@ public class ManagementRoutes {
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
                     nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), clockOff.contains(cluster),
-                    backlogTooLarge(cluster), batched.contains(cluster)));
+                    backlogTooLarge(cluster), batched.contains(cluster), epochProof.notEligible(cluster)));
         }
         var steps = Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
         return new AdviceView(steps, Advice.nextSwitch(state, clusters, steps));
@@ -532,6 +532,11 @@ public class ManagementRoutes {
             // the reasons name members and cache clusters, which the page must not show (R-STA-13); the status JSON keeps them in cloneReadiness
             reasons.add("its database cannot be cloned yet" + (clone == null ? "" : ": " + StatusPage.cloneProgress(cluster, clone)));
             level = level == Level.OK ? Level.Attention : level;
+        }
+        if (epochProof.notEligible(cluster)) {
+            codes.add(StatusCode.STANDBY_NOT_ELIGIBLE);
+            reasons.add("it was cloned before Switchyard marked the database of " + epochProof.activeSource() + " ready to clone, so it gets no changes; rebuild it from a new clone");
+            level = Level.Problem;
         }
         if (pending > 0) {
             codes.add(StatusCode.PENDING_BATCHES);
@@ -735,7 +740,7 @@ public class ManagementRoutes {
         }
         Preflight.Result preflightResult = checksCutover ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
-                c -> CutoverCheck.spillRefusal(store.stats(c)), c -> !force && backlogTooLarge(c));
+                c -> CutoverCheck.spillRefusal(store.stats(c)), c -> !force && backlogTooLarge(c), epochProof::notEligible);
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
@@ -760,6 +765,8 @@ public class ManagementRoutes {
                             "wait until the status shows no spill for " + cluster + ", then request again");
                 }
                 case BACKLOG_TOO_LARGE -> refusal.conflict(StatusCode.BACKLOG_TOO_LARGE, backlogReason(cluster, reportedOutstanding(cluster)), BACKLOG_NEXT);
+                case STANDBY_NOT_ELIGIBLE -> refusal.conflict(StatusCode.STANDBY_NOT_ELIGIBLE, NOT_ELIGIBLE_REASON.formatted(cluster, epochProof.activeSource()),
+                        NOT_ELIGIBLE_NEXT.formatted(cluster));
                 case ROUTE_NOT_PROXY -> refusal.conflict(StatusCode.ROUTE_NOT_PROXY, "the capture record of cluster " + cluster + " names the route "
                         + captures.observed(cluster).report().record().route().wireValue() + ", not proxy",
                         "wait one capture refresh interval, or choose the route proxy with POST /q/switchyard/route, then request again");
@@ -971,6 +978,10 @@ public class ManagementRoutes {
         }
         return stage.exceptionally(e -> SwitchEntry.Entry.refused(SwitchEntry.Refusal.UNAVAILABLE, null, null, null, null, String.valueOf(e)));
     }
+
+    private static final String NOT_ELIGIBLE_REASON = "cluster %s records the recording epoch, but was cloned before Switchyard marked the database of %s ready to clone,"
+            + " so it gets no changes";
+    private static final String NOT_ELIGIBLE_NEXT = "rebuild cluster %s from a new clone of the serving cluster's database, then request again";
 
     private static final String BACKLOG_NEXT = "wait until the status shows the outbox of that cluster below the limit, or raise switchyard.drain.max-backlog,"
             + " then request again, or force the cutover with \"force\": true";

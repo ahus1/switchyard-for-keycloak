@@ -40,7 +40,12 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches) {
+            boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches, boolean notEligible) {
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+                boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, clockDiffers, backlogTooLarge, sessionsInBatches, false);
+        }
+
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, clockDiffers, backlogTooLarge, false);
@@ -312,7 +317,7 @@ public final class Advice {
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
                 c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats()),
-                c -> clusters.get(c).backlogTooLarge());
+                c -> clusters.get(c).backlogTooLarge(), c -> clusters.get(c).notEligible());
     }
 
     /** An extension of another Switchyard version (R-STA-10), a node whose clock differs from the proxy's (R-PRE-17) or one that writes sessions in batches (R-PRE-20) blocks a wake and the start of a cutover. */
@@ -393,6 +398,7 @@ public final class Advice {
             case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
             case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
             case CLONE_NOT_READY -> "Switchyard has not marked the database of " + name + " ready to clone";
+            case STANDBY_NOT_ELIGIBLE -> name + " was cloned before Switchyard marked the database ready to clone; rebuild it from a new clone";
             case FAILED_BATCHES -> "batches for " + name + " failed";
             case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
             case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;

@@ -693,7 +693,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
    Switchyard then has marked `BLUE`'s database ready to clone: every node of `BLUE` confirmed the recording, and the transactions that started before the wake have ended.
    Until then, `BLUE` shows `CLONE_NOT_READY`, and `cloneReadiness` says what Switchyard waits for, such as the nodes that have not confirmed, or `oldestTransactionMillis`, the age of the oldest transaction that holds the mark.
    The status page shows the same progress without the names of the nodes.
-   A clone taken before the mark does not count: the controller does not deliver to a cluster started on it, and you clone again.
+   A clone taken before the mark does not count: the controller does not deliver to a cluster started on it, shows that cluster with `STANDBY_NOT_ELIGIBLE` and refuses a switch, and you clone again.
    Without membership views, when `cloneReadiness` shows `fallback` `true`, Switchyard knows only the nodes that report; compare the nodes under `targets.BLUE.nodes` with the nodes of your deployment, as a node that never reports may not record, and its changes reach neither the outbox nor `GREEN`.
    On a database other than PostgreSQL, Switchyard does not wait for the transactions that started before the wake, see [Databases other than PostgreSQL](#databases-other-than-postgresql).
 5. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
@@ -975,7 +975,7 @@ It refuses a request for the mode it is in, one that would send regular traffic 
 Within the same 10 seconds, each cluster takes a fixed cut of the changes it recorded but has not delivered, and the controller waits until its queue has accepted each of them, because a change delivered after the switch would overwrite newer changes of the new cluster with an older state.
 Changes made after the cut do not hold the switch, and neither does an [outbox](#the-outbox) whose entries the controller has already accepted.
 An entry that is still pending, a dead letter or one accepted by a queue that the controller has since replaced holds the switch; if one remains after 10 seconds, the controller answers `409` with `OUTBOX_NOT_ACCEPTED`, the cluster and the entry, and traffic does not change.
-It also refuses with `FAILURE_NOT_ACKNOWLEDGED` while a cluster has not acknowledged changes that the controller reported as failed, and with `BACKLOG_TOO_LARGE` when a cluster holds more outstanding entries than `switchyard.drain.max-backlog`, before any node leaves the direct route.
+It also refuses with `FAILURE_NOT_ACKNOWLEDGED` while a cluster has not acknowledged changes that the controller reported as failed, with `BACKLOG_TOO_LARGE` when a cluster holds more outstanding entries than `switchyard.drain.max-backlog`, before any node leaves the direct route, and, forced or not, with `STANDBY_NOT_ELIGIBLE` while a cluster was cloned before Switchyard marked the database ready to clone.
 The closing step checks the same once more for the cluster the switch leaves, with a cut taken after its requests ended, and waits until the controller has accepted each of those changes; the status shows `OUTBOX_UNSETTLED` and `cutover.closingCheck` with what it waits for, and neither `force` nor the deadline ends that wait, but returning to the mode you came from does.
 The closing step does not wait for a change that the new cluster records, nor for one that arises after its cut.
 
