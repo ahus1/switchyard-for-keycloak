@@ -16,7 +16,7 @@ import org.switchyardforkeycloak.spi.store.DispatchState;
 
 /**
  * The administrator's calls on the source's recorded obligations of the current epoch (R-APL-33): a requeue or removal of an obligation takes
- * its whole group, as a group is all or nothing. The schema keeps no attempt count, so the list reports none.
+ * its whole group, as a group is all or nothing.
  */
 public final class StoreOutboxAdministration implements OutboxAdministration {
 
@@ -34,7 +34,7 @@ public final class StoreOutboxAdministration implements OutboxAdministration {
     public List<OutboxEntryView> entries(KeycloakSession session, String realmId, int max) {
         return DispatchStore.list(entityManager.apply(session), source, epoch.get(), realmId, max).stream()
                 .map(e -> new OutboxEntryView(e.obligationId(), e.groupId(), e.realmId(), e.ownerKey(), e.kind(),
-                        e.state() == DispatchState.DEAD_LETTER ? OutboxEntryView.Status.DEAD_LETTER : OutboxEntryView.Status.PENDING, 0, e.reason(),
+                        e.state() == DispatchState.DEAD_LETTER ? OutboxEntryView.Status.DEAD_LETTER : OutboxEntryView.Status.PENDING, e.reason(),
                         e.createdAt(), e.state() == DispatchState.DEAD_LETTER ? null : e.dueAt()))
                 .toList();
     }

@@ -17,7 +17,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record OutboxEntryView(String id, String group, String realm, String entity, String type, Status status, int attempts, String reason, long createdAt,
+public record OutboxEntryView(String id, String group, String realm, String entity, String type, Status status, String reason, long createdAt,
         Long nextAttemptAt) {
 
     public enum Status {

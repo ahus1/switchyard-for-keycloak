@@ -107,7 +107,7 @@ class OutboxResourceTest {
     }
 
     private static OutboxEntryView entry(String id, Status status) {
-        return new OutboxEntryView(id, "group-1", "realm", "user:u", "USER_UPSERT", status, 3, status == Status.DEAD_LETTER ? "unreachable" : null, 1000L,
+        return new OutboxEntryView(id, "group-1", "realm", "user:u", "USER_UPSERT", status, status == Status.DEAD_LETTER ? "unreachable" : null, 1000L,
                 status == Status.DEAD_LETTER ? null : 2000L);
     }
 
