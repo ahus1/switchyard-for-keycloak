@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-439, the maintainer's acceptance.
+Next: T-440, which folds the feature into the living capabilities.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -370,11 +370,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-450.
   Outcome: the controller no longer waits for its queues or delivers before answering when the route changes, and `QUEUE_NOT_EMPTY` is gone; extension tests show a direct send waiting for a queued change of its owner, also one a restarted controller lost; the verifies and the compose route switch pass, see the plan.
 
-- [ ] **T-439 The maintainer accepts the feature.**
+- [x] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
   Prerequisites: T-451.
+  Outcome: the maintainer approved the feature on 2026-12-25 and asked to proceed with the fold.
 
 - [ ] **T-440 Fold the accepted feature into living capabilities.**
   Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.
