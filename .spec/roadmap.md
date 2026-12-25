@@ -58,6 +58,7 @@ Milestones:
   A local logout writes a tombstone with the session's ID, form and start time in the transaction that deletes the session's row, and an applied logout writes one even when the session is absent; an apply of a `SESSION_SYNC` reads it with a locking read under the guard's row locks and does not re-create the session, unless the session started after the tombstone, as an offline session reuses the ID of the online one it comes from.
   A sign-out of all of a user's sessions and a revoked grant become a tombstone per user, or per user and client, for the sessions that started before it.
   The echo of `R-PRX-27` and `D-55` then has nothing left to do, so a controller restart or a dead letter can no longer leave a signed-out session alive.
+  Removing the echo needs a guard for every kind the controller echoes and a confirmation that the source holds back until no earlier batch of the other cluster names the key; until then, the controller's shutdown report counts a discarded echo as recoverable (031, T-443).
   It revises `D-37`, which rejected tombstones in Keycloak's single-use store for their writes on both clusters and a lifespan tied to the idle timeouts.
   Receipts: [031](specs/031-recoverable-recording-and-replication/spec.md) keeps every receipt until sleep, and a week at 50 protected items per second fills about 30 million rows, 7–8 GB on PostgreSQL (user input).
   The leading candidate is a time watermark that the source sends (user input).
