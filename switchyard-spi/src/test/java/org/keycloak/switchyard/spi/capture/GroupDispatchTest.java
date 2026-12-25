@@ -594,6 +594,50 @@ class GroupDispatchTest {
         assertEquals(1, wakes[0]);
     }
 
+    /** R-SPI-76, D-384: once the nodes use the direct route, a change of an entity waits for its earlier change that a queue accepted until it is confirmed. */
+    @Test
+    void aDirectSendWaitsForAQueuedChangeOfItsOwnerUntilItIsConfirmed() {
+        String queued = queuedIn("queue-1", 1).getFirst();
+        String acceptedBy = row(queued).getAttemptId();
+        view.set(recording(CaptureRoute.DIRECT));
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true);
+        String later = record(NOW, user("queue-1-u0"));
+
+        GroupDispatch.Result blocked = dispatch.attempt(later, GroupDispatch.Origin.LIVE);
+
+        assertEquals(GroupDispatch.Kind.REFUSED, blocked.kind());
+        assertEquals(1, sent.size(), "only the queued send left");
+        assertEquals(DispatchState.PENDING, row(later).getState());
+
+        inTransaction(em -> DispatchStore.retired(em, acceptedBy, List.of(queued)));
+        assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(later, GroupDispatch.Origin.LIVE).kind());
+        assertEquals(CaptureRoute.DIRECT, sent.getLast().route());
+    }
+
+    /** R-SPI-76, R-SPI-107, D-384: a queued change that a restarted controller lost goes directly, with the later change of its owner, in order. */
+    @Test
+    void aQueuedChangeThatTheControllerLostIsSentDirectlyBeforeTheLaterChangeOfItsOwner() {
+        String queued = queuedIn("queue-1", 1).getFirst();
+        view.set(recording(CaptureRoute.DIRECT));
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true);
+        String later = record(NOW, user("queue-1-u0"));
+        assertEquals(GroupDispatch.Kind.REFUSED, dispatch.attempt(later, GroupDispatch.Origin.LIVE).kind());
+
+        QueueRecovery restarted = recovery(() -> {
+        });
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false));
+        assertEquals(DispatchState.PENDING, row(queued).getState(), "the lost acceptance is due again");
+
+        assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(queued, GroupDispatch.Origin.RELAY).kind());
+
+        Sent resent = sent.getLast();
+        assertEquals(CaptureRoute.DIRECT, resent.route());
+        assertEquals(List.of(queued, later).stream().sorted().toList(),
+                resent.batch().items().stream().map(item -> item.groupId().toString()).distinct().toList(), "both in one batch, ordered by the claim");
+        assertNull(row(queued));
+        assertNull(row(later));
+    }
+
     private QueueRecovery recovery(Runnable wake) {
         return new QueueRecovery(SOURCE, () -> EPOCH, this::inTransaction, clock::get, 2, () -> {
         }, wake);

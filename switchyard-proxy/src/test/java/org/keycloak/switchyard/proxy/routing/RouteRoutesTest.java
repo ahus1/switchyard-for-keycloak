@@ -281,7 +281,7 @@ class RouteRoutesTest {
         bothClustersReadyAndReaching();
 
         var waiting = chooseAsync("direct");
-        await("both clusters told direct once the queues are empty").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
+        await("both clusters told direct").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
         assertFalse(waiting.isDone(), "the request waits for the nodes' reports");
         reportRoutes(CaptureRoute.DIRECT);
         var response = waiting.get(10, TimeUnit.SECONDS);
@@ -298,19 +298,19 @@ class RouteRoutesTest {
     }
 
     @Test
-    void keepsTheNodesOnProxyWhileAQueueHoldsABatchAndRefusesAtTheBound() throws Exception {
+    void switchesToDirectWhileAQueueHoldsABatch() throws Exception {
         bothClustersReadyAndReaching();
         green.applyStatus = 503;
         assertEquals("QUEUED", ingest());
         await("the batch is tried").until(() -> green.applies.get() > 0);
-        cutoverRun.entryLimit(Duration.ofMillis(600));
 
-        var response = choose("direct");
+        var waiting = chooseAsync("direct");
+        await("both clusters told direct with a batch queued").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
+        reportRoutes(CaptureRoute.DIRECT);
 
-        Refusals.assertRefusal(response, 409, StatusCode.QUEUE_NOT_EMPTY, "GREEN has", "wait until both queues are empty");
-        assertFalse(mapper.readTree(response.body()).path("reason").asText().contains("BLUE has"), response.body());
-        assertEquals(CaptureRoute.PROXY, modes.current().route());
-        assertFalse(blue.routePosts.contains("direct") || green.routePosts.contains("direct"), "the nodes were never told direct");
+        assertEquals(200, waiting.get(10, TimeUnit.SECONDS).statusCode());
+        var queued = store.stats(ClusterName.GREEN);
+        assertTrue(queued.pending() + queued.inFlight() > 0, "the batch is still queued");
     }
 
     @Test
@@ -332,28 +332,25 @@ class RouteRoutesTest {
 
         var waiting = chooseAsync("direct");
         await("the choice waits").until(() -> cutoverRun.routeChangeWaiting());
-        Refusals.assertRefusal(choose("proxy"), 409, StatusCode.ROUTE_CHANGE_RUNNING, "waits for the queues and the nodes", "request again");
-        Refusals.assertRefusal(choose("direct"), 409, StatusCode.ROUTE_CHANGE_RUNNING, "waits for the queues and the nodes", "request again");
+        Refusals.assertRefusal(choose("proxy"), 409, StatusCode.ROUTE_CHANGE_RUNNING, "waits for the nodes", "request again");
+        Refusals.assertRefusal(choose("direct"), 409, StatusCode.ROUTE_CHANGE_RUNNING, "waits for the nodes", "request again");
         reportRoutes(CaptureRoute.DIRECT);
         assertEquals(200, waiting.get(10, TimeUnit.SECONDS).statusCode());
     }
 
     @Test
-    void deliversBeforeAnsweringWhileTheNodesSwitchBetweenTheRoutes() throws Exception {
+    void answersOnceQueuedWhileTheNodesSwitchBetweenTheRoutes() throws Exception {
         bothClustersReadyAndReaching();
         green.applyStatus = 204;
 
         var waiting = chooseAsync("direct");
         await("the nodes are told direct").until(() -> green.route.equals("direct"));
-        assertEquals("APPLIED", ingest(), "delivered before the answer until the nodes report direct");
+        assertEquals("QUEUED", ingest(), "the extension orders a direct send behind a queued batch (R-SPI-76)");
         reportRoutes(CaptureRoute.DIRECT);
         assertEquals(200, waiting.get(10, TimeUnit.SECONDS).statusCode());
-        assertEquals("QUEUED", ingest(), "answered at once once every node sends directly");
 
         assertEquals(200, choose("proxy").statusCode());
-        assertEquals("APPLIED", ingest(), "delivered before the answer until the nodes report proxy");
-        reportRoutes(CaptureRoute.PROXY);
-        await("the nodes report proxy").until(() -> cutoverRun.routeSwitch() == CutoverRun.RouteSwitch.OFF);
+        assertEquals(CutoverRun.RouteSwitch.OFF, cutoverRun.routeSwitch(), "the nodes learn proxy at once");
         assertEquals("QUEUED", ingest());
     }
 

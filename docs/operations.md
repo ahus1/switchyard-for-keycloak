@@ -766,15 +766,13 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 The controller accepts `direct` only while both clusters are ready and every node of both reports that it reaches the other cluster.
 Otherwise it answers `409` with `ROUTE_NOT_READY` and names each cluster that is not ready, each node named by a live cache view or the shared database that has no report, and each node that does not reach the other cluster, for example because it has no `peer-url` or its call fails a TLS check.
 Check the named nodes and their `peer-url`, wait for their next reports or for the cluster's view and database to reflect nodes that have left, and request again.
-It writes the chosen route to its [state file](#the-state-file) and switches the nodes in two steps, so that no batch in its queue arrives after a newer direct send of the same user or session: <!-- R-PRX-114 -->
-
-1. It delivers each new batch before it answers the node, and keeps the nodes on the proxy route until neither cluster's queue has a batch.
-2. It then sends the direct route to both clusters, and answers once every live node reports it, usually within a second.
+It writes the chosen route to its [state file](#the-state-file), sends it to both clusters, and answers once every live node reports it, usually within a second. <!-- R-PRX-114 -->
+Batches that wait in its queue need not be delivered first: a node sends no later change of a user or session directly until the other cluster has confirmed the earlier one from the queue.
 
 It answers `200` with the route, and logs `Route change by 10.0.0.5: PROXY -> DIRECT`.
-If the queues do not empty or the nodes do not report the direct route within 10 seconds, it keeps the proxy route and answers `409` with `QUEUE_NOT_EMPTY` and the batches of each queue, or `ROUTE_NOT_CONFIRMED` and the nodes it waited for; check the status for failed batches and for the nodes, and request again.
+If the nodes do not report the direct route within 10 seconds, it keeps the proxy route and answers `409` with `ROUTE_NOT_CONFIRMED` and the nodes it waited for; check the status for the nodes, and request again.
 While it waits, it refuses another choice of the route and a switch with `ROUTE_CHANGE_RUNNING`.
-Return to the proxy route the same way, with `{"route":"proxy"}`, which the controller always accepts at once; until every live node reports the proxy route, the controller delivers each batch before it answers, as some nodes may still send directly.
+Return to the proxy route the same way, with `{"route":"proxy"}`, which the controller always accepts at once.
 The controller never changes the chosen route by itself, but it has the nodes send to it during a drain, see [The route in a drain](#the-route-in-a-drain).
 The status shows the chosen `route`, and for each node the route it uses and whether it reaches the other cluster; the status page shows the same without node names.
 
@@ -800,7 +798,7 @@ A drain always carries the changes through the controller, because only its queu
 When you request a switch while the route is `direct`, the controller first has every node of both clusters send to it, and waits, within the 10 seconds of the switch's first step, until every live node reports the route `proxy`; the outboxes need not be empty.
 Only then does the drain start.
 If that does not happen in time, the controller refuses the switch with `409` and `ROUTE_NOT_PROXY`, names the nodes it waited for, and returns the nodes to the direct route; fix what it names, and request again.
-When the switch ends, or you return to the mode you came from, the nodes return to the direct route in the same two steps as when you choose it, but without a time limit: they stay on the proxy route until both queues are empty.
+When the switch ends, or you return to the mode you came from, the nodes return to the direct route as when you choose it, without waiting for the queues and without a time limit.
 A controller that starts with the direct route in its state file has an empty queue, and sends the direct route to the nodes at once.
 
 ## The freeze
@@ -1022,7 +1020,7 @@ The procedure:
    It waits for the reported in-flight requests to finish only until `switchyard.hold.timeout` after the drain ends, `2s` by default.
    Missing proxy acknowledgements or reports can still keep the switch waiting after that time.
    Until the switch finishes, the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
-   When the switch ends, the nodes return to the route you chose; during a direct-route handover the controller continues delivering batches before it answers, up to the forward timeout.
+   When the switch ends, the nodes return to the route you chose.
    If the controller switches while a proxy's last report still counts requests, it logs a warning naming the proxy and its count.
    With a drain long enough for ordinary requests to finish, requests to `BLUE` near its end are mostly login-flow continuations, marked code exchanges and logout confirmations.
    An unusually long request routed before the drain can still be running too.

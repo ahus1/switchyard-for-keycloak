@@ -451,59 +451,17 @@ class IngestionTest {
     }
 
     @Test
-    void deliversBeforeItAnswersFromTheClosingStepIntoTheDirectRouteWithoutAGapAndKeepsTheForwardTimeout() throws Exception {
-        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "150ms")) {
+    void answersOnceQueuedAsSoonAsTheClosingStepEndsOnTheDirectRoute() throws Exception {
+        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "10s")) {
             harness.states.setRoute(org.keycloak.switchyard.common.CaptureRoute.DIRECT);
             assertEquals(DeliveryOutcome.APPLIED, harness.ingest(ClusterName.BLUE).outcome(), "while draining");
 
             assertTrue(harness.states.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
-            assertEquals(org.keycloak.switchyard.proxy.routing.CutoverRun.RouteSwitch.OFF, cutover.routeSwitch(), "the ticker has not begun the switch yet");
-            assertEquals(DeliveryOutcome.APPLIED, harness.ingest(ClusterName.BLUE).outcome(), "right after the mode changed, before the switch of routes begins");
-
             harness.gate = Promise.promise();
-            long start = System.nanoTime();
-            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(), "the forward timeout still ends the wait");
-            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(),
+                    "the extension keeps a later direct send behind it (R-SPI-76), so the controller need not deliver before it answers");
             harness.gate.complete();
-            await(() -> harness.delivered(ClusterName.GREEN) == 3);
-
-            harness.states.setRoute(org.keycloak.switchyard.common.CaptureRoute.PROXY);
-            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(), "a stable mode on the proxy route answers once queued");
-        }
-    }
-
-    @Test
-    void anEntryStepStartingRightAfterADirectHandoverStillDeliversBeforeItAnswersTowardTheOtherCluster() throws Exception {
-        try (Harness harness = new Harness(Mode.GREEN, "150ms")) {
-            harness.states.setRoute(org.keycloak.switchyard.common.CaptureRoute.DIRECT);
-            assertTrue(cutover.beginEntry(ClusterName.BLUE));
-            try {
-                assertEquals(DeliveryOutcome.APPLIED, harness.ingest(ClusterName.BLUE).outcome(), "toward GREEN, which the entry step does not name");
-                assertEquals(DeliveryOutcome.APPLIED, harness.ingest(ClusterName.GREEN).outcome(), "toward the entry's target");
-            } finally {
-                cutover.endEntry();
-            }
-        }
-    }
-
-    @Test
-    void aBatchInFlightAtTheTransitionAndOneAcceptedRightAfterItAreBothDeliveredBeforeTheyAreAnswered() throws Exception {
-        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "10s")) {
-            harness.states.setRoute(org.keycloak.switchyard.common.CaptureRoute.DIRECT);
-            harness.gate = Promise.promise();
-            var before = harness.ingestion.ingest(mapper.readValue(envelope(ClusterName.BLUE), SwitchyardBatch.class), 40);
-            await(() -> harness.own.stats(ClusterName.GREEN).inFlight() == 1);
-
-            assertTrue(harness.states.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
-            // another realm and user, as a batch behind one of its own user's in flight is queued
-            var after = harness.ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                    "0123456789abcdef", "other", 1L, List.of("u2"), List.of("s2"), null, List.of(SwitchyardItem.of(new SessionLogout("s2", "u2"), NONCE, BODY, null, null)), null, null, null), 40);
-            assertEquals(2, harness.own.stats(ClusterName.GREEN).inFlight(), "the batch after the transition is under delivery too");
-
-            assertTrue(!before.isComplete() && !after.isComplete(), "neither is answered before its delivery ends");
-            harness.gate.complete();
-            assertEquals(DeliveryOutcome.APPLIED, before.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).outcome());
-            assertEquals(DeliveryOutcome.APPLIED, after.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).outcome());
+            await(() -> harness.delivered(ClusterName.GREEN) == 2);
         }
     }
 

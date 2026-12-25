@@ -1443,21 +1443,6 @@ class CutoverRunTest {
     }
 
     @Test
-    void aStableModeOnTheDirectRouteCountsAsSwitchingBeforeTheTickerBeginsTheSwitchSoNoBatchIsAnsweredEarly() {
-        var run = new CutoverRun();
-        var store = new InMemoryStateStore(Mode.DRAINING_TO_GREEN, CLOCK);
-        store.setRoute(CaptureRoute.DIRECT);
-        assertEquals(RouteSwitch.OFF, run.routeSwitch());
-
-        assertTrue(store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
-        assertTrue(run.switchingRoutes(store.current()), "the mode changed and the switch has not begun");
-        assertFalse(run.switchingRoutes(), "which the state-free check cannot know");
-
-        store.setRoute(CaptureRoute.PROXY);
-        assertFalse(run.switchingRoutes(store.current()), "the chosen route is the proxy");
-    }
-
-    @Test
     void theRunBoundsTheClosingWaitByTheControllersHoldTimeout() {
         for (String timeout : new String[] {"500ms", "5s"}) {
             Rig r = draining();
@@ -1511,20 +1496,20 @@ class CutoverRunTest {
     }
 
     @Test
-    void anEntryStepThatStartsBeforeTheSwitchOfRoutesBeginsKeepsBothTargetsSynchronousButOrdinaryEntryIsUnchanged() {
+    void theNodesLeaveTheDirectRouteAtOnceForAnEntryStepAndLearnItAgainWithoutWaitingForTheQueues() {
         var run = new CutoverRun();
-        run.modes = new InMemoryStateStore(Mode.GREEN, CLOCK);
-        var store = (InMemoryStateStore) run.modes;
+        var store = new InMemoryStateStore(Mode.GREEN, CLOCK);
+        run.modes = store;
         store.setRoute(CaptureRoute.DIRECT);
-        assertTrue(run.beginEntry(ClusterName.BLUE));
-        assertEquals(RouteSwitch.OFF, run.routeSwitch(), "the entry step leaves a switch that has not begun");
-        assertEquals(ClusterName.BLUE, run.entering());
-        assertTrue(run.switchingRoutes(store.current()), "the handover to the direct route has not begun, and the nodes still use the proxy");
-        run.endEntry();
+        run.advanceRouteSwitch();
+        assertEquals(RouteSwitch.DIRECT, run.routeSwitch(), "no node report is missing, and no queue is consulted");
+        assertEquals(CaptureRoute.DIRECT, run.routeInUse(store.current()));
 
-        store.setRoute(CaptureRoute.PROXY);
         assertTrue(run.beginEntry(ClusterName.BLUE));
-        assertFalse(run.switchingRoutes(store.current()), "on the proxy route only the entry's target is synchronous");
-        assertEquals(ClusterName.BLUE, run.entering());
+        assertEquals(RouteSwitch.OFF, run.routeSwitch());
+        assertEquals(CaptureRoute.PROXY, run.routeInUse(store.current()), "the entry step uses the proxy");
+        run.endEntry();
+        run.advanceRouteSwitch();
+        assertEquals(CaptureRoute.DIRECT, run.routeInUse(store.current()));
     }
 }
