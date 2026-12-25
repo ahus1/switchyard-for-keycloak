@@ -1020,6 +1020,22 @@ Observed, not caused by T-444:
 
 Results: the controller's module verify passes (1,371 tests, 3:19 min); `SwitchRecoveryIT` (8 tests, 3:28 min), `ResyncIT` and `SpillIT` pass, and `DrainingIT` passes alone (8 tests); `CheckIds` and `dev/ci.sh lint docs` pass.
 
+### Fence an uncertain routing commit (T-445)
+
+The extension keeps the fenced generation in the single row of the new table `SWITCHYARD_DECISION_FENCE`, which the changeSet `switchyard-1-decision-fence` creates with the generation `0`, so a fence works before the first decision.
+`StateStore.commit` locks the fence row before the state row and the epoch guards, and refuses a commit or copy at or below the fenced generation as `STALE`; `StateStore.fence` only ever raises the fenced generation and reads the stored decision under the same lock.
+The decision route `POST decision/fence?generation=N` fences and reads in one transaction and answers like the read: `200` with the record, `404` `no_decision`, or `400` for a generation below 1.
+`DecisionWriter.resolve()` fences the proposal's generation at its site instead of reading it; a fence that does not answer leaves the proposal `UNCERTAIN`, and the next resolve fences again.
+A sleep keeps the fence row, like the state row and the stripes.
+`StateStoreTest` covers a fenced generation refused before and after the first decision and a higher one accepted; `DecisionWriterTest` covers a resolve that fences instead of reading and stays uncertain without an answer, together with the existing cases of an abandoned and an adopted proposal, whose fence now answers.
+
+Deviations:
+
+- Addition: the reference and the threat model did not list the decision route; they now list it with the fence.
+- `SchemaIT` counts the new table and changeSet, and expects the fence row to stay after a sleep.
+
+Results: the controller's module verify passes (200 s); the extension's module verify passes; `DrainingIT` (8 tests, 94 s), `SwitchRecoveryIT` (8 tests, 148 s), `RecoveryIT` (1 test, 32 s) and `SchemaIT` (4 tests, 243 s) pass; `CheckIds` and `dev/ci.sh lint docs` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`

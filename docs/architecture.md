@@ -198,6 +198,7 @@ The entities are in a package outside `org.keycloak`, because Keycloak 26.6 and 
 | Table | Holds |
 |---|---|
 | `SWITCHYARD_STATE` | One row with the cluster's stored decision: its generation, capture mode, route, recording epoch, active source, clone-ready marker and drain, see [Recording epochs and decisions](#recording-epochs-and-decisions). |
+| `SWITCHYARD_DECISION_FENCE` | One row with the highest generation that the controller fenced; the cluster refuses a decision at or below it. |
 | `SWITCHYARD_EPOCH_GUARD` | 64 stripes: an apply locks those of its groups, and a decision that starts or ends an epoch locks all of them. |
 | `SWITCHYARD_OUTBOX` | The obligations: one row per user, session or other item of a change, with its source cluster, recording epoch, realm, group and position in the group. |
 | `SWITCHYARD_OWNER` | The users and sessions that each obligation concerns, which order the sends. |
@@ -453,7 +454,8 @@ The controller decides the capture state and the routing, and the clusters store
 - **Committing a decision**: before the controller publishes a change of the mode, the capture state, the route or the drain, it writes the proposal to its state file, commits the decision at its site, writes the state file again and publishes it to the proxies, and then copies the decision to the other cluster on a best-effort basis. <!-- D-360, R-PRX-161 -->
   The site is the serving cluster for a wake and a sleep, the drained-to cluster for a drain, and the cluster it returns to for a cancel.
   Each decision has a generation that only grows, and a cluster refuses one whose generation is lower than the one it stores.
-  When the controller cannot tell whether a commit took effect, it changes nothing more until it has read the cluster again.
+  When the controller cannot tell whether a commit took effect, it changes nothing more until it has fenced that generation on the cluster and read it in the same transaction, through `/realms/master/switchyard/decision/fence`. <!-- R-PRX-163 -->
+  The fence makes the cluster refuse the commit should it still arrive, so a commit delayed in the network cannot take effect after the controller gave it up.
 - **The epoch**: only the serving cluster adopts the epoch of a wake; a copy stores the generation, the route and the drain, but never starts an epoch, and a wake is never copied.
   The other cluster records the epoch only by starting on a clone of the serving cluster's database, which carries the row.
   A sleep clears the epoch, the active source and the clone-ready marker, and ends a running epoch only when it names that epoch, so a delayed sleep of an earlier cycle changes nothing. <!-- R-CAP-32 -->

@@ -241,6 +241,35 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     /**
+     * Fences a generation, so no commit or copy at or below it is stored any more, and reads the stored decision in the same transaction, so the
+     * controller can resolve an uncertain commit without a delayed one landing afterwards (R-PRX-163); 404 without a decision.
+     */
+    @POST
+    @Path("decision/fence")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response fence(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @QueryParam("generation") String generation) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized("decision", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        long fenced;
+        try {
+            fenced = Long.parseLong(generation == null ? "" : generation);
+        } catch (NumberFormatException e) {
+            fenced = 0;
+        }
+        if (fenced < 1) {
+            return versioned(error(400, "invalid_request", null, "the generation must be a positive number"));
+        }
+        long at = fenced;
+        Optional<CaptureRecord> stored = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
+                job -> StateStore.fence(job.getProvider(JpaConnectionProvider.class).getEntityManager(), at));
+        return versioned(stored.map(state -> json(200, state)).orElseGet(() -> error(404, "no_decision", null, "this cluster stores no decision")));
+    }
+
+    /**
      * Polls the clone barrier of the epoch: samples it once in a transaction of its own, then checks it in another, so the sample's own
      * transaction has ended (R-CAP-26).
      */

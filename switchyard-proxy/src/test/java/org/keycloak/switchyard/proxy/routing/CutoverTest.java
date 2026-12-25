@@ -108,7 +108,7 @@ class CutoverTest {
                 if (cut.handle(request)) {
                     return;
                 }
-                if (request.path().equals(FakeDecisions.PATH)) {
+                if (request.path().startsWith(FakeDecisions.PATH)) {
                     // the stored decision answers also while the capture endpoint is not ready, so the route is established before each test
                     request.body().onSuccess(body -> decisions.handle(request, body));
                     return;

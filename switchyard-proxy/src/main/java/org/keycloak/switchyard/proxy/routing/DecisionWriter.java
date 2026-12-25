@@ -55,6 +55,12 @@ public final class DecisionWriter {
 
         /** The decision the cluster stores, read fresh; empty if it stores none. */
         CompletionStage<Optional<CaptureRecord>> read(ClusterName cluster);
+
+        /**
+         * Fences {@code generation} on the cluster, so that no commit or copy at or below it is stored any more, and reads the decision it stores
+         * afterwards; empty if it stores none (R-PRX-163).
+         */
+        CompletionStage<Optional<CaptureRecord>> fence(ClusterName cluster, long generation);
     }
 
     /** Publishes a settled decision to the proxies; called after it is persisted and before it is copied. */
@@ -224,9 +230,10 @@ public final class DecisionWriter {
     }
 
     /**
-     * Settles an uncertain proposal by a fresh read of its site (R-PRX-161): stored there, it is settled, published and copied; otherwise it is
-     * abandoned, never committed again, as a later commit uses a higher generation that outranks a delayed one. So a restart never resumes a merely
-     * proposed transition (R-PRX-158). The caller restores the freeze policy after an abandoned {@link Kind#WAKE}.
+     * Settles an uncertain proposal by fencing its generation on its site and reading the site in the same step (R-PRX-161, R-PRX-163): stored
+     * there, it is settled, published and copied; otherwise it is abandoned, never committed again, and the fence refuses its commit should it
+     * arrive later. A read alone could not tell a lost commit from a delayed one. So a restart never resumes a merely proposed transition
+     * (R-PRX-158). A fence without an answer leaves the proposal uncertain. The caller restores the freeze policy after an abandoned {@link Kind#WAKE}.
      */
     public CompletionStage<Result> resolve() {
         Proposal proposal = store.decisions().proposal();
@@ -234,7 +241,7 @@ public final class DecisionWriter {
             DecisionRecord current = store.decisions();
             return CompletableFuture.completedFuture(new Result(Status.UNCHANGED, current.committed(), null));
         }
-        return committer.read(proposal.site()).handle((held, failure) -> {
+        return committer.fence(proposal.site(), proposal.decision().generation()).handle((held, failure) -> {
             if (failure != null) {
                 return new Result(Status.UNCERTAIN, proposal.decision(), null);
             }

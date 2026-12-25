@@ -280,4 +280,21 @@
         </createIndex>
     </changeSet>
 
+    <!-- the highest generation fenced before an uncertain commit is resolved (R-PRX-163) -->
+    <changeSet author="switchyard" id="switchyard-1-decision-fence">
+        <createTable tableName="SWITCHYARD_DECISION_FENCE">
+            <column name="ID" type="SMALLINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="GENERATION" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_DECISION_FENCE" columnNames="ID" constraintName="PK_SWITCHYARD_DECISION_FENCE"/>
+        <insert tableName="SWITCHYARD_DECISION_FENCE">
+            <column name="ID" valueNumeric="0"/>
+            <column name="GENERATION" valueNumeric="0"/>
+        </insert>
+    </changeSet>
+
 </databaseChangeLog>

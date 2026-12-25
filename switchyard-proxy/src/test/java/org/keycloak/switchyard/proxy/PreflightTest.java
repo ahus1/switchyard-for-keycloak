@@ -612,7 +612,7 @@ class PreflightTest {
                     return;
                 }
                 var response = request.response().putHeader("Switchyard-Version", version).putHeader("Content-Type", "application/json");
-                if (request.path().equals(FakeDecisions.PATH)) {
+                if (request.path().startsWith(FakeDecisions.PATH)) {
                     decisions.handle(request, body);
                 } else if (request.path().equals("/realms/master/switchyard/capture")) {
                     response.end("{\"cluster\":\"" + name + "\",\"record\":{\"state\":\"RECORDING\",\"storedAt\":1},\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");

@@ -10,6 +10,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.switchyardforkeycloak.spi.store.SwitchyardCutEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardCutMemberEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardDecisionFenceEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
@@ -30,7 +31,7 @@ public final class SwitchyardJpaEntityProviderFactory implements JpaEntityProvid
 
     public static final List<Class<?>> ENTITIES = List.of(SwitchyardStateEntity.class, SwitchyardEpochGuardEntity.class, SwitchyardObligationEntity.class,
             SwitchyardDispatchEntity.class, SwitchyardReceiptEntity.class, SwitchyardCutEntity.class, SwitchyardCutMemberEntity.class,
-            SwitchyardOwnerEntity.class);
+            SwitchyardOwnerEntity.class, SwitchyardDecisionFenceEntity.class);
 
     @Override
     public JpaEntityProvider create(KeycloakSession session) {

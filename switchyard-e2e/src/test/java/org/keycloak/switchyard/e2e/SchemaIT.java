@@ -63,7 +63,7 @@ class SchemaIT {
     private static final String GROUP = "6f1c1a8e-0000-4000-8000-000000000003";
     private static final String CUT = "6f1c1a8e-0000-4000-8000-000000000004";
     private static final String EXPORT = "/tmp/switchyard-update.sql";
-    private static final List<String> ENTITIES = List.of("SwitchyardCutEntity", "SwitchyardCutMemberEntity", "SwitchyardDispatchEntity",
+    private static final List<String> ENTITIES = List.of("SwitchyardCutEntity", "SwitchyardCutMemberEntity", "SwitchyardDecisionFenceEntity", "SwitchyardDispatchEntity",
             "SwitchyardEpochGuardEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity", "SwitchyardReceiptEntity",
             "SwitchyardStateEntity");
 
@@ -306,7 +306,7 @@ class SchemaIT {
         assertEquals(createsChangelogTable() ? "tables=0 changelog=true" : "tables=0 changelog=false", afterValidate);
         if (minor == 6) {
             // 26.6 applies the extension's changesets instead of exporting them, then still refuses (KF-19, L-53)
-            assertEquals("tables=8 changelog=true", afterManual);
+            assertEquals("tables=9 changelog=true", afterManual);
         } else {
             assertEquals("tables=0 changelog=true", afterManual);
             String export = manualExport.toLowerCase(Locale.ROOT);
@@ -320,7 +320,7 @@ class SchemaIT {
     void durableStateSurvivesRestartsAndUpgrades() throws Exception {
         Map<String, Step> steps = upgrades.get();
         Step seeded = steps.get("seeded");
-        assertEquals(9, seeded.changesets().size(), seeded.changesets().toString());
+        assertEquals(10, seeded.changesets().size(), seeded.changesets().toString());
         assertTrue(seeded.rows().values().stream().allMatch(rows -> !rows.isEmpty()), seeded.rows().toString());
         for (String name : List.of("restart", "keycloak-upgrade")) {
             Step step = steps.get(name);
@@ -331,9 +331,10 @@ class SchemaIT {
         }
         List<String> upgraded = new ArrayList<>(seeded.changesets());
         upgraded.add("switchyard-test-recreate-outbox switchyard META-INF/switchyard-changelog-upgrade.xml");
-        // R-SPI-85: the sleep ends the cycle, whose rows go; the state and the stripes stay
+        // R-SPI-85: the sleep ends the cycle, whose rows go; the state, the decision fence and the stripes stay
         Map<String, List<String>> recreated = new TreeMap<>();
         seeded.rows().forEach((table, rows) -> recreated.put(table, List.of()));
+        recreated.put("switchyard_decision_fence", seeded.rows().get("switchyard_decision_fence"));
         recreated.put("switchyard_epoch_guard", seeded.rows().get("switchyard_epoch_guard"));
         recreated.put("switchyard_state", seeded.rows().get("switchyard_state").stream()
                 .map(row -> row.replace("capture_mode=RECORDING", "capture_mode=SLEEPING").replace("version=3", "version=4")).toList());
@@ -381,8 +382,8 @@ class SchemaIT {
 
     private static void assertSwitchyardSchema(String name) throws SQLException {
         try (Connection connection = connect(name); Statement statement = connection.createStatement()) {
-            assertEquals(8, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
-            assertEquals(9, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
+            assertEquals(9, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
+            assertEquals(10, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
             // a large object outlives its deleted row and is not supported by every PostgreSQL-compatible database (keycloak/keycloak#55605)
             assertEquals(0, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'oid' AND table_name LIKE '%switchyard%'"));
             assertEquals(2, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'switchyard_outbox' AND data_type = 'text'"));
