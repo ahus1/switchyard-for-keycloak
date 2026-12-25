@@ -252,7 +252,7 @@ class StatusTest {
 
     // R-STA-8, R-STA-31, R-STA-33
     @Test
-    void anOutboxWithEntriesOrDeadLettersGivesItsOwnCodesAndTheSameVerdictOnThePage() throws Exception {
+    void pendingEntriesForAPeerThatIsNotReadyAreInformationAndDeadLettersAProblemOnThePageToo() throws Exception {
         try {
             blue.outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
             JsonNode empty = awaitOutbox(ClusterName.BLUE, "REPORTED");
@@ -260,19 +260,20 @@ class StatusTest {
             assertFalse(strings(empty.get("codes")).contains("OUTBOX_PENDING") || strings(empty.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
             assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>0</td><td>0</td><td>none</td>.*"), pageRow(page(), "BLUE"));
 
-            long created = System.currentTimeMillis() - 5_000;
-            blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":0,\"oldestCreatedAt\":" + created + "}";
+            // R-STA-8, D-382: GREEN does not run here, so even an old pending entry waits for it and is information only
+            long created = System.currentTimeMillis() - 600_000;
+            String pendingOutbox = "\"pending\":2,\"oldestCreatedAt\":" + created + ",\"oldestPendingCreatedAt\":" + created;
+            blue.outbox = ",\"outbox\":{" + pendingOutbox + ",\"deadLetters\":0}";
             JsonNode pending = await("pending entries").pollInterval(Duration.ofMillis(20))
-                    .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("OUTBOX_PENDING"));
-            assertFalse(strings(pending.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
-            assertEquals("ATTENTION", pending.get("verdict").asText());
-            assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>2</td><td>0</td><td>[5-9] s</td>.*"), pageRow(page(), "BLUE"));
-            assertTrue(page().contains("<strong class=\"Attention\">Attention</strong>: 2 entries pending in the outbox"), page());
+                    .until(() -> status().get("targets").get("BLUE"), t -> t.get("capture").get("outbox").get("pending").asLong() == 2);
+            assertEquals(empty.get("verdict").asText(), pending.get("verdict").asText());
+            assertFalse(strings(pending.get("codes")).contains("OUTBOX_PENDING"));
+            assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>2</td><td>0</td><td>(599|600|601) s</td>.*"), pageRow(page(), "BLUE"));
+            assertFalse(page().contains("pending in the outbox"), page());
 
-            blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":" + created + "}";
+            blue.outbox = ",\"outbox\":{" + pendingOutbox + ",\"deadLetters\":1}";
             JsonNode dead = await("dead letters").pollInterval(Duration.ofMillis(20))
                     .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
-            assertTrue(strings(dead.get("codes")).contains("OUTBOX_PENDING"), "both conditions stay in the JSON");
             assertEquals("PROBLEM", dead.get("verdict").asText());
             assertTrue(page().contains("<strong class=\"Problem\">Problem</strong>: 1 dead letter in the outbox"), page());
             assertFalse(page().contains("secret"), "the page shows counts only");

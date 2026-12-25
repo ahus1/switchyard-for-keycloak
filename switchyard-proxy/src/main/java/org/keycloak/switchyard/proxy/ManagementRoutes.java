@@ -500,7 +500,7 @@ public class ManagementRoutes {
         OutboxStatus outbox = OutboxStatus.of(observed);
         if (!readiness.isReady(cluster)) {
             if (!needed) {
-                level = outboxConditions(outbox, codes, reasons, level);
+                level = outboxConditions(cluster, observed, outbox, codes, reasons, level);
                 return codes.isEmpty() ? new Verdict(Level.OK, List.of(), "not ready, not needed while Switchyard sleeps")
                         : new Verdict(level, codes, reasons.get(0));
             }
@@ -508,7 +508,7 @@ public class ManagementRoutes {
                 reasons.add("not ready; the status JSON and the controller's log name the cause");
             }
             codes.add(StatusCode.NOT_READY);
-            outboxConditions(outbox, codes, reasons, Level.Problem);
+            outboxConditions(cluster, observed, outbox, codes, reasons, Level.Problem);
             return new Verdict(Level.Problem, codes, reasons.get(0));
         }
         long failed = store.stats(cluster).failedOpen();
@@ -551,15 +551,15 @@ public class ManagementRoutes {
             reasons.add(pending + (pending == 1 ? " batch" : " batches") + " pending");
             level = level == Level.OK ? Level.Attention : level;
         }
-        level = outboxConditions(outbox, codes, reasons, level);
+        level = outboxConditions(cluster, observed, outbox, codes, reasons, level);
         return new Verdict(level, codes, reasons.isEmpty() ? "" : reasons.get(0));
     }
 
     /**
-     * Adds a backlog above the limit and the dead letters, both problems, and the pending entries, a reason for attention, of the last counts that the cluster reported
-     * (R-STA-8, R-STA-47); it returns the worse level.
+     * Adds a backlog above the limit and the dead letters, both problems, and pending entries that stall, a reason for attention, of the last counts that the cluster
+     * reported (R-STA-8, R-STA-47); it returns the worse level.
      */
-    private Level outboxConditions(OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
+    private Level outboxConditions(ClusterName cluster, ObservedCapture observed, OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
         long limit = config.drain().maxBacklog();
         if (outbox.counts() != null && outstanding(outbox.counts()) > limit) {
             codes.add(StatusCode.BACKLOG_TOO_LARGE);
@@ -572,13 +572,19 @@ public class ManagementRoutes {
             reasons.add(count + (count == 1 ? " dead letter" : " dead letters") + " in the outbox");
             level = Level.Problem;
         }
-        if (outbox.pending()) {
+        String stall = stall(cluster, observed, outbox);
+        if (stall != null) {
             long count = outbox.counts().pending();
             codes.add(StatusCode.OUTBOX_PENDING);
-            reasons.add(count + (count == 1 ? " entry" : " entries") + " pending in the outbox");
+            reasons.add(count + (count == 1 ? " entry" : " entries") + " pending in the outbox, " + stall);
             level = level == Level.OK ? Level.Attention : level;
         }
         return level;
+    }
+
+    private String stall(ClusterName cluster, ObservedCapture observed, OutboxStatus outbox) {
+        long refresh = observed.report() == null ? 0 : observed.report().refreshIntervalMillis();
+        return OutboxStall.reason(outbox, readiness.isReady(cluster.peer()), refresh, nodeReports.progress(cluster), System.currentTimeMillis());
     }
 
     /** The logo and the favicon of the status page, cached for a day, so a refresh of the page does not fetch them again (R-STA-5, R-STA-27). */
