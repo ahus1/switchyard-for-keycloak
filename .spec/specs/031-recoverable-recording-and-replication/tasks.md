@@ -25,8 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-438, rehearse the operator procedures; then T-439, the maintainer's acceptance.
-T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
+Next: T-439, the maintainer's acceptance, with the controller parts the outbox makes unnecessary and the missing status reason for a standby cloned before the clone-ready marker.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -332,11 +331,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-445.
   Outcome: the controller refuses a snapshot, single-use or unknown batch of a cluster behind its spill, which waits in its source's outbox and arrives after the catch-up, so nothing is parked, lost or resynced by the controller.
 
-- [ ] **T-438 Rehearse the operator procedures.**
+- [x] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
   Cover automatic recovery without unnecessary intervention, fresh clones, sleep, both directions, measured sizing, permissions, cleanup, unsupported restores, dead letters, spill repair and the distinct remedies for `L-32` and `L-50`.
   Done when: `dev/ci.sh compose kubernetes lint docs` passes in dedicated example environments, and the sandbox demonstrates recording without a standby and rebuilding without bypasses.
   Prerequisites: T-437, T-444, T-445 and T-446.
+  Outcome: the guide sizes the outbox and receipts from measured figures, rebuilds a standby within the cycle and checks the clone point on every database, and the examples wait for `cloneReady` before they clone.
 
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.

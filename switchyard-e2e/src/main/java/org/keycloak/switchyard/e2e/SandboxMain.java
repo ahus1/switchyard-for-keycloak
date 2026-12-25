@@ -190,6 +190,10 @@ public final class SandboxMain {
             if (!environment.rebuildGreenImage()) {
                 out.println("The extension JAR is unchanged; GREEN keeps its image.");
             }
+            if ("RECORDING".equals(environment.proxy().status().path("capture").asText())) {
+                out.println("Waiting until the status shows cloneReady, as a clone taken before receives no deliveries …");
+                environment.awaitCloneReady();
+            }
             out.println("Cloning the BLUE database and starting GREEN …");
             environment.cloneBlueDatabase();
             environment.startGreen();

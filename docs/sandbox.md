@@ -91,7 +91,7 @@ The proxy routes the browser's traffic, and the controller carries the batches b
 
 Commands in the sandbox console:
 
-- `rebuild-green` builds `GREEN`'s image again from the extension JAR in `switchyard-spi/target/` when the JAR changed, clones the `BLUE` database and starts `GREEN` on the clone; `BLUE` and the proxy keep running.
+- `rebuild-green` builds `GREEN`'s image again from the extension JAR in `switchyard-spi/target/` when the JAR changed, stops `GREEN`, waits while Switchyard records until the status shows `cloneReady`, clones the `BLUE` database and starts `GREEN` on the clone; `BLUE` and the proxy keep running.
   The first time, it starts `GREEN`; later, in mode `BLUE`, it replaces `GREEN` with a fresh clone.
 - `stop`, `exit` or `quit` stops the sandbox and removes its containers and network; Ctrl+C does the same.
   Final teardown removes the disposable containers together, without waiting for graceful Keycloak shutdown; rebuilding `GREEN` still stops it gracefully.
@@ -123,7 +123,7 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the contro
 - `dev/preflight.sh` runs the [preflight check](operations.md#the-preflight-check) and shows each check, indented when `jq` is installed; the controller also runs it before every wake and every switch.
 - `dev/cutover.sh <mode> [drain]` requests `BLUE` or `GREEN`, with an optional drain time such as `0s` or `5m`.
   A request for the other cluster's mode drains and then switches by itself; the controller refuses with `409` a request for the mode it is in, or one that would send regular traffic to a cluster that is not ready or has a backlog.
-- `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
+- `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it and waits until the status shows `cloneReady` `true`; both print what each cluster reports.
   The controller refuses with `409` while the mode is draining.
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
 - `dev/route.sh <direct|proxy>` chooses the route of replication: `proxy`, the default through the controller, or `direct`, where the nodes send to the other cluster without the controller.
@@ -172,7 +172,7 @@ Start after the walkthrough, in mode `BLUE` with `GREEN` running.
 ### Requeue a dead letter
 
 A change that the other cluster refuses to apply becomes a dead letter in the outbox of the cluster that made it, and blocks the cutover until you requeue or remove it, see [Dead letters](operations.md#dead-letters).
-`BLUE` runs Keycloak 26.6, which has no outbox, so this starts in mode `GREEN` with the direct route, where `GREEN` sends its changes to `BLUE` itself.
+This starts in mode `GREEN` with the direct route, where `GREEN` sends its changes to `BLUE` itself and learns of `BLUE`'s refusal at once.
 
 1. Run `dev/cutover.sh GREEN 0s` and `dev/route.sh direct`, unless the sandbox is already there.
 2. Break the freeze on purpose: in `GREEN`'s admin console, opened directly at `http://localhost:8082/admin/` and not through the proxy, add the realm role `only-on-green` in the realm `switchyard`, and assign it to `TEST_USERNAME`.

@@ -1056,6 +1056,31 @@ Deviations:
 
 Results: the controller's module verify passes (3:18 min); the extension's module verify passes (3:46 min); `SpillIT` (2 tests, 77 s, `-Pextended`), `ResyncIT` (6 tests, 67 s), `SwitchRecoveryIT` (8 tests, 197 s), `RecoveryIT`, `MetricsIT`, `ApplyIT`, `CaptureIT`, `CompletenessIT`, `FederatedUsersIT`, `WriterBoundaryIT` and `DrainingIT` pass; `CheckIds` and `dev/ci.sh lint docs` pass.
 
+### Rehearse the operator procedures (T-438)
+
+Walking the checklist and the incident runbook as a first-time administrator and an on-call SRE found these gaps, now closed in the operations guide:
+
+- No guidance sized the outbox and the receipts; the new section Size the outbox states what to size for (the clone, an outage, a stopped rollback target, the receipts of a cycle), how to measure, the sandbox's figures, what to monitor and what to do when the database fills, and keeps `switchyard.drain.max-backlog` at or below about a million.
+- The wake steps did not say how to check the clone point without the views (`cloneReadiness.fallback`) or on databases other than PostgreSQL, nor that a write committed after the snapshot from before the node recorded is in neither the clone nor the outbox; a subsection names the open-transaction views of MySQL, MariaDB, Oracle and SQL Server.
+- No section rebuilt a standby (`R-CAP-29`); Rebuild the standby keeps the cycle, forbids a rebuild once the standby served users and forbids restoring an older snapshot.
+- The purge section still forbade purging after a clone; a purge loses no change now, as the queue refills from the outboxes.
+- The remedies of `L-32` (correct on the new cluster after a forced cutover) and `L-50` (the log line naming the users and sessions to check) were already distinct.
+
+The first `dev/ci.sh compose` failed: the cutover was refused with `BACKLOG_TOO_OLD` for 300 s, as `ci-compose.sh` cloned right after the wake, before `cloneReady`, so the controller never delivered to `GREEN` (`CloneEvidence.peerEligible`, T-432).
+The Kubernetes example and both READMEs had the same gap; `dev/wake.sh` and `examples/kubernetes/ci.sh` now wait for `cloneReady` (`aed39807`), and `SandboxMain.rebuildGreen` waits too.
+
+Sandbox (PostgreSQL 17), driven by browser logins with a code exchange and refreshes through the proxy:
+
+- Recording without a standby: `BLUE` recorded with `GREEN` not started; 3,000 logins wrote 3,111 entries, 7.9 MB for 3,458 entries across the outbox, dispatch and owner tables with indexes, about 2.2 KB each.
+- 300 logins with 2,700 refreshes wrote 347 entries, and with `GREEN` up 200 logins with 1,800 refreshes 218 changes: a refresh seconds after the login rarely writes the session, and entries do not coalesce across transactions (`WriterCapture` merges within one transaction), so the guide sizes by `switchyard_outbox_written_total`, not by requests.
+- Receipts measured 263 bytes each from live traffic and 375 bytes including those converted at the clone; the guide uses about 300 bytes.
+- Rebuilding without bypasses: `rebuild-green` waited for `cloneReady`, cloned and started `GREEN`, which received `BLUE`'s 3,458 pending entries within about 15 s and the switch became `READY`.
+- Both directions, sleep and a new cycle: a cutover to `GREEN` with 20 logins and 40 refreshes, without failure, and back to `BLUE` left both outboxes empty; sleeping deleted every entry and receipt on both databases; a new wake waited for `cloneReady`, a second `rebuild-green` started `GREEN` again and 20 more logins left nothing pending with the switch `READY`.
+
+Results: `dev/ci.sh kubernetes` passes (7:17 min), `dev/ci.sh compose` passes (1:42 min), `dev/ci.sh lint docs` passes (2:01 min) and `CheckIds` passes.
+
+Open for T-439: no status reason names a standby that is not eligible because it was cloned before the clone-ready marker; the only symptom is a backlog that does not shrink and `BACKLOG_TOO_OLD`.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
