@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture changes without reading state that Keycloak is about to remove, relying on a later snapshot, or wrapping Keycloak's classes.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and an entry that Switchyard no longer needs moves to its own section with one line; the git history keeps its details.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md), `KF-17` while implementing the [009 spec](specs/009-hardening/spec.md), `KF-18` while planning the [026 spec](specs/026-durable-replication/spec.md), and `KF-19` while implementing the [031 spec](specs/031-recoverable-recording-and-replication/spec.md).
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md), `KF-17` while implementing the [009 spec](specs/009-hardening/spec.md), `KF-18` while planning the [026 spec](specs/026-durable-replication/spec.md), and `KF-19` and `KF-20` while implementing the [031 spec](specs/031-recoverable-recording-and-replication/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -92,6 +92,10 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: none in the extension; the operations guide says to start one node first and to start again after the refusal (`L-53`), and `SchemaIT` asserts each minor's behaviour.
   - Proposal: backport keycloak/keycloak#49061, which exports the changesets under `manual`, to 26.6, and keycloak/keycloak#54322, which reads the changelog table without creating it and reached 26.8.3 as keycloak/keycloak#54936, to 26.6 and 26.7.
   - Status: resolved in Keycloak 26.7 for `manual` and 26.8.3 for the changelog table; not backported.
+- **KF-20** With the feature `persistent-user-sessions` disabled, Keycloak keeps online sessions only in its caches, which commit apart from the database transaction and publish no change of a session that an extension could record reliably: events miss note changes, client sessions added by single sign-on, and detached and bulk writes, and a cache listener sees a change after the transaction, when a crash can lose it (26.8.2).
+  - Workaround: none yet; Switchyard does not replicate these sessions (`L-54`), and the operator enables the feature before waking Switchyard; the roadmap plans a wrapper of the session provider that writes its own outbox entry in the database transaction.
+  - Proposal: a transactional outbox of the in-memory session store itself: each session change writes an entry in the request's database transaction, which an extension can drain, so a replica or a peer cluster sees every change once it commits and none that rolled back.
+  - Status: open, not filed upstream; a change in Keycloak is unlikely, so Switchyard solves it itself.
 
 ## No longer needed
 
