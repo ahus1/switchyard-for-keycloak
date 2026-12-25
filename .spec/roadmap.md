@@ -48,6 +48,13 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
+- A sign-out that waits for a crossing update, before release 1.0 (`L-56`, user input).
+  When a cluster applies another cluster's `SESSION_LOGOUT` while its own outbox still holds an update of that session, it removes its copy of the session, but answers the controller's delivery with a retryable refusal, so the controller sends the sign-out again after its backoff.
+  The other cluster keeps its sign-out in its outbox meanwhile, so it ignores the crossing update when that arrives (`R-APL-39`), and the confirmation follows once the update has its outcome there.
+  The user's sign-out still completes at once on both clusters; only the confirmation between the clusters waits.
+  The queue toward the refusing cluster waits behind the sign-out, typically for one round trip of the update, so the refusal is bounded: after a timeout the cluster accepts the sign-out, and the controller's echo of `R-PRX-27` stays as the fallback.
+  A sign-out of all of a user's sessions and a revoked grant need a lookup of the outbox by user, not only by session.
+  An outcome that stays pending in the controller and that the cluster reports later was rejected: it avoids the waiting queue, but needs a new state in the controller's outcome records and a second report, for a rare case (user input).
 - Logout tombstones and bounded receipts, both cleared by a watermark that the source sends, before release 1.0 (`L-56`, user input).
   Tombstones in the extension's own tables make a logout final by state rather than by the order of delivery.
   A local logout writes a tombstone with the session's ID, form and start time in the transaction that deletes the session's row, and an applied logout writes one even when the session is absent; an apply of a `SESSION_SYNC` reads it with a locking read under the guard's row locks and does not re-create the session, unless the session started after the tombstone, as an offline session reuses the ID of the online one it comes from.
