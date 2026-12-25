@@ -24,7 +24,7 @@ The same switch works for other planned moves to a new cluster with its own data
 
 - **Database upgrades.** Clone the database to the new database version, start GREEN on it, and switch.
 - **New infrastructure**, such as another database host or another platform.
-- **A switchover between regions**, with the proxy outside both; the latency between the regions adds to every login and refresh while Switchyard records.
+- **A switchover between regions**, with the proxy outside both; with the direct route, the clusters send their changes to each other in the background, so the latency between the regions slows down logins and refreshes only around a switch, which sends the changes through the controller.
 
 ## Try it on your machine
 
@@ -71,14 +71,12 @@ Open an issue with what you tried and what you saw.
 
 ## Limitations
 
-These five matter most when you judge whether Switchyard fits your deployment; the operations guide lists [all known limitations](docs/operations.md#what-users-and-operators-may-notice).
+These four matter most when you judge whether Switchyard fits your deployment; the operations guide lists [all known limitations](docs/operations.md#what-users-and-operators-may-notice).
 
 - **A freeze on structural changes.** <!-- D-213 -->
   During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
   Memberships in groups and organizations are user data and can change.
   The proxy refuses such edits through it while Switchyard records; keep the freeze yourself for traffic that bypasses it.
-- **Queued changes can be lost when the controller fails during a switchover.** <!-- L-4 -->
-  A controller restart during a switch or while using the proxy route can lose queued changes, requiring [manual recovery](docs/operations.md#after-a-controller-restart).
 - **No user-managed access.** <!-- L-26 -->
   The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized, so the proxy refuses changes to them while Switchyard records.
 - **Scheduled workflow steps can be missed or run twice.** <!-- L-28 -->
@@ -88,7 +86,7 @@ These five matter most when you judge whether Switchyard fits your deployment; t
 
 ## What Switchyard is not
 
-- **Not multi-region.** Each change reaches the other cluster before the request completes, so the latency between regions would slow down every login; it suits a planned switchover between regions, not running in both regions concurrently.
+- **Not multi-region.** One cluster serves at a time, and around a switch each change waits for the controller before the request completes; it suits a planned switchover between regions, not running in both regions concurrently.
 - **Not permanent.** It runs for an upgrade; the freeze on structural edits is too restrictive for longer.
 - **Not active-active.** The proxy sends the requests for a user or a session to one cluster at a time; background jobs on both clusters can still conflict.
 - **Not a merge of operations.** It copies the whole state of a user or session, and the last write wins; concurrent requests are serialized to avoid conflicts and lost writes.

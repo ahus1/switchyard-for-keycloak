@@ -49,7 +49,7 @@ One controller coordinates them and orders the changes that pass through Switchy
 Yes, for any change that moves Keycloak to a new cluster with its own database, on the same Keycloak version or a newer one.
 A database upgrade is the closest fit: clone the database to the new database version, start the green cluster on it, and switch.
 The same applies to moving to new infrastructure, such as another database host or another platform.
-A switchover from one region to another works too, with the proxy outside both regions, but the latency between the regions adds to every login and refresh while Switchyard records; for some, that is acceptable for the length of the switchover.
+A switchover from one region to another works too, with the proxy outside both regions: with the direct route, the clusters send their changes to each other in the background, and only around a switch, when the changes go through the controller, does the latency between the regions add to logins and refreshes.
 
 **Will my users be logged out?**
 No.
@@ -90,7 +90,7 @@ Realm settings, clients, roles, groups and the other structural configuration ar
 
 **What is Switchyard not?**
 
-- It is not a multi-region setup: each change reaches the proxy before the user's request completes, and the other cluster before it while a switch drains, so the latency between regions would slow down every login and refresh.
+- It is not a multi-region setup: one cluster serves at a time, and around a switch each change reaches the controller before the user's request completes, and the other cluster before it while the switch drains.
   It suits a planned switchover between regions, not running in both regions concurrently.
 - It is not permanent: it is meant for an upgrade, and the freeze on structural edits is too restrictive to run two clusters side by side for long.
 - It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
@@ -150,16 +150,14 @@ The queue remains the fallback when the peer is slow or down.
 **What happens while the new cluster is built for hours?**
 The controller queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
 Once the new cluster is ready, the controller delivers the queue in order, and a switch waits until it has caught up.
-The files only save memory: a restart of the controller still loses the queue.
+The files only save memory: a restart of the controller empties the queue, and the clusters send its changes again from their outboxes.
 <!-- R-PRX-68, D-206 -->
 
 **What could make this fail?**
 
 - Ignoring the operational preconditions, especially key rotation and structural edits.
 - The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
-- On Keycloak 26.6, changes that happen while the controller is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions; on Keycloak 26.7 and later, they wait in the cluster's database and are sent later.
-- The controller: a restart keeps its mode in a state file but loses the queue, in memory and on disk; with the direct route, the queue stays empty while no switch runs, so a restart then loses nothing.
-  A graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
+- The controller: while it is down, no switch starts or completes, and the changes on the proxy route wait in the clusters' outboxes until it is back; a restart keeps its mode in a state file and loses no recorded change.
 
 **What are we deliberately not doing yet?**
 Switchyard switches all users at once, and leaves these directions for later:

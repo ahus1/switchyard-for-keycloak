@@ -433,7 +433,7 @@ One shared secret guards the calls between the controller, the public proxies an
 It has at least 32 bytes in UTF-8, or Switchyard and Keycloak refuse to start.
 Generate it, for example with `openssl rand -hex 32`, and give the same value to the controller and every proxy as `SWITCHYARD_SECRET` and to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET`.
 Keep it in your secret store, and pass it as an environment variable, never as a command-line option, which process listings show.
-Changing it needs a restart of the controller, every proxy and every Keycloak node. <!-- L-15 -->
+Changing it needs a restart of the controller, every proxy and every Keycloak node. <!-- C-11 -->
 A request with a missing or wrong secret logs a `WARN` line with the caller's address, in the controller or on the Keycloak node it reached, at most once per address and minute.
 
 The controller logs every cutover, sleep, wake and purge, done or refused, with the caller's address and the old and the new state, so the log shows who changed what.
@@ -751,7 +751,7 @@ The [reference](reference.md#preflight-checks) lists the checks.
 The extension sends the changes of a recording cluster to the other cluster on one of two routes, which you choose on the controller for both clusters:
 
 - **`proxy`**, the default: each node sends its batches to the controller, which queues them and delivers them in order.
-  The queue keeps the changes for a cluster that is not running yet, such as `GREEN` before it starts; a restart of the controller loses it, and the nodes send the lost changes again from their [outbox](#the-outbox). <!-- L-4 -->
+  The queue keeps the changes for a cluster that is not running yet, such as `GREEN` before it starts; a restart of the controller loses it, and the nodes send the lost changes again from their [outbox](#the-outbox). <!-- R-DLV-30 -->
 - **`direct`**: each node sends its batches to the other cluster's URL, its `peer-url`, and the controller carries no changes while the mode is `BLUE` or `GREEN`.
   An unplanned restart of the controller then interrupts no replication; established public proxies keep serving.
   A change that a node cannot send directly waits in its cluster's [outbox](#the-outbox) until the other cluster takes it; it never goes to the controller instead, where it could overtake a newer change.
@@ -1232,7 +1232,7 @@ Public proxies can restart or roll one at a time while Switchyard records; each 
 Ensure the remaining proxies can carry the traffic.
 A proxy that loses contact can still serve, so restore it or [fence it](#a-proxy-that-lost-contact) before excluding it from a switch.
 
-The controller's restart loses its queue, and the clusters send the changes again from their outboxes, which delays them; plan its replacement while the queues are short, ideally while Switchyard sleeps or uses the [direct route](#the-route-of-replication) in a steady mode. <!-- L-4 -->
+The controller's restart loses its queue, and the clusters send the changes again from their outboxes, which delays them; plan its replacement while the queues are short, ideally while Switchyard sleeps or uses the [direct route](#the-route-of-replication) in a steady mode. <!-- R-DLV-30 -->
 Start the replacement with the same state volume, and first ensure the old controller cannot run or write it, especially after a partition or forced deletion. <!-- L-33 -->
 
 To return to an earlier Switchyard version after this version has written its state file, first put Switchyard to sleep and wait for empty queues.
@@ -1476,7 +1476,7 @@ A public proxy restart does not lose the controller's queue; a controller restar
 ### After a controller restart
 
 The controller keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
-After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the controller deletes the spill files when it starts. <!-- L-4 -->
+After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the controller deletes the spill files when it starts. <!-- R-DLV-30 -->
 The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, in order, once the new controller answers their nodes' reports; the changes arrive later, and nothing needs a clone or a resync.
 With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the nodes send their changes to each other while the controller is down, so a restart does not even delay them.
 The timeline records whether the last stop was graceful.
@@ -1548,7 +1548,7 @@ Free space on the volume, or make the directory writable again, and request the 
 ### A Keycloak node that dies
 
 A Keycloak node keeps each change it records in its cluster's [outbox](#the-outbox) and sends it right away.
-A node that dies, for example by a crash, a kill or an out-of-memory error, before the other cluster applied a change, leaves the change in the outbox, and the cluster's other nodes, or the node when it starts again, send it once its send can no longer arrive, a few seconds later. <!-- L-31 -->
+A node that dies, for example by a crash, a kill or an out-of-memory error, before the other cluster applied a change, leaves the change in the outbox, and the cluster's other nodes, or the node when it starts again, send it once its send can no longer arrive, a few seconds later. <!-- R-SPI-72 -->
 Nothing needs a resync.
 
 ### Log categories
@@ -1685,7 +1685,7 @@ It sends a revoked token only while the source still has it, and a stored event 
 The other cluster stores an event that it already has only once.
 
 Take the IDs from the outbox's [admin list](#dead-letters), which names the user or session of each entry, or from the controller's `ERROR` lines of a forced cutover; neither the logs nor the status hold resync bodies.
-A resync cannot send single-use records; <!-- L-17 --> they are short-lived, and a user whose device authorization or pushed request was lost starts it again.
+A resync cannot send single-use records, as their keys can be secrets, but none needs one: the outbox keeps each of them, sealed, until the other cluster has it, and a dead letter of one can be requeued. <!-- R-SPI-114 -->
 
 Send each resync to the URL of the cluster that serves your users, on the internal network, not through the public port, which answers `404` for the endpoint, as an administrator with the `manage-users` role of the realm.
 A resync on the other cluster sends its older state over newer changes, so after a switch, resync on the cluster you switched to.
@@ -1734,10 +1734,7 @@ What you may notice:
 
 If the lock stays taken for the whole dispatch timeout, for example during a long write to the same user or a send from the [outbox](#the-outbox), the node leaves the change in the outbox, which sends it later under the lock, and logs this only at `DEBUG`, with `the race guard's lock was not taken in time`.
 
-For a user of a user federation without import, the guard locks the row that Keycloak keeps for the user's local data.
-A batch without any stored row to lock, for example for such a user without local data, is sent without the lock.
-If two nodes change such a user at the same moment, resync the user.
-For the same reason, a node can send a change of such a user or session while another node writes an outbox entry for it, and the older state can arrive last, until the next change or the outbox sends it again. <!-- L-48 -->
+For a user of a user federation without import, the guard locks the row that Keycloak keeps for the user's local data, which Keycloak writes with the user's first local data; a user without local data has no change to replicate. <!-- D-99 -->
 
 A batch that holds only single-use records, revoked tokens or stored events needs no lock and is sent right after the commit.
 
@@ -2081,19 +2078,12 @@ Delivery and switching:
 - One user's changes are applied on the other cluster one at a time, in order, so a user that changes very often, or a slow target, makes that user's batches wait in the queue and arrive later. <!-- L-1 -->
   The total throughput is bounded by the [concurrent deliveries](reference.md#options-of-the-proxy) per target.
   Outside a switch, the controller answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
-- The controller keeps its queue in memory and its [spill](#memory-and-disk), so its restart loses queued changes, even when public proxies keep serving. <!-- L-4 -->
-  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes, in memory and in the spill files, which the controller deletes when it starts.
-  The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, an administrator's resync included, and the other cluster applies each once.
-  A graceful stop logs per cluster the number of the batches it discards, in memory, in delivery and spilled, their `seqId` range and the time the oldest was queued; a crash or a forced kill does not, see [After a controller restart](#after-a-controller-restart).
 - If two controllers run against the same state file, each writes the whole file, so one can drop the other's timeline entry. <!-- L-33 -->
   Normal Kubernetes replacement uses `Recreate`, but before forcing a replacement after a partition or forced deletion, make sure the old controller cannot run or write the state volume.
-- A Keycloak node that dies before it sent a change loses no change, as the change waits in the [outbox](#the-outbox), but the other cluster gets the change only when another node of the cluster sends it again, `direct-apply-window` plus 5 seconds after the dispatch started at the earliest, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- L-31 -->
+- A Keycloak node that dies before it sent a change loses no change, as the change waits in the [outbox](#the-outbox), but the other cluster gets the change only when another node of the cluster sends it again, `direct-apply-window` plus 5 seconds after the dispatch started at the earliest, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- R-SPI-72 -->
   Until then, a request on the other cluster can miss the change.
 - A node that misses a change of the capture state, and every refresh after it, for example because its database is unreachable, keeps capturing in its previous state until it can read the state again. <!-- L-23 -->
   Waiting one capture refresh interval before cloning covers a missed notification, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
-- One shared secret guards all Switchyard endpoints in both directions: the extension's deliveries, the applies on the other cluster, also the direct calls between the clusters, the capture state, the status, the cutover and the purge. <!-- L-15 -->
-  The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes, but whoever holds the secret can post a recorded change again, switch the traffic, put Switchyard to sleep and purge a queue.
-  Changing the secret needs a restart of the controller, every proxy and every Keycloak node.
 - While draining, a device poll or a CIBA poll is [held](#the-hold) until the change it depends on reaches the new cluster, but only for the hold timeout. <!-- R-PRX-64, R-PRX-65 -->
   When the hold times out during a long backlog, a poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
@@ -2110,9 +2100,6 @@ Delivery and switching:
 - A change that waits in the outbox becomes a dead letter only after it failed for `outbox-max-retry-time` while its destination was ready, and that time starts again whenever a node finds the destination not ready. <!-- L-49 -->
   So a destination that becomes ready and not ready again without end never turns its entries into dead letters: they stay pending, the status and the metrics show their number and age, and a switch is refused while they exist.
   Fix the destination, or requeue or remove the entries, see [Dead letters](#dead-letters).
-- While the nodes switch between the routes, a batch that the proxy cannot deliver within its forward timeout, `200ms`, is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it. <!-- L-50 -->
-  The proxy then logs `Batch … for … was answered before it was applied while the nodes switch between the routes` with the source, the recording epoch, the trace and the IDs of the users, sessions and outbox entries; check those users and sessions on the cluster the line names and correct them there.
-  This needs the other cluster to take longer than the forward timeout during the second or so until every node reports the new route.
 - A switch takes the cut of the outbox, the set of changes that the switch waits for, with one database statement, so a change that commits at the same moment is either in the cut or after it. <!-- L-55 -->
   Switchyard's tests verify this on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, it relies on the database's isolation of that statement.
   If the clusters differ after a switch on such a database, [resync](#failed-dispatches-and-resync) the users who changed in the seconds before the switch.
@@ -2134,11 +2121,6 @@ Logins and email links:
   It does not, for example, in another browser, after a newer login in the same browser, or after the draining ended.
   Then a password reset, an email verification or a required action starts a fresh flow on the other cluster and completes, and the user logs in again.
   An identity provider account link confirmed by email fails with "link already confirmed" and is not made; the user starts the login with the identity provider again.
-
-Single-use records:
-
-- Single-use records of a batch that could not be delivered, such as a used authorization code, a used DPoP proof or a device authorization, are not resynced, because their keys can be secrets, so the logs show only a hash of each key, and a resync cannot find a record by its hash. <!-- L-17 -->
-  Until such a record's short lifespan ends, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed authorization request that it held.
 
 Users:
 
@@ -2168,8 +2150,6 @@ Users:
 - A sign-out of all of a user's sessions that waits in the [outbox](#the-outbox) can reach the other cluster after newer changes of the user, and then also ends the sessions the user started since. <!-- L-46 -->
   It happens on the other cluster when the race guard's lock was not taken in time, and on the cluster that made the sign-out while the controller drains.
   Users are signed out of sessions they still use and sign in again; no session outlives the sign-out, so it does not weaken security.
-- A user of a user federation without import and without local data has no stored row for the [race guard](#the-race-guard) to lock. <!-- L-48 -->
-  So a node can send a change of such a user while another node writes an outbox entry for it, and the older state can arrive last on the other cluster, until the next change or the outbox sends it again; if you notice it, resync the user.
 
 Changes that need a resync:
 

@@ -324,6 +324,8 @@ These are proposed changes to the living capabilities, not a description of the 
   Count each obligation once, not attempts, queue copies, dead-letter transitions or administrative removals.
   Report insufficient or stale observations as unknown, not zero progress.
   Delayed confirmations can hide successful delivery, so neither a rate nor a trend may determine switch readiness.
+- **R-STA-48** WHILE a cluster records the established epoch without the clone-ready marker of the epoch's active source, THE controller SHALL show that cluster with the code `STANDBY_NOT_ELIGIBLE` and the remedy to rebuild it from a new clone, in the status JSON, on the status page and as a blocker of the next switch.
+  Why: the controller delivers nothing to such a cluster (`R-CAP-27`), and before, only a backlog that did not shrink and a switch refused with `BACKLOG_TOO_OLD` showed it (T-438, maintainer decision).
 - **R-STA-43** WHEN reporting outbox status through capture reports, node reports, status JSON or the status page, THE SYSTEM SHALL NOT require a full recount of outstanding entries on each refresh.
   Distinguish estimates, last observed values and unavailable statistics from current exact counts.
   Missing statistics must not appear as an empty outbox.
@@ -336,7 +338,7 @@ These are proposed changes to the living capabilities, not a description of the 
   Show the epoch in authenticated status JSON for troubleshooting.
 - **R-LOG-13** WHEN reporting replication failures, THE SYSTEM SHALL retain diagnostic identifiers, failure reasons and available trace IDs without emitting resync request bodies in logs or failed-batch status.
   Direct operators to the source outbox, not to replay requests from logs.
-- **R-LOG-14** WHEN a forced cutover leaves pending batches or a route handover acknowledges a batch before apply, THE controller SHALL identify the source, realm, epoch, affected users and sessions and corresponding source outbox entry IDs in the diagnostic logs, without payloads or resync bodies.
+- **R-LOG-14** WHEN a forced cutover leaves pending batches, THE controller SHALL identify the source, realm, epoch, affected users and sessions and corresponding source outbox entry IDs in the diagnostic logs, without payloads or resync bodies.
   Retain the same identifiers for a forced cutover in authenticated `forcedCutover` status, not on the public page.
   Use the IDs accepted by the existing outbox administration calls (`R-APL-33`), not a controller sequence number.
 - **R-DOC-66** THE guides and examples SHALL explain wake, clone, repeated switches, sleep and re-cloning, source database capacity for the whole backlog, and recovery after controller loss in both directions.
@@ -539,7 +541,8 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-RSY-9** (withdrawn) With no resync of parked keys there is none to retry or give up (`R-PRX-164`).
 - **R-LOG-9** (restated) WHEN the controller forwards a `USER_DELETE` from a cluster behind its spill, THE controller SHALL log an `ERROR` line with the source cluster, the batch ID, the realm, the user ID and the trace ID if the batch carries one.
   The rest of the `R-LOG-9` rationale stands; the lines for dropped single-use puts and for a resync that gives up go, as the controller drops no put and asks no resync (`R-PRX-164`).
-- **R-PRX-46**, **R-PRX-114** (restated) THE controller SHALL report forced cutover and early acknowledgement during route handover under `R-LOG-14` instead of supplying resync bodies.
+- **R-PRX-46** (restated) THE controller SHALL report a forced cutover under `R-LOG-14` instead of supplying resync bodies.
+- **R-PRX-114** (restated) The `IF` clause, the `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, is withdrawn: the extension sends no change of an entity while an earlier change of it waits in a queue of the controller or in flight (`R-SPI-76`), so such a batch cannot undo a newer direct send and needs no check (`L-50` removed, maintainer decision).
 - **R-MET-29** (restated) THE extension SHALL report oldest pending entry age on every supported version without substituting zero based on version.
 - **R-MET-28** (restated) THE dashboard SHALL describe the same outbox gauge semantics for every supported version.
 - **R-DOC-60** (restated) THE operations guide SHALL describe the Switchyard-owned outbox and automatic retries on both routes on all supported versions.
@@ -549,10 +552,14 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-CFG-17** (restated) THE SPI SHALL use the existing `direct-apply-window` for direct apply, controller admission and initial dispatch grace, without adding another option.
 - **R-SPI-93** (restated) WHEN checking the outbox for a switch, THE SPI SHALL determine from current database state whether any blocker of `R-PRX-156` or `R-PRX-159` exists for the applicable backlog and return `503` if the read fails.
   A switch must not depend on an exact backlog count or on sampled statistics.
-- **R-DLV-9** (restated) WHEN shutting down gracefully, THE controller SHALL log at `INFO` one line per target whose queue holds batches, with the counts of `R-DLV-9` without parked keys, the number of echoes among the batches, and that the sources send the recorded changes again to the next controller (`R-DLV-30`); WHILE the clusters record, THE controller SHALL log at `INFO` that the clusters keep what they record in their outboxes until a controller runs again.
-  An echo that the shutdown discards counts as recoverable: its cluster already holds the sign-out or deletion, and the case where a stale update arrived before it is `L-56`, which the tombstones of the roadmap close (user decision).
+- **R-DLV-9** (withdrawn) The controller no longer reports, at a graceful shutdown, the batches its queue discards nor that the clusters record: a shutdown loses no recorded change, as the sources send their changes again to the next controller (`R-DLV-30`), so the lines named nothing to act on; `R-LOG-11` says when the shutdown completed (maintainer decision).
+- **R-PRX-52** (restated) The `WARN` line of a shutdown while a cluster records and the `ERROR` line per target whose queued changes the controller loses go with `R-DLV-9`; the lines at the start stand.
+- **R-LOG-11** (restated) WHEN a proxy, controller or extension starts, begins its graceful shutdown or completes it, a proxy registers or confirms departure, or a component recovers its connection, THE component SHALL log the transition at `INFO`, with its role and available instance, incarnation and version identifiers.
+- **R-DOC-26** (restated) The runbook's counters that are lost unless resynced no longer list a batch discarded on shutdown, as a shutdown loses no recorded change (`R-DLV-30`).
+- **R-SPI-95**, **R-STA-34**, **R-MET-32** (withdrawn) The extension no longer counts its direct send attempts by origin and outcome, and the controller no longer accumulates or shows them: every change waits in its source's outbox until confirmed, so the outbox's counts, its committed and confirmed rates and its dead letters show both routes' health (`R-STA-45`, `R-MET-27`), and the resync origin sends nothing since the controller asks no resync (`R-PRX-164`, maintainer decision).
+- **R-CAP-20** (restated) The clause on the accumulated direct-send totals of `R-STA-34` goes with that requirement.
 - **R-PRX-81** (restated) WHEN the controller starts, THE controller SHALL delete the spill files left in the spill directory, and, when it finds any, log one `INFO` line with their number, without reading them, saying that the clusters keep the changes in their outboxes and send them again (`R-DLV-30`).
-  Why: like the shutdown line of `R-DLV-9`, the line follows a stop that loses nothing the clusters recorded, so it names no recovery action.
+  Why: the line follows a stop that loses nothing the clusters recorded, so it names no recovery action.
 - **R-PRX-37** (restated) WHEN the controller purges a target's delivery buffer, THE controller SHALL replace only that queue's incarnation ID as part of the purge, leaving the recording epoch and source outboxes unchanged.
   The existing purge restrictions (`R-PRX-38`) and exclusion of batches in delivery remain; with no parked keys there is no key file to delete (`R-PRX-164`).
 - **R-PRX-84** (restated) WHEN the rules of `R-PRX-25` drop every item of a batch, THE controller SHALL queue nothing, take no `seqId`, answer `202` with the outcome `applied`, so the source retires the batch's superseded obligations, and count the batch as `superseded` (`R-MET-10`).

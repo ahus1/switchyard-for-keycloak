@@ -210,8 +210,8 @@ The freeze: during the upgrade, realm settings, clients, client scopes, roles, g
 Several public proxies can serve; if the controller is lost, established proxies keep serving their last state.
 A controller restart loses changes queued for the other cluster; on the optional direct route, an empty controller queue has no changes to lose.
 During a switch, the controller also coordinates the proxies and their holds, so keep it available throughout.
-On Keycloak 26.7 and later, a failed send can be retried from the cluster's outbox; on 26.6, the extension logs how to resync.
-Switchyard is not multi-region: each change reaches the other cluster before the request completes, so the latency between regions would slow every login.
+Every change waits in its cluster's outbox until the other cluster has applied it, so a failed send or a restart delays it but does not lose it.
+Switchyard is not multi-region: one cluster serves at a time, and around a switch each change waits for the controller before the request completes.
 It is not permanent: it runs for an upgrade, as the freeze is too restrictive for longer; and it is not active-active, as each user and session is served by one cluster at a time.
 The README's Limitations section lists these; the operations guide lists all of them.
 
