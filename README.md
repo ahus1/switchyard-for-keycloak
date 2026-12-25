@@ -13,8 +13,9 @@ If the new version misbehaves, rolling back means restoring a backup and losing 
 Switchyard turns an upgrade into a traffic switch with an undo button:
 
 - **Two clusters, side by side.** Keep BLUE on your current version and start GREEN on the next one, on a clone of the database.
-- **Kept in sync, both ways.** A small Keycloak extension reports logins, token refreshes, logouts and user changes.
-  The Switchyard controller replays them on the other cluster.
+- **Kept in sync, both ways.** A small Keycloak extension records logins, token refreshes, logouts and user changes in the cluster's own database.
+  It sends them to the other cluster, through the Switchyard controller or directly, until the other cluster has applied them.
+- **Nothing lost on the way.** A failed send, a crashed Keycloak node or a restart of the controller delays a change, but does not lose it.
 - **One call to switch.** The proxy moves public traffic from BLUE to GREEN.
   Users can log in and log out, sessions and refresh tokens keep working, and applications need no changes.
 - **One call to roll back.** Sessions created on the new version still work on the old one, so going back is as safe as going forward.
@@ -64,6 +65,8 @@ What is kept in sync between the two clusters:
 - **Single-use records and revoked tokens**, such as device codes and used action tokens.
 - **Stored user and admin events.**
 
+While Switchyard records, each cluster keeps every change in its own database until the other cluster has applied it.
+Plan database space for the longest time the other cluster does not take them, see [Size the outbox](docs/operations.md#size-the-outbox).
 The [operations guide](docs/operations.md#preconditions) lists all preconditions.
 
 We are looking for Keycloak operators who try it in their test environments with their own realms and upgrade paths, and tell us what breaks.
@@ -86,7 +89,8 @@ These four matter most when you judge whether Switchyard fits your deployment; t
 
 ## What Switchyard is not
 
-- **Not multi-region.** One cluster serves at a time, and around a switch each change waits for the controller before the request completes; it suits a planned switchover between regions, not running in both regions concurrently.
+- **Not multi-region.** One cluster serves at a time.
+  On the proxy route, and on either route around a switch, each change waits for the controller before the request completes; it suits a planned switchover between regions, not running in both regions concurrently.
 - **Not permanent.** It runs for an upgrade; the freeze on structural edits is too restrictive for longer.
 - **Not active-active.** The proxy sends the requests for a user or a session to one cluster at a time; background jobs on both clusters can still conflict.
 - **Not a merge of operations.** It copies the whole state of a user or session, and the last write wins; concurrent requests are serialized to avoid conflicts and lost writes.

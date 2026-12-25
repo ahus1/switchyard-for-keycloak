@@ -260,15 +260,15 @@ section: Challenge
 
 ### Outbox
 
-- Failed sends can wait in the source cluster's database
-- A relay thread retries when the destination is ready
+- Every change waits in the source cluster's database
+- Nodes send it again until the other cluster applied it
 
 </div>
 </div>
 
 <div class="sy-note">
 
-The outbox needs Keycloak 26.7 or later; 26.6 logs resync instructions.
+No change is lost on a failed send, a crashed node or a controller restart.
 
 </div>
 
@@ -276,9 +276,8 @@ The outbox needs Keycloak 26.7 or later; 26.6 logs resync instructions.
 The proxy route is the default and keeps changes while the other cluster starts.
 Once both clusters are ready, the operator can choose direct replication: each node sends to the other cluster without the controller in the replication path.
 Public proxies still carry user traffic, and during a switch the controller carries the changes, so the holds can see them.
-On Keycloak 26.7 and later, a failed send can be stored in an outbox in the source cluster's database, on either route; a relay thread in each node retries it when the destination is ready.
-An entry that keeps failing becomes a dead letter for an administrator to inspect, and a failure to write the outbox is logged for resync.
-On 26.6 there is no outbox, so a failed send is logged with resync instructions.
+On every supported Keycloak version, each change is written to an outbox in the source cluster's database, in the transaction that makes it, on either route; the nodes send it, and send it again, until the other cluster has applied it.
+An entry that keeps failing becomes a dead letter for an administrator to inspect and requeue; if the outbox cannot be written, Keycloak rolls the change back and the request fails.
 -->
 
 ---

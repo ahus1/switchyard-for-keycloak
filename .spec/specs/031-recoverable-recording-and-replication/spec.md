@@ -542,7 +542,12 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-LOG-9** (restated) WHEN the controller forwards a `USER_DELETE` from a cluster behind its spill, THE controller SHALL log an `ERROR` line with the source cluster, the batch ID, the realm, the user ID and the trace ID if the batch carries one.
   The rest of the `R-LOG-9` rationale stands; the lines for dropped single-use puts and for a resync that gives up go, as the controller drops no put and asks no resync (`R-PRX-164`).
 - **R-PRX-46** (restated) THE controller SHALL report a forced cutover under `R-LOG-14` instead of supplying resync bodies.
-- **R-PRX-114** (restated) The `IF` clause, the `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, is withdrawn: the extension sends no change of an entity while an earlier change of it waits in a queue of the controller or in flight (`R-SPI-76`), so such a batch cannot undo a newer direct send and needs no check (`L-50` removed, maintainer decision).
+- **R-PRX-114** (restated) WHEN the operator chooses the route `direct`, THE controller SHALL commit it and have the nodes send directly without waiting for its queues to empty and without delivering batches before it answers; it SHALL answer once the node report shows every live node of both clusters using `direct`, and otherwise keep the route `proxy` and refuse the choice with `ROUTE_NOT_CONFIRMED` and the nodes that do not use it within the bound of the entry step; WHILE a choice of `direct` waits, it SHALL refuse another choice of the route and a cutover with `ROUTE_CHANGE_RUNNING`.
+  WHEN the drain's closing step ends with the route `direct`, or the nodes return from `direct` to `proxy`, THE controller SHALL change the route the nodes use without a handover of its own.
+  The `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, the wait for empty queues and its refusal `QUEUE_NOT_EMPTY` are withdrawn.
+  Why: the extension sends no change of an entity while an earlier change of it is in flight or accepted by a queue and not yet confirmed (`R-SPI-76`), in the cluster's shared database, so a batch in the controller's queue cannot arrive after a newer direct send, whichever route each node uses (`L-50` removed, `D-384`, maintainer decision).
+- **R-DLV-8** (restated) The route handover no longer delivers before it answers (`R-PRX-114`); draining, the closing step and the entry step still do.
+- **R-PRX-139** (restated) The sentence on the route handover delivering batches before answering is withdrawn with the handover (`R-PRX-114`).
 - **R-MET-29** (restated) THE extension SHALL report oldest pending entry age on every supported version without substituting zero based on version.
 - **R-MET-28** (restated) THE dashboard SHALL describe the same outbox gauge semantics for every supported version.
 - **R-DOC-60** (restated) THE operations guide SHALL describe the Switchyard-owned outbox and automatic retries on both routes on all supported versions.
@@ -578,7 +583,8 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
   Settle or fence them before allowing dependent proxy sends or starting the drain.
 - **R-DLV-12** (restated) WHEN a pre-entry obligation reaches the destination queue during entry, THE controller SHALL include it in the existing entry delivery checks even though it was not queued at the request.
 - **R-PRX-112** (restated) WHEN entering a switch, THE controller SHALL refuse the outbox blockers of `R-PRX-156` on either cluster, reporting the affected source and remedy.
-- **R-PRX-44** (restated) BEFORE completing closing or starting direct-route handover, THE controller SHALL also require the drained-from source check of `R-PRX-159`.
+- **R-PRX-44** (restated) BEFORE completing closing, THE controller SHALL also require the drained-from source check of `R-PRX-159`.
+  The clause that begins the direct-route handover as the closing step ends, without a gap in delivery before answering, is withdrawn with the handover (`R-PRX-114`, `D-384`).
 - **R-PRX-45** (restated) WHILE that backlog is unresolved or cannot be checked, THE controller SHALL remain in closing and report the affected source, blocker and next action.
 - **R-PRX-113** (restated) IF a current capture report cannot be obtained, THEN THE controller SHALL NOT substitute a cached report to authorize a switch.
 

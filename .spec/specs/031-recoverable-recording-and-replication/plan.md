@@ -1613,6 +1613,11 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   The controller's resync of parked keys keeps the `resync` flag and its synchronous answer, as the controller links the parked obligations to that batch (`R-DLV-30`).
   Rejected: the synchronous send, which a controller restart loses; the extension refusing a resync unless its cluster serves, which needs the mode in the extension's view (user decision); keeping the flag for the controller's check, which turns a refused resync into retries that end as a dead letter.
   Revisit if administrators need a resync to answer only once the other cluster applied it.
+- **D-384** Leave the order of a route change to the extension: choosing `direct` commits the route and waits only for the nodes' reports, without emptying the controller's queues or delivering before answering, and the return to `proxy` and the end of a drain change the route without a handover.
+  The extension already holds back a send of an entity while an earlier attempt on it is in flight or accepted by a queue and not confirmed (`R-SPI-76`), in the cluster's shared database, so a queued batch cannot be overtaken by a direct send from any node; the controller's two steps guard the same order twice, cost a refusal (`QUEUE_NOT_EMPTY`) while a cluster catches up, and slow ingestion while the nodes move.
+  This replaces the part of `D-320` that carried delivery before answering into the direct-route handover.
+  Rejected: keeping the handover as a second guard, which hides a defect of `R-SPI-76` rather than showing it; also dropping the wait for the nodes' reports, which would answer the operator before the route is in effect (maintainer decision).
+  Revisit if a test shows a direct send passing a queued batch of the same owner, for example after the controller lost the queue that accepted it.
 
 ## Requirement → verification mapping
 

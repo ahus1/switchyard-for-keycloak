@@ -48,11 +48,6 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
-- A queue that survives the loss of the controller's sequencer, and a highly available control plane, the step after [027](specs/027-proxy-high-availability/spec.md), for when an operator cannot accept losing the queue during a drain.
-  [031](specs/031-recoverable-recording-and-replication/spec.md) recovers captured changes from their sources, not the controller's sequencer.
-  The control plane's leader is elected on the shared volume with atomic file operations (an atomic create or rename) and a heartbeat, never file locks, which are unreliable on network volumes, and its lease carries an epoch that the leader increments, as the clocks of the nodes and the volume differ.
-  A first version states the shared volume as a precondition (ReadWriteMany on Kubernetes); later, each send carries the instance ID and the epoch, an extension that sees two instances with the same epoch reports it so the preflight check fails, and rejecting an older epoch (fencing) prevents two instances from sequencing at once.
-  An outbox entry for a batch that the sequencer answered `queued` is probably not part of it: the relay sends the entity's state as it reads it later, which can overwrite a newer change that the sequencer would have ordered (`L-37`, `L-50`).
 - Logout tombstones and bounded receipts, both cleared by a watermark that the source sends, before release 1.0 (`L-56`, user input).
   Tombstones in the extension's own tables make a logout final by state rather than by the order of delivery.
   A local logout writes a tombstone with the session's ID, form and start time in the transaction that deletes the session's row, and an applied logout writes one even when the session is absent; an apply of a `SESSION_SYNC` reads it with a locking read under the guard's row locks and does not re-create the session, unless the session started after the tombstone, as an offline session reuses the ID of the online one it comes from.
