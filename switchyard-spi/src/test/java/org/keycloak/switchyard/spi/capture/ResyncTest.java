@@ -29,12 +29,17 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.StoredEventRef;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
 
 /** R-RSY-4 … R-RSY-6; the endpoint and its authorization are covered on the containers by {@code ResyncIT}. */
@@ -157,6 +162,40 @@ class ResyncTest {
     @Test
     void localUserIdWithoutARowIsADelete() {
         assertEquals(new UserDelete("u-1"), Resync.userItem(session(null), REALM, "u-1", null));
+    }
+
+    // R-RSY-1, D-383: users and sessions are read again when sent, so a deletion or a session gone by then reaches the peer as it is then
+    @Test
+    void anAdministratorsResyncRecordsUsersAndSessionsAsSnapshotsAndTheRestSealed() {
+        List<String> recorded = new ArrayList<>();
+        Resync.Recorder recorder = new Resync.Recorder() {
+            @Override
+            public void user(String realmId, String userId) {
+                recorded.add(realmId + " user " + userId);
+            }
+
+            @Override
+            public void session(String realmId, String userId, String sessionId, boolean offline) {
+                recorded.add(realmId + " session " + sessionId + " of " + userId + (offline ? " offline" : ""));
+            }
+
+            @Override
+            public void sealed(String realmId, SwitchyardPayload payload) {
+                recorded.add(realmId + " sealed " + payload);
+            }
+        };
+        UserUpsert user = new UserUpsert("u-1", "alice", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null);
+        SessionSync online = new SessionSync("s-1", "u-1", null, null, null, null, null, null, null, Map.of(), List.of(), null);
+        SessionSync offline = new SessionSync("s-1", "u-1", null, null, null, null, null, null, null, Map.of(), List.of(), Boolean.TRUE);
+        UserSessions sessions = new UserSessions("u-1", List.of("s-1"), List.of("s-1"));
+        SessionLogout gone = new SessionLogout("s-2", "u-2", null);
+        TokenRevoke revoke = new TokenRevoke("t-1", 1L);
+
+        Resync.record("realm-1", List.of(user, online, offline, sessions, new UserDelete("u-2"), gone, revoke), recorder);
+
+        assertEquals(List.of("realm-1 user u-1", "realm-1 session s-1 of u-1", "realm-1 session s-1 of u-1 offline", "realm-1 sealed " + sessions,
+                "realm-1 user u-2", "realm-1 sealed " + gone, "realm-1 sealed " + revoke), recorded);
     }
 
     // a session that offers only federated storage, so a call of the user provider, which reaches the federation, fails the test

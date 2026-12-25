@@ -981,6 +981,22 @@ On the Keycloak nightly of 25 December 2026 (index `sha256:e54e9ec0…`, amd64 p
 The extended suite, `./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly -Pextended -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` with the default run's evidence as `-Dswitchyard.nightly.evidence.previous`, ran 88 tests on the same inputs in 28:47 min; only `SchemaIT`'s Keycloak upgrade step failed, as its image lacked the option that lets the nightly migrate a database that a release created, which `SwitchyardEnvironment` already sets.
 With the option, `SchemaIT` passes on the nightly (4 tests, 5:08 min).
 
+### Shutdown by what is really lost (T-443)
+
+An administrator's resync records outbox obligations through `WriterCapture` in the request's transaction, users and sessions as snapshots and the rest sealed, and answers `202` with their number (`D-383`); `Resync.send` with the `resync` flag stays for the controller's resync of parked keys only, and the controller refuses a flagged batch outside it.
+`ResyncTest` maps users, a deletion and sessions online and offline to snapshots and `USER_SESSIONS`, a logout and a revoked token to sealed entries; `ResyncResourceTest` shows the answer with the number recorded, and that a request over the maximum, an empty one, a sleeping node and an unconfigured one record nothing; `IngestionTest` refuses a flagged batch in every mode while no parked-key resync runs.
+`ShutdownReport` logs one `INFO` line per target that says the clusters send the changes again, with the echoes counted apart, and the recording line as a delay; `DiscardReport` counts echoes, the batches without an attempt, instead of the batches with one.
+`ShutdownReportTest` covers recorded batches, parked keys and echoes at `INFO`.
+`ResyncIT` answers `202` with `recorded` while the controller is paused and heals the stale peer once it runs; the shared-secret endpoint outside a parked-key resync gets the controller's `409`.
+`FederatedUsersIT` queues an administrator's resync for the paused `GREEN`, restarts the controller, sees an `INFO` shutdown line that says nothing is lost, and finds the resync applied after the unpause.
+
+Deviations:
+
+- The line for leftover spill files at the controller's start said that their changes are lost, like the shutdown line; T-443 restates `R-PRX-81` to log it at `INFO` without a recovery action, as the clusters send these changes again too.
+- `L-6` named `R-RSY-3` as its bound; it now names the runbook's advice to resync on the cluster that serves.
+
+Results: the controller's and the extension's module verifies pass (1,366 and 257 tests, 3:49 min together); `SpillIT`, `CompletenessIT`, `ResyncIT` and `FederatedUsersIT` pass (27 tests, 3:31 min); `CheckIds` and `dev/ci.sh lint docs` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1499,6 +1515,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeLedgerTest`, `ParkedKeyResyncTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
 | `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`, `FederatedUsersIT`: unreadable segment, isolated fault, operator remedy, restart and recovered work, echoes and parked keys counted as recoverable, an administrator's resync recovered after a restart. |
+| `R-PRX-81` (restated) | `SpillStartTest`: the leftover files of a previous run deleted with one `INFO` line that counts the parked keys and names no recovery action. |
 | `R-RSY-1`, `R-RSY-2`, `R-RSY-3`, `R-RSY-4` (restated), `R-RSY-10` (withdrawn) | `ResyncTest`, `ResyncResourceTest`, `ResyncIT`, `IngestionTest`: recorded obligations and their number, no guard and no flag, an answer while the controller stalls, a flagged batch refused outside a parked-key resync. |
 | `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `RouteRecoveryTest`, `DecisionWriterTest`, `RecoveryIT`, `SwitchRecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
 | `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-PRX-162`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |

@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-443, report a controller shutdown by what is really lost, including the echo and resync finding that T-437 recorded.
+Next: T-444, drop the queued batches of an ended recording epoch.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -293,7 +293,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Outcome: pending entries are information; `OUTBOX_PENDING` asks for attention only while the peer is ready and the oldest entry is older than the observation window or no confirmations arrived in it.
   Prerequisites: T-437.
 
-- [ ] **T-443 Report a controller shutdown by what is really lost.**
+- [x] **T-443 Report a controller shutdown by what is really lost.**
   With the outbox, the sources send every recorded change again after a controller restart, so the shutdown line's `ERROR`, its remedy of a new clone or a resync of the users, and the warning that changes captured while no controller runs do not reach the peer, overstate the loss.
   The report also counts wrongly: parked keys of recorded changes count as lost, although their obligations stay open at the source (`R-DLV-30`), and an administrator's resync counts as recoverable, as it carries an attempt ID since T-432, although its source keeps nothing for it.
   Make an administrator's resync a recorded change (`D-383`): it records outbox obligations in the request's transaction, users and sessions as snapshots read when sent, a missing session's logout, `USER_SESSIONS`, revoked tokens and stored events sealed, and answers `202` with their number; it takes no guard and no `resync` flag, and the controller's mode check applies only to the resync of parked keys, which keeps its path.
@@ -302,6 +302,7 @@ Default `verify` includes the module tests and the shared-environment continuati
   Restate `R-RSY-1`, `R-RSY-2`, `R-RSY-3`, `R-RSY-4` and `R-DLV-9`, withdraw `R-RSY-10`, and update the operations guide's shutdown and resync sections, the reference, the threat model where it names the resync, and the release notes.
   Done when: `ShutdownReportTest` covers recorded batches, parked keys and echoes, `ResyncTest` and `ResyncResourceTest` cover the recorded obligations and the answer, `ResyncIT` shows a resync that answers while the controller stalls and heals the peer afterwards, and `FederatedUsersIT` shows a graceful restart with an administrator's resync in the queue that logs everything at `INFO` and delivers the resync afterwards.
   Prerequisites: T-442.
+  Outcome: an administrator's resync is a recorded change that answers with the number of entries, and a controller shutdown or a leftover spill logs at `INFO` that the clusters send everything again, with the echoes counted apart.
 
 - [ ] **T-444 Drop the queued batches of an ended recording epoch.**
   A sleep leaves the controller's queues as they are, so batches of the ended epoch wait for a cluster that will not return, keep `pending` above zero, and reach the next cluster started under that name, which refuses them as of another epoch and holds the new standby's queue behind retries until they expire as failed; the operations guide therefore makes a purge a required step after the sleep.

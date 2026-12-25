@@ -144,8 +144,9 @@ public class SpillDirectory {
         for (Path file : leftovers) {
             Files.delete(file);
         }
-        LOG.errorf("Deleted %d spill files of a previous run from %s, with %d parked keys among them; the changes they stood for are lost, "
-                + "so run a resync of the affected users and sessions, or clone that cluster again", leftovers.size(), directory, keys);
+        // R-PRX-81: the clusters keep the changes in their outboxes and send them again (R-DLV-30)
+        LOG.infof("Deleted %d spill files of a previous run from %s, with %d parked keys among them; the clusters keep the changes they stood for "
+                + "in their outboxes and send them again", leftovers.size(), directory, keys);
     }
 
     /** Walks the headers of a file's records (sequence number, length of the rest) without decrypting them; a truncated record ends the count. */

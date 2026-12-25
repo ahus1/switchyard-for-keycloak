@@ -288,13 +288,11 @@ public class ManagementRoutes {
                     batch.realm(), batch.createdAt(), List.of(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(),
                     batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
         }
-        if (Boolean.TRUE.equals(batch.resync())) {
-            Mode mode = modes.current().mode();
-            if (!mode.name().equals(batch.sourceCluster().name()) && !parkedKeyResync.running(batch.sourceCluster())) {
-                refuse(ctx, 409, StatusCode.RESYNC_WRONG_MODE, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode,
-                        "resync again once the mode is " + batch.sourceCluster() + ", and not while draining; read the status for the mode");
-                return;
-            }
+        // R-RSY-3: only the resync of parked keys still sends a flagged batch; an administrator's resync is recorded like any change (D-383)
+        if (Boolean.TRUE.equals(batch.resync()) && !parkedKeyResync.running(batch.sourceCluster())) {
+            refuse(ctx, 409, StatusCode.RESYNC_WRONG_MODE, "a resync batch from " + batch.sourceCluster() + " is accepted only while the controller resyncs its parked keys",
+                    "nothing, if the resync of its parked keys has ended; otherwise check that " + batch.sourceCluster() + " runs the Switchyard release of the controller");
+            return;
         }
         versions.record(batch.sourceCluster(), ctx.request()::getHeader);
         String extensionVersion = ctx.request().getHeader(WireHeaders.SWITCHYARD_VERSION);

@@ -1415,19 +1415,18 @@ With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, th
 The timeline records whether the last stop was graceful.
 Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.
 During a drain, and on the proxy route, the rest of this section applies.
-On a graceful stop, the controller logs one `ERROR` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
+On a graceful stop, the controller logs one `INFO` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
 
 ```text
-ERROR [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
+INFO  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; the clusters keep these changes in their outboxes and send them again to the next controller
 ```
 
 The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the controller does not read the spill files.
-A batch that carries an attempt of its source's outbox, as every recorded change does, is not lost: the source keeps the attempt until it learns the outcome, and sends it again to the next controller.
-The line counts these batches apart, as `… of them carry an attempt, so their sources send them again to the next controller`, and when the queue holds nothing else, the controller logs the line as a `WARN` that ends `all of them carry an attempt, so their sources send them again to the next controller`; nothing then needs a clone or a resync.
-Only a batch of a resync that an administrator requested carries no attempt; the line counts it as lost, so send that resync again, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
-The parked keys are changes that the cluster made itself while it was behind its spill; they are lost too, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
+Nothing it counts is lost, and nothing needs a clone or a resync: each recorded change, an administrator's [resync](#resync-users-and-sessions) included, stays in its source's outbox until the source learns the outcome, and so do the changes behind the parked keys.
+The controller also queues some sign-outs and deletions back to the cluster that made them, as echoes; when the queue holds such echoes, the line ends `apart from … echoes of sign-outs and deletions that GREEN already holds`.
+An echo repeats what its target already holds, so losing it costs nothing. <!-- L-56 -->
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
-A crash or a forced kill logs nothing; the clusters send the recorded changes again all the same, and only a resync in flight at that moment is lost, so send it again.
+A crash or a forced kill logs nothing; the clusters send the recorded changes again all the same.
 
 ### An unreadable spill
 
@@ -1444,9 +1443,8 @@ Neither a [purge](#purge-the-queue-of-a-cluster-that-will-not-return) nor a slee
 
 1. Read the controller's log for the cause, and correct it, for example by freeing or replacing the disk of the spill directory.
 2. Restart the controller gracefully.
-   Its shutdown line for the cluster, see [After a controller restart](#after-a-controller-restart), names the batches whose source clusters send them again to the restarted controller, and those that are lost.
-3. Do as the line says for the lost batches and the parked keys.
-4. Watch the status of both clusters until their queues are empty again.
+   Its shutdown line for the cluster, see [After a controller restart](#after-a-controller-restart), counts the batches that the clusters send again to the restarted controller.
+3. Watch the status of both clusters until their queues are empty again.
 
 ### A controller that cannot be restarted
 
@@ -1569,7 +1567,7 @@ In normal operation the status can therefore show a few pending batches for a mo
 <!-- R-DLV-8 -->
 If that fails, the user's request still succeeds: the node keeps the change in its cluster's [outbox](#the-outbox), sends it later, and logs the failure only at `DEBUG`.
 This holds as well when the controller refuses the batch because the queue for the other cluster is full (`switchyard.queue.max-size`); the controller then logs only when the queue becomes full and when it accepts batches again, and counts the refused batches as `rejected` in the status.
-You resync only the changes that end as [dead letters](#dead-letters) and that you cannot requeue, and those of a batch the controller lost, such as a resync queued when it stopped.
+You resync only the changes that end as [dead letters](#dead-letters) and that you cannot requeue.
 
 The controller retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
 When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs it without its content:
@@ -1610,21 +1608,19 @@ A requeue takes every entry of the same Keycloak transaction, and requeueing an 
 
 ### Resync users and sessions
 
-A resync makes the extension read the current state of users and sessions and send it to the other cluster.
-Use it for a change that no outbox holds any more, such as one whose dead letter you removed or a resync the controller lost, or when you prefer the current state over the recorded change.
+A resync makes the extension record the users and sessions in its cluster's [outbox](#the-outbox), which sends their current state to the other cluster like any other change.
+Use it for a change that no outbox holds any more, such as one whose dead letter you removed, or when you prefer the current state over the recorded change.
 
 Its body names users, sessions, revoked tokens and stored events by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}],"events":[{"id":"4e5f…","time":1794778510466}]}`; admin events are listed as `adminEvents` in the same form.
-It sends a user that no longer exists as a removal, and a session that no longer exists as a sign-out.
+The outbox reads users and sessions when it sends them, so it sends a user that no longer exists by then as a removal, and a session that no longer exists as a sign-out.
 It sends a revoked token only while the source still has it, and a stored event as stored, only while the source's event store still holds it.
 The other cluster stores an event that it already has only once.
 
 Take the IDs from the outbox's [admin list](#dead-letters), which names the user or session of each entry, or from the controller's `ERROR` lines of a forced cutover; neither the logs nor the status hold resync bodies.
 A resync cannot send single-use records; <!-- L-17 --> they are short-lived, and a user whose device authorization or pushed request was lost starts it again.
 
-A controller shutdown logs one line per cluster with the counts of the batches it discards; the clusters resend their changes, see [After a controller restart](#after-a-controller-restart).
-
-Send each resync to the URL of the active cluster, on the internal network, not through the public port, which answers `404` for the endpoint.
-Send them while the mode is the steady mode of that cluster, `BLUE` or `GREEN`, as an administrator with the `manage-users` role of the realm.
+Send each resync to the URL of the cluster that serves your users, on the internal network, not through the public port, which answers `404` for the endpoint, as an administrator with the `manage-users` role of the realm.
+A resync on the other cluster sends its older state over newer changes, so after a switch, resync on the cluster you switched to.
 Write one line per realm and body to `resync.txt`, for example `switchyard {"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`, and send each line with the token from above:
 
 ```shell
@@ -1635,13 +1631,12 @@ while read -r realm body; do
 done < resync.txt
 ```
 
-The extension answers `202` with the resync's `outcome`: `applied` on the other cluster, `queued` for later delivery, or `failed` as not applicable there; the reference lists [the other answers](reference.md#endpoints-of-the-extension).
+The extension answers `202` with the number of outbox entries it `recorded`, such as `{"recorded":2}` for a user and the list of the user's sessions, without waiting for the other cluster or the controller; the reference lists [the other answers](reference.md#endpoints-of-the-extension).
+The outbox sends the entries in order behind the earlier changes of the same users and sessions, retries them, and keeps them as [dead letters](#dead-letters) if the other cluster cannot apply them, like every other change; a controller restart loses none of them.
 
 A resync sends the current state, so it heals lost changes but would overwrite a newer change on the other cluster.
 It also makes the other cluster's sessions match: a user's resync sends all the user's sessions and removes the user's other sessions there, and a session's resync removes the client sessions that this cluster no longer has.
 This heals a lost sign-out and a lost consent revocation as well.
-That is why the controller accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
-After a switch, a resync from the previous cluster no longer applies: check those users on the now active cluster, correct them there if needed, and the correction replicates as usual.
 
 Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, the controller logs an `ERROR` line `Cluster … rejected batch …` with the reason and the batch's outbox entries, and the status JSON lists the entries as `entries`; the cluster that sent the batch keeps its changes as dead letters.
 Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and requeue the entries as above.
@@ -2022,8 +2017,8 @@ Delivery and switching:
   Outside a switch, the controller answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
 - The controller keeps its queue in memory and its [spill](#memory-and-disk), so its restart loses queued changes, even when public proxies keep serving. <!-- L-4 -->
   A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes, in memory and in the spill files, which the controller deletes when it starts.
-  The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, and the other cluster applies each once; only a resync that an administrator sent through the controller is lost and has to be sent again.
-  A graceful stop logs per cluster the number of its lost batches, in memory, in delivery and spilled, their `seqId` range and the time the oldest was queued, and those that the clusters send again; a crash or a forced kill does not, see [After a controller restart](#after-a-controller-restart).
+  The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, an administrator's resync included, and the other cluster applies each once.
+  A graceful stop logs per cluster the number of the batches it discards, in memory, in delivery and spilled, their `seqId` range and the time the oldest was queued; a crash or a forced kill does not, see [After a controller restart](#after-a-controller-restart).
 - If two controllers run against the same state file, each writes the whole file, so one can drop the other's timeline entry. <!-- L-33 -->
   Normal Kubernetes replacement uses `Recreate`, but before forcing a replacement after a partition or forced deletion, make sure the old controller cannot run or write the state volume.
 - A Keycloak node that dies before it sent a change loses no change, as the change waits in the [outbox](#the-outbox), but the other cluster gets the change only when another node of the cluster sends it again, `direct-apply-window` plus 5 seconds after the dispatch started at the earliest, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- L-31 -->

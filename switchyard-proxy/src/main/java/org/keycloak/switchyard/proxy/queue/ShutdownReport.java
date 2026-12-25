@@ -16,6 +16,8 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 /**
  * Logs what a shutdown discards: one line per target with the counts of its batches and parked keys, from the store's counters (R-DLV-9, R-DLV-10).
  * It names no batch, user or resync body, as a queue can hold more batches than a log can carry.
+ * Nothing it counts is lost: the sources keep the obligations of the batches and of the parked keys until they learn an outcome, and send them again
+ * to the next controller (R-DLV-30), and an echo repeats a sign-out or deletion that its target already holds (L-56).
  */
 @ApplicationScoped
 public class ShutdownReport {
@@ -32,56 +34,30 @@ public class ShutdownReport {
     }
 
     public void onShutdown() {
-        for (Discard discard : discards()) {
-            if (discard.recoverable()) {
-                LOG.warn(discard.text());
-            } else {
-                LOG.error(discard.text());
-            }
-        }
-        recordingLine().ifPresent(LOG::warn);
+        discardLines().forEach(LOG::info);
+        recordingLine().ifPresent(LOG::info);
     }
 
-    /** A line of what a shutdown discards, recoverable when its source sends all of it again to the next controller (R-DLV-9). */
-    record Discard(boolean recoverable, String text) {
-    }
-
+    /** One line per target with batches or parked keys, without reading the files, which the store's writers delete as it closes (R-PRX-81). */
     List<String> discardLines() {
-        return discards().stream().map(Discard::text).toList();
-    }
-
-    /**
-     * One line per target with batches or parked keys, without reading the files, which the store's writers delete as it closes (R-PRX-81).
-     * Neither the files nor the key file survive the proxy, as the key that encrypts them is only in memory.
-     * The batches that carry an attempt are not lost, as their source keeps their obligations until it learns an outcome; the others and the parked keys are.
-     */
-    List<Discard> discards() {
-        List<Discard> lines = new ArrayList<>();
+        List<String> lines = new ArrayList<>();
         for (ClusterName target : ClusterName.values()) {
-            store.discardReport(target).ifPresent(report -> {
-                long unknown = report.inMemory() + report.spilled() - report.protectedBatches();
-                boolean recoverable = unknown == 0 && report.parkedKeys() == 0;
-                String lost = "clone the database of %s again or resync the users who changed since then".formatted(target.peer());
-                String fate = report.protectedBatches() == 0 ? "they are lost, so " + lost
-                        : recoverable ? "all of them carry an attempt, so their sources send them again to the next controller"
-                        : "%d of them carry an attempt, so their sources send them again to the next controller, but the other %d batches and the parked keys are lost, so %s"
-                                .formatted(report.protectedBatches(), unknown, lost);
-                lines.add(new Discard(recoverable,
-                        ("Shutdown discards the queue of %s: %d batches in memory, %d of them in delivery, and %d spilled batches, of %d bytes, seqId %s, the oldest queued at %s, and %d parked keys; %s")
-                                .formatted(target, report.inMemory(), report.inDelivery(), report.spilled(), report.bytes(),
-                                        report.fromSeqId() == null ? "none" : report.fromSeqId() + " to " + report.toSeqId(),
-                                        report.oldestQueuedAt() == null ? "never" : report.oldestQueuedAt().truncatedTo(ChronoUnit.SECONDS),
-                                        report.parkedKeys(), fate)));
-            });
+            store.discardReport(target).ifPresent(report -> lines.add(
+                    ("Shutdown discards the queue of %s: %d batches in memory, %d of them in delivery, and %d spilled batches, of %d bytes, seqId %s, the oldest queued at %s, "
+                            + "and %d parked keys; the clusters keep these changes in their outboxes and send them again to the next controller%s")
+                            .formatted(target, report.inMemory(), report.inDelivery(), report.spilled(), report.bytes(),
+                                    report.fromSeqId() == null ? "none" : report.fromSeqId() + " to " + report.toSeqId(),
+                                    report.oldestQueuedAt() == null ? "never" : report.oldestQueuedAt().truncatedTo(ChronoUnit.SECONDS), report.parkedKeys(),
+                                    report.echoes() == 0 ? "" : ", apart from %d echoes of sign-outs and deletions that %s already holds".formatted(report.echoes(), target))));
         }
         return lines;
     }
 
-    /** The warning for a shutdown while the clusters record: what they capture until a proxy runs again does not reach the peer. */
+    /** The notice for a shutdown while the clusters record: what needs the controller waits in their outboxes (R-DLV-9). */
     Optional<String> recordingLine() {
         if (states.current().capture() != CaptureState.RECORDING) {
             return Optional.empty();
         }
-        return Optional.of("The proxy shuts down while the clusters record; changes they capture until a proxy runs again do not reach the peer cluster");
+        return Optional.of("The controller shuts down while the clusters record; they keep the changes that need it in their outboxes and send them once a controller runs again");
     }
 }
