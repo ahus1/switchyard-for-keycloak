@@ -945,6 +945,41 @@ Conclusions for the decisions:
 
 Results: `RecoveryCostIT`, `SourceCutIT` at 1 and 10 million (1:17 h), `DirectDeliveryIT` (5 tests, 1:55 min), and the extended `DispatchClaimIT`, `GuardedDispatchIT`, `OutboxIT` and `RecoveryCostIT` at their default sizes (14 tests, 5:14 min) pass; `CheckIds` and `dev/ci.sh lint docs` pass.
 
+### Real recovery across upgrade paths (T-437)
+
+`SwitchRecoveryIT`, an extended test, runs each recovery case on the activated protocol with real Keycloak, the production providers and no staged selector:
+
+- `R-TST-46`: a login in flight across a controller restart leaves a committed but undispatched change, and closing waits for it in both directions, BLUE to GREEN and back.
+- `R-TST-40` and the lost reply of `R-TST-31`: a replay after a lost confirmation finds its receipt and does not undo a later password change.
+- `R-TST-39`: a controller without its state file resumes an expired drain from the clusters' committed decision and adopts a rollback; it also follows a sleep and the next wake.
+- `R-TST-30` and `R-TST-35`: a sleep with the standby offline ends the epoch's work, clears the source's dispatch rows and leaves nothing for the new epoch to replay; repeated switches in one epoch keep every change, the session and the epoch.
+- `R-TST-35`: an accepted purge of a paused cluster's queue makes the source send the outstanding change again, and a refused purge changes nothing.
+- `R-TST-33` with a real clone marker, the repeat of T-417: a batch of the ended epoch answers 409 on the fresh clone, a relabelled one 422, and neither changes the clone.
+- The repeat of T-410: obligations and state that the application created, with the standby paused, survive a restart of the source and of the controller unchanged and reach the target once it answers.
+
+`SpillIT` proves `R-TST-47`: a corrupted segment of GREEN's spill raises the spill fault, refuses even a forced switch with `SPILL_FAULT`, and leaves BLUE's direction delivering without a new incarnation; after a controlled restart of the controller the shutdown report names GREEN's queue, the fault is gone, BLUE's outbox empties and every spilled session exists on GREEN.
+The other cases of the task come from earlier tests that now run on the activated protocol: 26.6 as source and, after each rollback, as target from the default end-to-end tests that `dev/ci.sh upgrade-paths` runs on each path, both routes from `DirectRouteIT` and the proxy route, the missing epoch from `WriterBoundaryIT` and `DirectRouteIT`, the interrupted publication from `RecoveryIT` and `RouteRecoveryTest`.
+`WriterBoundaryIT` still seeds its own state with `seedState` to reach boundaries that the protocol does not produce on demand.
+
+The cases found three defects, fixed in the task:
+
+- After a sleep with a paused standby, the status waited more than 8 s on the event loop, as the capture barrier read both clusters inside the state-change boundary; the barrier now queues its routing pass, and the capture request awaits it outside the boundary.
+- A source that failed to sweep the groups of its replaced queue never repeated the sweep, so closing waited until the next controller restart; `QueueRecovery` now repeats it at the next node report.
+- A sign-out on BLUE while the same session was refreshed on GREEN left the session alive on both clusters (`FlowsIT` against the nightly): BLUE's logout was only a snapshot, GREEN's crossing `SESSION_SYNC` re-created the row before BLUE sent it, and BLUE sent a `SESSION_SYNC` instead of a logout; the delete of a user session's row now seals its `SESSION_LOGOUT` (`D-380`).
+  The controller's echo then removes the re-created session, but only while it keeps its memory, so the apply now also skips re-creating a session while the target's own sign-out waits unconfirmed in its outbox (`R-APL-39`, `D-381`); `L-56` keeps the rest until the roadmap's logout tombstones.
+
+Deviations:
+
+- The shutdown report counts the echo of a change, queued back with no attempt, as lost, and an administrator's resync as sent again; T-443 owns the report by real loss and names this finding, so `SpillIT` does not assert the split.
+- The nightly pin of `pom.xml` had vanished from quay.io, as had the pins that the stuck update pull requests proposed, so the nightly runs used the nightly of the day, resolved and applied locally with `nightly-update.sh` and not committed; the roadmap now carries the removal of the committed pin and its update workflow as a follow-up.
+- The repeat of T-410 restarts the source and the controller rather than upgrading Keycloak in place, as `SwitchRecoveryIT` shares its environment; the in-place upgrade stays with `SchemaIT` and the clones of `dev/ci.sh upgrade-paths`.
+
+Results: `./mvnw -B verify -Pextended` passes (1,361 controller, 253 extension, 33 common, 20 e2e unit and 88 extended end-to-end tests, 28:46 min, of which the end-to-end module 24:41 min); `SwitchRecoveryIT` (8 tests) takes 3:05 min and `SpillIT` (2 tests) 1:18 min.
+`dev/ci.sh upgrade-paths` passes 26.6.4 to 26.7.5, 26.7.5 to 26.8.3 and 26.8.0 to 26.8.3 in 26:04 min.
+On the Keycloak nightly of 25 December 2026 (index `sha256:e54e9ec0…`, amd64 platform `sha256:8dfb1453…`, test providers `999.0.0-20261225.051217-177`, Keycloak source `9c76efc`), `./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly` passes 135 tests, 1 skipped, in 13:44 min.
+The extended suite, `./mvnw -B verify -pl switchyard-e2e -am -Pkeycloak-nightly -Pextended -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` with the default run's evidence as `-Dswitchyard.nightly.evidence.previous`, ran 88 tests on the same inputs in 28:47 min; only `SchemaIT`'s Keycloak upgrade step failed, as its image lacked the option that lets the nightly migrate a database that a release created, which `SwitchyardEnvironment` already sets.
+With the option, `SchemaIT` passes on the nightly (4 tests, 5:08 min).
+
 ## Design
 
 ### Durable records in `switchyard-spi`

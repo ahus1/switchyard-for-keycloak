@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-437, exercise real recovery across supported upgrade paths, including `R-TST-46`'s closing in both directions.
+Next: T-442, ask for attention only when outbox entries stall; T-443 then reports the shutdown's loss by real loss, including the echo and resync finding that T-437 recorded.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -278,10 +278,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-435.
   Outcome: the measurements keep `D-358`, `D-359`, `D-362`, `D-363` and `D-364`: delivery leaves commits as fast as capture alone, four slots drain 20 times faster than one without slowing logins, 64 buckets avoid one bucket's hotspot at 32 writers, an obsolete queue of 2 million groups recovers in about 3 minutes, and cuts fit the entry budget up to the default limit.
 
-- [ ] **T-437 Exercise real recovery across supported upgrade paths.**
+- [x] **T-437 Exercise real recovery across supported upgrade paths.**
   Complete the plan's end-to-end cases on both routes and in both directions, including 26.6 as source and target, missing epoch, offline standby, interrupted publication, receipt replay after later changes, corruption restart and repeated switches (`R-TST-30`, `R-TST-31`, `R-TST-32`, `R-TST-33`, `R-TST-35`, `R-TST-39`, `R-TST-40`, `R-TST-46`, `R-TST-47`).
   Repeat T-410 with application-created state and obligations, and T-417 with a real clone marker, without the staged provider selector.
   Done when: `dev/ci.sh upgrade-paths`, `./mvnw -B verify -Pextended` and the [pinned nightly checks](../../../docs/development/testing.md#the-keycloak-nightly) pass with recorded inputs and runtimes.
+  Outcome: every recovery case passes with real Keycloak on both routes and in both directions, on every supported upgrade path and the nightly of the day; the cases fixed a status stall after a sleep, a sweep that never repeated, and a sign-out that a crossing refresh revived.
   Prerequisites: T-436.
 
 - [ ] **T-442 Ask for attention only when outbox entries stall.**
