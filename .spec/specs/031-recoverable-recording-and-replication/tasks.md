@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-450, which the maintainer asked for before acceptance after T-447: the removal of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
+Next: T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -356,11 +356,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-448.
   Outcome: the report and the store's discard summary are gone; each role logs the completion of its graceful shutdown at `INFO`; the spill fault's remedy no longer names the shutdown line; verifies and the two end-to-end tests pass, see the plan.
 
-- [ ] **T-450 Drop the log line of a batch answered before it was applied.**
+- [x] **T-450 Drop the log line of a batch answered before it was applied.**
   Remove the controller's `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, and what only it uses (`R-PRX-114`, `R-LOG-14` restated); update the reference, the operations guide and the release notes.
   Done when: no code, test or user document names the line, and the controller's module verify passes.
   Prerequisites: T-449.
-  Outcome:
+  Outcome: the controller no longer logs a batch answered before it was applied during a route switch, as `R-SPI-76` keeps later changes of its entities back; the reference, the architecture guide, the threat model and the release notes follow; the verify passes, see the plan.
 
 - [ ] **T-439 The maintainer accepts the feature.**
   Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.

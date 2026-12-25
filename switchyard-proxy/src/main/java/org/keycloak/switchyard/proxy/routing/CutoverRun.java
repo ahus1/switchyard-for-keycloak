@@ -23,9 +23,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.api.trace.SpanContext;
-import io.opentelemetry.context.Context;
 import io.vertx.core.Vertx;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -467,23 +464,6 @@ public class CutoverRun {
 
     public void endRouteChange() {
         routeChangeWaiting = false;
-    }
-
-    /**
-     * Logs a batch that the proxy answers as queued while the nodes use or move to the direct route, so a newer direct send can arrive before it, with its
-     * source, realm, epoch, users, sessions and outbox entries, and the trace of its ingest (R-PRX-114, R-LOG-14, L-50).
-     * The line is an {@code ERROR}, as checking these users and sessions on the target is the operator's to do.
-     */
-    public void warnAnsweredQueued(long seqId, ClusterName target, SwitchyardBatch batch, Context traced) {
-        if (routeSwitch != RouteSwitch.CONFIRMING && routeSwitch != RouteSwitch.LEAVING) {
-            return;
-        }
-        SpanContext span = traced == null ? SpanContext.getInvalid() : Span.fromContext(traced).getSpanContext();
-        BatchSummary summary = BatchSummary.of(batch.batchId(), batch.realm(), batch.items());
-        LOG.errorf("Batch %d (batch %s) of cluster %s, realm %s, epoch %s for %s was answered before it was applied while the nodes switch between the routes, "
-                + "so a newer direct send can arrive before it%s; check these on %s and correct them there: %s", seqId, batch.batchId(), batch.sourceCluster(),
-                LogValues.quote(batch.realm(), 64), LogValues.quote(batch.recordingEpoch(), 64), target, span.isValid() ? ", trace " + span.getTraceId() : "",
-                target, affected(summary.users(), summary.sessions(), summary.entries()));
     }
 
     /** Starts the entry step toward {@code target}; call it under {@link #stateChange()}. Returns false when another one runs. */

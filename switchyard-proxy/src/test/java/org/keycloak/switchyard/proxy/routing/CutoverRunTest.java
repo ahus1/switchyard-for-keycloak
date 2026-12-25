@@ -964,36 +964,6 @@ class CutoverRunTest {
         assertTrue(lines.getLast().startsWith(ERROR) && lines.getLast().endsWith("did not wait for 2 more outbox entries, which it does not list"), lines.getLast());
     }
 
-    // R-LOG-14, R-PRX-114: a batch answered before it was applied while the nodes switch routes is named by its source, epoch, trace and entries
-    @Test
-    void aBatchAnsweredQueuedWhileTheNodesSwitchRoutesLogsItsEntriesAndTrace() {
-        var run = new CutoverRun();
-        run.clock = CLOCK;
-        var modes = new InMemoryStateStore(Mode.GREEN, CLOCK);
-        modes.setRoute(CaptureRoute.DIRECT);
-        run.modes = modes;
-        run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
-        run.observeCapturePush(() -> {
-        });
-        run.observeRouteReports(route -> List.of("node-a"));
-        var batch = recorded(ClusterName.BLUE, "user-1", "session-1", "entry-1", "entry-2");
-        var span = io.opentelemetry.api.trace.SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331",
-                io.opentelemetry.api.trace.TraceFlags.getSampled(), io.opentelemetry.api.trace.TraceState.getDefault());
-        var traced = io.opentelemetry.context.Context.root().with(io.opentelemetry.api.trace.Span.wrap(span));
-
-        assertTrue(logged(() -> run.warnAnsweredQueued(7, ClusterName.GREEN, batch, traced)).isEmpty(), "no switch, no warning");
-        run.advanceRouteSwitch();
-        assertEquals(RouteSwitch.CONFIRMING, run.routeSwitch());
-        List<String> lines = logged(() -> run.warnAnsweredQueued(7, ClusterName.GREEN, batch, traced));
-
-        assertEquals(1, lines.size(), lines.toString());
-        String line = lines.getFirst();
-        assertTrue(line.startsWith(ERROR + "Batch 7 (batch " + batch.batchId() + ") of cluster BLUE, realm \"realm\", epoch \"epoch-1\" for GREEN"), line);
-        assertTrue(line.contains(", trace 0af7651916cd43dd8448eb211c80319c;"), line);
-        assertTrue(line.endsWith("check these on GREEN and correct them there: users [\"user-1\"], sessions [\"session-1\"], outbox entries [\"entry-1\", "
-                + "\"entry-2\"]"), line);
-    }
-
     @Test
     void theMembershipIsOneSharedReferenceAcrossRegistrationSamplesTheBarrierAndTheClosingAndReturn() {
         Rig r = draining();

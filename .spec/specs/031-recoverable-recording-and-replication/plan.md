@@ -1113,6 +1113,14 @@ Tests: `RoleStartupTest.theCompletedShutdownLogsAtInfoWithTheRoleInstanceAndVers
 
 Results: the controller's module verify passes (3:17 min); `FederatedUsersIT` and `SpillIT` pass (3:25 min with `-Pextended`).
 
+### T-450 Drop the log line of a batch answered before it was applied
+
+`CutoverRun.warnAnsweredQueued`, its two calls in `Ingestion` and its test in `CutoverRunTest` are gone (`R-PRX-114`, `R-LOG-14` restated); the two-step route switch stays.
+A batch answered as queued during `CONFIRMING` or `LEAVING` cannot be overtaken, as the extension sends no later change of its users and sessions while the earlier one waits (`R-SPI-76`).
+The reference's log table loses the line, the architecture guide states why such a batch cannot be overtaken, the threat model's residual no longer names the line nor the removed `L-17`, and the release notes say the line is gone; the operations guide named it nowhere.
+
+Results: the controller's module verify passes (3:18 min); `dev/ci.sh docs` passes.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
