@@ -71,6 +71,6 @@ class StatusPageSecretTest {
         assertTrue(overview.contains("BLUE serves users. Switch to GREEN: "), overview);
         String body = get("/?view=diagnostics", "Bearer test-secret-at-least-32-bytes-long").body();
         assertTrue(body.contains("<th>Pending batches</th>") && body.contains("<th>Delivered</th>"), body);
-        assertTrue(body.contains("<th>Pending outbox entries</th>") && body.contains("<th>Dead letters</th>") && body.contains("Direct send attempts observed"), body);
+        assertTrue(body.contains("<th>Pending outbox entries</th>") && body.contains("<th>Dead letters</th>"), body);
     }
 }

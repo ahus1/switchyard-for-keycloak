@@ -248,7 +248,7 @@ public class ManagementRoutes {
             return;
         }
         if (report.departing()) {
-            if (report.directSends() == null || report.directSends().incarnation() == null) {
+            if (report.incarnation() == null) {
                 reject(ctx, "a departure needs a process incarnation");
                 return;
             }
@@ -344,8 +344,7 @@ public class ManagementRoutes {
                             .toList(),
                     nodeReports.summary(cluster),
                     new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
-                            stats.spillFault()),
-                    directSends(cluster)));
+                            stats.spillFault())));
         }
         var advice = advice(state, Instant.now());
         try {
@@ -356,11 +355,6 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
-    }
-
-    private StatusResponse.DirectSends directSends(ClusterName cluster) {
-        var totals = nodeReports.directTotals(cluster);
-        return new StatusResponse.DirectSends(totals.complete(), totals.incomplete(), totals.counts());
     }
 
     private StatusResponse.Writes writes() {
@@ -414,7 +408,7 @@ public class ManagementRoutes {
             clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
                     nodeReports.summary(cluster),
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
-                            OutboxStatus.of(observed), nodeReports.directTotals(cluster), nodeReports.progress(cluster))));
+                            OutboxStatus.of(observed), nodeReports.progress(cluster))));
         }
         var advice = advice(current, now);
         var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,

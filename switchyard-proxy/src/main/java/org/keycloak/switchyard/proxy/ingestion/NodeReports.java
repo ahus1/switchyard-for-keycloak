@@ -7,8 +7,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,7 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -24,7 +21,6 @@ import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ObligationCounts;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
@@ -49,21 +45,6 @@ public class NodeReports {
     }
 
     private record Stored(NodeReport report, Instant receivedAt, long tookMillis) {
-    }
-
-    /** The most incarnation checkpoints kept per source cluster until the proxy restarts (D-308). */
-    static final int MAX_CHECKPOINTS = 10_000;
-
-    /** Why the observed direct totals of a cluster may miss attempts (R-STA-34). */
-    public enum Incomplete {
-        NO_REPORTS, SILENT_NODES, MISSING_NODES, UNSUPPORTED_NODES, CHECKPOINT_LIMIT
-    }
-
-    /** The observed direct attempts of a source cluster, one count for each origin and outcome, and why they may be incomplete. */
-    public record DirectTotals(List<DirectSendCounts.Count> counts, List<Incomplete> incomplete) {
-        public boolean complete() {
-            return incomplete.isEmpty();
-        }
     }
 
     /** The least time over which the proxy keeps the obligation counts of each node to compare them (R-STA-45). */
@@ -99,93 +80,13 @@ public class NodeReports {
     private record Sample(Instant receivedAt, long refreshIntervalMillis, ObligationCounts counts) {
     }
 
-    private record Combination(DirectSendCounts.Origin origin, DirectSendCounts.Outcome outcome) {
-    }
-
-    private static final class Checkpoint {
-        long sequence;
-        final Map<Combination, Long> counts = new HashMap<>();
-    }
-
-    /** The totals and the incarnation checkpoints of one source cluster, changed together under the lock. */
-    private static final class Observed {
-        private final Map<UUID, Checkpoint> checkpoints = new HashMap<>();
-        private final Map<Combination, Long> totals = new HashMap<>();
-        private boolean limitReached;
-
-        synchronized void accept(DirectSendCounts reported, int limit) {
-            Checkpoint known = checkpoints.get(reported.incarnation());
-            if (known == null) {
-                if (checkpoints.size() >= limit) {
-                    limitReached = true;
-                    return;
-                }
-                known = new Checkpoint();
-                known.sequence = reported.sequence();
-                checkpoints.put(reported.incarnation(), known);
-                for (var count : reported.counts()) {
-                    if (valid(count)) {
-                        known.counts.merge(new Combination(count.origin(), count.outcome()), count.attempts(), Math::max);
-                    }
-                }
-                return;
-            }
-            if (reported.sequence() <= known.sequence) {
-                return;
-            }
-            known.sequence = reported.sequence();
-            var latestByCombination = new HashMap<Combination, Long>();
-            for (var count : reported.counts()) {
-                if (valid(count)) {
-                    latestByCombination.merge(new Combination(count.origin(), count.outcome()), count.attempts(), Math::max);
-                }
-            }
-            Checkpoint checkpoint = known;
-            latestByCombination.forEach((combination, attempts) -> {
-                long before = checkpoint.counts.getOrDefault(combination, 0L);
-                if (attempts > before) {
-                    totals.merge(combination, attempts - before, Long::sum);
-                    checkpoint.counts.put(combination, attempts);
-                }
-            });
-        }
-
-        private static boolean valid(DirectSendCounts.Count count) {
-            return count != null && count.origin() != null && count.outcome() != null && count.attempts() >= 0;
-        }
-
-        synchronized List<DirectSendCounts.Count> counts() {
-            var all = new ArrayList<DirectSendCounts.Count>();
-            for (var origin : DirectSendCounts.Origin.values()) {
-                for (var outcome : DirectSendCounts.Outcome.values()) {
-                    all.add(new DirectSendCounts.Count(origin, outcome, totals.getOrDefault(new Combination(origin, outcome), 0L)));
-                }
-            }
-            return all;
-        }
-
-        synchronized boolean limitReached() {
-            return limitReached;
-        }
-    }
-
     private final Map<Key, Stored> latest = new ConcurrentHashMap<>();
     private final Map<Key, Deque<Sample>> samples = new ConcurrentHashMap<>();
-    private final Map<ClusterName, Observed> observed = new EnumMap<>(ClusterName.class);
     private final Clock clock;
-    private final int checkpointLimit;
 
     @Inject
     public NodeReports(Clock clock) {
-        this(clock, MAX_CHECKPOINTS);
-    }
-
-    NodeReports(Clock clock, int checkpointLimit) {
         this.clock = clock;
-        this.checkpointLimit = checkpointLimit;
-        for (ClusterName cluster : ClusterName.values()) {
-            observed.put(cluster, new Observed());
-        }
     }
 
     /** Orders reports by process sequence, falling back to timestamps across incarnations or without a sequence (R-CAP-15). */
@@ -195,11 +96,6 @@ public class NodeReports {
 
     /** As {@link #put(NodeReport)}, with how long it took the proxy to receive the report. */
     public void put(NodeReport report, long tookMillis) {
-        DirectSendCounts direct = report.directSends();
-        if (direct != null && direct.incarnation() != null) {
-            // the checkpoints outlive the stored reports (R-STA-34, D-308)
-            observed.get(report.cluster()).accept(direct, checkpointLimit);
-        }
         var key = new Key(report.cluster(), report.nodeName());
         Instant receivedAt = clock.instant();
         long took = Math.max(0, tookMillis);
@@ -210,11 +106,9 @@ public class NodeReports {
             }
             LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
             if (!newer(report, old.report())) {
-                DirectSendCounts previous = old.report().directSends();
                 LOG.debugf("Ignoring report that is not newer of node %s of %s: incarnation=%s, sequence=%s, storedIncarnation=%s, storedSequence=%s, sentAt=%d, storedSentAt=%d, receivedAt=%s, storedReceivedAt=%s",
-                        report.nodeName(), report.cluster(), direct == null ? null : direct.incarnation(),
-                        direct == null ? null : direct.sequence(), previous == null ? null : previous.incarnation(),
-                        previous == null ? null : previous.sequence(), report.sentAt(), old.report().sentAt(), receivedAt, old.receivedAt());
+                        report.nodeName(), report.cluster(), report.incarnation(), report.sequence(), old.report().incarnation(),
+                        old.report().sequence(), report.sentAt(), old.report().sentAt(), receivedAt, old.receivedAt());
                 return old;
             }
             return new Stored(report, receivedAt, took);
@@ -234,24 +128,19 @@ public class NodeReports {
     }
 
     private static boolean newer(NodeReport report, NodeReport stored) {
-        DirectSendCounts current = report.directSends();
-        DirectSendCounts previous = stored.directSends();
-        if (current != null && previous != null && current.incarnation() != null && current.incarnation().equals(previous.incarnation())) {
-            return current.sequence() > previous.sequence();
+        if (report.incarnation() != null && report.incarnation().equals(stored.incarnation())) {
+            return report.sequence() > stored.sequence();
         }
         return report.sentAt() >= stored.sentAt();
     }
 
-    /** Removes only the departing process's report, while keeping its final observed counts. */
+    /** Removes only the departing process's report (R-CAP-20). */
     public void depart(NodeReport report) {
         var key = new Key(report.cluster(), report.nodeName());
         latest.computeIfPresent(key, (k, old) -> {
-            DirectSendCounts current = old.report().directSends();
-            DirectSendCounts departing = report.directSends();
-            if (current == null || departing == null || departing.incarnation() == null || !departing.incarnation().equals(current.incarnation())) {
+            if (report.incarnation() == null || !report.incarnation().equals(old.report().incarnation())) {
                 return old;
             }
-            observed.get(report.cluster()).accept(departing, checkpointLimit);
             LOG.infof("Node %s of %s departed", report.nodeName(), report.cluster());
             samples.remove(k);
             return null;
@@ -388,34 +277,6 @@ public class NodeReports {
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();
-    }
-
-    /**
-     * The direct send attempts that the nodes of the source cluster reported since the proxy started, which the removal of a node, a restart of Switchyard
-     * or a sleep leaves alone (R-STA-34).
-     */
-    public DirectTotals directTotals(ClusterName cluster) {
-        Observed counted = observed.get(cluster);
-        var entries = reports(cluster);
-        var incomplete = new ArrayList<Incomplete>();
-        if (entries.isEmpty()) {
-            incomplete.add(Incomplete.NO_REPORTS);
-        }
-        if (entries.stream().anyMatch(Entry::silent)) {
-            incomplete.add(Incomplete.SILENT_NODES);
-        }
-        var reporting = new TreeSet<String>();
-        entries.forEach(e -> reporting.add(e.report().nodeName()));
-        if (summary(cluster).stream().anyMatch(s -> s.notReporting().stream().anyMatch(n -> !reporting.contains(n)))) {
-            incomplete.add(Incomplete.MISSING_NODES);
-        }
-        if (entries.stream().anyMatch(e -> e.report().directSends() == null || e.report().directSends().incarnation() == null)) {
-            incomplete.add(Incomplete.UNSUPPORTED_NODES);
-        }
-        if (counted.limitReached()) {
-            incomplete.add(Incomplete.CHECKPOINT_LIMIT);
-        }
-        return new DirectTotals(counted.counts(), List.copyOf(incomplete));
     }
 
     /** The reports of the groups that the status shows and those that {@link #put} removes, by the rules of the status (R-CAP-16, R-STA-26). */

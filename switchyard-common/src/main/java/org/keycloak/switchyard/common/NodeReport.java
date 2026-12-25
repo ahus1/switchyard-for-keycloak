@@ -3,6 +3,7 @@ package org.keycloak.switchyard.common;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -23,15 +24,16 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param sharedDatabase         the cache clusters that share the node's database, with their members
  * @param facts                  the facts the preflight compares (R-PRE-7)
  * @param sentAt                 the node's clock at sending, in epoch milliseconds
- * @param directSends            the node process's direct-send counts and report sequence (R-SPI-95)
+ * @param incarnation            the node process's identity, which orders its reports and matches its departure; {@code null} from a node that does not send it (R-CAP-15, R-CAP-20)
+ * @param sequence               the sequence of the report within its process (R-CAP-15)
  * @param departing              whether the process is shutting down (R-CAP-19)
  * @param recording              the node's confirmation of recording; {@code null} from a node that does not report it (R-CAP-31)
  * @param obligations            the process's committed and confirmed obligations of the epoch it records; {@code null} while it sleeps (R-STA-45)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable, Long peerCheckedAt,
-        long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt, DirectSendCounts directSends,
-        boolean departing, @JsonInclude(JsonInclude.Include.NON_NULL) Recording recording,
+        long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt, UUID incarnation,
+        long sequence, boolean departing, @JsonInclude(JsonInclude.Include.NON_NULL) Recording recording,
         @JsonInclude(JsonInclude.Include.NON_NULL) ObligationCounts obligations) {
 
     public NodeReport {
@@ -42,52 +44,52 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
     /** A report without a confirmation of recording. */
     public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable,
             Long peerCheckedAt, long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt,
-            DirectSendCounts directSends, boolean departing) {
+            UUID incarnation, long sequence, boolean departing) {
         this(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase,
-                facts, sentAt, directSends, departing, null, null);
+                facts, sentAt, incarnation, sequence, departing, null, null);
     }
 
     /** A report from before direct routing uses the proxy route and has no peer check yet. */
     public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, long refreshIntervalMillis, String cacheCluster,
             View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
-        this(cluster, nodeName, captureState, CaptureRoute.PROXY, false, null, null, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt, null, false);
+        this(cluster, nodeName, captureState, CaptureRoute.PROXY, false, null, null, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt, null, 0, false);
     }
 
     public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured,
             Boolean peerReachable, Long peerCheckedAt, long refreshIntervalMillis, String cacheCluster, View view,
             List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
         this(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts,
-                sentAt, null, false);
+                sentAt, null, 0, false);
     }
 
     public NodeReport withSentAt(long sentAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
     }
 
     public NodeReport withPeerProbe(boolean reachable, long checkedAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, reachable, checkedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
     }
 
-    public NodeReport withDirectSends(DirectSendCounts directSends) {
+    public NodeReport withProcess(UUID incarnation, long sequence) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
     }
 
     public NodeReport withRecording(Recording recording) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
     }
 
     public NodeReport withObligations(ObligationCounts obligations) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
     }
 
     public NodeReport asDeparture() {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, directSends, true, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, true, recording, obligations);
     }
 
     /**

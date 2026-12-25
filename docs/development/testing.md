@@ -103,7 +103,7 @@ They run where a feature's plan says, at the end of each feature's implementatio
 
 ## Dashboard queries and alert rules
 
-`dev/promtool.sh` runs `promtool` from the Prometheus image of the end-to-end environment on `dev/promtool/*.test.yaml`: it checks the example rules file and the expressions of the dashboard's outbox, direct-send and role panels against series of two nodes that differ, two proxies with one isolated, absent data, counter rates and the timing of the outbox and role alerts.
+`dev/promtool.sh` runs `promtool` from the Prometheus image of the end-to-end environment on `dev/promtool/*.test.yaml`: it checks the example rules file and the expressions of the dashboard's outbox and role panels against series of two nodes that differ, two proxies with one isolated, absent data, counter rates and the timing of the outbox and role alerts.
 `MetricsIT` checks that the names and label values these queries use appear in a real scrape; the fixtures check what the expressions compute.
 Add a fixture there when a dashboard panel or an alert rule aggregates, and mirror the expression it uses.
 
