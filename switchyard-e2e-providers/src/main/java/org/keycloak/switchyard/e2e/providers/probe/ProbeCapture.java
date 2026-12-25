@@ -155,7 +155,11 @@ final class ProbeCapture {
 
         @Override
         public void onPostDelete(PostDeleteEvent event) {
-            row(event.getSession(), event.getEntity());
+            if (event.getEntity() instanceof PersistentUserSessionEntity row && capture != null) {
+                capture.sessionRemoved(event.getSession(), row.getRealmId(), row.getUserId(), row.getUserSessionId(), "1".equals(row.getOffline()));
+            } else {
+                row(event.getSession(), event.getEntity());
+            }
         }
 
         @Override

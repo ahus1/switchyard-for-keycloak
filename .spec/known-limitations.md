@@ -72,8 +72,9 @@ Users see an error, log in again, or see outdated data.
   The operator enables the feature before waking Switchyard to keep users signed in.
   - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md); status: accepted, as session changes are captured from their rows (`D-369`) and a second, event-based path for in-memory sessions would protect less for much more work; not planned until users ask for it.
 - **L-56** While draining, when a user signs out on one cluster at the moment the same session is refreshed on the other, the refresh's update can bring the session back on the cluster where the user signed out; the controller then sends the sign-out back to that cluster, which removes the session again (`R-PRX-27`, `D-55`).
-  If the controller stops or restarts, or that sign-out keeps failing, before it reaches that cluster, the session stays alive there: its refresh token keeps working on that cluster until the session expires.
-  The same holds for a sign-out of all of a user's sessions and a revoked grant.
+  For a single session's sign-out, that cluster ignores such an update as long as the other cluster has not confirmed the sign-out (`R-APL-39`, `D-381`), so only an update still queued in the controller when the confirmation arrives brings the session back.
+  For a sign-out of all of a user's sessions and a revoked grant, any such update brings it back.
+  If the controller then stops or restarts, or that sign-out keeps failing, before it reaches that cluster, the session stays alive there: its refresh token keeps working on that cluster until the session expires.
   The sign-out itself reaches the other cluster, as its source keeps it until the outcome is known (`D-380`); the user signs out again on that cluster to end the session.
   - Source: [031 spec](specs/031-recoverable-recording-and-replication/spec.md), found in T-437; status: accepted until the logout tombstones of the roadmap make a sign-out final by state (user decision).
 

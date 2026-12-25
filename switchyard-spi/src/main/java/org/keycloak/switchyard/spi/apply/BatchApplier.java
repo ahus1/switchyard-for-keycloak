@@ -4,7 +4,10 @@ package org.keycloak.switchyard.spi.apply;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.keycloak.common.util.Time;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -13,6 +16,7 @@ import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.services.managers.UserSessionManager;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -21,6 +25,7 @@ import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
@@ -28,16 +33,21 @@ import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.singleuse.AssertionKeys;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
+import org.keycloak.switchyard.spi.store.DispatchStore;
 
 /**
  * Applies the items of a batch with the model APIs, never with an {@code EventBuilder}, so the target records no events of its own (R-APL-10).
  */
 final class BatchApplier {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     private final KeycloakSession session;
+    private final ClusterName local;
     private final RealmModel realm;
     // R-APL-18: every conversion between Keycloak versions reads the version that captured the items; none exists yet
     private final String sourceVersion;
@@ -47,8 +57,9 @@ final class BatchApplier {
     private final StoredEventWriter events;
     private final VerifiableCredentialWriter verifiableCredentials;
 
-    BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion, SwitchyardMetrics metrics) {
+    BatchApplier(KeycloakSession session, RealmModel realm, ClusterName local, String sourceVersion, SwitchyardMetrics metrics) {
         this.session = session;
+        this.local = local;
         this.realm = realm;
         this.sourceVersion = sourceVersion;
         this.users = new UserWriter(session, realm);
@@ -116,10 +127,32 @@ final class BatchApplier {
         boolean offline = Boolean.TRUE.equals(item.offline());
         UserSessionModel userSession = find(item.sessionId(), offline);
         if (userSession == null) {
-            sessions.create(session, realm, item, offline);
+            if (!loggingOut(item.sessionId(), offline)) {
+                sessions.create(session, realm, item, offline);
+            }
         } else {
             sessions.update(session, realm, userSession, item);
         }
+    }
+
+    /*
+     * R-APL-39, D-381: a sync that crossed this cluster's logout of the same session would bring the session back; the logout's outbox entry
+     * stays until the other cluster confirms it, which is after the other cluster removed its own copy.
+     */
+    private boolean loggingOut(String sessionId, boolean offline) {
+        List<String> sealed = DispatchStore.sealedItems(session.getProvider(JpaConnectionProvider.class).getEntityManager(), local, realm.getId(),
+                SessionLogout.TYPE, OwnerKeys.session(sessionId));
+        for (String json : sealed) {
+            try {
+                SwitchyardItem item = MAPPER.readValue(json, SwitchyardItem.class);
+                if (item.clear() != null && sessionId.equals(item.clear().sessionId()) && offline == Boolean.TRUE.equals(item.clear().offline())) {
+                    return true;
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("unreadable outbox entry of session " + sessionId, e);
+            }
+        }
+        return false;
     }
 
     // R-APL-12, D-23: removes the online sessions without backchannel logouts, which the source already sent

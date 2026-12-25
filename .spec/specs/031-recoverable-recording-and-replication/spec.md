@@ -184,6 +184,9 @@ These are proposed changes to the living capabilities, not a description of the 
   Apply all remaining items in order and commit their changes and new receipts together, or roll them all back.
   Return one outcome for the delivered batch, never a partial success.
   Keep receipts across restarts and switches until sleep ends the cycle, then clear them.
+- **R-APL-39** WHILE the target's outbox holds its own `SESSION_LOGOUT` of a session that the other cluster has not confirmed yet, THE target SPI SHALL apply a `SESSION_SYNC` of the same session ID and form without re-creating the session, and answer it as applied.
+  Update a session that exists as before; read the outbox in the apply's transaction.
+  The other cluster confirms the logout only after it removed its own copy, so a sync that crossed the logout cannot bring the session back while the entry stays, not even after a restart of the controller or as a dead letter; a sync still queued when the confirmation arrives stays with the controller's echo (`R-PRX-27`, `L-56`).
 - **R-DLV-25** WHEN every item of a protected batch answered as `queued` is applied or deliberately superseded, THE controller SHALL confirm the original batch as a whole through an asynchronous, authenticated call to the source cluster.
   An immediate `applied` response or a successful direct apply needs no separate callback.
 - **R-DLV-32** WHEN the controller abandons accepted work because of a permanent rejection, exhausted retries or a failed spill write, THE controller SHALL report the negative outcome and reason to the source for the original delivery attempt.

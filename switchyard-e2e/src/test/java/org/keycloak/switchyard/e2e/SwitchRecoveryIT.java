@@ -154,7 +154,10 @@ class SwitchRecoveryIT {
             representation.put("firstName", "Adopted");
             blue.admin().put(userPath, representation);
             Await.until(TIMEOUT, "GREEN receives BLUE's change after the rollback",
-                    () -> "Adopted".equals(environment.greenNode().admin().get(userPath).path("firstName").asText()));
+                    () -> {
+                        JsonNode copy = environment.greenNode().admin().get(userPath);
+                        return copy != null && "Adopted".equals(copy.path("firstName").asText());
+                    });
         } finally {
             backToBlue();
         }

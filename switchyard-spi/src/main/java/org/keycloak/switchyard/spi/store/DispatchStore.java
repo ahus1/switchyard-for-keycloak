@@ -676,6 +676,20 @@ public final class DispatchStore {
      * The counts of the obligations of {@code source} and {@code epoch}, exact: those still to settle, in any state but a dead letter, and the
      * dead letters, with the creation time of the oldest of either and of the oldest still to settle (R-PRE-21).
      */
+    /**
+     * The sealed items of the source's entries of one kind and owner in every epoch, which the outbox keeps until the other cluster confirms
+     * them or an administrator removes their dead letters.
+     */
+    public static List<String> sealedItems(EntityManager em, ClusterName source, String realmId, String kind, String ownerKey) {
+        return em.createQuery("SELECT b.sealedItem FROM SwitchyardOwnerEntity o, SwitchyardObligationEntity b WHERE o.ownerKey = :owner"
+                + " AND b.obligationId = o.obligationId AND b.ownerKey = :owner AND b.kind = :kind AND b.sourceCluster = :source AND b.realmId = :realm", String.class)
+                .setParameter("owner", ownerKey)
+                .setParameter("kind", kind)
+                .setParameter("source", source)
+                .setParameter("realm", realmId)
+                .getResultList();
+    }
+
     public static OutboxSummary summary(EntityManager em, ClusterName source, String epoch) {
         return summary(em, source, epoch, null);
     }
