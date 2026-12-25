@@ -58,7 +58,7 @@ This keeps a sole maintainer able to merge after the required checks (D-351); re
 
 Nightly and Release restrict publication to the canonical repository's `main` workflow revision.
 Nightly rejects a stale starting commit and uses that commit for testing, build and publication; Release accepts a CI-tested ancestor and rechecks it against the fetched `main` before use.
-Keycloak nightly tests the triggering pull request head or dispatch commit without release credentials.
+Keycloak nightly tests the latest commit of its branch with read access only; its report job may only write issues.
 Pull-request caches use merge-ref scope and cannot be restored by the base branch, while caches from other branches cannot be restored by `main`.
 These guards and GitHub's [cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache) do not replace review of workflow changes.
 

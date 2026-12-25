@@ -38,9 +38,6 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 
 In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
 
-- Remove the pinned Keycloak nightly: quay.io keeps a nightly image only until the next one replaces it, so a committed pin stops resolving within a day and the daily update pull requests cannot keep it current (user input).
-  The follow-up withdraws the pin, the update workflow and its scripts (`R-CI-21` to `R-CI-26`, `D-334` to `D-336`, from [030](specs/030-event-type-compatibility/spec.md)), and restates `R-CI-11` and `R-TST-25`.
-  The proposed replacement: each run resolves the moving tag `nightly` once to its image digest and the matching test providers, its default and extended suites share them, and its evidence records them.
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - Hold by requests in flight: prevent conflicting writes across clusters and explore reconciliation where a hold cannot prevent them (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 

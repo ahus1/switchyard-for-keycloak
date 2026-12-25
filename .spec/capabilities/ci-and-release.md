@@ -22,7 +22,7 @@ Personas: the [security reviewer](../personas.md#security-reviewer), who checks 
 
 In scope:
 
-- GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a test against a pinned Keycloak nightly build that a maintainer or a pin update starts, a daily proposal of a new pin, a release workflow, a respin workflow and a daily security respin check.
+- GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a daily test against Keycloak's moving nightly build, a release workflow, a respin workflow and a daily security respin check.
 - A public Scorecard assessment and verified repository-security controls, with a maintainer-reviewed baseline rather than a score gate ([037](../specs/037-openssf-scorecard/spec.md)).
 - Checks for pull requests that change only the docs and specifications, the sign-off check, the check of the reference page, and the hardening of the workflows.
 - The test matrix of supported Keycloak versions.
@@ -108,30 +108,22 @@ Out of scope:
   Rejected: the head of the newest successful CI run on a push to `main`, which no longer runs every job; a branch tracking green commits, which is state to maintain.
   Revisit: if pushes to `main` run every job again.
 - **R-CI-10** WHEN scheduled once a week, or started by a maintainer, THE weekly workflow SHALL run the extended tests (`-Pextended`, `C-15`) on the latest commit on `main`.
-- **R-CI-11** (restated, 030) WHEN started by a maintainer, THE Keycloak nightly workflow SHALL run the end-to-end tests from the latest supported Keycloak version to the pinned Keycloak nightly image and back.
-  Every job SHALL use the dispatch commit or, for a pull request call, the triggering pull request head, even if the branch advances; a requested head that differs SHALL fail the check.
-  It SHALL use the test framework's remote providers of version `999.0.0-SNAPSHOT` from the Maven Central snapshot repository (`https://central.sonatype.com/repository/maven-snapshots/`), which only this run adds to the build.
-  Why: a change in the Keycloak internals that Switchyard uses, and the next major version, show up before Keycloak releases them; the pin in `pom.xml` gives the default and extended results one image, as the tag `nightly` moves (`D-335`, which stays in the decision log because it shapes the tests and the pin's update too).
-  Rejected: the moving tag across runs; declaring the nightly supported.
-- **R-CI-12** WHEN a job of the nightly or the weekly workflow fails on a schedule, and no open issue for that job exists, THE workflow SHALL open an issue that names the job and links the run; WHEN such an issue is open, it SHALL add a comment with the link instead.
+- **R-CI-11** (restated, 039) WHEN scheduled daily or started by a maintainer, THE Keycloak nightly workflow SHALL run the default and the extended end-to-end tests from the latest supported Keycloak version to `quay.io/keycloak/keycloak:nightly` and back, on the latest commit of the branch it runs on.
+  It SHALL use the test framework's remote providers and the other Keycloak artifacts of version `999.0.0-SNAPSHOT` from the Maven Central snapshot repository (`https://central.sonatype.com/repository/maven-snapshots/`), which only this run adds to the build, and it SHALL have no write permission other than the failure report of `R-CI-12`.
+  Why: a change in the Keycloak internals that Switchyard uses, and the next major version, show up before Keycloak releases them; quay.io keeps a nightly image only until the next one replaces it, so a pin stops resolving within a day, and the two suites of a run may rarely see different builds, which the digest of `R-TST-25` shows (`D-385`, which stays in the decision log because it also shapes `R-TST-25` and withdrew `R-CI-21` to `R-CI-26`).
+  Rejected: a pin with daily update pull requests (`D-335`, `D-336`); one digest per run that both suites share; running it only on request or in the weekly workflow; declaring the nightly supported.
+  (030 tested a pin in `pom.xml` that a maintainer or a pin update started.)
+- **R-CI-12** (restated, 039) WHEN a job of the nightly, the weekly or the Keycloak nightly workflow fails on a schedule, and no open issue for that job exists, THE workflow SHALL open an issue that names the job and links the run; WHEN such an issue is open, it SHALL add a comment with the link instead.
   Why: one issue per job with the label `ci-failure`, which later failures comment on, so repeated failures do not flood the tracker (`D-150`).
   Rejected: one issue per run.
   Revisit: never.
 - **R-CI-13** A failure of the test against Keycloak's nightly build SHALL not block a snapshot or a release.
-- **R-CI-21** (030) WHEN scheduled daily or started by a maintainer, THE CI SHALL compare the stored Keycloak nightly image digest with the current `quay.io/keycloak/keycloak:nightly` digest.
-- **R-CI-22** (030) WHEN that digest has changed, THE CI SHALL propose the new immutable digest in a pull request; IF it has not changed, THEN THE CI SHALL NOT create an update pull request.
-  Why: the workflow `keycloak-nightly-update.yml` updates its own pull request on the branch `automation/keycloak-nightly-pin` when it is still sealed as the automation's, after rereading the pull request and the branch, with pushes that are not forced, and it leaves a pull request that a person has edited alone; GitHub has no conditional `PATCH` of a pull request, so a person's edit between the last read and the update can still be lost, a race that the workflow narrows and the documents report, and the maintainer prefers automatic updates (`D-337`).
-  Rejected: a maintainer updating every existing pull request by hand; claiming the check is atomic.
-  Revisit: if GitHub supports conditional pull-request updates.
-- **R-CI-23** (030) WHEN a nightly-image update pull request is proposed or updated, THE CI SHALL run the applicable default and extended Keycloak nightly compatibility tests against the proposed digest and record the tested image and results.
-  Why: the update workflow dispatches `keycloak-nightly.yml` for the pull request's exact head and digest with a token scoped to that run, and the run publishes a read-only check on that head, as checks of a pull request that a workflow created may need approval (`D-336`, which stays in the decision log because it shapes `R-CI-23` to `R-CI-26`).
-- **R-CI-24** (030) WHEN automatic merging is practical and the nightly-image update pull request's default and extended compatibility tests and required checks pass for its current head and repository protections permit the merge, THE CI SHALL merge it automatically.
-  THE CI SHALL NOT bypass required checks, reviews or other branch protections.
-- **R-CI-25** (030) IF the image cannot be resolved, the tests fail, or automatic merging cannot proceed, THEN THE CI SHALL report the failure or pending condition without merging an unverified digest.
-- **R-CI-26** (030) IF automatic merging is impractical, THEN THE CI SHALL leave the pull request for a maintainer to merge after the compatibility tests and required checks pass, and SHALL document why automatic merging is not used.
-  Why: the repository's rules do not require the nightly suites, so a merge on the general CI result could merge an untested pin; a maintainer merges after the nightly check passes, and the developer testing guide says why (`D-336`).
-  Rejected: an automatic merge on the CI summary, bypassing protections, or another credential.
-  Revisit: if the nightly checks can be enforced on the exact head without a bypass.
+- **R-CI-21** (withdrawn, 039) Nothing compares a stored Keycloak nightly digest with the current one, as the pin is gone (`D-385`).
+- **R-CI-22** (withdrawn, 039) No pull request proposes a new nightly pin; its decision `D-337`, the updates of the automation's own pull request, went with it.
+- **R-CI-23** (withdrawn, 039) The scheduled run of `R-CI-11` tests each new nightly instead of a pin's pull request.
+- **R-CI-24** (withdrawn, 039) No pull request proposes a pin, so none merges automatically.
+- **R-CI-25** (withdrawn, 039) A failure of the scheduled run is reported by `R-CI-12`.
+- **R-CI-26** (withdrawn, 039) No pull request proposes a pin, so none waits for a maintainer.
 
 - **R-CI-27** (036) THE repository SHALL configure Dependabot to check for Maven version updates every weekday, by the interval `daily`, which Dependabot runs on weekdays only; its security updates follow its advisory-driven mechanism rather than a separate scheduled scanner.
 - **R-CI-28** (036) THE repository SHALL configure Dependabot to propose available Maven dependency and plugin updates it supports in pull requests against `main`, including security updates for eligible alerts, without merging them automatically.
@@ -374,7 +366,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs, with `switchyard-<version>.jar` as the one executable for both roles |
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
 | `R-CI-9` … `R-CI-13` | `test-nightly.sh` verifies stale-run refusal and consistent commit selection; `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
-| `R-CI-11`, `R-CI-21` … `R-CI-26` | `test-keycloak-nightly.sh` and `test-nightly-update.sh` in `ci-lint.sh`, for the pin, the exact head, the check, an unchanged digest, the sealed pull request with its rereads and refusals, and the failure reports; the hosted runs in `ahus1/switchyard-030-hosted-test` that the [030 plan](../specs/030-event-type-compatibility/plan.md#versions-and-evidence) records; a review of the developer testing guide for `R-CI-24` and `R-CI-26` |
+| `R-CI-11`, `R-CI-12` | `test-keycloak-nightly.sh` in `ci-lint.sh`: the schedule and the dispatch, read-only jobs, both suites with `-U`, the digest in the summary and the report only on a schedule; a dispatched run of `keycloak-nightly.yml` on `main` |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
 | `R-REL-10`, `R-REL-27` … `R-REL-36` | `test-security-respin.sh` and `test_security_respin.py` cover image selection, both architectures, Red Hat advisory matching and dispatch gates; the [035 plan](../specs/035-automatic-security-respin/plan.md#hosted-rpm-evidence) records hosted RPM and isolated dispatch evidence and its limits. |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18`, `R-CI-30` | Review |
@@ -403,3 +395,5 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
   It folded `D-338`, `D-339`, `D-341`, `D-342` and `D-343` into the requirements, replaced `D-151`'s manual Maven updates and dropped `D-340`, the check of what Dependabot sees, which `T-377` did.
 - [037](../specs/037-openssf-scorecard/spec.md) added `R-CI-36` to `R-CI-52` and `A-96` for the public Scorecard assessment and repository-security baseline.
   It folded `D-347`, `D-348` and `D-350` to `D-352` into their requirements; `D-345`, `D-346` and `D-349` span requirements and remain in the decision log.
+- [039](../specs/039-unpinned-keycloak-nightly/spec.md) restated `R-CI-11` and `R-CI-12` for the daily test of the moving Keycloak nightly and withdrew `R-CI-21` to `R-CI-26`.
+  `D-385` superseded `D-335` and `D-336` and remains in the decision log; `D-337` went with `R-CI-22`.

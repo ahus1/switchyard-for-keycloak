@@ -732,7 +732,7 @@ The [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) propose the changes i
 The guards are:
 
 - **Build**: the extension compiles against the oldest supported Keycloak version, so a class or a signature that changes there fails the build.
-- **Tests**: the end-to-end tests run every supported upgrade path every night, so a change in a newer version fails them; a maintainer also runs them against a pinned Keycloak nightly build, and a daily workflow proposes a new pin for review when the nightly changes; passing them does not make Keycloak 27 supported.
+- **Tests**: the end-to-end tests run every supported upgrade path every night, so a change in a newer version fails them; a daily workflow also runs them against Keycloak's nightly build; passing them does not make Keycloak 27 supported.
 - **Probe**: the extension detects at runtime whether a class or a method exists, and falls back to what the older version does.
 - **Startup line**: the extension logs an `ERROR` line at startup for unsupported or bypassed capture methods.
 - **Fail open**: an error after the commit, on the way to the other cluster, is logged, and Keycloak's request completes; only a failure to store an obligation fails the commit, so no change commits unrecorded. <!-- C-5, R-SPI-108 -->

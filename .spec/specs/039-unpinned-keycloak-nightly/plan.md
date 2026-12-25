@@ -1,6 +1,6 @@
 # 039 Unpinned Keycloak nightly: technical plan
 
-Status: accepted; not frozen.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 
