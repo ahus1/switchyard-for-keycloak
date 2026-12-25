@@ -60,13 +60,10 @@ Users see an error, log in again, or see outdated data.
 
 - **L-39** Keycloak's experimental feature `transient-users`, which keeps users who log in through an identity provider only in their session and not in the database, is not supported: Switchyard has no user to send for them, and after a switch their sessions may not work on the other cluster, so they log in again.
   - Source: user decision (`D-209`); status: accepted, not planned; the user docs leave it out, as the feature is experimental, until the community raises it.
-- **L-40** While a cluster is behind its spill, the controller drops its changes of single-use records, such as the approval of a device code, so they never reach the other cluster (`R-PRX-82`, `D-179`); their removals reach it at once.
-  In a planned upgrade, nothing calls the unserved cluster, so nothing is lost; a device flow that a client polls on that cluster directly fails after a switch, and the user starts it again.
-  - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted until single-use records can be resynced, as their keys reach the controller only hashed (roadmap).
-- **L-41** While a cluster is behind its spill, its other changes of users and sessions reach the serving cluster only with the resync of their parked keys after its catch-up, and a change of the same user or session from the serving cluster in the spill overwrites its own, as the last write wins (`R-PRX-82`, `R-RSY-7`).
+- **L-41** While a cluster is behind its spill, its changes of users, sessions and single-use records reach the serving cluster only once it has caught up, when the controller stops refusing them and its outbox sends them with their current state, which by then holds the serving cluster's changes of the same objects too (`R-PRX-164`, `R-SPI-120`).
   Its sign-outs, revokes and deleted users reach the serving cluster at once, so a workflow that deletes users it finds inactive on a cluster hours behind deletes users who logged in meanwhile on the serving cluster (`L-28`).
   Operators pause Keycloak's workflows on that cluster and keep clients from calling it directly (`R-DOC-53`); the controller counts these writes and the example alerts warn about them (`R-MET-24`, `R-MET-26`).
-  - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted, as in a planned upgrade nothing writes to the unserved cluster (`D-221`).
+  - Source: [018 spec](specs/018-queue-spill/spec.md), narrowed by the [031 spec](specs/031-recoverable-recording-and-replication/spec.md) from a resync of parked keys, where a change from the serving cluster in the spill overwrote the cluster's own; status: accepted, as in a planned upgrade nothing writes to the unserved cluster (`D-221`).
 - **L-54** When Keycloak keeps online sessions only in memory, with the feature `persistent-user-sessions` disabled, Switchyard does not replicate them, so their users sign in again after a switch, in either direction.
   Offline sessions and users still replicate; the preflight check warns about it (`R-PRE-19`).
   The operator enables the feature before waking Switchyard to keep users signed in.
@@ -168,6 +165,7 @@ Operators plan around a constraint or do extra work.
 
 ## Removed
 
+- **L-40** A cluster behind its spill losing its changes of single-use records, such as the approval of a device code, because the controller dropped them: removed by the 031 spec, which refuses such a change until the cluster has caught up and keeps it in the source's outbox meanwhile (`R-PRX-164`, `R-SPI-121`).
 - **L-51** A draft entry for late writes after the closing wait: folded into `L-37` before delivery, because it is another case of the same cross-cluster race.
 - **L-2** A request routed to a cluster before a queued batch it depends on: removed by Milestone 2b, the per-request hold (`R-PRX-19`), and for device and CIBA polls by Milestone 2g (`L-19`).
 - **L-7** Two nodes of one cluster delivering one user's snapshots in the opposite order: removed by Milestone 2b, the race guard of `D-29` (`R-SPI-28`), and for users without a stored row by Milestone 2e, the lock on their `FEDERATED_USER` row (`D-99`).

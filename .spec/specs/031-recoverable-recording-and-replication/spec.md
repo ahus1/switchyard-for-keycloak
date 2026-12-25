@@ -43,9 +43,8 @@ Out of scope:
 - **Obligation**: enough durable information for the source to deliver a captured change or an equivalent current state under the existing snapshot rules.
   A value that cannot be read again needs the captured value, not just its key.
 - **Protected change**: a captured change backed by a transactional source outbox obligation, regardless of Keycloak version.
-- **Original batch**: the source batch before the controller suppresses or parks any items.
+- **Original batch**: the source batch before the controller suppresses any items.
 - **Delivered batch**: the items sent together in one apply request, which the target applies atomically (`C-6`, `R-APL-1`).
-  A later resync of parked keys is a separate delivery, not a partial commit of that request.
 - **Receipt**: durable evidence on the target that it applied a particular source obligation in this epoch, not proof that the source received confirmation.
 - **Confirmed**: the source has evidence that every item of the original batch was applied by the intended peer in this epoch or deliberately superseded under the existing replication rules.
   A controller's `queued` answer, a timeout or an empty queue after restart is not confirmation.
@@ -146,6 +145,13 @@ These are proposed changes to the living capabilities, not a description of the 
   Neither path bypasses claims, ordering or the retry fence of `R-SPI-90`.
 - **R-SPI-111** WHEN sending a batch to the controller, THE SPI SHALL set `Switchyard-Accept-By` to the send time plus `direct-apply-window`, including on relay and resync attempts.
   The deadline limits admission, not the caller's wait or the lifetime of accepted work.
+- **R-SPI-120** WHEN the controller refuses a batch with `503` and the code `BEHIND_SPILL` (`R-PRX-164`), THE extension SHALL retry its groups with the backoff of any failure, and SHALL count the controller as not ready until it answers a batch without that code, so the wait does not count towards `outbox-max-retry-time` (`R-SPI-81`).
+  Why: the controller refuses the batch until the cluster has caught up with its spill, which can take hours, while the default retry time is an hour; the groups would otherwise become dead letters that an administrator must requeue, although nothing failed.
+  Rejected: a longer default retry time, which would also keep a batch that the controller can never deliver longer before an administrator sees it.
+- **R-SPI-121** WHILE a group that holds an item of a single-use key is neither confirmed, accepted into the current queue of its target, nor a dead letter, THE extension SHALL NOT send a group recorded later that holds an item of the same key, neither before it nor in the same request.
+  Why: a single-use put and its removal are sealed (`R-SPI-75`), so the later send cannot carry the earlier one's state as a snapshot does (`R-SPI-76`); a removal sent before its put leaves the record on the other cluster for the rest of its lifespan, as when the controller refuses the put while its cluster is behind its spill (`R-PRX-164`) and accepts the removal at once (user decision).
+  A claim orders its groups by their random IDs, not by the time they were recorded, which is why a later group cannot join the earlier one's request either.
+  Groups of different keys, and snapshots, keep the order of `R-SPI-76`, so a refused put holds back nothing but its own key.
   Keep the independent defaults of `300ms` each for lock acquisition and live dispatch, `200ms` for controller forwarding and `5s` for relay dispatch.
 
 ### [Wire format](../../capabilities/wire-format.md)
@@ -164,7 +170,7 @@ These are proposed changes to the living capabilities, not a description of the 
   While the controller recovers, the source retains the rejected obligation and retries it under its original epoch (`R-SPI-104`, `R-SPI-109`).
 - **R-ING-8** WHEN answering a node report, THE controller SHALL return the current incarnation ID of the reporting source's target queue; WHEN acknowledging a queued batch, it SHALL return the ID under which that batch was accepted.
 - **R-ING-11** WHEN answering a node report, THE controller SHALL indicate whether the target is ready for the same active, clone-ready epoch and the corresponding queue incarnation has no unresolved work for that direction.
-  The queue must be healthy and have no accepted work in memory, in transit to disk, on disk, in delivery, waiting for retry or parked for resync.
+  The queue must be healthy and have no accepted work in memory, in transit to disk, on disk, in delivery or waiting for retry.
   No positive or negative callbacks for that direction may be pending or in flight.
   Assess these conditions together without a gap between delivery and callback tracking.
   Unknown state or a spill fault must not signal idle; work in the opposite direction alone must not suppress the signal.
@@ -193,19 +199,23 @@ These are proposed changes to the living capabilities, not a description of the 
   Use the same authentication, bounded buffering, backoff and acknowledgement after commit as for positive confirmations (`R-APL-37`, `R-DLV-28`, `R-DLV-31`).
   Until the source records the outcome, the controller must block a switch rather than treat the failed work as drained.
   Controller loss before acknowledgement leaves unresolved work recoverable under `R-SPI-107`.
-- **R-DLV-33** WHEN a committed decision ends a recording epoch, or when a queued batch's epoch differs from the established one, THE controller SHALL discard that batch without delivering it and without an outcome, in memory and in its spill, together with the parked keys and failed batches of that epoch, and log one `INFO` line per cluster with their number and `seqId` range.
+- **R-PRX-164** WHILE a cluster is behind its spill and the controller routes no traffic to it, WHEN the controller ingests from that cluster a batch that holds a state snapshot (`USER_UPSERT`, `FEDERATED_USER_UPSERT`, `USER_SESSIONS`, `SESSION_SYNC`), a `SINGLE_USE_PUT` or an item type that it does not know, THE controller SHALL refuse the whole batch with `503` and the code `BEHIND_SPILL` before it changes anything, and SHALL queue the cluster's other batches, of terminal and append-only items only, as any batch, with the echo of `R-PRX-83`.
+  Why: that cluster's state is as old as its spill, up to hours, so a snapshot read there now would bring back what the spill ends, or overwrite newer state on the cluster that serves; the source's outbox keeps the refused batch and sends it again once the cluster has caught up (`R-SPI-120`), when its send reads the current state, which then holds both clusters' changes (`R-SPI-76`); a single-use put waits too, as a replace can change a record's notes, such as the approval of a device code, and the extension keeps it ahead of its removal (`R-SPI-121`); an unknown type counts as a snapshot, as a new type of a later version could grant access when forwarded late (user decision).
+  Terminal items go on at once, so a sign-out, a revoke or a deletion on that cluster still reaches the serving cluster without waiting for the catch-up.
+  Rejected: parking the keys of the snapshots in a key file and asking the cluster to resync them after the catch-up, and dropping single-use puts (`R-PRX-82`, `R-PRX-85`, `R-RSY-7` of 018), which were needed while the controller's queue held the only copy of a change, and which lost the single-use puts (`L-40`); refusing every batch of that cluster, which would hold back its sign-outs and leave without their echo the sessions that the spill brings back.
+- **R-DLV-33** WHEN a committed decision ends a recording epoch, or when a queued batch's epoch differs from the established one, THE controller SHALL discard that batch without delivering it and without an outcome, in memory and in its spill, together with the failed batches of that epoch, and log one `INFO` line per cluster with their number and `seqId` range.
   A batch in delivery finishes first, and is discarded if it comes back for another attempt.
   The sources clear the obligations of the ended epoch at the sleep (`R-TST-35`), so nothing waits for these batches, and without this they would wait for a cluster that does not return, or reach the next cluster started under that name, which refuses them as of another epoch.
   A purge stays as the escape hatch for the queue of a stopped cluster that fills up while recording (`R-PRX-37`).
 - **R-SPI-113** WHEN a delivery fails permanently or exhausts its retry budget, THE source SHALL move the affected outstanding obligations to dead letters with the reason, whether notified by the controller or sending directly.
   For an unchanged batch this covers the entire batch.
-  After suppression or parking, the negative outcome identifies the obligations represented by the failed delivery, including the corresponding parked obligations if their resync fails.
+  After suppression, the negative outcome identifies the obligations represented by the failed delivery.
   Do not dead-letter deliberately superseded items or a successful separate delivery, or confirm the original batch while any obligation remains unresolved (`R-DLV-30`).
   A failed spill write returns the original obligations to automatic retry under `R-SPI-109`.
   Neither outcome confirms the batch or creates replacement obligations.
   Repeated or late outcomes must not undo a requeue, a newer attempt or a successful confirmation, including when a negative outcome arrives before `queued`.
-- **R-DLV-30** WHILE any original item is still pending, including an item parked for resync, THE controller SHALL withhold confirmation of the entire batch even if it delivered or dropped every other item.
-  A session snapshot suppressed by a matching logout is superseded; a parked snapshot remains pending until its resync is applied or deliberately superseded.
+- **R-DLV-30** WHILE any original item is still pending, THE controller SHALL withhold confirmation of the entire batch even if it delivered or dropped every other item.
+  A session snapshot suppressed by a matching logout is superseded.
   Delivery failure, expiry and purge are not supersession.
 - **R-DLV-31** THE controller SHALL bound pending confirmations in memory per direction, retaining delivery identifiers rather than payloads and accounting for work already in flight.
   WHEN the buffer fills because callbacks are slow or the source is unreachable, THE controller SHALL pause new deliveries in that direction, continue sending confirmations and resume delivery as capacity returns without blocking the opposite direction.
@@ -215,7 +225,7 @@ These are proposed changes to the living capabilities, not a description of the 
 - **R-APL-37** WHEN any source node receives a delivery confirmation from the controller, THE SPI SHALL authenticate the call with the shared secret, retire only matching obligations for that source, realm, epoch and delivery attempt, and acknowledge success only after commit.
   A repeated confirmation of completed work succeeds without another change; a stale confirmation cannot retire newer work.
   The public proxy must not expose this endpoint.
-- **R-DLV-26** WHEN recovering or retrying work, THE SYSTEM SHALL preserve the existing per-key ordering, user-before-session dependencies, apply deadlines, logout and deletion suppression, echoes and parked-key resync without relying on a surviving controller `seqId` or in-memory hold.
+- **R-DLV-26** WHEN recovering or retrying work, THE SYSTEM SHALL preserve the existing per-key ordering, user-before-session dependencies, apply deadlines, logout and deletion suppression and echoes without relying on a surviving controller `seqId` or in-memory hold.
   A duplicate, a partial batch removal or an older acknowledgement must not undo a newer confirmed change or silently discard an outstanding item.
   Receipts prevent repeated application of the same obligation, not conflicts with a different change or the first delivery of outstanding work.
 - **R-DLV-27** WHILE using the proxy route, including during a drain, THE controller SHALL continue to buffer and order deliveries, enforce readiness, queue bounds and request holds, and distinguish pending recovery from an empty, caught-up queue after restart.
@@ -390,7 +400,7 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
 - **R-TST-40** THE tests SHALL lose confirmation after apply, switch traffic, change the same key on the target and replay the original obligation after restart with a different batch ID.
   Verify that the newer value survives, the retry succeeds and a distinct obligation for the same key still applies.
   Cover both routes, concurrent duplicates, transaction rollback and receipt cleanup at sleep, including a 26.6 target.
-- **R-TST-32** THE tests SHALL exercise overlapping live dispatch and relay, repeated changes to a key, terminal items, spill, parked keys, echo and suppression, stale confirmations, queue saturation, dead letters and the switch checks under continuous traffic.
+- **R-TST-32** THE tests SHALL exercise overlapping live dispatch and relay, repeated changes to a key, terminal items, spill, the refusal behind a spill, echo and suppression, stale confirmations, queue saturation, dead letters and the switch checks under continuous traffic.
   During a drain, delay the confirmation of a change accepted by the current queue and verify that a second change to the same key still dispatches synchronously and applies in order before the callback.
   Verify that an uncertain earlier dispatch or acceptance by a replaced queue instead holds the dependent batch without delaying unrelated keys.
   Verify that replay of a receipted obligation cannot undo a later password change or logout and a queue acknowledgement alone never retires protected work.
@@ -400,7 +410,7 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
   Replace the queue by restart or purge between the source's ordering check and admission of a later change to the same key.
   Verify that missing and stale IDs return the current ID without consuming a sequence number or changing either queue, and that the earlier stored value is replayed before the later change.
 - **R-TST-48** THE tests SHALL leave an obligation marked `queued` after its controller queue becomes idle without changing incarnation and verify automatic retry with the original ID and no repeated target effects.
-  Cover a busy opposite direction, an unready target, spill faults, in-flight delivery, parked work and delayed positive and negative callbacks.
+  Cover a busy opposite direction, an unready target, spill faults, in-flight delivery, a refusal behind a spill and delayed positive and negative callbacks.
   Race reports from two nodes with a new acceptance, confirmation and dead-letter transition; verify that only the unchanged earlier attempt can be claimed once and that the idle signal alone never retires it.
 - **R-TST-35** THE tests SHALL verify that an accepted purge triggers redelivery only for the affected queue's outstanding protected work, a refused purge changes neither ID, and sleep clears the cycle's obligations instead of triggering redelivery.
   Commit an old obligation after sleep cleanup and bring back a cluster that missed sleep after the next wake.
@@ -408,12 +418,11 @@ No acceptance case depends on random faults, chaos runs or killing processes at 
   Verify that a delayed sleep instruction cannot disturb a newer cycle, its obligations, receipts or persisted route.
 - **R-TST-47** THE tests SHALL simulate an unreadable spill and verify that only the affected queue stops delivery, neither incarnation changes automatically, status and logs identify the remedy and a switch is blocked.
   Verify that a controlled restart replaces both incarnations and recovers outstanding work from the source outboxes without a new clone.
-- **R-TST-36** THE tests SHALL verify whole-batch confirmation for mixed applied and superseded items, withholding for parked items, and independent pause and resumption of delivery when a slow source fills its confirmation buffer.
+- **R-TST-36** THE tests SHALL verify whole-batch confirmation for mixed applied and superseded items and independent pause and resumption of delivery when a slow source fills its confirmation buffer.
   Fail a later item in one apply request and verify that no new change or receipt from that request commits.
-  Separately, fail a parked resync after the other items were delivered or superseded, and verify that only the failed resync's obligations become dead letters and the original batch remains unconfirmed until recovery.
 - **R-TST-42** THE tests SHALL verify automatic retry after spill failure, dead letters after permanent rejection or retry exhaustion, and refusal of a switch while the negative outcome is pending or unresolved at the source.
   Cover a lost reply, a negative outcome before `queued`, and a duplicate after operator requeue without creating new obligations.
-  Verify that failure logs and failed-batch status omit resync bodies while administrative and parked-key resync still work.
+  Verify that failure logs and failed-batch status omit resync bodies while an administrative resync still works.
   For forced cutover and early handover acknowledgement, verify that diagnostic IDs select the original source entries and that removing one prevents its retry without removing a newer obligation for the same key.
 - **R-TST-37** THE tests SHALL cover both routes with a controlled clock at the grace boundary, including a missing first attempt, a failed attempt within the grace period, a retry, a dead letter, an obsolete queue incarnation and a delayed confirmation after delivery.
   Check just before and exactly at a non-default grace boundary, independently of the live dispatch timeout.
@@ -484,7 +493,7 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
   An attempt is in flight from the moment it may have been sent until it resolves or its retry fence expires; a reserved but unsent attempt defers nothing, and overlapping reservations that defer to each other never drain (T-408).
   For a rereadable snapshot the later sender reads the current state under the guard, so it carries every earlier change.
   A sealed value cannot be read again, so the later send does not carry it, but it may still overtake one: a terminal item's effect shows in that current state as an absent entity, which the send ends too, and the item stays safe to apply late or twice; an insert-only item changes no state that a snapshot writes.
-  Both hold only while every sealed kind is terminal or insert-only and its key is never reused (`R-SPI-75`, `D-366`).
+  Both hold only while every sealed kind is terminal or insert-only and its key is never reused (`R-SPI-75`, `D-366`); a single-use key is the exception, as a put can replace a record and a removal can follow it, so its sealed items keep their order under `R-SPI-121`.
   Unresolved obligations that are due are claimed into the batch rather than overtaken, up to the claim bound.
   Do not count the transaction's own entries as earlier work.
   Once the current target queue accepts the earlier work, the controller enforces ordering: dispatch later changes through that queue without waiting for the confirmation callback, including synchronously during a drain.
@@ -499,14 +508,16 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-SPI-31** (withdrawn) Lock timeout leaves the obligation for retry instead of sending without the lock and logging a resync request.
 - **R-DLV-20** (withdrawn) Negative outcomes refer to the existing obligations instead of asking the source to recreate them from keys.
 - **R-RSY-11** (withdrawn) The `outbox` resync flag served `R-DLV-20` only.
-  Keep administrative resync and internal resync for parked keys.
+  Keep administrative resync.
 - **R-RSY-1** (restated) WHEN an administrator with the `manage-users` role of a realm sends `POST /admin/realms/{realm}/switchyard/resync` with a list of user IDs and a list of session IDs with their user IDs, THE SPI SHALL record, in the request's transaction, an outbox obligation for each item that `R-RSY-1` lists, and answer `202` with the number it recorded (`D-383`).
   Users and sessions are recorded as snapshots, which the send reads, so a user or session gone by then is sent as its deletion or logout; a session without a row when the request runs, its user's `USER_SESSIONS`, revoked tokens (`R-RSY-5`) and stored events (`R-RSY-6`) are sealed as read.
   The obligations carry no `resync` flag; they are ordered behind the earlier changes of the same users and sessions, retried, confirmed and kept as dead letters like every recorded change, and survive a controller restart.
   The resync is the only administrator's call that records entries, and only from the current state (`R-APL-33`).
 - **R-RSY-2** (restated) WHEN the SPI records a resync, THE SPI SHALL take no guard; the send reads and sends its entries under the guard like every recorded change (`R-SPI-32`), and a failure leaves them for retry instead of failing the administrator's request.
-- **R-RSY-3** (restated) WHEN the controller receives a batch with the `resync` flag, THE controller SHALL accept it under `R-ING-1` only while it resyncs the parked keys of the batch's source cluster (`R-RSY-7`), and otherwise respond `409` with the reason and store nothing.
-  Why: an administrator's resync is now an ordinary recorded change, accepted in any mode; the operations guide tells administrators to resync on the cluster that serves, as a resync on the other one sends its older state (user decision).
+- **R-RSY-3** (withdrawn) No batch carries the `resync` flag any more: an administrator's resync is an ordinary recorded change, accepted in any mode (`R-RSY-1`), and the controller asks no cluster to resync parked keys (`R-PRX-164`).
+  The operations guide tells administrators to resync on the cluster that serves, as a resync on the other one sends its older state (user decision).
+- **R-WIRE-8** (withdrawn) The envelope carries no `resync` flag, which served `R-RSY-3` only; the wire contract's version 4, which this feature introduces, drops it without another version.
+- **R-RSY-7**, **R-RSY-8** (withdrawn) The controller parks no keys and asks no cluster to resync them, and the extension has no endpoint for that resync; the source's outbox keeps the refused batch instead (`R-PRX-164`, `R-SPI-120`).
 - **R-RSY-4** (restated) IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without recording anything; WHILE the cluster sleeps, THE SPI SHALL answer `409`.
 - **R-RSY-10** (withdrawn) A resync no longer sends while the request runs, so it holds no row locks for the administrator's request (`D-383`).
 - **R-DLV-5** (restated) WHEN delivery retries expire, THE controller SHALL count and report the failure under `R-DLV-32` and `R-LOG-13`.
@@ -525,7 +536,9 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
   The rest of `R-STA-19` stands.
   Why: the controller publishes a change within its tick and the proxy acknowledges it with its next poll, well within a second; a page that rendered in that moment showed a healthy proxy as behind until its next refresh, ten seconds later.
 - **R-STA-37** (restated) WHEN the controller loses its queue, THE status and operator guidance SHALL distinguish automatic recovery of outstanding obligations from changes known to be lost or requiring investigation, rather than recommending resync solely because the queue was lost.
-- **R-RSY-9**, **R-LOG-9** (restated) WHEN internal resync exhausts its retries, THE controller SHALL log diagnostics under `R-LOG-13` and report failure for affected outstanding obligations under `R-DLV-32`.
+- **R-RSY-9** (withdrawn) With no resync of parked keys there is none to retry or give up (`R-PRX-164`).
+- **R-LOG-9** (restated) WHEN the controller forwards a `USER_DELETE` from a cluster behind its spill, THE controller SHALL log an `ERROR` line with the source cluster, the batch ID, the realm, the user ID and the trace ID if the batch carries one.
+  The rest of the `R-LOG-9` rationale stands; the lines for dropped single-use puts and for a resync that gives up go, as the controller drops no put and asks no resync (`R-PRX-164`).
 - **R-PRX-46**, **R-PRX-114** (restated) THE controller SHALL report forced cutover and early acknowledgement during route handover under `R-LOG-14` instead of supplying resync bodies.
 - **R-MET-29** (restated) THE extension SHALL report oldest pending entry age on every supported version without substituting zero based on version.
 - **R-MET-28** (restated) THE dashboard SHALL describe the same outbox gauge semantics for every supported version.
@@ -536,13 +549,23 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-CFG-17** (restated) THE SPI SHALL use the existing `direct-apply-window` for direct apply, controller admission and initial dispatch grace, without adding another option.
 - **R-SPI-93** (restated) WHEN checking the outbox for a switch, THE SPI SHALL determine from current database state whether any blocker of `R-PRX-156` or `R-PRX-159` exists for the applicable backlog and return `503` if the read fails.
   A switch must not depend on an exact backlog count or on sampled statistics.
-- **R-DLV-9** (restated) WHEN shutting down gracefully, THE controller SHALL log at `INFO` one line per target whose queue holds batches or parked keys, with the counts of `R-DLV-9`, the number of echoes among the batches, and that the sources send the recorded changes and the parked keys' changes again to the next controller (`R-DLV-30`); WHILE the clusters record, THE controller SHALL log at `INFO` that the clusters keep what they record in their outboxes until a controller runs again.
+- **R-DLV-9** (restated) WHEN shutting down gracefully, THE controller SHALL log at `INFO` one line per target whose queue holds batches, with the counts of `R-DLV-9` without parked keys, the number of echoes among the batches, and that the sources send the recorded changes again to the next controller (`R-DLV-30`); WHILE the clusters record, THE controller SHALL log at `INFO` that the clusters keep what they record in their outboxes until a controller runs again.
   An echo that the shutdown discards counts as recoverable: its cluster already holds the sign-out or deletion, and the case where a stale update arrived before it is `L-56`, which the tombstones of the roadmap close (user decision).
-- **R-PRX-81** (restated) WHEN the controller starts, THE controller SHALL delete the spill files and the key file left in the spill directory, and, when it finds any, log one `INFO` line with their number and the number of parked keys in the key file, read from the records' headers, without reading the spill files, saying that the clusters keep the changes in their outboxes and send them again (`R-DLV-30`).
+- **R-PRX-81** (restated) WHEN the controller starts, THE controller SHALL delete the spill files left in the spill directory, and, when it finds any, log one `INFO` line with their number, without reading them, saying that the clusters keep the changes in their outboxes and send them again (`R-DLV-30`).
   Why: like the shutdown line of `R-DLV-9`, the line follows a stop that loses nothing the clusters recorded, so it names no recovery action.
 - **R-PRX-37** (restated) WHEN the controller purges a target's delivery buffer, THE controller SHALL replace only that queue's incarnation ID as part of the purge, leaving the recording epoch and source outboxes unchanged.
-  The existing purge restrictions (`R-PRX-38`) and exclusion of batches in delivery remain.
-- **R-PRX-84** (restated) WHEN parking or suppression leaves no items to deliver, THE controller SHALL distinguish a protected batch still awaiting resync from one fully superseded, so an empty delivery list alone never confirms pending work.
+  The existing purge restrictions (`R-PRX-38`) and exclusion of batches in delivery remain; with no parked keys there is no key file to delete (`R-PRX-164`).
+- **R-PRX-84** (restated) WHEN the rules of `R-PRX-25` drop every item of a batch, THE controller SHALL queue nothing, take no `seqId`, answer `202` with the outcome `applied`, so the source retires the batch's superseded obligations, and count the batch as `superseded` (`R-MET-10`).
+  Why: the controller no longer parks items (`R-PRX-164`), so the only batch left without items is one whose items a logout or a delete superseded; the `204` answer without an outcome served a batch without obligations, which every recorded change now has.
+- **R-ING-1** (restated) The sentence on the `204` answer is replaced: a batch that `R-PRX-164` refuses is answered `503` with `BEHIND_SPILL`, and one whose items `R-PRX-25` dropped all as `R-PRX-84` says; the last paragraph of `R-PRX-25` follows `R-PRX-84` as restated here.
+- **R-PRX-82**, **R-PRX-85** (withdrawn) Replaced by the refusal of `R-PRX-164`: the controller neither parks the keys of the snapshots of a cluster behind its spill, nor drops its single-use puts, nor keeps a key file.
+- **R-DLV-10**, **R-PRX-71**, **R-PRX-76**, **R-PRX-77**, **R-PRX-99** (restated) The mentions of the key file and of parked keys are removed: the queue's limit counts the batches in memory and the spill's records, the spill's key is generated at the process's first spill, the spill files are readable only by the controller's user, and batches for a cluster behind its spill join the chains as any batch.
+- **R-PRX-12** (restated) The `BACKLOG_SPILLED` refusal names a target with spilled batches only, as there are no parked keys or resync of them (`R-PRX-164`).
+- **R-STA-23** (restated) The status page and its JSON show per target whether it spills, its spilled batches and their bytes, and whether its cluster is behind its spill, without parked keys or a resync of them.
+- **R-MET-10** (restated) The counter of received batches has the `outcome` of `accepted`, `rejected`, because the queue is full, `refused`, because its cluster is behind its spill (`R-PRX-164`), or `superseded`, for a batch whose items `R-PRX-25` dropped all (`R-PRX-84`), instead of `parked`.
+- **R-MET-24** (restated) THE controller SHALL count the items of a cluster behind its spill in one counter with the tags of the source cluster, the item type and the `action` of `refused`, `forwarded` or `echoed`, without a gauge of parked keys or a counter of resyncs.
+- **R-MET-25** (restated) The dashboard shows the items of a cluster behind its spill by type and action without the parked keys and the resyncs.
+- **R-DOC-55** (restated) The reference lists the code `BEHIND_SPILL` and the metrics of `R-MET-24` as restated, instead of the gauge of parked keys, the counter of resyncs and the extension's endpoint for the controller's resync.
 - **R-PRX-111** (restated) WHEN entering a drain from the direct route, THE controller SHALL require every node to return to the proxy route and confirm the pre-switch backlog is settled under `R-PRX-153`.
   Before acknowledging the proxy route, each node must stop new direct attempts and account for in-flight attempts, including work started during handover.
   Settle or fence them before allowing dependent proxy sends or starting the drain.
@@ -561,7 +584,8 @@ Review `C-6`, `C-9` and `C-14` for the mandatory authenticated epoch, source-ver
 The proposal narrows `L-4` and `L-31` for captured changes and removes `L-47` on 26.6.
 `L-32` and `L-50` remain possible: a late first delivery after a forced cutover or route handover can overwrite a newer change.
 Their remedies change to targeted outbox inspection, removal of obsolete work and reconciliation under `R-DOC-66` and `R-LOG-14`.
-The proposal does not claim to solve `L-37`, `L-41` or `L-43`.
+The proposal does not claim to solve `L-37` or `L-43`.
+`R-PRX-164` removes `L-40`, as no single-use put is dropped, and narrows `L-41` to a delay: a change of a cluster behind its spill reaches the serving cluster once that cluster has caught up, carrying its current state.
 It adds `L-54`: online sessions kept only in memory no longer replicate, since session changes are captured from their rows (`D-369`, `R-PRE-19`).
 
 ## Assumptions
