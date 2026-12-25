@@ -63,12 +63,12 @@ public class CutoverRun {
     /** How long the entry step waits for the batches queued at the request, and the age of a batch that refuses the request at once (R-DLV-13). */
     public static final Duration ENTRY_LIMIT = Duration.ofSeconds(10);
     /**
-     * Where the switch between the proxy and the direct route stands, kept in memory (R-PRX-114).
-     * {@code EMPTYING} keeps the nodes on {@code proxy} until both queues are empty, {@code CONFIRMING} has told them {@code direct} and waits for their reports,
-     * {@code DIRECT} is confirmed, and {@code LEAVING} has told them {@code proxy} and waits for their reports; {@code OFF} is any other time.
+     * Where the switch to the direct route stands, kept in memory (R-PRX-114): {@code CONFIRMING} has told the nodes {@code direct} and waits for
+     * their reports, {@code DIRECT} is confirmed, and {@code OFF} is any other time. The extension keeps a change from overtaking an earlier one
+     * of its entity on either route (R-SPI-76), so the nodes change the route without waiting for the queues.
      */
     public enum RouteSwitch {
-        OFF, EMPTYING, CONFIRMING, DIRECT, LEAVING
+        OFF, CONFIRMING, DIRECT
     }
 
     @Inject
@@ -136,8 +136,7 @@ public class CutoverRun {
             resume();
         }
         synchronized (switching) {
-            // a restarted proxy has no batch in flight toward the nodes' route, so one that chose direct need not tell them proxy first
-            if (routeSwitchWanted(modes.current()) && queuesEmpty()) {
+            if (routeSwitchWanted(modes.current())) {
                 routeSwitch = RouteSwitch.CONFIRMING;
             }
         }
@@ -372,23 +371,6 @@ public class CutoverRun {
         return routeSwitch;
     }
 
-    /** Whether the ingestion delivers each batch before it answers, toward either cluster, because the nodes switch between the routes (R-PRX-114). */
-    public boolean switchingRoutes() {
-        RouteSwitch phase = routeSwitch;
-        return phase != RouteSwitch.OFF && phase != RouteSwitch.DIRECT;
-    }
-
-    /**
-     * As {@link #switchingRoutes()} for the {@code state} the caller read: a stable mode whose chosen route is {@code direct} counts as switching while the switch has not begun,
-     * so the batches accepted right after the closing step ends are still delivered before they are answered, without a gap (D-320).
-     * An entry step that starts in that window does not end it: the nodes still use the proxy, so the batches toward either cluster stay synchronous until the switch begins or the route changes.
-     * Read the state first and the phase once, as the phase only leaves {@code OFF} after the mode changed, so a caller never sees the new mode with a phase older than it.
-     */
-    public boolean switchingRoutes(StateStore.State state) {
-        RouteSwitch phase = routeSwitch;
-        return phase == RouteSwitch.OFF ? directChosen(state) : phase != RouteSwitch.DIRECT;
-    }
-
     private static boolean directChosen(StateStore.State state) {
         return state.route() == CaptureRoute.DIRECT && !state.mode().draining();
     }
@@ -397,52 +379,29 @@ public class CutoverRun {
         return entering == null && directChosen(state);
     }
 
-    private boolean queuesEmpty() {
-        return Arrays.stream(ClusterName.values()).map(store::stats).allMatch(stats -> stats.pending() + stats.inFlight() == 0);
-    }
-
-    /** The queued batches of each cluster that are pending or in flight, for the refusal of a switch that did not finish (R-PRX-114). */
-    public Map<ClusterName, TargetStats> queues() {
-        var queues = new EnumMap<ClusterName, TargetStats>(ClusterName.class);
-        for (ClusterName cluster : ClusterName.values()) {
-            queues.put(cluster, store.stats(cluster));
-        }
-        return queues;
-    }
-
     /** What keeps the nodes from reporting {@code route} now, empty when every capture record and live node does (R-PRX-114). */
     public List<String> routeReportsUnmet(CaptureRoute route) {
         return routeReports.apply(route);
     }
 
     /**
-     * Moves the switch on as far as the queues and the reports allow (R-PRX-114); the ticker and the route endpoint call it.
-     * The nodes stay on {@code proxy} until neither queue has a batch, then learn {@code direct}, and are confirmed once every live node reports it;
-     * a node that leaves {@code direct} is waited for the same way, as the proxy delivers before it answers until all use the route it names.
+     * Moves the switch on as far as the reports allow (R-PRX-114); the ticker and the route endpoint call it.
+     * The nodes learn {@code direct} at once and are confirmed once every live node reports it; they learn {@code proxy} at once too.
      */
     public void advanceRouteSwitch() {
         synchronized (switching) {
             RouteSwitch phase = routeSwitch;
             if (!routeSwitchWanted(modes.current())) {
-                if (phase == RouteSwitch.CONFIRMING || phase == RouteSwitch.DIRECT) {
-                    routeSwitch = phase = RouteSwitch.LEAVING;
-                    LOG.info("The nodes switch to the proxy route: the proxy delivers each batch before it answers until every live node reports it");
-                    pushCaptures.run();
-                } else if (phase == RouteSwitch.EMPTYING) {
-                    routeSwitch = phase = RouteSwitch.OFF;
-                }
-                if (phase == RouteSwitch.LEAVING && routeReports.apply(CaptureRoute.PROXY).isEmpty()) {
+                if (phase != RouteSwitch.OFF) {
                     routeSwitch = RouteSwitch.OFF;
-                    LOG.info("The nodes send through the proxy");
+                    LOG.info("The nodes switch to the proxy route");
+                    pushCaptures.run();
                 }
                 return;
             }
-            if (phase == RouteSwitch.OFF || phase == RouteSwitch.LEAVING) {
-                routeSwitch = phase = RouteSwitch.EMPTYING;
-                LOG.info("The nodes switch to the direct route: the proxy delivers each batch before it answers and keeps the nodes on the proxy route until both queues are empty");
-            }
-            if (phase == RouteSwitch.EMPTYING && queuesEmpty()) {
+            if (phase == RouteSwitch.OFF) {
                 routeSwitch = phase = RouteSwitch.CONFIRMING;
+                LOG.info("The nodes switch to the direct route");
                 pushCaptures.run();
             }
             if (phase == RouteSwitch.CONFIRMING && routeReports.apply(CaptureRoute.DIRECT).isEmpty()) {
@@ -452,7 +411,7 @@ public class CutoverRun {
         }
     }
 
-    /** Whether a choice of the route {@code direct} waits for the queues and the nodes; read it under {@link #stateChange()}. */
+    /** Whether a choice of the route {@code direct} waits for the nodes; read it under {@link #stateChange()}. */
     public boolean routeChangeWaiting() {
         return routeChangeWaiting;
     }

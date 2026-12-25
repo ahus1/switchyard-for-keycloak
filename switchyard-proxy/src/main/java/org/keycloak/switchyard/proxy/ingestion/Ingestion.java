@@ -153,7 +153,7 @@ public class Ingestion {
     /**
      * Stores the batch for the peer of its source cluster, which assigns its {@code seqId} (R-ING-2, A-8),
      * and answers at once in the modes {@code BLUE} and {@code GREEN}, leaving the delivery to the background worker (R-DLV-8).
-     * While draining, in the closing step, in an entry step toward the batch's target and while the nodes switch between the routes (R-PRX-114), it delivers the batch and answers with its outcome,
+     * While draining, in the closing step and in an entry step toward the batch's target, it delivers the batch and answers with its outcome,
      * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
      * it fails with {@link QueueFullException} when the target's queue is at its limit in force or its spill's writer is behind (R-DLV-10, R-PRX-86).
@@ -193,7 +193,7 @@ public class Ingestion {
         StateStore.State state = modes.current();
         Mode mode = state.mode();
         boolean draining = mode.draining();
-        boolean beforeAnswer = draining || cutover.entering() == target || cutover.switchingRoutes(state);
+        boolean beforeAnswer = draining || cutover.entering() == target;
         SwitchyardEventStore.Limits limits = limits(mode, batch.sourceCluster());
         String queueId;
         SwitchyardEventStore.Stored stored;

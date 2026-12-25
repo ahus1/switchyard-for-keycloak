@@ -1245,7 +1245,7 @@ public class ManagementRoutes {
         }
     }
 
-    private static final String ROUTE_CHANGE_WAITS = "a choice of the route direct waits for the queues and the nodes";
+    private static final String ROUTE_CHANGE_WAITS = "a choice of the route direct waits for the nodes to report it";
     private static final String WAIT_THEN_REQUEST = "wait for that request to finish, read the status, then request again";
 
     private void changeRoute(RoutingContext ctx) {
@@ -1291,7 +1291,7 @@ public class ManagementRoutes {
                 return;
             }
             cutoverRun.advanceRouteSwitch();
-            // the nodes switch to direct once the queues are empty; a drain or an entry step takes effect after it (R-PRX-114)
+            // the answer waits for the nodes to report direct; a drain or an entry step takes effect after it (R-PRX-114)
             if (next == CaptureRoute.DIRECT && cutoverRun.entering() == null && !modes.current().mode().draining()) {
                 waitForDirect(ctx, caller, previous);
                 return;
@@ -1322,7 +1322,7 @@ public class ManagementRoutes {
 
     /**
      * Waits without blocking until the nodes are confirmed on {@code direct}, then answers; at the bound of the entry step, or when the caller
-     * closed the connection, it writes {@code proxy} back and refuses with the queues or the nodes it waited for (R-PRX-114).
+     * closed the connection, it writes {@code proxy} back and refuses with the nodes it waited for (R-PRX-114).
      * Call it under {@link CutoverRun#stateChange()}.
      */
     private void waitForDirect(RoutingContext ctx, String caller, CaptureRoute previous) {
@@ -1364,26 +1364,9 @@ public class ManagementRoutes {
             }
             return;
         }
-        StatusCode code;
-        String reason;
-        String nextStep;
-        if (phase == CutoverRun.RouteSwitch.EMPTYING) {
-            long seconds = cutoverRun.entryLimit().toSeconds();
-            var queues = new ArrayList<String>();
-            cutoverRun.queues().forEach((cluster, stats) -> {
-                if (stats.pending() + stats.inFlight() > 0) {
-                    queues.add(cluster + " has " + stats.pending() + " pending and " + stats.inFlight() + " in-flight batches");
-                }
-            });
-            code = StatusCode.QUEUE_NOT_EMPTY;
-            reason = "the queues did not empty within " + seconds + " seconds: " + String.join(", ", queues);
-            nextStep = "read the status for the queues and the failed batches of both clusters, wait until both queues are empty, then request again";
-        } else {
-            code = StatusCode.ROUTE_NOT_CONFIRMED;
-            reason = "the nodes did not report the route direct within " + cutoverRun.entryLimit().toSeconds() + " seconds: "
-                    + String.join("; ", cutoverRun.routeReportsUnmet(CaptureRoute.DIRECT));
-            nextStep = "check that both capture endpoints and their nodes are reachable and that each node reports, then request again";
-        }
+        String reason = "the nodes did not report the route direct within " + cutoverRun.entryLimit().toSeconds() + " seconds: "
+                + String.join("; ", cutoverRun.routeReportsUnmet(CaptureRoute.DIRECT));
+        String nextStep = "check that both capture endpoints and their nodes are reachable and that each node reports, then request again";
         try {
             modes.setRoute(previous);
         } catch (StateStore.StateWriteException e) {
@@ -1400,7 +1383,7 @@ public class ManagementRoutes {
             return;
         }
         LOG.warnf("Route change by %s refused: %s -> DIRECT: %s; the previous route stays", caller, previous, reason);
-        refuse(ctx, 409, code, reason, nextStep);
+        refuse(ctx, 409, StatusCode.ROUTE_NOT_CONFIRMED, reason, nextStep);
     }
 
     record RouteResponse(CaptureRoute route, Map<ClusterName, StatusResponse.Capture> targets) {

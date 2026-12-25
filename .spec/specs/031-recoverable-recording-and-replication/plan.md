@@ -1121,6 +1121,23 @@ The reference's log table loses the line, the architecture guide states why such
 
 Results: the controller's module verify passes (3:18 min); `dev/ci.sh docs` passes.
 
+### T-451 Leave the order of a route change to the extension
+
+`CutoverRun.RouteSwitch` keeps `OFF`, `CONFIRMING` and `DIRECT`: a choice of `direct` commits it at once and waits only for the nodes' reports, and a return to `proxy`, by choice or for a drain, takes effect at once (`R-PRX-114`, `R-PRX-139` restated, `D-384`).
+`Ingestion` delivers before answering only while a switch drains, closes or enters (`R-DLV-8` restated); `QUEUE_NOT_EMPTY` is gone, and the route endpoint refuses an unconfirmed choice only with `ROUTE_NOT_CONFIRMED` (`R-PRX-44` restated).
+The extension already keeps the order: `DispatchStore.blockedOwners` holds a later group of an owner while an earlier one is `QUEUED`, on either route, and `QueueRecovery` makes a group of a lost queue due again, which `GroupDispatch.claim` sends by the route in use (`R-SPI-76`, `R-SPI-107`).
+
+Tests:
+
+- `GroupDispatchTest.aDirectSendWaitsForAQueuedChangeOfItsOwnerUntilItIsConfirmed` and `aQueuedChangeThatTheControllerLostIsSentDirectlyBeforeTheLaterChangeOfItsOwner`;
+- `CutoverRunTest.theNodesLeaveTheDirectRouteAtOnceForAnEntryStepAndLearnItAgainWithoutWaitingForTheQueues`;
+- `RouteRoutesTest.switchesToDirectWhileAQueueHoldsABatch` and `answersOnceQueuedWhileTheNodesSwitchBetweenTheRoutes`;
+- `IngestionTest.answersOnceQueuedAsSoonAsTheClosingStepEndsOnTheDirectRoute`.
+
+The reference, the operations guide, the architecture guide and the release notes follow.
+
+Results: the controller's module verify passes (3:38 min), the extension's (0:22 min); `dev/ci.sh compose` passes with its route switch (2:13 min); `dev/ci.sh lint docs` and `CheckIds` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
