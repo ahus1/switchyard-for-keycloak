@@ -92,6 +92,22 @@ class DispatchStoreTest {
     }
 
     @Test
+    void sealedItemsReadOnlyTheSourcesEntriesOfTheKindAndOwnerInEveryEpoch() {
+        inTransaction(em -> {
+            DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "mine"),
+                    logout("session:s2", "realm", "other session"), logout("session:s1", "other", "other realm")), NOW, NOW);
+            DispatchStore.record(em, SOURCE, "epoch-0", UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "older epoch")), NOW, NOW);
+            DispatchStore.record(em, ClusterName.GREEN, EPOCH, UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "clone")), NOW, NOW);
+            DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(new NewObligation(UUID.randomUUID().toString(), "realm",
+                    "SESSION_SYNC", "session:s1", "user:u1", "sync", null)), NOW, NOW);
+            return null;
+        });
+
+        assertEquals(Set.of("mine", "older epoch"),
+                Set.copyOf(inTransaction(em -> DispatchStore.sealedItems(em, SOURCE, "realm", "SESSION_LOGOUT", "session:s1"))));
+    }
+
+    @Test
     void dueScanSkipsLaterWorkOtherEpochsAndWrapsAroundTheBuckets() {
         String due = group(List.of(obligation("user:a", null)), NOW);
         String later = group(List.of(obligation("user:b", null)), NOW + 1);
@@ -638,6 +654,10 @@ class DispatchStoreTest {
             return null;
         });
         return id;
+    }
+
+    private static NewObligation logout(String owner, String realmId, String sealedItem) {
+        return new NewObligation(UUID.randomUUID().toString(), realmId, "SESSION_LOGOUT", owner, "user:u1", sealedItem, null);
     }
 
     private static NewObligation obligation(String owner, String container) {

@@ -677,7 +677,7 @@ class WriterBoundaryIT {
     @Test
     @Order(21)
     void sessionRowWritesRecordSessionSnapshots() throws Exception {
-        createUser("outbox-sessions");
+        String userId = createUser("outbox-sessions");
         String epoch = recording();
         JsonNode tokens = login(node1, "outbox-sessions", "openid");
         String sid = claims(tokens.get("access_token").asText()).get("sid").asText();
@@ -692,8 +692,16 @@ class WriterBoundaryIT {
 
         HttpResponse<String> logout = post(node1, "logout", Map.of("client_id", CLIENT, "refresh_token", refreshed.get("refresh_token").asText()));
         assertEquals(204, logout.statusCode(), logout.body());
-        await(() -> sessionObligations(epoch, sid) > afterRefresh);
+        // D-380: the delete of the session's row seals its logout
+        await(() -> obligations(epoch).stream().anyMatch(o -> o.kind().equals(SessionLogout.TYPE) && o.owner().equals("session:" + sid)));
         LOG.info("EVIDENCE capture-sessions created={} refreshed={} final={}", created, afterRefresh, sessionObligations(epoch, sid));
+
+        // R-APL-39: the controller never confirms the logout here, so a sync of the other cluster that crossed it does not bring the session back
+        int now = now();
+        HttpResponse<String> crossed = apply(sync(sid, userId, "outbox-sessions", now, now, Map.of()));
+        assertEquals(204, crossed.statusCode(), crossed.body());
+        assertEquals(0, count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
+        assertNull(observedSession(node1, userId, sid));
     }
 
     @Test

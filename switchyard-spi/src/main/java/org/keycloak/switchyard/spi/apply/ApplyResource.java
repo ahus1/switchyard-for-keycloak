@@ -453,7 +453,7 @@ final class ApplyResource implements RealmResourceProvider {
             applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
             Applying.mark(applying);
             Set<Integer> skip = admission.admit(applying.getProvider(JpaConnectionProvider.class).getEntityManager(), applyingRealm.getId(), batch);
-            BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
+            BatchApplier applier = new BatchApplier(applying, applyingRealm, config.orElseThrow().cluster(), batch.sourceVersion(), metrics());
             for (int i = 0; i < items.size(); i++) {
                 if (skip.contains(i)) {
                     continue;

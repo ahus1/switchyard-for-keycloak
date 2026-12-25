@@ -2064,6 +2064,10 @@ Logins and email links:
   While draining, the proxy sends each step of the logout to the cluster where it started, so only a logout that takes longer than the whole drain is affected.
   The user stays signed in to Keycloak on the new cluster, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
   A back-channel logout, where Keycloak calls each application directly, completes within one request and is not affected; a chain with at least one front-channel application is.
+- While draining, a user who signs out on one cluster at the moment the same session is refreshed on the other can stay signed in on the cluster where they signed out. <!-- L-56 -->
+  This happens when the refresh's update reaches that cluster after the other cluster applied the sign-out, or when the sign-out ended all of the user's sessions or revoked a grant, and the controller then stops, restarts or keeps failing to send the sign-out back to that cluster before the drain ends.
+  The session's refresh token keeps working on that cluster until the session expires; the sign-out itself reaches the other cluster.
+  The user signs out again on that cluster; an administrator can also sign out the user's sessions there in the admin console.
 - While draining, an email link of a login in progress, such as a password reset, an email verification or a required action, reaches the cluster where the login started only if the browser still carries that cluster's marker. <!-- L-16 -->
   It does not, for example, in another browser, after a newer login in the same browser, or after the draining ended.
   Then a password reset, an email verification or a required action starts a fresh flow on the other cluster and completes, and the user logs in again.
