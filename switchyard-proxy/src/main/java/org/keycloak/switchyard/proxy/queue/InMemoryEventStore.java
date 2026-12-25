@@ -122,7 +122,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** How an entry ends (D-258). */
     private enum End {
-        APPLIED, FAILED, EXPIRED, PURGED, SUPERSEDED
+        APPLIED, FAILED, EXPIRED, PURGED, SUPERSEDED, ENDED_EPOCH
     }
 
     private static final class Queue {
@@ -235,6 +235,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         TargetStats.SpillFault fault;
         /** The spilled batches with an attempt, whose source keeps their obligations (R-DLV-9). */
         long protectedCount;
+        /** The recording epochs of the spilled batches, so that the spill is discarded as a whole when the established epoch is none of them (R-DLV-33). */
+        final Set<String> epochs = new HashSet<>();
         /** The seqId of the last batch handed to the spill, echoes included; the cluster is behind its spill while a batch up to it waits in memory (D-226). */
         long lastSpilledSeqId = Long.MIN_VALUE;
         /** The key file of the cluster's parked keys, which its writer writes; created with the first key, retired once every key is answered. */
@@ -272,6 +274,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private boolean closed;
     /** Tracks the original items through the queue (R-DLV-30, D-361); staged, so the production store runs without it until the switch-over. */
     private OutcomeLedger ledger;
+    /** Whether the store follows an established epoch, and which one, guarded by the lock (R-DLV-33); until then it discards no batch for its epoch. */
+    private boolean followsEpoch;
+    private String establishedEpoch;
 
     // Seams for the tests: the bound of the hand-offs and the write of a buffer.
     public int maxHandoffs = MAX_HANDOFFS;
@@ -518,6 +523,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         spill.spilledCount++;
         spill.spilledBytes += size;
         spill.lastSpilledSeqId = seqId;
+        spill.epochs.add(batch.recordingEpoch());
         if (batch.attemptId() != null) {
             spill.protectedCount++;
         }
@@ -550,6 +556,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     private static void clearSpilled(Spill spill) {
         spill.spilledCount = 0;
+        spill.epochs.clear();
         spill.protectedCount = 0;
         spill.spilledBytes = 0;
         spill.head = null;
@@ -1167,7 +1174,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         if (how == End.APPLIED) {
             queue.delivered++;
         }
-        if (ledger != null && how != End.PURGED) {
+        if (ledger != null && how != End.PURGED && how != End.ENDED_EPOCH) {
             List<Ref> refs = OutcomeLedger.refs(entry.batch, entry.batch.items());
             String reason = switch (how) {
                 case APPLIED, SUPERSEDED -> null;
@@ -1186,12 +1193,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     @Override
     public List<QueuedBatch> claimNext(ClusterName target, int limit) {
         List<QueuedBatch> claimed = new ArrayList<>();
+        Purged discarded;
         synchronized (lock) {
             Queue queue = queues.get(target);
             if (queue.spill.fault != null) {
                 return claimed;
             }
             promoteDue(queue, clock.instant());
+            discarded = discardReadyOfOtherEpochs(queue);
             // R-DLV-31: an attempt that finds no outcome slot stays ready; the entries behind it share no key with it, so they may pass
             for (Iterator<Entry> it = queue.ready.iterator(); claimed.size() < limit && it.hasNext();) {
                 Entry entry = it.next();
@@ -1203,22 +1212,62 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 claimed.add(entry.view());
             }
         }
+        logDiscarded(target, discarded);
         return claimed;
+    }
+
+    /**
+     * Discards the ready batches of a recording epoch other than the established one, such as one that was in delivery when the epoch ended and came back
+     * (R-DLV-33); returns null when there was none.
+     */
+    private Purged discardReadyOfOtherEpochs(Queue queue) {
+        if (!followsEpoch) {
+            return null;
+        }
+        long count = 0;
+        Long from = null;
+        Long to = null;
+        // ending one can make the next of its chains ready, which may be of an ended epoch too
+        for (List<Entry> stale = staleReady(queue); !stale.isEmpty(); stale = staleReady(queue)) {
+            for (Entry entry : stale) {
+                end(queue, entry, End.ENDED_EPOCH);
+                count++;
+                from = from == null ? entry.seqId : Math.min(from, entry.seqId);
+                to = to == null ? entry.seqId : Math.max(to, entry.seqId);
+            }
+        }
+        return count == 0 ? null : new Purged(count, from, to);
+    }
+
+    private List<Entry> staleReady(Queue queue) {
+        return queue.ready.stream().filter(entry -> !Objects.equals(entry.batch.recordingEpoch(), establishedEpoch)).toList();
+    }
+
+    private void logDiscarded(ClusterName target, Purged discarded) {
+        if (discarded != null) {
+            flush();
+            LOG.infof("Discarded %d batches for cluster %s of a recording epoch that ended, seqId %d to %d; their sources cleared them when the epoch ended",
+                    discarded.count(), target, discarded.fromSeqId(), discarded.toSeqId());
+        }
     }
 
     @Override
     public Optional<QueuedBatch> claim(ClusterName target, long seqId) {
+        Purged discarded;
+        Optional<QueuedBatch> claimed = Optional.empty();
         synchronized (lock) {
             Queue queue = queues.get(target);
             promoteDue(queue, clock.instant());
+            discarded = queue.spill.fault == null ? discardReadyOfOtherEpochs(queue) : null;
             Entry wanted = queue.open.get(seqId);
-            if (wanted == null || queue.spill.fault != null || !queue.ready.contains(wanted) || ledger != null && !ledger.holdSlot(wanted.batch)) {
-                return Optional.empty();
+            if (wanted != null && queue.spill.fault == null && queue.ready.contains(wanted) && (ledger == null || ledger.holdSlot(wanted.batch))) {
+                queue.ready.remove(wanted);
+                claimed(queue, wanted);
+                claimed = Optional.of(wanted.view());
             }
-            queue.ready.remove(wanted);
-            claimed(queue, wanted);
-            return Optional.of(wanted.view());
         }
+        logDiscarded(target, discarded);
+        return claimed;
     }
 
     @Override
@@ -1240,8 +1289,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     @Override
     public void release(long seqId, Duration backoff, String error) {
+        Purged discarded = null;
+        ClusterName target;
         synchronized (lock) {
             Queue queue = queueOfClaimed(seqId);
+            target = queue.target;
             Entry entry = queue.open.get(seqId);
             entry.claimed = false;
             entry.failedAttempts++;
@@ -1258,7 +1310,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 queue.failingBytes += entry.size;
             }
             queue.lastError = error;
+            if (followsEpoch && !Objects.equals(entry.batch.recordingEpoch(), establishedEpoch)) {
+                // it was in delivery when its epoch ended: it comes back only to be discarded, also while its target is not ready (R-DLV-33)
+                end(queue, entry, End.ENDED_EPOCH);
+                discarded = new Purged(1, seqId, seqId);
+            }
         }
+        logDiscarded(target, discarded);
     }
 
     @Override
@@ -1382,6 +1440,68 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             queueIds.put(target, UUID.randomUUID().toString());
             return new Purged(count, from, to, keys, failedBatches);
         }
+    }
+
+    @Override
+    public Map<ClusterName, Purged> followEpoch(String established) {
+        Map<ClusterName, Purged> discarded = new EnumMap<>(ClusterName.class);
+        synchronized (lock) {
+            if (followsEpoch && Objects.equals(establishedEpoch, established)) {
+                return discarded;
+            }
+            followsEpoch = true;
+            establishedEpoch = established;
+            if (ledger != null) {
+                // their sources cleared these obligations when the epoch ended, so they get no outcome (R-TST-35)
+                ledger.endEpochs(established);
+            }
+            for (Queue queue : queues.values()) {
+                Purged purged = discardOtherEpochs(queue);
+                if (purged.count() > 0 || purged.parkedKeys() > 0 || purged.failedBatches() > 0) {
+                    discarded.put(queue.target, purged);
+                }
+            }
+        }
+        flush();
+        return discarded;
+    }
+
+    private Purged discardOtherEpochs(Queue queue) {
+        long count = 0;
+        Long from = null;
+        Long to = null;
+        for (Entry entry : List.copyOf(queue.open.values())) {
+            if (entry.claimed || Objects.equals(entry.batch.recordingEpoch(), establishedEpoch)) {
+                continue;
+            }
+            end(queue, entry, End.ENDED_EPOCH);
+            count++;
+            from = from == null ? entry.seqId : from;
+            to = entry.seqId;
+        }
+        Spill spill = queue.spill;
+        // a spill that also holds batches of the established epoch stays; its batches of other epochs are discarded as they come to be claimed
+        if (spill.spilledCount > 0 && !spill.epochs.contains(establishedEpoch)) {
+            Meta first = firstSpilled(spill);
+            count += spill.spilledCount;
+            if (first != null) {
+                from = from == null ? first.seqId() : Math.min(from, first.seqId());
+                to = to == null ? lastSpilledSeqId(spill) : Math.max(to, lastSpilledSeqId(spill));
+            }
+            clearSpilled(spill);
+            spill.unread = 0;
+            spill.handoffs.removeIf(work -> work instanceof BatchWork);
+            if (spill.episode != null) {
+                retire(spill);
+            }
+        }
+        // keys are parked and batches fail only within the epoch in which their batch was admitted, which the change of the epoch ended
+        long keys = spill.parkedKeys;
+        if (spill.keyFile != null) {
+            retireKeys(spill);
+        }
+        long failedBatches = queue.clearFailed();
+        return new Purged(count, from, to, keys, failedBatches);
     }
 
     /** Whether the calling thread holds the store's lock, for the test that no waiter runs under it (R-PRX-97). */
@@ -1754,6 +1874,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 spill.unread--;
                 spill.spilledCount--;
                 spill.spilledBytes -= read.size();
+                if (spill.spilledCount == 0) {
+                    spill.epochs.clear();
+                }
                 if (batch.attemptId() != null) {
                     spill.protectedCount--;
                 }

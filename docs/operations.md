@@ -150,8 +150,8 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Check: `BLUE` stays `ready` with `pending` near `0` and `failed` `0`, and both outboxes without dead letters, so a rollback is possible at any time.
 10. **Put Switchyard to sleep** when you [no longer need the rollback](#decide-when-to-give-up-the-rollback), see [Sleep after an upgrade](#sleep-after-an-upgrade).
     Check: the status shows `capture` and every running cluster's capture `state` as `SLEEPING`.
-11. **Stop the old cluster and purge its queue**, see [Purge the queue](#purge-the-queue-of-a-cluster-that-will-not-return).
-    Check: the status shows the old cluster not `ready`, with `pending` `0`.
+11. **Stop the old cluster**.
+    Check: the status shows the old cluster not `ready`, and its `pending` reaches `0` on its own, as the controller discards what the sleep ended, see [Sleep after an upgrade](#sleep-after-an-upgrade).
 12. **Hand over or remove**: [hand the proxy over](#hand-over-the-proxy) to the team that runs Keycloak for the next upgrade, or [remove Switchyard](#remove-switchyard).
     Check: the team that runs Keycloak monitors the proxy, or no request passes through it any more.
 
@@ -1085,7 +1085,10 @@ A rollback stays as safe on the last day as on the first, because Switchyard kee
 
 1. Set the capture state `SLEEPING` while the mode is steady, here `GREEN`.
 2. Stop `BLUE`, and wait until the status shows it as not ready.
-3. [Purge](#purge-the-queue-of-a-cluster-that-will-not-return) the batches still queued for `BLUE`.
+
+The sleep ends the recording epoch, and the clusters clear what they still had to send in it.
+The controller then discards the batches it still queued in that epoch for either cluster, in memory and in its spill, with their parked keys and failed batches, and logs one `INFO` line per cluster with their number and `seqId` range; a batch being delivered finishes first.
+So `pending` reaches `0` on its own, and you need not [purge](#purge-the-queue-of-a-cluster-that-will-not-return) the queue of the cluster you stopped.
 
 Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the controller keeps trying to send it the capture state, which does no harm.
 
@@ -1094,11 +1097,11 @@ The clone starts in `GREEN`'s capture state, so it records as soon as `GREEN` do
 
 ### Purge the queue of a cluster that will not return
 
-The controller never discards queued batches by itself, not when Switchyard sleeps and not while their cluster is gone.
-Batches left for a cluster that you stopped would reach the next cluster you start under that name, and overwrite its newer state with an older one.
+After a sleep you need no purge: the controller discards the batches of the recording epoch that the sleep ended, see [Sleep after an upgrade](#sleep-after-an-upgrade).
+While Switchyard records, the controller keeps the batches queued for a cluster that is gone, so that they reach it when it returns.
 
-Purge a cluster's queue only when a new cluster replaces it under the same name and the batches were queued for the old one: stop the old cluster, wait until the status shows it as not ready, and purge before you clone the database for the new one.
-Never purge the batches queued since the last wake that the new cluster needs: those queued after the clone bring it up to date with the changes the clone does not hold.
+Purge a cluster's queue while Switchyard records only when the cluster will not return and its queue fills up: stop the cluster, wait until the status shows it as not ready, and purge.
+Never purge the queue of a cluster that you cloned since the last wake and still need: its batches bring it up to date with the changes the clone does not hold.
 To purge `BLUE`'s queue:
 
 ```shell
@@ -1109,7 +1112,6 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
 A purge does not clear a [spill fault](#an-unreadable-spill): the controller delivers nothing to the cluster until it restarts.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
-The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
 The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
 
 ### Hand over the proxy
@@ -1128,7 +1130,7 @@ Hand over the shared secret, the encryption key, the state volume, the certifica
 
 To remove Switchyard for good:
 
-1. [Put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue, so the status shows both the desired capture state and the running cluster as `SLEEPING`, with no pending batches.
+1. [Put Switchyard to sleep](#sleep-after-an-upgrade) and stop the old cluster, so the status shows both the desired capture state and the running cluster as `SLEEPING`, with no pending batches.
 2. Point your public load balancer or DNS name at the running cluster instead of at the proxies, and stop the proxies and controller.
 3. Take the extension and its options out of every node of the running cluster, set `--proxy-headers` to match the load balancer now in front of it, and restart its nodes one at a time; a sleeping node captures nothing, so nodes with and without the extension can run side by side during the restart.
 4. Remove the rule that [blocks the extension's endpoints](#block-the-extensions-endpoints) once no node runs the extension.
@@ -1369,7 +1371,7 @@ See the [endpoint reference](reference.md#for-operators) for its answers.
 | Symptom | Meaning | Action |
 |---|---|---|
 | Page `Attention`; `pending` above `0` on a ready cluster and falling | The cluster catches up. | Wait; switch only when `pending` is `0`. |
-| Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The controller cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue. |
+| Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The controller cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue, or put Switchyard to sleep, which discards it. |
 | Page `Problem`; the cluster that the mode routes to is not `ready` | Users get errors from that cluster. | Fix it as any Keycloak outage; if the new version is at fault and the other cluster is ready with `pending` `0`, [roll back](#cutover). |
 | Page `Problem`; `failed` above `0`, `failedBatches` with a reason; controller log `Cluster … rejected batch …` | The other cluster refused a batch; its changes are lost there. | Fix the cause, usually a broken freeze or another encryption key, and [requeue](#failed-dispatches-and-resync) the outbox entries that `failedBatches` names. |
 | Page `Problem`; `failedBatches` with a reason `gave up after …`; controller log `Gave up delivering batch …` | The cluster failed every delivery of a batch for the maximum retry time while it was ready, and the controller dropped the batch; the cluster that sent it keeps its changes as dead letters in its outbox. | Fix the cluster, then requeue the source cluster's [dead letters](#dead-letters) and clear the failed batches. |

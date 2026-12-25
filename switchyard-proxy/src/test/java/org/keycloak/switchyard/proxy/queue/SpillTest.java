@@ -534,6 +534,56 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
     }
 
+    // R-DLV-33
+    @Test
+    void anEndedEpochDiscardsTheSpilledBatchesAndDeletesTheFiles() {
+        store.followEpoch(null);
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+        await("the writes", () -> files().size() == 1);
+        long inFlight = store.claimNext(TARGET, 1).getFirst().seqId();
+
+        var discarded = store.followEpoch("next").get(TARGET);
+
+        assertEquals(7, discarded.count(), "two in memory and five spilled");
+        assertEquals(stored.get(1), discarded.fromSeqId());
+        assertEquals(stored.getLast(), discarded.toSeqId());
+        assertEquals(0, stats().spilledBatches());
+        assertFalse(stats().spilling());
+        assertEquals(0, stats().pending());
+        await("the files deleted by the writer", () -> files().isEmpty());
+        complete(inFlight);
+        long next = store.store(InMemoryEventStoreTest.inEpoch(batch(ClusterName.BLUE, "after"), "next"), 100, THREE, false).seqIdOrThrow();
+        assertEquals(List.of(next), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
+    }
+
+    // R-DLV-33
+    @Test
+    void aSpillThatAlsoHoldsTheEstablishedEpochStaysAndItsBatchesOfAnotherEpochAreDiscardedWhenTheirTurnComes() {
+        store.followEpoch(null);
+        List<Long> old = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            old.add(putOk("u" + i, THREE));
+        }
+        long current = store.store(InMemoryEventStoreTest.inEpoch(batch(ClusterName.BLUE, "now"), "next"), 100, THREE, false).seqIdOrThrow();
+        await("the writes", () -> files().size() == 1);
+
+        var discarded = store.followEpoch("next").get(TARGET);
+
+        assertEquals(new SwitchyardEventStore.Purged(3, old.get(0), old.get(2), 0, 0), discarded, "only the three in memory");
+        List<Long> delivered = new ArrayList<>();
+        await("the spill read back", () -> {
+            store.claimNext(TARGET, 10).forEach(q -> {
+                delivered.add(q.seqId());
+                complete(q.seqId());
+            });
+            return stats().pending() + stats().spilledBatches() == 0 && !stats().spilling();
+        });
+        assertEquals(List.of(current), delivered);
+    }
+
     // R-PRX-80, R-PRX-37
     @Test
     void aPurgeRemovesTheBatchesOfAFaultedSpillButKeepsTheFault() throws Exception {

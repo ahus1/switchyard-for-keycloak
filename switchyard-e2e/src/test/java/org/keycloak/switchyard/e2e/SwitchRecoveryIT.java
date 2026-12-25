@@ -164,7 +164,8 @@ class SwitchRecoveryIT {
     }
 
     /**
-     * R-TST-35, R-TST-30 and R-TST-39 around a sleep: the sleep clears BLUE's outstanding work instead of redelivering it, GREEN, offline at the
+     * R-TST-35, R-TST-30, R-TST-39 and R-DLV-33 around a sleep: the sleep clears BLUE's outstanding work instead of redelivering it, the controller
+     * discards the ended epoch's batches so that both queues drain to 0 without a purge, GREEN, offline at the
      * sleep, returns still recording the ended epoch and is put to sleep, a controller without its state keeps both asleep, and after a wake
      * another one adopts the wake before cloning, so that the fresh clone receives the new epoch's changes.
      */
@@ -192,6 +193,15 @@ class SwitchRecoveryIT {
             Await.until(TIMEOUT, "BLUE sleeps", () -> "SLEEPING".equals(proxy.status().path("capture").asText()));
             Await.until(TIMEOUT, "the sleep clears BLUE's work of the ended epoch",
                     () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
+            // R-DLV-33: the controller discards the ended epoch's batches without a purge, also the one in delivery to the paused GREEN
+            Await.until(TIMEOUT, "both queues drain to 0 without a purge", () -> {
+                JsonNode targets = proxy.status().path("targets");
+                return targets.path("GREEN").path("pending").asLong(-1) == 0 && targets.path("GREEN").path("inFlight").asLong(-1) == 0
+                        && targets.path("BLUE").path("pending").asLong(-1) == 0;
+            });
+            // the epoch's end discards a queued batch at once, and one still in delivery to the paused GREEN when its delivery fails
+            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains(" INFO ") && (line.contains("Discarded what cluster GREEN waited for of recording epoch")
+                    || line.matches(".*Discarded \\d+ batches for cluster GREEN of a recording epoch that ended.*"))), "the controller logs what it discarded");
 
             ProxyNode asleep = environment.restartControllerWithoutState();
             green.unpause();

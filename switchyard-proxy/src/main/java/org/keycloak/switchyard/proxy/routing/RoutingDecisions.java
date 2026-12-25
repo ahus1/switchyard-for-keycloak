@@ -33,6 +33,7 @@ import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.state.DecisionRecord;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
@@ -101,6 +102,9 @@ public class RoutingDecisions {
     @Inject
     Clock clock;
 
+    @Inject
+    SwitchyardEventStore store;
+
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
     private volatile DecisionWriter.Committer committer;
     private volatile DecisionWriter writer;
@@ -112,6 +116,10 @@ public class RoutingDecisions {
     private volatile ReadsObserver readsObserver = (reads, regular) -> {
     };
     private volatile String epochAtStart;
+    /** Whether the store follows an established epoch yet, and which one, guarded by {@code epochFollowing} (R-DLV-33). */
+    private final Object epochFollowing = new Object();
+    private boolean epochFollowed;
+    private String followedEpoch;
 
     /** Starts the recovery and the regular pass; the controller role calls it once. */
     public synchronized void start() {
@@ -124,10 +132,12 @@ public class RoutingDecisions {
     /** As {@link #start()} with another committer, for tests. */
     synchronized void start(DecisionWriter.Committer with) {
         committer = with;
-        writer = new DecisionWriter(states, committer, (kind, decision) -> LOG.infof("Routing generation %d committed on %s: %s %s%s, route %s%s",
-                decision.generation(), decision.destination(), kind, decision.captureState(),
-                decision.recordingEpoch() == null ? "" : " in epoch " + decision.recordingEpoch(), decision.route().wireValue(),
-                decision.drainPhase() == null ? "" : ", " + decision.drainPhase() + " from " + decision.drainFrom()));
+        writer = new DecisionWriter(states, committer, (kind, decision) -> {
+            LOG.infof("Routing generation %d committed on %s: %s %s%s, route %s%s", decision.generation(), decision.destination(), kind, decision.captureState(),
+                    decision.recordingEpoch() == null ? "" : " in epoch " + decision.recordingEpoch(), decision.route().wireValue(),
+                    decision.drainPhase() == null ? "" : ", " + decision.drainPhase() + " from " + decision.drainFrom());
+            followEpoch();
+        });
         StateStore.State state = states.current();
         epochAtStart = states.decisions().committed() == null ? null : states.decisions().committed().recordingEpoch();
         fileAtStart = state.capture() != null || state.mode().draining() || !states.decisions().equals(DecisionRecord.EMPTY);
@@ -299,7 +309,33 @@ public class RoutingDecisions {
         return reads;
     }
 
+    /**
+     * Has the store discard what it holds for a recording epoch that is no longer the established one, once the route is established and whenever the
+     * established epoch changes, and logs one line per cluster with what it discarded (R-DLV-33).
+     */
+    private void followEpoch() {
+        if (!established) {
+            return;
+        }
+        synchronized (epochFollowing) {
+            String epoch = establishedEpoch();
+            if (epochFollowed && Objects.equals(followedEpoch, epoch)) {
+                return;
+            }
+            String ended = followedEpoch;
+            epochFollowed = true;
+            followedEpoch = epoch;
+            store.followEpoch(epoch).forEach((cluster, discarded) -> LOG.infof(
+                    "Discarded what cluster %s waited for of recording epoch %s, which ended: %d batches%s, %d parked keys and %d failed batches; "
+                            + "their sources cleared them when the epoch ended",
+                    cluster, Objects.requireNonNullElse(ended, "unknown"), discarded.count(),
+                    discarded.fromSeqId() == null ? "" : ", seqId " + discarded.fromSeqId() + " to " + discarded.toSeqId(), discarded.parkedKeys(),
+                    discarded.failedBatches()));
+        }
+    }
+
     private void observe(Map<ClusterName, Optional<CaptureRecord>> reads, boolean regular) {
+        followEpoch();
         try {
             readsObserver.reads(reads, regular);
         } catch (RuntimeException e) {
