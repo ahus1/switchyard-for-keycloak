@@ -15,10 +15,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param userIds    the IDs of all users the items name
  * @param sessionIds the IDs of all sessions the items touch; absent means none (C-8)
  * @param singleUseKeys the hashes of the single-use keys the items touch, see {@link SingleUseKeys}; absent means none
- * @param resync     whether a resync built the batch; absent means it was captured from events (R-WIRE-8)
  * @param unguarded  whether the source sent the batch without the row lock; absent means guarded (R-WIRE-11)
  * @param recordingEpoch the UUID of the recording cycle that captured the items; it stays the same through retries, spill, replays, rebatching and echoes,
- *                   and work of different epochs is never combined; a resync carries the epoch of its request (R-WIRE-17)
+ *                   and work of different epochs is never combined; (R-WIRE-17)
  * @param attemptId  the UUID of one dispatch attempt, new on every retry; it is neither the batch ID, which the controller changes when it rebuilds a batch,
  *                   nor an item's obligation (R-WIRE-18)
  */
@@ -35,7 +34,6 @@ public record SwitchyardBatch(
         List<String> sessionIds,
         List<String> singleUseKeys,
         List<SwitchyardItem> items,
-        Boolean resync,
         Boolean unguarded,
         String recordingEpoch,
         UUID attemptId) {
@@ -45,6 +43,6 @@ public record SwitchyardBatch(
     /** The same batch with another batch ID and items: every other field, including the recording epoch, stays (R-WIRE-17, R-WIRE-18). */
     public SwitchyardBatch rebuilt(UUID newBatchId, List<SwitchyardItem> newItems) {
         return new SwitchyardBatch(schemaVersion, newBatchId, sourceCluster, sourceVersion, keyId, realm, createdAt, userIds, sessionIds, singleUseKeys,
-                newItems, resync, unguarded, recordingEpoch, attemptId);
+                newItems, unguarded, recordingEpoch, attemptId);
     }
 }

@@ -177,7 +177,7 @@ class RoleRoutesTest {
     private void heldCallCarriesTheTrace() throws Exception {
         String user = "user-" + UUID.randomUUID();
         long seqId = events.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of(user), List.of(), null, List.of(), null, null, null, null));
+                List.of(user), List.of(), null, List.of(), null, null, null));
         String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
         String parentId = "00f067aa0ba902b7";
         var held = CompletableFuture.supplyAsync(() -> {

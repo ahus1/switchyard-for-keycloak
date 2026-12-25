@@ -28,9 +28,6 @@ import java.util.OptionalLong;
  * @param behindSpill       whether the cluster is behind its spill (D-226)
  * @param spilling          whether the target's queue spills now (R-STA-23)
  * @param spillFault        the fault of a spill with a record that could not be read, which stops the queue's delivery until the controller restarts, or null (R-PRX-80)
- * @param parkedKeys        the keys of state snapshots that the cluster wrote while behind its spill and that are not yet answered, in its key file or on their way to it (R-PRX-85)
- * @param lostKeys          the keys that could not be written (R-PRX-85)
- * @param keyBytes          the bytes of the key file the writer has written, which count towards the queue's maximum
  * @param behindSpillItems  the items of the cluster, as a source, that arrived while it was behind its spill, by type and action (R-MET-24)
  * @param lastError         the most recent error text given to {@code release} or a failed {@code complete}, or null
  */
@@ -55,9 +52,6 @@ public record TargetStats(
         boolean behindSpill,
         boolean spilling,
         SpillFault spillFault,
-        long parkedKeys,
-        long lostKeys,
-        long keyBytes,
         Map<ItemAction, Long> behindSpillItems,
         String lastError) {
 

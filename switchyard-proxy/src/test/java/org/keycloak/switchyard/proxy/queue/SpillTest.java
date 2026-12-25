@@ -572,7 +572,7 @@ class SpillTest {
 
         var discarded = store.followEpoch("next").get(TARGET);
 
-        assertEquals(new SwitchyardEventStore.Purged(3, old.get(0), old.get(2), 0, 0), discarded, "only the three in memory");
+        assertEquals(new SwitchyardEventStore.Purged(3, old.get(0), old.get(2), 0), discarded, "only the three in memory");
         List<Long> delivered = new ArrayList<>();
         await("the spill read back", () -> {
             store.claimNext(TARGET, 10).forEach(q -> {
@@ -748,7 +748,6 @@ class SpillTest {
         assertEquals(stored.getFirst(), report.fromSeqId());
         assertEquals(stored.get(4), report.toSeqId());
         assertNotNull(report.oldestQueuedAt());
-        assertEquals(0, report.parkedKeys());
         assertTrue(store.discardReport(ClusterName.BLUE).isEmpty());
     }
 

@@ -280,7 +280,7 @@ class CutoverTest {
     /** A batch of the established epoch, as the admission fence takes only those and the store discards those of another epoch (R-DLV-33). */
     private SwitchyardBatch batchFrom(ClusterName source) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "cutover-realm", 1L,
-                List.of("cutover-user"), List.of("cutover-session"), null, List.of(SwitchyardItem.of(new SessionLogout("cutover-session", "cutover-user"), NONCE, BODY, null, null)), null, null,
+                List.of("cutover-user"), List.of("cutover-session"), null, List.of(SwitchyardItem.of(new SessionLogout("cutover-session", "cutover-user"), NONCE, BODY, null, null)), null,
                 decisions.establishedEpoch(), null);
     }
 
@@ -389,7 +389,7 @@ class CutoverTest {
 
     // R-PRX-12
     @Test
-    void refusesADrainWhileTheTargetHasSpilledBatchesNamingTheTargetItsBatchesAndItsKeys() throws Exception {
+    void refusesADrainWhileTheTargetHasSpilledBatchesNamingTheTargetAndItsBatches() throws Exception {
         setReady(true, false);
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
@@ -399,7 +399,7 @@ class CutoverTest {
         }
         try {
             var response = cutover(Mode.GREEN);
-            Refusals.assertRefusal(response, 409, StatusCode.BACKLOG_SPILLED, "cluster GREEN has 1 spilled batches and 0 parked keys", "wait until the status shows no spill");
+            Refusals.assertRefusal(response, 409, StatusCode.BACKLOG_SPILLED, "cluster GREEN has 1 spilled batches", "wait until the status shows no spill");
             assertEquals(Mode.BLUE, modes.current().mode());
             var blockers = status().get("advice").findParents("blockedBy");
             assertTrue(blockers.stream().anyMatch(step -> step.get("blockedBy").toString().contains("BACKLOG_SPILLED")), blockers.toString());

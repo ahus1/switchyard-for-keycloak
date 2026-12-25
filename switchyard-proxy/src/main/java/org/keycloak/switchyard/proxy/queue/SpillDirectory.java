@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy.queue;
 
-import java.io.BufferedInputStream;
-import java.io.DataInputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -30,9 +27,7 @@ public class SpillDirectory {
 
     static final long MIN_MEMORY_SIZE = 1024;
 
-    private static final Pattern LEFTOVER = Pattern.compile("spill-(BLUE|GREEN)-\\d+\\.seg|keys-(BLUE|GREEN)\\.dat");
-    private static final Pattern KEY_FILE = Pattern.compile("keys-(BLUE|GREEN)\\.dat");
-    private static final int RECORD_HEADER = 16;
+    private static final Pattern LEFTOVER = Pattern.compile("spill-(BLUE|GREEN)-\\d+\\.seg");
 
     private final Path directory;
     private final long maxSize;
@@ -135,40 +130,11 @@ public class SpillDirectory {
         if (leftovers.isEmpty()) {
             return;
         }
-        long keys = 0;
-        for (Path file : leftovers) {
-            if (KEY_FILE.matcher(file.getFileName().toString()).matches()) {
-                keys += countRecords(file);
-            }
-        }
         for (Path file : leftovers) {
             Files.delete(file);
         }
         // R-PRX-81: the clusters keep the changes in their outboxes and send them again (R-DLV-30)
-        LOG.infof("Deleted %d spill files of a previous run from %s, with %d parked keys among them; the clusters keep the changes they stood for "
-                + "in their outboxes and send them again", leftovers.size(), directory, keys);
-    }
-
-    /** Walks the headers of a file's records (sequence number, length of the rest) without decrypting them; a truncated record ends the count. */
-    static long countRecords(Path file) throws IOException {
-        long size = Files.size(file);
-        long position = 0;
-        long count = 0;
-        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
-            while (size - position >= RECORD_HEADER) {
-                in.readLong();
-                long length = in.readLong();
-                position += RECORD_HEADER;
-                if (length < 0 || length > size - position) {
-                    break;
-                }
-                in.skipNBytes(length);
-                position += length;
-                count++;
-            }
-        } catch (EOFException e) {
-            // a truncated record ends the count
-        }
-        return count;
+        LOG.infof("Deleted %d spill files of a previous run from %s; the clusters keep the changes they stood for "
+                + "in their outboxes and send them again", leftovers.size(), directory);
     }
 }

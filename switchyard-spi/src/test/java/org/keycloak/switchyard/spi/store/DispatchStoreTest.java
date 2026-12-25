@@ -32,6 +32,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore.Claim;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
 import org.keycloak.switchyard.spi.store.DispatchStore.Disposition;
@@ -209,6 +210,26 @@ class DispatchStoreTest {
         String later = group(List.of(obligation("user:u1", null)), NOW);
 
         assertEquals(Refusal.BLOCKED, claim(later).refusal());
+    }
+
+    /** R-SPI-121: a single-use key's later group waits for its earlier one and never joins its claim; other owners do not wait. */
+    @Test
+    void aSingleUseKeysLaterGroupWaitsForTheEarlierOneUntilItIsResolved() {
+        String key = OwnerKeys.singleUse("device-code");
+        String put = groupAt(List.of(singleUse("SINGLE_USE_PUT", key), obligation("user:u1", null)), NOW);
+        String removal = groupAt(List.of(singleUse("SINGLE_USE_REMOVE", key)), NOW + 1);
+        String user = groupAt(List.of(obligation("user:u1", null)), NOW + 2);
+
+        assertEquals(Refusal.BLOCKED, claim(removal).refusal(), "a pending earlier put holds the removal back");
+        Claim first = claim(put).claim();
+        assertEquals(sorted(put, user), first.groupIds(), "the removal stays out of the put's claim, a group of another owner joins it");
+        assertEquals(Refusal.BLOCKED, claim(removal).refusal(), "a reserved earlier put holds the removal back");
+
+        test(em -> DispatchStore.failed(em, first.attemptId(), first.groupIds(), NOW + 10, "BEHIND_SPILL", NOW, false) >= 0);
+        assertEquals(Refusal.BLOCKED, claim(removal, NOW + 20).refusal(), "a refused put still holds the removal back");
+
+        test(em -> DispatchStore.deadLettered(em, first.attemptId(), List.of(put), "rejected", NOW) >= 0);
+        assertEquals(List.of(removal), claim(removal, NOW + 20).claim().groupIds(), "a dead letter holds nothing back");
     }
 
     @Test
@@ -654,6 +675,19 @@ class DispatchStoreTest {
             return null;
         });
         return id;
+    }
+
+    private String groupAt(List<NewObligation> obligations, long createdAt) {
+        String id = UUID.randomUUID().toString();
+        inTransaction(em -> {
+            DispatchStore.record(em, SOURCE, EPOCH, id, obligations, createdAt, NOW);
+            return null;
+        });
+        return id;
+    }
+
+    private static NewObligation singleUse(String kind, String owner) {
+        return new NewObligation(UUID.randomUUID().toString(), "realm", kind, owner, null, "sealed", "header");
     }
 
     private static NewObligation logout(String owner, String realmId, String sealedItem) {

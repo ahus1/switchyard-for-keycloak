@@ -40,20 +40,15 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches) {
+            boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge, boolean sessionsInBatches) {
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-                boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers, boolean backlogTooLarge) {
-            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, clockDiffers, backlogTooLarge, false);
+                boolean versionMismatch, long requestsInFlight, boolean clockDiffers, boolean backlogTooLarge) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, clockDiffers, backlogTooLarge, false);
         }
 
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-                boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
-            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, clockDiffers, false);
-        }
-
-        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-                boolean versionMismatch, long requestsInFlight, boolean resyncRunning) {
-            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, false);
+                boolean versionMismatch, long requestsInFlight, boolean clockDiffers) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, clockDiffers, false);
         }
 
         ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
@@ -316,7 +311,7 @@ public final class Advice {
     /** The reasons the proxy refuses the request for {@code requested} now. */
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats(), clusters.get(c).resyncRunning()),
+                c -> clusters.get(c).nodes(), c -> CutoverCheck.spillRefusal(clusters.get(c).stats()),
                 c -> clusters.get(c).backlogTooLarge());
     }
 
@@ -391,7 +386,7 @@ public final class Advice {
             case CLUSTER_NOT_RECORDING -> name + " does not record";
             case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
                     : "batches are queued for " + name;
-            case BACKLOG_SPILLED -> "the queue or the parked keys of " + name + " are spilled to disk";
+            case BACKLOG_SPILLED -> "the queue of " + name + " is spilled to disk";
             case SPILL_FAULT -> "the spill of " + name + " cannot be read until the controller restarts";
             case BACKLOG_TOO_LARGE -> "the outbox of " + name + " holds more entries than switchyard.drain.max-backlog";
             case OUTBOX_UNSETTLED -> "the controller has not accepted every outbox entry of " + name;

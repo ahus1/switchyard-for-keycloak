@@ -98,7 +98,7 @@ class OutcomeCallbacksTest {
     private SwitchyardBatch settle(String realm, String reason) {
         SwitchyardBatch b = OutcomeLedgerTest.attempt(itemBatch(GREEN, upsert("u")), UUID.randomUUID(), "o-" + UUID.randomUUID());
         SwitchyardBatch attempt = new SwitchyardBatch(b.schemaVersion(), b.batchId(), b.sourceCluster(), b.sourceVersion(), b.keyId(), realm, b.createdAt(),
-                b.userIds(), b.sessionIds(), b.singleUseKeys(), b.items(), b.resync(), b.unguarded(), b.recordingEpoch(), b.attemptId());
+                b.userIds(), b.sessionIds(), b.singleUseKeys(), b.items(), b.unguarded(), b.recordingEpoch(), b.attemptId());
         ledger.accepted(attempt);
         assertTrue(ledger.holdSlot(attempt));
         if (reason == null) {

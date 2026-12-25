@@ -22,28 +22,26 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
-import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
 
 /**
  * What became of each protected item of an original batch, by the batch's dispatch attempt, through the queue's transformations (R-DLV-30, R-PRX-84, D-361).
  * An attempt is tracked by its unresolved obligation IDs, not by a {@code seqId}: delivery resolves an item as applied, a logout or deletion that suppresses
- * it as superseded, a failed or expired delivery as failed; a parked item stays unresolved with its key until the separate delivery of the key's resync
- * settles.
+ * it as superseded, a failed or expired delivery as failed.
  * Echoes and resyncs carry no attempt, so they never count as the original.
  * Purge abandons the attempts of the purged queue without an outcome, as purge is not supersession and the source sends the work again.
  * An attempt settles once no item is unresolved, confirmed or with its failed items, and waits for the callback, which settles the source's groups of the
  * attempt (D-376).
  * <p>
  * The outcomes the source has not yet acknowledged are bounded by a window of {@link #CAPACITY} slots per source (R-DLV-31): an attempt takes a slot when
- * its delivery starts, or at admission when it parks an item, and frees it once the source acknowledged its callback; with no slot free, delivery of that
- * direction's attempts pauses while echoes and resyncs, which take none, go on. An attempt that settles without a slot, as one a logout superseded while
+ * its delivery starts, and frees it once the source acknowledged its callback; with no slot free, delivery of that
+ * direction's attempts pauses while echoes, which take none, go on. An attempt that settles without a slot, as one a logout superseded while
  * queued, waits for one in a list the store counts against the queue's bytes; a spill write failure's outcome is held in a reserve outside the window,
  * which the store bounds by its writer's hand-offs.
  * Nothing here calls out except the listeners, which must not block, so the store may call it under its lock.
  */
 public final class OutcomeLedger {
 
-    /** The slots per source: the attempts whose delivery started, or that parked an item, and whose callback the source has not acknowledged. */
+    /** The slots per source: the attempts whose delivery started and whose callback the source has not acknowledged. */
     public static final int CAPACITY = 10_000;
 
     /** What became of one item. */
@@ -94,13 +92,6 @@ public final class OutcomeLedger {
     private final Set<AttemptKey> reserve = new HashSet<>();
     private final List<Consumer<ClusterName>> outcomeListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<ClusterName>> slotListeners = new CopyOnWriteArrayList<>();
-    /** The obligations of parked items by their cluster and key, until a resync request asks for the key. */
-    private final Map<ClusterName, Map<ParkedKey, List<Ref>>> parked = new EnumMap<>(ClusterName.class);
-    /** The obligations of the keys a resync request asks for, until a resync batch of the cluster carries them. */
-    private final Map<ClusterName, Map<ParkedKey, List<Ref>>> expected = new EnumMap<>(ClusterName.class);
-    /** The obligations a queued resync batch carries, by its {@code seqId} and key, until its delivery settles. */
-    private final Map<Long, Map<ParkedKey, List<Ref>>> linked = new HashMap<>();
-
     public OutcomeLedger() {
         this(CAPACITY);
     }
@@ -108,8 +99,6 @@ public final class OutcomeLedger {
     OutcomeLedger(int capacity) {
         this.capacity = capacity;
         for (ClusterName cluster : ClusterName.values()) {
-            parked.put(cluster, new LinkedHashMap<>());
-            expected.put(cluster, new LinkedHashMap<>());
             slots.put(cluster, new HashSet<>());
             unslotted.put(cluster, new LinkedHashMap<>());
         }
@@ -149,27 +138,6 @@ public final class OutcomeLedger {
         return true;
     }
 
-    /**
-     * Accepts a batch that parks items, whose attempt takes its slot now, as the source must not be confirmed before the resync; false, with nothing
-     * changed, when it has protected items and no slot is free.
-     *
-     * @return whether the batch was accepted
-     */
-    public synchronized boolean acceptParking(SwitchyardBatch batch) {
-        AttemptKey key = key(batch);
-        if (key == null || refs(batch, batch.items()).isEmpty()) {
-            accepted(batch);
-            return true;
-        }
-        Set<AttemptKey> held = slots.get(key.source());
-        if (!held.contains(key) && held.size() >= capacity) {
-            return false;
-        }
-        accepted(batch);
-        held.add(key);
-        return true;
-    }
-
     /** Whether the batch's attempt holds a slot, so the source learns of it only by its callback. */
     public synchronized boolean holdsSlot(SwitchyardBatch batch) {
         AttemptKey key = key(batch);
@@ -189,13 +157,6 @@ public final class OutcomeLedger {
             }
         }
         return refs;
-    }
-
-    /**
-     * The key a resync is matched by: a session by its ID, as a resync may not know its user, otherwise the user.
-     */
-    public static ParkedKey normalized(ParkedKey key) {
-        return key.sessionId() != null ? new ParkedKey(key.realm(), null, key.sessionId()) : new ParkedKey(key.realm(), key.userId(), null);
     }
 
     /** The queue accepted the batch: its protected items are unresolved until their outcome is known. */
@@ -303,90 +264,6 @@ public final class OutcomeLedger {
         }
     }
 
-    /** A parked item's obligations stay unresolved with its key until the key's resync settles (R-DLV-30). */
-    public synchronized void park(ClusterName cluster, ParkedKey key, Collection<Ref> refs) {
-        if (!refs.isEmpty()) {
-            parked.get(cluster).computeIfAbsent(normalized(key), k -> new ArrayList<>()).addAll(refs);
-        }
-    }
-
-    /** A resync request asks the cluster for the keys: their parked obligations wait for the resync batch that carries them. */
-    public synchronized void expect(ClusterName cluster, Collection<ParkedKey> keys) {
-        for (ParkedKey key : keys) {
-            ParkedKey normalized = normalized(key);
-            List<Ref> refs = parked.get(cluster).remove(normalized);
-            if (refs != null) {
-                expected.get(cluster).computeIfAbsent(normalized, k -> new ArrayList<>()).addAll(refs);
-            }
-        }
-    }
-
-    /** Takes the expected obligations of the key, which a resync batch of the cluster now carries. */
-    public synchronized List<Ref> takeExpected(ClusterName cluster, ParkedKey key) {
-        List<Ref> refs = expected.get(cluster).remove(normalized(key));
-        return refs == null ? List.of() : refs;
-    }
-
-    /** The resync batch queued as {@code seqId} carries the obligations of the key until its delivery settles. */
-    public synchronized void link(long seqId, ParkedKey key, Collection<Ref> refs) {
-        if (!refs.isEmpty()) {
-            linked.computeIfAbsent(seqId, k -> new LinkedHashMap<>()).computeIfAbsent(normalized(key), k -> new ArrayList<>()).addAll(refs);
-        }
-    }
-
-    /** A logout or deletion suppressed the key's item of the queued resync batch. */
-    public synchronized void supersedeLinked(long seqId, ParkedKey key) {
-        Map<ParkedKey, List<Ref>> keys = linked.get(seqId);
-        List<Ref> refs = keys == null ? null : keys.remove(normalized(key));
-        if (refs != null) {
-            settle(refs, null, false);
-        }
-        if (keys != null && keys.isEmpty()) {
-            linked.remove(seqId);
-        }
-    }
-
-    /** The delivery of the queued batch ended: the parked obligations it carried take its outcome, failed for the reason unless it is null, and retryable as it is. */
-    public synchronized void ended(long seqId, String reason, boolean retry) {
-        Map<ParkedKey, List<Ref>> keys = linked.remove(seqId);
-        if (keys != null) {
-            settle(keys.values().stream().flatMap(List::stream).toList(), reason, retry);
-        }
-    }
-
-    /**
-     * The resync request for the keys ended: an obligation that no resync batch took is failed, as the source sent no current state for it, or the request
-     * was given up (R-RSY-9, R-SPI-113).
-     */
-    public synchronized void answered(ClusterName cluster, Collection<ParkedKey> keys) {
-        List<Ref> failed = new ArrayList<>();
-        for (ParkedKey key : keys) {
-            List<Ref> refs = expected.get(cluster).remove(normalized(key));
-            if (refs != null) {
-                failed.addAll(refs);
-            }
-        }
-        settle(failed, "no resync", false);
-    }
-
-    /** The parked key was lost before a resync could ask for it. */
-    public synchronized void lostKey(ClusterName cluster, ParkedKey key) {
-        List<Ref> refs = parked.get(cluster).remove(normalized(key));
-        if (refs != null) {
-            settle(refs, "parked key lost", true);
-        }
-    }
-
-    /** The cluster's parked keys were lost or purged: the obligations still waiting for their resync request fail. */
-    public synchronized void lostKeys(ClusterName cluster) {
-        List<Ref> refs = new ArrayList<>();
-        parked.get(cluster).values().forEach(refs::addAll);
-        expected.get(cluster).values().forEach(refs::addAll);
-        parked.get(cluster).clear();
-        expected.get(cluster).clear();
-        settle(refs, "parked key lost", true);
-    }
-
     /** The target's queue was purged: its attempts are forgotten without an outcome, as purge is not supersession (R-DLV-30). */
     public synchronized void abandon(ClusterName target) {
         forget(key -> key.source() == target.peer());
@@ -412,23 +289,6 @@ public final class OutcomeLedger {
                 slotListeners.forEach(listener -> listener.accept(target));
             }
         }
-        Predicate<Ref> abandoned = ref -> which.test(ref.attempt());
-        for (ClusterName cluster : ClusterName.values()) {
-            removeRefs(parked.get(cluster), abandoned);
-            removeRefs(expected.get(cluster), abandoned);
-        }
-        for (Iterator<Map<ParkedKey, List<Ref>>> it = linked.values().iterator(); it.hasNext();) {
-            Map<ParkedKey, List<Ref>> keys = it.next();
-            removeRefs(keys, abandoned);
-            if (keys.isEmpty()) {
-                it.remove();
-            }
-        }
-    }
-
-    private static void removeRefs(Map<ParkedKey, List<Ref>> keys, Predicate<Ref> which) {
-        keys.values().forEach(refs -> refs.removeIf(which));
-        keys.values().removeIf(List::isEmpty);
     }
 
     /**
@@ -521,14 +381,12 @@ public final class OutcomeLedger {
 
     /**
      * Whether nothing of the source is left: no attempt still tracked, no outcome waiting for or on its callback, in the window, in the reserve or
-     * without a slot, and no parked obligation waiting for its resync (R-ING-11).
+     * without a slot (R-ING-11).
      */
     public synchronized boolean idle(ClusterName source) {
         Predicate<AttemptKey> own = key -> key.source() == source;
         return slots.get(source).isEmpty() && unslotted.get(source).isEmpty() && attempts.keySet().stream().noneMatch(own)
-                && waiting.keySet().stream().noneMatch(own) && sending.keySet().stream().noneMatch(own) && reserve.stream().noneMatch(own)
-                && parked.get(source).isEmpty() && expected.get(source).isEmpty()
-                && linked.values().stream().flatMap(byKey -> byKey.values().stream()).flatMap(List::stream).noneMatch(ref -> own.test(ref.attempt()));
+                && waiting.keySet().stream().noneMatch(own) && sending.keySet().stream().noneMatch(own) && reserve.stream().noneMatch(own);
     }
 
     /** The source's slots in use, for the status and tests. */

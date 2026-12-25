@@ -198,7 +198,7 @@ class FederatedUsersIT {
                 "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
         assertEquals(204, apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(leftover), null,
-                List.of(stale, session), null, null)).statusCode());
+                List.of(stale, session), null)).statusCode());
         assertEquals("Stale", green.admin().get(path).path("firstName").asText(), "the stale attribute on GREEN");
         assertNotNull(session(green, userId, leftover), "the session that BLUE does not have");
 
@@ -337,7 +337,7 @@ class FederatedUsersIT {
         String stalePath = REALM_PATH + "/users/" + stale.id();
         apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(stale.id()), List.of(), null,
                 List.of(new UserUpsert(stale.id(), null, null, null, "Stale", null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                        null, null, null)), null, null));
+                        null, null, null)), null));
         assertEquals("Stale", green.admin().get(stalePath).get("firstName").asText());
         String password = "pw-" + UUID.randomUUID();
         green.pause();
@@ -404,7 +404,7 @@ class FederatedUsersIT {
         byte[] other = new byte[32];
         new java.security.SecureRandom().nextBytes(other);
         String otherKey = java.util.Base64.getEncoder().encodeToString(other);
-        SwitchyardBatch foreign = Sealing.batch(otherKey, SharedEnvironment.epoch(), ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
+        SwitchyardBatch foreign = Sealing.batch(otherKey, SharedEnvironment.epoch(), ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null);
 
         HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), foreign);
         assertEquals(422, response.statusCode(), response.body());
@@ -412,13 +412,13 @@ class FederatedUsersIT {
         Await.until(SharedEnvironment.TIMEOUT, "the ERROR line with the batch and its key ID", () -> green.logs().lines()
                 .anyMatch(l -> l.contains("ERROR") && l.contains(foreign.batchId().toString()) && l.contains(foreign.keyId())));
 
-        SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
+        SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null);
         SwitchyardItem moved = sealed.items().get(1);
         List<SwitchyardItem> tampered = List.of(sealed.items().get(0),
                 new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body(), moved.obligationId(),
                         moved.groupId()));
         SwitchyardBatch movedBatch = new SwitchyardBatch(sealed.schemaVersion(), sealed.batchId(), sealed.sourceCluster(), sealed.sourceVersion(),
-                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null,
+                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null,
                 sealed.recordingEpoch(), sealed.attemptId());
         response = apply(green, environment.secrets().switchyardSecret(), movedBatch);
         assertEquals(422, response.statusCode(), response.body());

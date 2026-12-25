@@ -29,18 +29,7 @@ import org.keycloak.switchyard.spi.capture.Resync;
 
 class ResyncResourceTest {
 
-    private static final byte[] FLAGGED = "{\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u2\"}],\"outbox\":true}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] UNFLAGGED = "{\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u2\"}]}".getBytes(StandardCharsets.UTF_8);
-
-    // R-RSY-11 is withdrawn: the flag the controller set for an outbox write is ignored, and the resync is sent
-    @Test
-    void anOutboxFlagIsIgnoredAndTheResyncSent() {
-        Resync.Outcome flagged = ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, FLAGGED, true);
-
-        assertEquals(503, flagged.status());
-        assertTrue(flagged.body().contains("\"locked\""), flagged.body());
-        assertEquals(flagged, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, UNFLAGGED, true));
-    }
 
     // R-RSY-1, R-RSY-4, D-383: the administrator's resync records its entries and answers with their number; a refused request records nothing
     @Test
@@ -51,7 +40,7 @@ class ResyncResourceTest {
             return 3;
         };
 
-        Resync.Outcome outcome = ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, UNFLAGGED, false, recording);
+        Resync.Outcome outcome = ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, UNFLAGGED, recording);
 
         assertEquals(202, outcome.status());
         assertEquals("{\"recorded\":3}", outcome.body());
@@ -59,15 +48,15 @@ class ResyncResourceTest {
 
         byte[] tooMany = ("{\"users\":[" + IntStream.range(0, 101).mapToObj(i -> "\"u" + i + "\"").collect(Collectors.joining(",")) + "]}")
                 .getBytes(StandardCharsets.UTF_8);
-        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, tooMany, false, recording).status());
-        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, "{\"users\":[]}".getBytes(StandardCharsets.UTF_8), false,
+        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, tooMany, recording).status());
+        assertEquals(400, ResyncResource.outcome(null, realm(), Optional.of(dispatcher()), 100, "{\"users\":[]}".getBytes(StandardCharsets.UTF_8),
                 recording).status());
         Dispatcher sleeping = dispatcher();
         CaptureStates.sleeping(sleeping);
-        Resync.Outcome refused = ResyncResource.outcome(null, realm(), Optional.of(sleeping), 100, UNFLAGGED, false, recording);
+        Resync.Outcome refused = ResyncResource.outcome(null, realm(), Optional.of(sleeping), 100, UNFLAGGED, recording);
         assertEquals(409, refused.status());
         assertTrue(refused.body().contains("\"sleeping\""), refused.body());
-        assertEquals(503, ResyncResource.outcome(null, realm(), Optional.empty(), 100, UNFLAGGED, false, recording).status());
+        assertEquals(503, ResyncResource.outcome(null, realm(), Optional.empty(), 100, UNFLAGGED, recording).status());
         assertEquals(1, recorded.size(), "only the accepted request records");
     }
 

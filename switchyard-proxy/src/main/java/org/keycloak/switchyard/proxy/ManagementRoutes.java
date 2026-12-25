@@ -70,7 +70,6 @@ import org.keycloak.switchyard.proxy.ingestion.NodeReplies;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
 import org.keycloak.switchyard.proxy.ingestion.RouteHandover;
-import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
@@ -165,9 +164,6 @@ public class ManagementRoutes {
 
     @Inject
     WriteGate writeGate;
-
-    @Inject
-    ParkedKeyResync parkedKeyResync;
 
     @Inject
     CaptureOperations captureOperations;
@@ -286,14 +282,7 @@ public class ManagementRoutes {
         if (batch.userIds() == null) {
             // R-WIRE-1: an absent list means none
             batch = new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(),
-                    batch.realm(), batch.createdAt(), List.of(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(),
-                    batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
-        }
-        // R-RSY-3: only the resync of parked keys still sends a flagged batch; an administrator's resync is recorded like any change (D-383)
-        if (Boolean.TRUE.equals(batch.resync()) && !parkedKeyResync.running(batch.sourceCluster())) {
-            refuse(ctx, 409, StatusCode.RESYNC_WRONG_MODE, "a resync batch from " + batch.sourceCluster() + " is accepted only while the controller resyncs its parked keys",
-                    "nothing, if the resync of its parked keys has ended; otherwise check that " + batch.sourceCluster() + " runs the Switchyard release of the controller");
-            return;
+                    batch.realm(), batch.createdAt(), List.of(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.unguarded(), batch.recordingEpoch(), batch.attemptId());
         }
         versions.record(batch.sourceCluster(), ctx.request()::getHeader);
         String extensionVersion = ctx.request().getHeader(WireHeaders.SWITCHYARD_VERSION);
@@ -309,10 +298,6 @@ public class ManagementRoutes {
                 ctx.request().getHeader(WireHeaders.QUEUE_ID));
         ClusterName source = batch.sourceCluster();
         ingestion.admit(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader), admission).onSuccess(response -> {
-            if (response == null) {
-                ctx.response().setStatusCode(204).end();
-                return;
-            }
             try {
                 ctx.response().setStatusCode(202)
                         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -323,6 +308,9 @@ public class ManagementRoutes {
         }).onFailure(e -> {
             if (e instanceof Ingestion.AdmissionRefusedException refused) {
                 refuseAdmission(ctx, source, refused);
+            } else if (e instanceof Ingestion.BehindSpillException) {
+                refuse(ctx, 503, StatusCode.BEHIND_SPILL, e.getMessage(),
+                        "nothing; the source's outbox keeps the batch and sends it again with the backoff of any failure, and the controller accepts it once the cluster has caught up");
             } else if (e instanceof Ingestion.QueueFullException) {
                 refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue; the source's outbox keeps the batch and sends it again");
             } else {
@@ -356,7 +344,7 @@ public class ManagementRoutes {
                             .toList(),
                     nodeReports.summary(cluster),
                     new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
-                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.spillFault()),
+                            stats.spillFault()),
                     directSends(cluster)));
         }
         var advice = advice(state, Instant.now());
@@ -395,7 +383,7 @@ public class ManagementRoutes {
         var batched = blocking.stream().filter(c -> c.code() == StatusCode.SESSIONS_IN_BATCHES).map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster),
+                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), clockOff.contains(cluster),
                     backlogTooLarge(cluster), batched.contains(cluster)));
         }
         var steps = Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view(), epochProof.cloneReady(), cutoverRun.closingUnsettled(state, now)));
@@ -424,7 +412,7 @@ public class ManagementRoutes {
                 overall = verdict.level();
             }
             clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
-                    nodeReports.summary(cluster), parkedKeyResync.running(cluster),
+                    nodeReports.summary(cluster),
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
                             OutboxStatus.of(observed), nodeReports.directTotals(cluster), nodeReports.progress(cluster))));
         }
@@ -747,7 +735,7 @@ public class ManagementRoutes {
         }
         Preflight.Result preflightResult = checksCutover ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
-                c -> CutoverCheck.spillRefusal(store.stats(c), parkedKeyResync.running(c)), c -> !force && backlogTooLarge(c));
+                c -> CutoverCheck.spillRefusal(store.stats(c)), c -> !force && backlogTooLarge(c));
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
@@ -768,9 +756,8 @@ public class ManagementRoutes {
                         "inspect the controller's log, correct the cause, then restart the controller and follow its shutdown line, then request again");
                 case BACKLOG_SPILLED -> {
                     TargetStats spilled = store.stats(cluster);
-                    refusal.conflict(StatusCode.BACKLOG_SPILLED, "cluster " + cluster + " has " + spilled.spilledBatches() + " spilled batches and " + spilled.parkedKeys()
-                            + " parked keys" + (parkedKeyResync.running(cluster) ? ", and a resync of them is in progress" : ""),
-                            "wait until the status shows no spill, no parked keys and no resync running for " + cluster + ", then request again");
+                    refusal.conflict(StatusCode.BACKLOG_SPILLED, "cluster " + cluster + " has " + spilled.spilledBatches() + " spilled batches",
+                            "wait until the status shows no spill for " + cluster + ", then request again");
                 }
                 case BACKLOG_TOO_LARGE -> refusal.conflict(StatusCode.BACKLOG_TOO_LARGE, backlogReason(cluster, reportedOutstanding(cluster)), BACKLOG_NEXT);
                 case ROUTE_NOT_PROXY -> refusal.conflict(StatusCode.ROUTE_NOT_PROXY, "the capture record of cluster " + cluster + " names the route "
@@ -1520,17 +1507,17 @@ public class ManagementRoutes {
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
-        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d parked keys dropped, %d failed batches cleared", caller, target, purged.count(),
-                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.parkedKeys(), purged.failedBatches());
+        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d failed batches cleared", caller, target, purged.count(),
+                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.failedBatches());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.parkedKeys(), purged.failedBatches())));
+                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.failedBatches())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
-    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long parkedKeys, long failedBatches) {
+    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long failedBatches) {
     }
 
     record ClearFailedResponse(ClusterName target, long cleared) {

@@ -82,7 +82,6 @@ class ReceiptGateTest {
         assertRefused(batch(EPOCH, item("o1", group)), "no clone-ready marker");
         mark();
         assertRefused(batch(OTHER_EPOCH, item("o1", group)), "records epoch " + EPOCH);
-        assertRefused(resync(OTHER_EPOCH), "records epoch " + EPOCH);
         assertEquals(0, receipts());
     }
 
@@ -102,13 +101,6 @@ class ReceiptGateTest {
         assertEquals(Set.of(), inTransaction(em -> GATE.admit(em, "other-realm", batch(EPOCH, item("o1", group)))));
         assertEquals(Set.of(), admit(batch(ClusterName.GREEN, EPOCH, item("o1", group))));
         assertEquals(5, receipts());
-    }
-
-    @Test
-    void anAdministrativeResyncInTheEpochHasNoReceipts() {
-        recording();
-        assertEquals(Set.of(), admit(resync(EPOCH)));
-        assertEquals(0, receipts());
     }
 
     @Test
@@ -196,12 +188,7 @@ class ReceiptGateTest {
 
     private static SwitchyardBatch batch(ClusterName source, String epoch, SwitchyardItem... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.8.3", "key", "realm", 1L, List.of(), List.of(),
-                null, new ArrayList<>(List.of(items)), null, null, epoch, UUID.randomUUID());
-    }
-
-    private static SwitchyardBatch resync(String epoch) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.8.3", "key", "realm", 1L, List.of(),
-                List.of(), null, List.of(new SwitchyardItem("USER_UPSERT", null, null, null, null, null)), true, null, epoch, UUID.randomUUID());
+                null, new ArrayList<>(List.of(items)), null, epoch, UUID.randomUUID());
     }
 
     private <T> T inTransaction(Function<EntityManager, T> work) {

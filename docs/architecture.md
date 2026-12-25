@@ -179,7 +179,7 @@ What the operator does by hand is to handle a [dead letter](#dead-letters) of th
 | The [hold](#the-hold) | Proxy | `switchyard.hold.timeout`, `2s` by default, and a limit on held requests | The proxy forwards the request. | The request may find the old state, for example a refresh that fails or a session that still works once after its sign-out. | Automatically, once the batch is delivered; a user whose refresh failed signs in again. |
 | Delivery retries | Controller | `switchyard.delivery.max-retry-time`, `5m` by default, while the cluster is ready | The controller marks the batch failed, lists it in the status, delivers the later batches of the same users, and reports the failure to the source, whose outbox keeps the change as a dead letter. | The other cluster misses the change until the dead letter is requeued; a switch that leaves the source waits for it. | By the operator, who fixes the cause and requeues the dead letter, or by the next change of the same user or session. |
 | The queue | Controller | `switchyard.queue.max-size` per cluster, and a window of attempts per source whose outcome the controller has not reported yet | The controller answers `503`, and the source's outbox sends the batch again with backoff. | The change arrives late. | Automatically, by the outbox. |
-| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late, an administrator's resync and the parked keys' changes included. <!-- L-4 --> | Automatically, by the outboxes, see [After a controller restart](operations.md#after-a-controller-restart). |
+| The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost; a graceful stop logs per cluster the counts of its batches, a crash logs nothing. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late, an administrator's resync included. <!-- L-4 --> | Automatically, by the outboxes, see [After a controller restart](operations.md#after-a-controller-restart). |
 | The entry step of a switch | Controller | 10 seconds for the queue of the drained-to cluster, for the nodes' handover to the proxy route on the direct route, and for the controller's queue to accept each source's [cut](#the-cut-of-a-switch); `switchyard.drain.max-backlog` for the size of an outbox | The controller refuses the switch and keeps its mode and the route. | The switch waits; no user notices. | By the operator, who requests the switch again. |
 | The closing step's check of the drained-from cluster | Controller | None: neither `force` nor the drain's deadline ends it | The switch waits in its closing step until the controller's queue has accepted the drained-from cluster's [cut](#the-cut-of-a-switch). | The switch takes longer; users are served by the drained-to cluster. | By the operator, who fixes a failing delivery and requeues its dead letters, or returns to the mode the switch came from. |
 | A sign-out while draining | Controller | None | The controller sends the sign-out back to the cluster it came from, after the batches queued there. | A session that the user started on that cluster at the same moment is removed too. | By the user, who signs in again; this errs on the side of security. |
@@ -264,7 +264,7 @@ Each group is rescheduled only if nothing changed it since it was read, and keep
 ### Receipts at the target
 
 The target inserts a receipt for each obligation in the transaction that applies it, and skips the items whose receipt exists already, so a group that arrives twice, for example after a lost answer, is applied once. <!-- R-APL-38 -->
-The batches of the controller's resync of parked keys carry no obligations and get no receipts; an administrator's resync records ordinary obligations, which do. <!-- D-383 -->
+An administrator's resync records ordinary obligations, which get receipts as any other. <!-- D-383 -->
 
 ### Dead letters
 
@@ -392,7 +392,7 @@ Each item of a batch travels as its type, a few clear fields, a nonce and an enc
 The body holds all of the item's fields, encrypted with AES-256-GCM under a key that both clusters share and the proxy never holds; the key ID in the batch header names it.
 
 The clear fields are what the proxy needs: the user ID, a session's ID, its offline flag and its clients, a revoked grant's client, the hash and expiry of a single-use key, the ID and expiry of a revoked token, and the ID, type and time of a stored event.
-With them, the proxy orders, holds and drops items, and logs each batch it discards with the resync request that heals it, without reading a body.
+With them, the proxy orders, holds and drops items, and logs each batch it discards with its outbox entries on the cluster that recorded it, without reading a body.
 
 The authenticated data of each body is the batch's schema version, key ID, realm, source version and recording epoch, with the item's type, obligation ID, group ID and clear fields.
 So the other cluster rejects an item whose body or clear fields were changed, or that was moved to a batch of another realm or key, and it compares the decrypted fields with the clear ones.
@@ -486,7 +486,7 @@ The controller keeps its mode, the desired capture state, the chosen route and k
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted controller retains the mode the operator last chose.
 The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
 The [spill](#the-spill-of-the-queue) only saves memory: the controller empties its files when it starts, so a restart still loses the queue.
-Each start begins a new incarnation of the queues, and the sources send again every change that the lost queue held, as their outboxes keep it until its outcome, see [Outcomes and queue incarnations](#outcomes-and-queue-incarnations); only a resync that an administrator requested and the parked keys are lost. <!-- L-4 -->
+Each start begins a new incarnation of the queues, and the sources send again every change that the lost queue held, as their outboxes keep it until its outcome, see [Outcomes and queue incarnations](#outcomes-and-queue-incarnations), an administrator's resync included. <!-- L-4 -->
 With the [direct route](#the-direct-route) in a steady mode, the nodes send nothing to the controller, so its queue stays empty, and a restart loses no change.
 
 ## The indexes of the queue
@@ -539,22 +539,22 @@ The key is random, generated when the controller starts and kept only in its mem
 The whole header is the associated data, so a record cannot be swapped for another, and a changed size or time fails the authentication.
 The items' bodies are encrypted end to end already; the second encryption covers the fields in clear, such as the user and session IDs.
 A record that cannot be read, decrypted or parsed latches a fault on the target's queue: the controller stops delivering to that target, keeps its batches and its spill files, still accepts batches up to the queue's limit, and shows the fault in the status until it restarts. <!-- R-PRX-80 -->
-A refused or failed write to the spill, a lost parked key and a refused parking return their attempts to the source for another send, while an expired or failed delivery makes them [dead letters](#dead-letters) at the source.
+A refused or failed write to the spill returns its attempts to the source for another send, while an expired or failed delivery makes them [dead letters](#dead-letters) at the source.
 
 ### Behind its spill
 
 A cluster is behind its spill from its first spilled batch until it has taken the last one, which the store tells from the last spilled `seqId` and the first one still open. <!-- D-226 -->
 Until then, the cluster's database lacks changes of the serving cluster, so a snapshot that it sends, read from that database, may undo a newer change waiting in its spill.
-The controller therefore splits what a cluster behind its spill sends, by the [kind of each item](#kinds-of-items): <!-- D-221 -->
+While the controller routes no traffic to such a cluster, it decides on each batch from it by the [kind of each item](#kinds-of-items): <!-- R-PRX-164 -->
 
-- terminal and append-only items go to the serving cluster as usual;
-- sign-outs, revoked grants, used single-use records and deleted users also go back to the cluster that sent them, behind its spill, as while draining;
-- state snapshots go nowhere: the controller parks their keys, the realm with the user ID or the session ID, in an encrypted key file `keys-<cluster>.dat` in the spill directory;
-- changed single-use records are dropped, as their keys reach the controller only hashed and cannot be resynced.
+- a batch of terminal and append-only items only goes to the serving cluster as usual, and its sign-outs, revoked grants, used single-use records and deleted users also go back to the cluster that sent them, behind its spill, as while draining;
+- a batch that holds a state snapshot, a new or changed single-use record or an item type that the controller does not know is refused whole with `503` and the code `BEHIND_SPILL`, before anything changes.
 
-Once the cluster has caught up, the controller reads the parked keys in order and asks the cluster's extension to resync them, per realm, one request of at most 100 keys at a time, through the extension's resync endpoint, with the shared secret. <!-- D-227 D-228 -->
-The extension reads the current state under the race guard, as the outbox does when it sends a recorded change, and sends it as ordinary batches for the other cluster.
-A cutover waits until no cluster spills, has parked keys or runs their resync.
+The source's outbox keeps a refused batch and sends it again with the backoff of any failure. <!-- R-SPI-120 -->
+Its nodes count the controller as not ready until it answers a batch without that code, so the wait does not count towards the outbox's retry time.
+Once the cluster has caught up, the send reads the current state, which then holds the changes of both clusters, as for any recorded change.
+A single-use record's put and removal are sealed, so the outbox keeps their order: it sends no group of a single-use key while an earlier group of the same key is pending, reserved or in flight, and never both in one request. <!-- R-SPI-121 -->
+A cutover waits until no cluster spills.
 
 ## Routing
 

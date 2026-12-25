@@ -276,17 +276,17 @@ class DeliveryTest {
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "my realm", 1L, List.of(user),
-                List.of(label), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null, null);
+                List.of(label), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null);
     }
 
     private Future<IngestResponse> toGreen(String user, String label, String session) {
         return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
-                1L, List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null, null), 100);
+                1L, List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null), 100);
     }
 
     private Future<IngestResponse> toGreenWithKey(String user, String label, String hash) {
         return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
-                1L, List.of(user), List.of(), List.of(hash), List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null, null), 100);
+                1L, List.of(user), List.of(), List.of(hash), List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY, null, null)), null, null, null), 100);
     }
 
     private Future<IngestResponse> toGreen(String user, String label) {
@@ -345,7 +345,7 @@ class DeliveryTest {
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm", 1L,
                 List.of("secret-user"), List.of("secret-session"), null,
-                List.of(SwitchyardItem.of(new SessionLogout("secret-session", "secret-user"), NONCE, BODY, null, null), SwitchyardItem.of(new SessionLogout("s2", "secret-user"), NONCE, BODY, null, null)), null, Boolean.TRUE, null, null);
+                List.of(SwitchyardItem.of(new SessionLogout("secret-session", "secret-user"), NONCE, BODY, null, null), SwitchyardItem.of(new SessionLogout("s2", "secret-user"), NONCE, BODY, null, null)), Boolean.TRUE, null, null);
 
         IngestResponse response = get(ingestion.ingest(batch, 100, caller()));
 
@@ -612,7 +612,7 @@ class DeliveryTest {
         greenStub.auto = label -> 422;
         assertEquals(DeliveryOutcome.FAILED, get(ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
                 "0123456789abcdef", "my realm", 1L, List.of("the-user"), List.of("the-session"), null,
-                List.of(SwitchyardItem.of(new SessionLogout("the-session", "the-user"), NONCE, BODY, "entry-1", UUID.randomUUID())), null, null, null, null), 100))
+                List.of(SwitchyardItem.of(new SessionLogout("the-session", "the-user"), NONCE, BODY, "entry-1", UUID.randomUUID())), null, null, null), 100))
                 .outcome());
 
         // R-LOG-13: the reason and the source's outbox entries, without a resync body or the IDs of users and sessions

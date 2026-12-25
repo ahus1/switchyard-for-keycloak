@@ -4,7 +4,6 @@ package org.keycloak.switchyard.spi.capture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -71,7 +70,6 @@ class DispatcherTest {
     private static final PatternFormatter MESSAGE = new PatternFormatter("%p %s");
 
     private static final String SECRET = "the-switchyard-secret";
-    private static final String BODY = "{\"secretData\":\"the-password-hash\"}";
     private static final List<SwitchyardPayload> PAYLOADS = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true),
             new SessionLogout("s1", "u1"), new SessionLogout("s2", null), new TokenRevoke("t1", 7L));
     private static final List<SwitchyardItem> ITEMS = PAYLOADS.stream().map(payload -> SwitchyardItem.of(payload, null, null, null, null)).toList();
@@ -197,7 +195,7 @@ class DispatcherTest {
     }
 
     private static final SwitchyardBatch BATCH = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-            "key", "realm", 1L, List.of("u1"), List.of("s1"), List.of(), ITEMS, null, null, "epoch-1", UUID.randomUUID());
+            "key", "realm", 1L, List.of("u1"), List.of("s1"), List.of(), ITEMS, null, "epoch-1", UUID.randomUUID());
 
     private static GroupDispatch.Answer send(Dispatcher dispatcher, GroupDispatch.Origin origin, long timeoutMillis) {
         return dispatcher.attempt(origin, dispatcher.capture().route(), BATCH, System.currentTimeMillis() + 5_000, timeoutMillis, null);
@@ -327,27 +325,6 @@ class DispatcherTest {
         assertTrue(proxyRequests.isEmpty());
     }
 
-    @Test
-    void directResyncUsesTheApplyEndpointAndDoesNotFallBack() throws IOException, InterruptedException {
-        Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
-
-        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8), null);
-
-        assertEquals(1, peerRequests.size());
-        assertEquals("/realms/realm/switchyard/apply", peerRequests.getFirst().path());
-        assertTrue(Long.parseLong(peerRequests.getFirst().applyBy()) > System.currentTimeMillis());
-        assertTrue(proxyRequests.isEmpty());
-    }
-
-    // R-SPI-111: a resync on the proxy route carries Accept-By as well
-    @Test
-    void proxyResyncCarriesAcceptBy() throws IOException, InterruptedException {
-        dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2)).resync("realm", BODY.getBytes(StandardCharsets.UTF_8), null);
-
-        assertNull(proxyRequests.getFirst().applyBy());
-        assertTrue(Long.parseLong(proxyRequests.getFirst().acceptBy()) > System.currentTimeMillis());
-    }
-
     /** R-SPI-115: a proxy send names its expected queue, and the controller's refusal names the current one. */
     @Test
     void proxySendsCarryTheExpectedQueueAndARefusalNamesTheCurrentOne() throws IOException, InterruptedException {
@@ -355,33 +332,60 @@ class DispatcherTest {
         proxyStatus.set(409);
         proxyResponseBody = "{\"queueId\":\"queue-2\"}";
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "key",
-                "realm", 1L, List.of(), null, null, List.of(), null, null, null, null);
+                "realm", 1L, List.of(), null, null, List.of(), null, null, null);
 
         GroupDispatch.Answer answer = dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, "queue-1");
-        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8), "queue-1");
 
         assertEquals(409, answer.status());
         assertEquals("queue-2", answer.queueId());
-        assertEquals(List.of("queue-1", "queue-1"), proxyRequests.stream().map(Seen::queueId).toList());
+        assertEquals(List.of("queue-1"), proxyRequests.stream().map(Seen::queueId).toList());
+    }
+
+    /** R-SPI-120: while the controller refuses batches because the cluster is behind its spill, no retry time is charged. */
+    @Test
+    void aRefusalBehindTheSpillKeepsTheControllerNotReadyUntilABatchIsAnsweredOtherwise() throws Exception {
+        Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "key",
+                "realm", 1L, List.of(), null, null, List.of(), null, null, null);
+        proxyStatus.set(503);
+        proxyResponseBody = "{\"code\":\"QUEUE_FULL\"}";
+        dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
+        long readySince = dispatcher.readySince(CaptureRoute.PROXY);
+        Thread.sleep(20);
+        assertEquals(readySince, dispatcher.readySince(CaptureRoute.PROXY), "a full queue charges the retry time");
+
+        proxyResponseBody = "{\"code\":\"BEHIND_SPILL\"}";
+        GroupDispatch.Answer refused = dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
+        Thread.sleep(20);
+        long before = System.currentTimeMillis();
+        assertEquals(503, refused.status());
+        assertTrue(dispatcher.readySince(CaptureRoute.PROXY) >= before, "a cluster behind its spill is not charged");
+
+        proxyStatus.set(202);
+        proxyResponseBody = "{\"seqId\":1,\"outcome\":\"queued\",\"queueId\":\"q\"}";
+        long answered = System.currentTimeMillis();
+        dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
+        long accepted = dispatcher.readySince(CaptureRoute.PROXY);
+        assertTrue(accepted >= answered, "the time behind the spill is not charged afterwards either");
+        Thread.sleep(20);
+        assertEquals(accepted, dispatcher.readySince(CaptureRoute.PROXY), "ready again once a batch is answered without the code");
     }
 
     @Test
     void directAttemptsCountAllOriginsAndOutcomesWithoutMetrics() throws Exception {
         Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
-        byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         DirectSendCounts first = dispatcher.directSends();
 
         for (int status : List.of(204, 422)) {
             peerStatus.set(status);
             send(dispatcher);
             send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-            dispatcher.resync("realm", body, null);
         }
         DirectSendCounts second = dispatcher.directSends();
 
         assertEquals(first.incarnation(), second.incarnation());
         assertTrue(second.sequence() > first.sequence());
-        for (Origin origin : Origin.values()) {
+        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
             assertEquals(0, attempts(first, origin, Outcome.ACKNOWLEDGED));
             assertEquals(1, attempts(second, origin, Outcome.ACKNOWLEDGED));
             assertEquals(1, attempts(second, origin, Outcome.REJECTED));
@@ -391,7 +395,6 @@ class DispatcherTest {
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.PROXY, null, null, null, null));
         send(dispatcher);
         send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-        dispatcher.resync("realm", body, null);
         assertEquals(second.counts(), dispatcher.directSends().counts());
     }
 
@@ -399,12 +402,10 @@ class DispatcherTest {
     void directAttemptsDistinguishTimeoutAndConnectionFailure() throws Exception {
         peerDelayMillis = 1_000;
         Dispatcher slow = dispatcher(CaptureRoute.DIRECT, Duration.ofMillis(100));
-        byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         send(slow);
         send(slow, GroupDispatch.Origin.RELAY, 100);
-        assertThrows(IOException.class, () -> slow.resync("realm", body, null));
         DirectSendCounts timedOut = slow.directSends();
-        for (Origin origin : Origin.values()) {
+        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
             assertEquals(1, attempts(timedOut, origin, Outcome.TIMEOUT), origin.toString());
         }
 
@@ -416,9 +417,8 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW);
         send(refused);
         send(refused, GroupDispatch.Origin.RELAY, 1_000);
-        assertThrows(IOException.class, () -> refused.resync("realm", body, null));
         DirectSendCounts failed = refused.directSends();
-        for (Origin origin : Origin.values()) {
+        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
             assertEquals(1, attempts(failed, origin, Outcome.FAILURE), origin.toString());
         }
     }
@@ -444,12 +444,10 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
                 null, SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW));
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, null, null, null, null));
-        byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
         send(dispatcher);
         send(dispatcher, GroupDispatch.Origin.RELAY, 2_000);
-        assertThrows(IOException.class, () -> dispatcher.resync("realm", body, null));
         DirectSendCounts counts = dispatcher.directSends();
-        for (Origin origin : Origin.values()) {
+        for (Origin origin : List.of(Origin.LIVE, Origin.OUTBOX_RELAY)) {
             assertEquals(1, attempts(counts, origin, Outcome.FAILURE), origin.toString());
         }
     }

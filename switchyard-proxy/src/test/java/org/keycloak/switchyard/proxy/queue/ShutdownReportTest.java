@@ -85,7 +85,7 @@ class ShutdownReportTest {
 
     // R-DLV-9, R-DLV-10
     @Test
-    void reportsOneLinePerTargetWithItsBatchesInMemoryInDeliveryAndSpilledAndItsParkedKeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+    void reportsOneLinePerTargetWithItsBatchesInMemoryInDeliveryAndSpilled(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         var store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
         try {
             var report = new ShutdownReport(store, states());
@@ -95,15 +95,13 @@ class ShutdownReportTest {
                 store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "u" + i), 100, limits, false);
             }
             store.claim(ClusterName.GREEN, 1);
-            store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
-                    new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
 
             List<String> lines = report.discardLines();
 
             assertEquals(1, lines.size());
             assertTrue(lines.getFirst().startsWith("Shutdown discards the queue of GREEN: 3 batches in memory, 1 of them in delivery, and 2 spilled batches, of 500 bytes, seqId 1 to 5, "
                     + "the oldest queued at "), lines.getFirst());
-            assertTrue(lines.getFirst().endsWith(", and 1 parked keys; the clusters keep these changes in their outboxes and send them again to the next controller, "
+            assertTrue(lines.getFirst().endsWith("; the clusters keep these changes in their outboxes and send them again to the next controller, "
                     + "apart from 5 echoes of sign-outs and deletions that GREEN already holds"), lines.getFirst());
         } finally {
             store.close();
@@ -119,17 +117,17 @@ class ShutdownReportTest {
                 List.of("secret-user"), List.of("secret-session"), List.of(SingleUseKeys.hash("secret-key")),
                 List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY, null, null),
                         SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), NONCE, BODY, null, null)),
-                null, null, null, null));
+                null, null, null));
         store.claim(ClusterName.GREEN, 1);
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "secret-realm", 0L,
-                List.of("secret-user"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY, null, null)), null, null, null, null));
+                List.of("secret-user"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("secret-user"), NONCE, BODY, null, null)), null, null, null));
 
         List<String> lines = new ShutdownReport(store, states()).discardLines();
 
         assertEquals(1, lines.size());
         assertTrue(lines.getFirst().startsWith("Shutdown discards the queue of GREEN: 2 batches in memory, 1 of them in delivery, and 0 spilled batches, of "), lines.getFirst());
         assertTrue(lines.getFirst().contains("seqId 1 to 2"), lines.getFirst());
-        assertTrue(lines.getFirst().contains(", and 0 parked keys; the clusters keep these changes"), lines.getFirst());
+        assertTrue(lines.getFirst().contains("; the clusters keep these changes"), lines.getFirst());
         assertFalse(lines.getFirst().contains("secret"), lines.getFirst());
         assertFalse(lines.getFirst().contains(id.toString()), lines.getFirst());
         assertFalse(lines.getFirst().contains("to resync, send"), lines.getFirst());

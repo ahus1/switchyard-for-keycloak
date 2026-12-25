@@ -15,6 +15,7 @@ public final class OwnerKeys {
 
     /** The length of {@code OWNER_ID} and {@code CONTAINER_ID}. */
     static final int MAX_LENGTH = 64;
+    private static final String SINGLE_USE = "single-use:";
 
     private OwnerKeys() {
     }
@@ -38,7 +39,12 @@ public final class OwnerKeys {
 
     /** A single-use key is always hashed, as it can be long and may carry data of the request. */
     public static String singleUse(String key) {
-        return "single-use:" + sha256(key);
+        return SINGLE_USE + sha256(key);
+    }
+
+    /** Whether {@code owner} is a single-use key's, whose groups keep their order (R-SPI-121). */
+    public static boolean isSingleUse(String owner) {
+        return owner != null && owner.startsWith(SINGLE_USE);
     }
 
     static String key(String prefix, String id) {

@@ -714,7 +714,7 @@ class PreflightTest {
 
     private SwitchyardBatch batch() {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "pf-realm", 1L,
-                List.of("pf-user"), List.of("pf-session"), null, List.of(SwitchyardItem.of(new SessionLogout("pf-session", "pf-user"), NONCE, BODY, null, null)), null, null, TestIngest.epoch(decisions), null);
+                List.of("pf-user"), List.of("pf-session"), null, List.of(SwitchyardItem.of(new SessionLogout("pf-session", "pf-user"), NONCE, BODY, null, null)), null, TestIngest.epoch(decisions), null);
     }
 
     private HttpResponse<String> ingest(String switchyardVersion) throws Exception {

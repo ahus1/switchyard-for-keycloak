@@ -292,7 +292,7 @@ class CaptureIT {
         UserUpsert managed = new UserUpsert(userId, username, username + "@acme.example", true, "Managed", "Member", true, System.currentTimeMillis(),
                 null, null, null, null, null, null, List.of(new IdentityProviderLink(IDP, "idp-" + userId, username, null)), null, null,
                 List.of(new OrganizationMembership(ORGANIZATION, "MANAGED")), null, null, null, null);
-        SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(), null, List.of(managed), null, null);
+        SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(), null, List.of(managed), null);
         for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
             assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
             assertEquals("MANAGED", node.admin().get(REALM_PATH + "/organizations/" + organizationId(node) + "/members/" + userId)
@@ -399,7 +399,7 @@ class CaptureIT {
         awaitDelivered();
         UserUpsert consent = new UserUpsert(user.id(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, List.of(new ConsentSnapshot(SwitchyardEnvironment.CLIENT_ID, List.of("profile"))), null, null);
-        SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, List.of(consent), null, null);
+        SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, List.of(consent), null);
         for (KeycloakNode node : List.of(blueNode, greenNode)) {
             assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
         }

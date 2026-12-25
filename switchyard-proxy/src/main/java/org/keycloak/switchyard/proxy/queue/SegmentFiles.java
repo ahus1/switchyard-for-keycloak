@@ -23,8 +23,7 @@ import javax.crypto.Cipher;
 import org.jboss.logging.Logger;
 
 /**
- * The encrypted record files of one target's spill: {@code spill-<target>-<n>.seg}, or for a cluster's parked keys the single file
- * {@code keys-<cluster>.dat} (R-PRX-68, R-PRX-71, D-222, D-225).
+ * The encrypted record files of one target's spill: {@code spill-<target>-<n>.seg} (R-PRX-68, R-PRX-71, D-222, D-225).
  * One writer thread calls {@link #append}, one reader thread uses {@link #reader()}; the two share only the published end, the byte counters and the set of
  * existing segments.
  * <p>
@@ -34,7 +33,6 @@ import org.jboss.logging.Logger;
  * than a whole segment goes into a segment of its own.
  * A failed write truncates the segment to the end of its last complete record (R-PRX-79).
  * The reader deletes a segment once it has read past its end.
- * The key file is the same class with a single segment that never ends: append-only, read from its start, deleted as a whole with {@link #deleteAll()}.
  * A new episode of spilling uses a new instance, as {@code CREATE_NEW} refuses an existing file.
  */
 public final class SegmentFiles {
@@ -46,7 +44,7 @@ public final class SegmentFiles {
     private static final FileAttribute<?> OWNER_ONLY = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
     private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
-    /** What a record's header says: its {@code seqId}, its batch's size and its time of acceptance; key records carry size 0 and the epoch. */
+    /** What a record's header says: its {@code seqId}, its batch's size and its time of acceptance. */
     public record Header(long seqId, long size, Instant acceptedAt) {
     }
 
@@ -122,16 +120,6 @@ public final class SegmentFiles {
             highest = Math.max(highest, segment);
         }
         return highest + 1;
-    }
-
-    /** The single file {@code keys-<cluster>.dat}. */
-    public static SegmentFiles keyFile(Path directory, String cluster, SpillCipher cipher) {
-        return new SegmentFiles(directory, n -> "keys-" + cluster + ".dat", cipher, Long.MAX_VALUE);
-    }
-
-    /** Appends a record without a batch, as the key file's: size 0 and the epoch in the header. */
-    public long append(long seqId, byte[] payload) throws IOException {
-        return append(seqId, 0, Instant.EPOCH, payload);
     }
 
     /**

@@ -26,9 +26,9 @@ class WireContractTest {
 
     /** A batch whose items carry the payloads' types and clear fields with a placeholder body, as the proxy sees them. */
     private static SwitchyardBatch batch(UUID batchId, ClusterName source, String realm, List<String> userIds, List<String> sessionIds,
-            List<String> singleUseKeys, List<SwitchyardPayload> payloads, Boolean resync, Boolean unguarded) {
+            List<String> singleUseKeys, List<SwitchyardPayload> payloads, Boolean unguarded) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, source, "26.6.4", "0123456789abcdef", realm, 1_700_000_000_000L, userIds,
-                sessionIds, singleUseKeys, items(payloads), resync, unguarded, null, null);
+                sessionIds, singleUseKeys, items(payloads), unguarded, null, null);
     }
 
     private static List<SwitchyardItem> items(List<SwitchyardPayload> payloads) {
@@ -69,7 +69,7 @@ class WireContractTest {
                         new UserSessions("u1", List.of("s1"), List.of()),
                         new GrantRevoke("u1", "switchyard-app", true),
                         new UserDelete("u1"));
-        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of("u1"), List.of("s1"), null, payloads, true, null);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of("u1"), List.of("s1"), null, payloads, null);
 
         assertRoundTrip(batch, payloads);
         String json = mapper.writeValueAsString(batch);
@@ -91,7 +91,7 @@ class WireContractTest {
                 List.of(new ConsentSnapshot("consent-app", List.of("profile"))),
                 List.of(new VerifiableCredentialSnapshot("vc1", "scope-1", null, null, null, null)),
                 List.of(new IssuedVerifiableCredentialSnapshot("ivc1", "vc1", "client-uuid", null, 1_600_000_000_003L, 1_600_000_100_000L)));
-        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of(user), List.of(), null, List.of(upsert), null, null);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of(user), List.of(), null, List.of(upsert), null);
 
         assertRoundTrip(batch, List.of(upsert));
         var item = mapper.readTree(mapper.writerFor(SwitchyardPayload.class).writeValueAsString(upsert));
@@ -111,7 +111,7 @@ class WireContractTest {
                         new SingleUseRemove("k1"),
                         new TokenRevoke("t1", 1_700_000_060_000L));
         SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.GREEN, "switchyard", List.of(), List.of(),
-                List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), payloads, null, true);
+                List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), payloads, true);
 
         assertRoundTrip(batch, payloads);
         String json = mapper.writeValueAsString(batch);
@@ -134,7 +134,7 @@ class WireContractTest {
         StoredAdminEvent unknownAdmin = new StoredAdminEvent(new StoredAdminEvent.Event("a2", 3L, null, null, "FUTURE_OPERATION", "FUTURE", null, null,
                 null, null));
         List<SwitchyardPayload> payloads = List.of(event, admin, unknown, unknownAdmin);
-        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of(), null, null, payloads, null, null);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of(), null, null, payloads, null);
 
         assertRoundTrip(batch, payloads);
         String json = mapper.writerFor(SwitchyardPayload.class).writeValueAsString(admin);
@@ -240,7 +240,6 @@ class WireContractTest {
         assertNull(batch.keyId(), "malformed, which the SPI rejects");
         assertNull(batch.sessionIds(), "an absent list, which means none");
         assertNull(batch.singleUseKeys(), "an absent list, which means none");
-        assertNull(batch.resync(), "an absent flag, which means captured from events");
         assertNull(batch.unguarded(), "an absent flag, which means guarded");
         assertNull(batch.items().get(0).clear().offline(), "an online session");
         UserUpsert upsert = (UserUpsert) mapper.readValue("{\"type\":\"USER_UPSERT\",\"userId\":\"u1\",\"username\":\"alice\",\"realmRoles\":[\"r1\"]}",
@@ -323,12 +322,12 @@ class WireContractTest {
     @Test
     void associatedDataIndependentOfJsonOrderAndOfTheBatchIdSourceTimeAndPosition() throws Exception {
         List<SwitchyardPayload> payloads = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true));
-        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of("u1"), List.of("s1"), null, payloads, null, null);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of("u1"), List.of("s1"), null, payloads, null);
         SwitchyardItem item = batch.items().get(1);
         byte[] expected = AssociatedData.of(batch, item);
 
         SwitchyardBatch other = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), ClusterName.GREEN, batch.sourceVersion(), batch.keyId(),
-                batch.realm(), 42L, List.of(), null, null, List.of(item), Boolean.TRUE, Boolean.TRUE, null, null);
+                batch.realm(), 42L, List.of(), null, null, List.of(item), Boolean.TRUE, null, null);
         assertArrayEquals(expected, AssociatedData.of(other, other.items().get(0)), "another batch ID, source, time, position");
 
         String reordered = """
@@ -354,9 +353,9 @@ class WireContractTest {
 
     private static final String EPOCH = "6f1c1b5e-0c53-4c0e-9a55-2d8a4f7f9a10";
 
-    private static SwitchyardBatch protectedBatch(String epoch, UUID attemptId, Boolean resync, SwitchyardItem... items) {
+    private static SwitchyardBatch protectedBatch(String epoch, UUID attemptId, SwitchyardItem... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "r", 1L, List.of("u1"),
-                null, null, List.of(items), resync, null, epoch, attemptId);
+                null, null, List.of(items), null, epoch, attemptId);
     }
 
     private static SwitchyardItem protectedItem(String obligationId, UUID groupId) {
@@ -368,7 +367,7 @@ class WireContractTest {
     void epochAndObligationsSurviveJsonAndRebatching() throws Exception {
         SwitchyardItem first = protectedItem("o1", UUID.randomUUID());
         SwitchyardItem second = protectedItem("o2", UUID.randomUUID());
-        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), null, first, second);
+        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), first, second);
         assertEquals(batch, mapper.readValue(mapper.writeValueAsString(batch), SwitchyardBatch.class));
 
         UUID newId = UUID.randomUUID();
@@ -386,39 +385,36 @@ class WireContractTest {
     void associatedDataBindsEpochObligationAndGroup() {
         UUID group = UUID.randomUUID();
         SwitchyardItem item = protectedItem("o1", group);
-        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), null, item);
+        SwitchyardBatch batch = protectedBatch(EPOCH, UUID.randomUUID(), item);
         byte[] expected = AssociatedData.of(batch, item);
 
         assertFalse(java.util.Arrays.equals(expected,
-                AssociatedData.of(protectedBatch("1c3b0f0e-7f0a-4a6e-8a53-0f6a6f5c1b22", batch.attemptId(), null, item), item)), "another epoch");
+                AssociatedData.of(protectedBatch("1c3b0f0e-7f0a-4a6e-8a53-0f6a6f5c1b22", batch.attemptId(), item), item)), "another epoch");
         assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem("o2", group))), "another obligation");
         assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem("o1", UUID.randomUUID()))), "another group");
         assertFalse(java.util.Arrays.equals(expected, AssociatedData.of(batch, protectedItem(null, null))), "no IDs");
-        assertArrayEquals(expected, AssociatedData.of(protectedBatch(EPOCH, UUID.randomUUID(), null, item), item), "another attempt");
+        assertArrayEquals(expected, AssociatedData.of(protectedBatch(EPOCH, UUID.randomUUID(), item), item), "another attempt");
     }
 
     @Test
-    void strictValidationAcceptsProtectedAndResyncBatches() {
+    void strictValidationAcceptsProtectedBatches() {
         UUID attempt = UUID.randomUUID();
-        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", UUID.randomUUID()))));
-        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem(null, null))));
-        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, null, null, protectedItem("o1", UUID.randomUUID()))), "an echo");
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, protectedItem("o1", UUID.randomUUID()))));
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, null, protectedItem("o1", UUID.randomUUID()))), "an echo");
     }
 
     @Test
     void strictValidationRejectsMissingOrMisplacedIds() {
         UUID attempt = UUID.randomUUID();
         SwitchyardItem protectedItem = protectedItem("o1", UUID.randomUUID());
-        assertEquals(List.of("missing recordingEpoch"), WireValidation.strict(protectedBatch(null, attempt, null, protectedItem)));
-        assertEquals(List.of("recordingEpoch is not a UUID"), WireValidation.strict(protectedBatch("epoch-1", attempt, null, protectedItem)));
-        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, Boolean.TRUE, protectedItem(null, null))));
-        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null, null)));
-        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem(null, UUID.randomUUID()))).size());
-        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, null, protectedItem("o1", null))).size());
-        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, Boolean.TRUE, protectedItem("o1", null))).size());
-        SwitchyardBatch old = protectedBatch(EPOCH, attempt, null, protectedItem);
+        assertEquals(List.of("missing recordingEpoch"), WireValidation.strict(protectedBatch(null, attempt, protectedItem)));
+        assertEquals(List.of("recordingEpoch is not a UUID"), WireValidation.strict(protectedBatch("epoch-1", attempt, protectedItem)));
+        assertEquals(List.of("missing attemptId"), WireValidation.strict(protectedBatch(EPOCH, null)));
+        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, protectedItem(null, UUID.randomUUID()))).size());
+        assertEquals(1, WireValidation.strict(protectedBatch(EPOCH, attempt, protectedItem("o1", null))).size());
+        SwitchyardBatch old = protectedBatch(EPOCH, attempt, protectedItem);
         assertEquals(1, WireValidation.strict(new SwitchyardBatch(3, old.batchId(), old.sourceCluster(), old.sourceVersion(), old.keyId(), old.realm(),
-                old.createdAt(), old.userIds(), null, null, old.items(), null, null, EPOCH, attempt)).size());
+                old.createdAt(), old.userIds(), null, null, old.items(), null, EPOCH, attempt)).size());
     }
 
     @Test

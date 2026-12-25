@@ -71,14 +71,14 @@ class CutoverCheckTest {
         var captures = Map.of(ClusterName.BLUE, observed(ClusterName.BLUE, CaptureRoute.PROXY, OutboxSummary.EMPTY),
                 ClusterName.GREEN, observed(ClusterName.GREEN, CaptureRoute.PROXY, OutboxSummary.EMPTY));
         TargetStats faulted = stats(new TargetStats.SpillFault("java.io.IOException: bad", Instant.EPOCH, 3), 3);
-        assertEquals(StatusCode.SPILL_FAULT, CutoverCheck.spillRefusal(faulted, false));
-        assertEquals(StatusCode.BACKLOG_SPILLED, CutoverCheck.spillRefusal(stats(null, 3), false));
-        assertNull(CutoverCheck.spillRefusal(stats(null, 0), false));
+        assertEquals(StatusCode.SPILL_FAULT, CutoverCheck.spillRefusal(faulted));
+        assertEquals(StatusCode.BACKLOG_SPILLED, CutoverCheck.spillRefusal(stats(null, 3)));
+        assertNull(CutoverCheck.spillRefusal(stats(null, 0)));
         assertEquals(List.of(new Blocker(StatusCode.SPILL_FAULT, ClusterName.GREEN)), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, captures::get, c -> List.of(),
-                c -> c == ClusterName.GREEN ? CutoverCheck.spillRefusal(faulted, false) : null, c -> false));
+                c -> c == ClusterName.GREEN ? CutoverCheck.spillRefusal(faulted) : null, c -> false));
     }
 
     private static TargetStats stats(TargetStats.SpillFault fault, long spilled) {
-        return new TargetStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, spilled, fault != null, false, fault, 0, 0, 0, Map.of(), null);
+        return new TargetStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, spilled, fault != null, false, fault, Map.of(), null);
     }
 }

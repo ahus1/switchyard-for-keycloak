@@ -527,7 +527,7 @@ class ApplyIT {
     }
 
     private static SwitchyardBatch singleUseFrom(String sourceVersion, SingleUsePut put) {
-        return Sealing.batch(ClusterName.BLUE, sourceVersion, List.of(), List.of(), null, List.of(put), null, null);
+        return Sealing.batch(ClusterName.BLUE, sourceVersion, List.of(), List.of(), null, List.of(put), null);
     }
 
     // The introspection endpoint authenticates the client before it reads the token, so it needs no service account
@@ -770,7 +770,7 @@ class ApplyIT {
 
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
         return Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(items).stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList(), sessionIds(items), null, List.of(items),
-                null, null);
+                null);
     }
 
     private static KeycloakNode node(ClusterName cluster) {

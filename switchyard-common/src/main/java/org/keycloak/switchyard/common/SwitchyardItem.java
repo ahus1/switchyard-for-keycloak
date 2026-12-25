@@ -15,7 +15,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param nonce the 96-bit nonce
  * @param body  the AES-256-GCM ciphertext of the {@link SwitchyardPayload} without the fields that its clear fields repeat (D-123)
  * @param obligationId the item's immutable obligation ID, bound to it by the authenticated data and kept through retries, spill, queue replacement and
- *                  rebatching (R-WIRE-18); absent for an item that protects nothing, as every item of an administrative resync
+ *                  rebatching (R-WIRE-18); absent for an item that protects nothing
  * @param groupId   the transaction group that captured the item; items carry it, not the batch, as rebatching mixes groups; absent as the obligation ID is
  */
 @JsonIgnoreProperties(ignoreUnknown = true)

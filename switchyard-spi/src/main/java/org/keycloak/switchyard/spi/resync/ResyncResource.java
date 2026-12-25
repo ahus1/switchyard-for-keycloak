@@ -28,8 +28,7 @@ import org.keycloak.switchyard.spi.store.StoreOutboxAdministration;
 
 /**
  * {@code POST /admin/realms/{realm}/switchyard/resync}: records the current state of the named users and sessions in the outbox (R-RSY-1 … R-RSY-4);
- * the proxy's resync of parked keys shares its handling through {@link #handle} (R-RSY-8); {@code outbox} holds the administrator's calls on
- * the outbox (R-APL-33).
+ * {@code outbox} holds the administrator's calls on the outbox (R-APL-33).
  */
 public final class ResyncResource {
 
@@ -55,7 +54,8 @@ public final class ResyncResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response resync(byte[] body) {
         auth.users().requireManage();
-        return handle(session, realm, dispatcher, maxEntries, body, false);
+        Resync.Outcome outcome = outcome(session, realm, dispatcher, maxEntries, body);
+        return Response.status(outcome.status()).type(outcome.contentType()).entity(outcome.body()).build();
     }
 
     /** The administrator's calls on the outbox of the node's cluster (R-APL-33). */
@@ -71,18 +71,9 @@ public final class ResyncResource {
         return view == null ? null : view.recordingEpoch();
     }
 
-    /**
-     * Records the current state that the body names in the outbox for the administrator's endpoint, answering {@code 202} with the number of
-     * entries (R-RSY-1, D-383), and sends it for the proxy's resync of parked keys (R-RSY-7, R-RSY-8).
-     * For the proxy, a request over the maximum answers {@code 400} with the code {@code too_many} and the maximum, so it can send smaller ones (D-228).
-     */
-    public static Response handle(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
-        Resync.Outcome outcome = outcome(session, realm, dispatcher, maxEntries, body, proxy);
-        return Response.status(outcome.status()).type(outcome.contentType()).entity(outcome.body()).build();
-    }
-
-    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
-        return outcome(session, realm, dispatcher, maxEntries, body, proxy, request -> Resync.record(session, realm,
+    /** Records the current state that the body names in the outbox, answering {@code 202} with the number of entries (R-RSY-1, D-383). */
+    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body) {
+        return outcome(session, realm, dispatcher, maxEntries, body, request -> Resync.record(session, realm,
                 Resync.recorder(session, SwitchyardSingleUseObjectProviderFactory.writer(session.getKeycloakSessionFactory())), request));
     }
 
@@ -91,7 +82,7 @@ public final class ResyncResource {
         int record(ResyncRequest request);
     }
 
-    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy,
+    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body,
             Recording recording) {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
@@ -105,16 +96,9 @@ public final class ResyncResource {
         } catch (IOException e) {
             return error(400, "invalid_request", "the request is not valid JSON for a resync");
         }
-        if (proxy && Resync.entries(request) > maxEntries) {
-            return json(400, Map.of("error", "too_many", "reason", "the request names " + Resync.entries(request) + " entries, more than the maximum of " + maxEntries,
-                    "maxEntries", maxEntries));
-        }
         String problem = Resync.validate(request, maxEntries);
         if (problem != null) {
             return error(400, "invalid_request", problem);
-        }
-        if (proxy) {
-            return Resync.send(session, realm, dispatcher.get(), request);
         }
         return json(202, Map.of("recorded", recording.record(request)));
     }

@@ -47,8 +47,8 @@ class SegmentFilesTest {
     void recordLayout() throws Exception {
         SegmentFiles files = SegmentFiles.segments(dir, "BLUE", cipher);
         byte[] payload = "{\"items\":[]}".getBytes(StandardCharsets.UTF_8);
-        assertEquals(OVERHEAD + payload.length, files.append(42, payload));
-        files.append(43, payload);
+        assertEquals(OVERHEAD + payload.length, files.append(42, 0, Instant.EPOCH, payload));
+        files.append(43, 0, Instant.EPOCH, payload);
 
         ByteBuffer raw = ByteBuffer.wrap(Files.readAllBytes(dir.resolve("spill-BLUE-0.seg")));
         assertEquals(2 * (OVERHEAD + payload.length), raw.remaining());
@@ -79,7 +79,7 @@ class SegmentFilesTest {
         SegmentFiles files = small(1 << 20);
         try (SegmentFiles.Reader reader = files.reader()) {
             assertNull(reader.next());
-            files.append(1, bytes(10, 1));
+            files.append(1, 0, Instant.EPOCH, bytes(10, 1));
             long complete = Files.size(dir.resolve("spill-BLUE-0.seg"));
             assertEquals(1, reader.next().seqId());
 
@@ -98,14 +98,14 @@ class SegmentFilesTest {
         long record = OVERHEAD + 20;
         SegmentFiles files = small(3 * record + 8);
         try (SegmentFiles.Reader reader = files.reader()) {
-            files.append(1, bytes(20, 1));
+            files.append(1, 0, Instant.EPOCH, bytes(20, 1));
             assertFalse(Files.exists(dir.resolve("spill-BLUE-1.seg")));
-            files.append(2, bytes(20, 2));
+            files.append(2, 0, Instant.EPOCH, bytes(20, 2));
             assertTrue(Files.exists(dir.resolve("spill-BLUE-1.seg")), "opened once segment 0 passes half");
             assertEquals(0, Files.size(dir.resolve("spill-BLUE-1.seg")));
-            files.append(3, bytes(20, 3));
+            files.append(3, 0, Instant.EPOCH, bytes(20, 3));
             assertEquals(3 * record, Files.size(dir.resolve("spill-BLUE-0.seg")));
-            files.append(4, bytes(20, 4));
+            files.append(4, 0, Instant.EPOCH, bytes(20, 4));
             assertEquals(record, Files.size(dir.resolve("spill-BLUE-1.seg")));
             assertEquals(4 * record, files.diskBytes());
             assertEquals(4 * record, files.unreadBytes());
@@ -135,7 +135,7 @@ class SegmentFilesTest {
         SegmentFiles files = small(3 * record + 8);
         try (SegmentFiles.Reader reader = files.reader()) {
             for (int i = 1; i <= 4; i++) {
-                files.append(i, bytes(20, i));
+                files.append(i, 0, Instant.EPOCH, bytes(20, i));
             }
             for (int i = 1; i <= 3; i++) {
                 assertEquals(i, reader.next().seqId());
@@ -150,10 +150,10 @@ class SegmentFilesTest {
             assertTrue(Files.exists(dir.resolve("spill-BLUE-0.seg")));
             assertEquals(4 * record, files.diskBytes(), "the segment's bytes stay counted while its file exists");
 
-            files.append(5, bytes(20, 5));
-            files.append(6, bytes(20, 6));
+            files.append(5, 0, Instant.EPOCH, bytes(20, 5));
+            files.append(6, 0, Instant.EPOCH, bytes(20, 6));
             assertEquals(6 * record, files.diskBytes());
-            files.append(7, bytes(20, 7));
+            files.append(7, 0, Instant.EPOCH, bytes(20, 7));
 
             assertFalse(Files.exists(dir.resolve("spill-BLUE-0.seg")), "the rollover retried the delete");
             assertEquals(4 * record, files.diskBytes());
@@ -165,10 +165,10 @@ class SegmentFilesTest {
     void recordLargerThanASegmentGetsASegmentOfItsOwn() throws Exception {
         SegmentFiles files = small(160);
         try (SegmentFiles.Reader reader = files.reader()) {
-            files.append(1, bytes(10, 1));
-            files.append(2, bytes(300, 2));
-            files.append(3, bytes(10, 3));
-            files.append(4, bytes(10, 4));
+            files.append(1, 0, Instant.EPOCH, bytes(10, 1));
+            files.append(2, 0, Instant.EPOCH, bytes(300, 2));
+            files.append(3, 0, Instant.EPOCH, bytes(10, 3));
+            files.append(4, 0, Instant.EPOCH, bytes(10, 4));
             assertEquals(OVERHEAD + 10, Files.size(dir.resolve("spill-BLUE-0.seg")));
             assertEquals(OVERHEAD + 300, Files.size(dir.resolve("spill-BLUE-1.seg")));
             assertEquals(2 * (OVERHEAD + 10), Files.size(dir.resolve("spill-BLUE-2.seg")));
@@ -184,7 +184,7 @@ class SegmentFilesTest {
     @Test
     void tamperedRecordIsRefused() throws Exception {
         SegmentFiles files = small(1 << 20);
-        files.append(1, bytes(30, 1));
+        files.append(1, 0, Instant.EPOCH, bytes(30, 1));
         Path file = dir.resolve("spill-BLUE-0.seg");
         byte[] raw = Files.readAllBytes(file);
         raw[16 + 12 + 5] ^= 1;
@@ -197,8 +197,8 @@ class SegmentFilesTest {
     @Test
     void swappedAndRelabelledRecordsAreRefused() throws Exception {
         SegmentFiles files = small(1 << 20);
-        files.append(1, bytes(30, 1));
-        files.append(2, bytes(30, 2));
+        files.append(1, 0, Instant.EPOCH, bytes(30, 1));
+        files.append(2, 0, Instant.EPOCH, bytes(30, 2));
         Path file = dir.resolve("spill-BLUE-0.seg");
         byte[] raw = Files.readAllBytes(file);
         int size = OVERHEAD + 30;
@@ -232,7 +232,7 @@ class SegmentFilesTest {
     @Test
     void inconsistentHeaderIsRefused() throws Exception {
         SegmentFiles files = small(1 << 20);
-        files.append(1, bytes(30, 1));
+        files.append(1, 0, Instant.EPOCH, bytes(30, 1));
         Path file = dir.resolve("spill-BLUE-0.seg");
         byte[] raw = Files.readAllBytes(file);
         ByteBuffer.wrap(raw).putLong(SpillCipher.HEADER_BYTES - Long.BYTES, 1_000_000);
@@ -246,7 +246,7 @@ class SegmentFilesTest {
     void failedWriteIsTruncatedAndLaterWritesContinue() throws Exception {
         SegmentFiles files = small(1 << 20);
         Path file = dir.resolve("spill-BLUE-0.seg");
-        files.append(1, bytes(40, 1));
+        files.append(1, 0, Instant.EPOCH, bytes(40, 1));
         long complete = Files.size(file);
 
         files.channelWrite = (channel, buffer, position) -> {
@@ -254,12 +254,12 @@ class SegmentFilesTest {
             channel.write(part, position);
             throw new IOException("disk full");
         };
-        assertThrows(IOException.class, () -> files.append(2, bytes(40, 2)));
+        assertThrows(IOException.class, () -> files.append(2, 0, Instant.EPOCH, bytes(40, 2)));
         assertEquals(complete, Files.size(file));
         assertEquals(complete, files.unreadBytes());
 
         files.channelWrite = FileChannel::write;
-        files.append(3, bytes(40, 3));
+        files.append(3, 0, Instant.EPOCH, bytes(40, 3));
         assertEquals(2 * complete, Files.size(file));
         try (SegmentFiles.Reader reader = files.reader()) {
             assertEquals(1, reader.next().seqId());
@@ -343,31 +343,12 @@ class SegmentFilesTest {
     }
 
     @Test
-    void keyFileIsASingleFileReadFromItsStart() throws Exception {
-        SegmentFiles keys = SegmentFiles.keyFile(dir, "green", cipher);
-        for (long n = 0; n < 5; n++) {
-            keys.append(n, bytes(100, (int) n));
-        }
-        try (SegmentFiles.Reader reader = keys.reader()) {
-            for (long n = 0; n < 5; n++) {
-                assertEquals(n, reader.next().seqId());
-            }
-            assertNull(reader.next());
-        }
-        assertTrue(Files.exists(dir.resolve("keys-green.dat")));
-        keys.deleteAll();
-        assertFalse(Files.exists(dir.resolve("keys-green.dat")));
-    }
-
-    @Test
     void filesAreOwnerOnly() throws Exception {
         assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
         SegmentFiles files = small(100);
-        files.append(1, bytes(80, 1));
-        files.append(2, bytes(80, 2));
-        SegmentFiles keys = SegmentFiles.keyFile(dir, "blue", cipher);
-        keys.append(1, bytes(8, 1));
-        for (String name : new String[] {"spill-BLUE-0.seg", "spill-BLUE-1.seg", "keys-blue.dat"}) {
+        files.append(1, 0, Instant.EPOCH, bytes(80, 1));
+        files.append(2, 0, Instant.EPOCH, bytes(80, 2));
+        for (String name : new String[] {"spill-BLUE-0.seg", "spill-BLUE-1.seg"}) {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve(name))), name);
         }
     }

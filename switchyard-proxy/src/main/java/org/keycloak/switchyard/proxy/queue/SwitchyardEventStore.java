@@ -2,7 +2,6 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import java.time.Duration;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,7 +11,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import io.opentelemetry.context.Context;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
@@ -47,10 +45,10 @@ public interface SwitchyardEventStore {
      * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
      * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
      * If {@code draining}, each logout (session, user or grant revoke) is also queued for the source cluster (R-PRX-27, D-55).
-     * If {@code limits.sourceUnserved()} and the source cluster is behind its spill, the check and the split of the batch are one step under the queue's lock:
-     * its snapshots are parked and its single-use puts dropped, its terminal and append-only items are queued, and its logouts, single-use removes and deletions
-     * are also queued for the source cluster (R-PRX-82, R-PRX-83); a batch with items left is stored under its {@code seqId} and answered {@code 202} as any batch, and one left without items returns
-     * {@link Stored#parkedAll()}, answered {@code 204} without a {@code seqId} (R-PRX-84).
+     * If {@code limits.sourceUnserved()} and the source cluster is behind its spill, the check is one step under the queue's lock: a batch that holds a state
+     * snapshot, a single-use put or an item of a type the controller does not know is refused with {@link Rejection#BEHIND_SPILL} before anything changes (R-PRX-164);
+     * any other batch is queued, and its logouts, single-use removes and deletions are also queued for the source cluster (R-PRX-83).
+     * A batch whose items the rules of R-PRX-25 drop all takes no {@code seqId} and returns {@link Stored#supersededAll()} (R-PRX-84).
      * A batch that needs an echo into a spilling source cluster whose writer is at its bound is refused with {@code WRITER_BEHIND}.
      * The {@code context} is kept with the batch for its delivery spans (R-TRC-2).
      */
@@ -80,7 +78,7 @@ public interface SwitchyardEventStore {
      *
      * @param queueId the current incarnation of the peer's queue
      * @param idle whether that incarnation holds nothing of the direction that is unresolved: no batch in memory, in delivery or in the spill, no spill
-     *             fault, no key the source parked, and no attempt or outcome of the source that its acknowledgement has not settled (R-ING-11)
+     *             fault, and no attempt or outcome of the source that its acknowledgement has not settled (R-ING-11)
      */
     record Direction(String queueId, boolean idle) {
     }
@@ -131,53 +129,42 @@ public interface SwitchyardEventStore {
         DEADLINE,
         /** The batch's expected target queue incarnation is missing or not the current one (R-ING-10). */
         QUEUE_ID,
-        /** The batch parks an item, and no slot is free for its outcome, as too many wait for the source's acknowledgement (R-DLV-31). */
-        OUTCOMES_FULL
+        /** The batch's source cluster is behind its spill and the batch holds an item that the controller does not forward late (R-PRX-164). */
+        BEHIND_SPILL
     }
 
     /**
-     * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code parked} for a batch from a cluster behind its
-     * spill whose items the store parked or dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
+     * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code superseded} for a batch whose items the rules of
+     * R-PRX-25 dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
      * The {@code queueId} is the target queue's incarnation that admitted or refused the batch through an {@link Admission}, and null without one.
-     * {@code withheld} says the batch's attempt took its outcome slot at admission, as it parks an item: the source learns of it only by the callback, so
-     * the answer says queued whatever its delivery does (R-DLV-30).
      */
-    record Stored(long seqId, Rejection rejection, boolean parked, boolean withheld, String queueId) {
-
-        public Stored(long seqId, Rejection rejection, boolean parked) {
-            this(seqId, rejection, parked, false, null);
-        }
+    record Stored(long seqId, Rejection rejection, boolean superseded, String queueId) {
 
         /** The same result under the queue incarnation {@code id}. */
         public Stored withQueueId(String id) {
-            return new Stored(seqId, rejection, parked, withheld, id);
-        }
-
-        /** The same result, its outcome withheld for the callback when {@code held}. */
-        public Stored withheld(boolean held) {
-            return new Stored(seqId, rejection, parked, held, queueId);
+            return new Stored(seqId, rejection, superseded, id);
         }
 
         public static Stored accepted(long seqId) {
-            return new Stored(seqId, null, false);
+            return new Stored(seqId, null, false, null);
         }
 
         public static Stored rejected(Rejection rejection) {
-            return new Stored(0, Objects.requireNonNull(rejection), false);
+            return new Stored(0, Objects.requireNonNull(rejection), false, null);
         }
 
-        public static Stored parkedAll() {
-            return new Stored(0, null, true);
+        public static Stored supersededAll() {
+            return new Stored(0, null, true, null);
         }
 
         /** Whether the batch is queued, under a {@code seqId}. */
         public boolean accepted() {
-            return rejection == null && !parked;
+            return rejection == null && !superseded;
         }
 
         public long seqIdOrThrow() {
-            if (rejection != null || parked) {
-                throw new IllegalStateException("The batch was not queued: " + (parked ? "parked" : rejection));
+            if (rejection != null || superseded) {
+                throw new IllegalStateException("The batch was not queued: " + (superseded ? "superseded" : rejection));
             }
             return seqId;
         }
@@ -185,24 +172,11 @@ public interface SwitchyardEventStore {
 
     /** What the proxy did with an item of a cluster behind its spill (R-MET-24). */
     enum BehindAction {
-        PARKED, DROPPED, FORWARDED, ECHOED
-    }
-
-    /** The key of a state snapshot that a cluster behind its spill wrote, parked for the resync after its catch-up (R-PRX-82, R-PRX-85); {@code sessionId} is null except for a session. */
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ParkedKey(String realm, String userId, String sessionId) {
+        REFUSED, FORWARDED, ECHOED
     }
 
     /** The source learned the batch's outcome as applied or failed from the answer to its dispatch, so it needs no callback for it (R-DLV-31). */
     default void answeredDirectly(SwitchyardBatch batch) {
-    }
-
-    /** A resync request asks the cluster for the keys: their parked obligations wait for the resync batch that carries them (R-DLV-30). */
-    default void expectResync(ClusterName cluster, Collection<ParkedKey> keys) {
-    }
-
-    /** The resync request for the keys was answered or given up: a parked obligation that no resync batch took has failed (R-RSY-9, R-SPI-113). */
-    default void resyncAnswered(ClusterName cluster, Collection<ParkedKey> keys) {
     }
 
     /**
@@ -213,34 +187,8 @@ public interface SwitchyardEventStore {
         return false;
     }
 
-    /** Keys read from a key file and the generation of that file, which changes whenever a key file is retired or lost. */
-    record ParkedKeys(long generation, List<ParkedKey> keys) {
-    }
-
     /**
-     * Reads the next up to {@code max} parked keys of the cluster from its key file, in the order they were parked, those the writer has written so far;
-     * the one reader of the keys calls this, and a call continues where the previous one ended (R-PRX-85).
-     * The generation is that of the key file at the time of the read: a reader that holds keys of an older generation holds keys of a file that is gone.
-     * A key file that cannot be read is lost with its keys, which count as lost, and the call returns no keys.
-     */
-    default ParkedKeys readParkedKeys(ClusterName cluster, int max) {
-        return new ParkedKeys(0, List.of());
-    }
-
-    /**
-     * Counts {@code count} keys read from the key file of the {@code generation} as answered or given up; the key file is deleted once no parked key is left (R-PRX-85).
-     * An answer for an older generation is ignored, as its keys have been counted when that file was lost.
-     */
-    default void answeredParkedKeys(ClusterName cluster, long generation, int count) {
-    }
-
-    /** The generation of the cluster's key file, as {@link ParkedKeys#generation()} gives it: a reader that holds keys of an older one holds keys of a file that is gone. */
-    default long parkedKeysGeneration(ClusterName cluster) {
-        return 0;
-    }
-
-    /**
-     * What a shutdown discards of the target, for its line (R-DLV-9): the batches in memory, those in delivery, the spilled ones and the parked keys; empty when it has none.
+     * What a shutdown discards of the target, for its line (R-DLV-9): the batches in memory, those in delivery and the spilled ones; empty when it has none.
      * It reads the counters and the ends of the queue and of the spill, no file and no batch.
      */
     default Optional<DiscardReport> discardReport(ClusterName target) {
@@ -252,7 +200,7 @@ public interface SwitchyardEventStore {
      * and the range of {@code seqId}s and the time the oldest was queued cover all of them (null without any batch);
      * {@code echoes} of them carry no attempt, as the controller queued them back to the cluster that made the change (R-PRX-27, R-DLV-9).
      */
-    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys,
+    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt,
             long echoes) {
     }
 
@@ -323,16 +271,15 @@ public interface SwitchyardEventStore {
 
     /**
      * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).
-     * It also drops the parked keys of the target's cluster and its key file, resets the spill's accounting and clears its loss; the target's writer deletes the files,
-     * outside the queue's lock.
+     * It also resets the spill's accounting and clears its loss; the target's writer deletes the files, outside the queue's lock.
      * It also empties the target's list of failed batches (R-PRX-37).
-     * Returns how many batches it removed, their {@code seqId} range, how many parked keys it dropped, and how many failed batches it cleared.
+     * Returns how many batches it removed, their {@code seqId} range, and how many failed batches it cleared.
      */
     Purged purge(ClusterName target);
 
     /**
      * Follows the controller's established recording epoch, or {@code null} while it has none (R-DLV-33): discards, without delivering them and without an
-     * outcome, every target's pending batches of another epoch, those in its spill when it holds none of the established epoch, the parked keys and the failed
+     * outcome, every target's pending batches of another epoch, those in its spill when it holds none of the established epoch, and the failed
      * batches, as their sources cleared these obligations when the epoch ended (R-TST-35).
      * A batch in delivery finishes first; from then on the store discards a batch of another epoch whenever one would be claimed.
      * Returns per target what it discarded, as {@link #purge} does, only for the targets with something discarded; a repeated call with the same epoch discards nothing.
@@ -342,10 +289,10 @@ public interface SwitchyardEventStore {
     }
 
     /** The outcome of {@link #purge}; the range is null when no batch was removed. */
-    record Purged(long count, Long fromSeqId, Long toSeqId, long parkedKeys, long failedBatches) {
+    record Purged(long count, Long fromSeqId, Long toSeqId, long failedBatches) {
 
         public Purged(long count, Long fromSeqId, Long toSeqId) {
-            this(count, fromSeqId, toSeqId, 0, 0);
+            this(count, fromSeqId, toSeqId, 0);
         }
     }
 

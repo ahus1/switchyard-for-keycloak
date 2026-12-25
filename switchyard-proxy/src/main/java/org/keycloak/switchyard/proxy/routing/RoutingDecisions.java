@@ -326,10 +326,10 @@ public class RoutingDecisions {
             epochFollowed = true;
             followedEpoch = epoch;
             store.followEpoch(epoch).forEach((cluster, discarded) -> LOG.infof(
-                    "Discarded what cluster %s waited for of recording epoch %s, which ended: %d batches%s, %d parked keys and %d failed batches; "
+                    "Discarded what cluster %s waited for of recording epoch %s, which ended: %d batches%s and %d failed batches; "
                             + "their sources cleared them when the epoch ended",
                     cluster, Objects.requireNonNullElse(ended, "unknown"), discarded.count(),
-                    discarded.fromSeqId() == null ? "" : ", seqId " + discarded.fromSeqId() + " to " + discarded.toSeqId(), discarded.parkedKeys(),
+                    discarded.fromSeqId() == null ? "" : ", seqId " + discarded.fromSeqId() + " to " + discarded.toSeqId(),
                     discarded.failedBatches()));
         }
     }

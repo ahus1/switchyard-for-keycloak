@@ -34,12 +34,12 @@ class StatusPageViewTest {
 
     private static TargetStats stats(long pending, long failedOpen, boolean spillFault) {
         return new TargetStats(pending, 0, 5, 9, 0, failedOpen, 7, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false,
-                spillFault ? new TargetStats.SpillFault("java.io.IOException: bad", NOW, 2) : null, 0, 0, 0,
+                spillFault ? new TargetStats.SpillFault("java.io.IOException: bad", NOW, 2) : null,
                 Map.of(), null);
     }
 
     private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict) {
-        return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, List.of(), false,
+        return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, List.of(),
                 new ReplicationSection.Cluster(List.of(), List.of(), outbox, new NodeReports.DirectTotals(List.of(), List.of()), UNOBSERVED));
     }
 

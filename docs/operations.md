@@ -983,17 +983,18 @@ Until then, its database lacks changes that the serving cluster made, so the con
 
 - Sign-outs, revoked grants, used single-use records and deleted users reach the serving cluster at once, and the cluster they came from gets them again after its spill, so a session it had not yet received ends there too.
 - Revoked tokens and stored events reach the serving cluster at once.
-- Other changes of users and sessions reach the serving cluster only once the cluster has caught up: the controller keeps their keys, the parked keys, and then asks the cluster to resync the current state of these users and sessions.
-  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins. <!-- L-41 -->
-- Changes of single-use records, such as the approval of a device code, never reach the serving cluster. <!-- L-40 -->
+- Other changes of users and sessions, and new or changed single-use records such as the approval of a device code, reach the serving cluster only once the cluster has caught up.
+  The controller refuses them with `503 BEHIND_SPILL`, and the cluster keeps them in its outbox and sends them again; the send then reads the current state, which by then holds the changes of both clusters.
+  The used single-use records of the same key wait behind them, so a removal never overtakes its approval.
+  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, still applies after it, as the last write wins. <!-- L-41 -->
 
-So don't change users or sessions on a cluster directly while it is behind its spill, for example through its admin console or its admin API, and wait until `behindSpill` is `false`.
-A change of the serving cluster may overwrite such a change, and if the controller stops before the resync of the parked keys, the change stays on that cluster only.
-Resyncing it by hand doesn't help, as the cluster's other data is stale and a resync would overwrite newer changes of the serving cluster.
+The wait does not count towards `outbox-max-retry-time`, so these changes don't become dead letters while the cluster catches up.
+They stay in the cluster's outbox, so a restart of the controller does not lose them.
 
-The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
-The controller refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
-If the resync gives up, the controller logs an `ERROR` line with the realm and the IDs of the users and sessions, and the cluster keeps their changes as [dead letters](#dead-letters) in its outbox; requeue them once the cluster is ready.
+So don't change users or sessions on a cluster directly while it is behind its spill, for example through its admin console or its admin API, and wait until `behindSpill` is `false`: the change reaches the serving cluster only after the catch-up.
+Resyncing it by hand doesn't help, as the resync is a change like any other and waits too.
+
+The controller refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill; `"force": true` does not skip this check.
 
 In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
 Before you clone the database, pause Keycloak's workflows on the cluster you build, and keep clients and scripts from calling it directly until the cutover.
@@ -1087,7 +1088,7 @@ A rollback stays as safe on the last day as on the first, because Switchyard kee
 2. Stop `BLUE`, and wait until the status shows it as not ready.
 
 The sleep ends the recording epoch, and the clusters clear what they still had to send in it.
-The controller then discards the batches it still queued in that epoch for either cluster, in memory and in its spill, with their parked keys and failed batches, and logs one `INFO` line per cluster with their number and `seqId` range; a batch being delivered finishes first.
+The controller then discards the batches it still queued in that epoch for either cluster, in memory and in its spill, with their failed batches, and logs one `INFO` line per cluster with their number and `seqId` range; a batch being delivered finishes first.
 So `pending` reaches `0` on its own, and you need not [purge](#purge-the-queue-of-a-cluster-that-will-not-return) the queue of the cluster you stopped.
 
 Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the controller keeps trying to send it the capture state, which does no harm.
@@ -1109,7 +1110,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"target":"BLUE"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
 ```
 
-The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
+The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range and the number of failed batches cleared, and answers with the same.
 A purge does not clear a [spill fault](#an-unreadable-spill): the controller delivers nothing to the cluster until it restarts.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
@@ -1417,14 +1418,14 @@ With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, th
 The timeline records whether the last stop was graceful.
 Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.
 During a drain, and on the proxy route, the rest of this section applies.
-On a graceful stop, the controller logs one `INFO` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
+On a graceful stop, the controller logs one `INFO` line for each cluster whose queue holds batches, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued:
 
 ```text
-INFO  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; the clusters keep these changes in their outboxes and send them again to the next controller
+INFO  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z; the clusters keep these changes in their outboxes and send them again to the next controller
 ```
 
 The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the controller does not read the spill files.
-Nothing it counts is lost, and nothing needs a clone or a resync: each recorded change, an administrator's [resync](#resync-users-and-sessions) included, stays in its source's outbox until the source learns the outcome, and so do the changes behind the parked keys.
+Nothing it counts is lost, and nothing needs a clone or a resync: each recorded change, an administrator's [resync](#resync-users-and-sessions) included, stays in its source's outbox until the source learns the outcome.
 The controller also queues some sign-outs and deletions back to the cluster that made them, as echoes; when the queue holds such echoes, the line ends `apart from … echoes of sign-outs and deletions that GREEN already holds`.
 An echo repeats what its target already holds, so losing it costs nothing. <!-- L-56 -->
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
@@ -1910,8 +1911,8 @@ The top row shows the mode, each cluster's readiness, the queue for the target c
 
 The row **Spill** shows, for the target cluster, the memory against its limit, the disk of the spill against its unread bytes, the mean and the maximum time of a write, and an estimate of the time until the spill is read back.
 The estimate divides the unread bytes by the rate at which they fell over the last 5 minutes, and it appears only while they fall.
-The row shows the lost batches, the parked keys, the resyncs of the parked keys by outcome and the items that the target cluster wrote while it was behind its spill, by type and action.
-The cluster behind its spill is the one whose queue spills, so these panels show the target cluster's own writes.
+The row shows whether the spill has a fault, and the items that the target cluster wrote while it was behind its spill, by type and action.
+The cluster behind its spill is the one whose queue spills, so that panel shows the target cluster's own writes.
 
 The row **Outboxes and direct replication** shows both clusters side by side, whatever the target variable says.
 It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, confirmed as applied by the other cluster, dead-lettered and removed, and the rates of direct sends by origin and outcome.
@@ -1940,8 +1941,6 @@ Read the row with these three caveats:
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above; the outbox of the cluster that sent the batches sends them again. |
 | `SwitchyardDeliveryFailed` | `page` | The controller gave up on a batch, so the clusters differ. | Find the batch and its outbox entries in the status and the controller's log, its reason in the target's log, fix the cause and [requeue](#failed-dispatches-and-resync) the entries. |
 | `SwitchyardSpillFault` | `page` | The controller could not read a record of a spill, so it delivers nothing to the cluster until it restarts. | Follow [An unreadable spill](#an-unreadable-spill). |
-| `SwitchyardParkedResyncFailed` | `page` | A resync of the parked keys of a cluster failed, so snapshots that it wrote may be stale on the other cluster. | Check the controller's log and the cluster's readiness, then [requeue](#dead-letters) the cluster's dead letters. |
-| `SwitchyardParkedKeyLost` | `page` | The controller could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the controller's log; the cluster's outbox sends their changes again. |
 | `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |
 | `SwitchyardOutboxPendingTooOld` | `warning` | The oldest pending entry in a cluster's outbox has waited more than a minute for 5 minutes, so its destination does not accept changes. | Check that the controller, or the other cluster on the direct route, is ready, and the nodes' log for failed sends. |
 | `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends time out, so those changes wait in the outbox or need a resync. | Check the destination's load and the network; the extension's `dispatch-timeout` sets the limit. |

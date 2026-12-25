@@ -112,7 +112,7 @@ class PurgeTest {
 
     private long store(ClusterName source, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null, null, null));
+                "0123456789abcdef", "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null, null));
     }
 
     private void setMode(Mode mode) {
@@ -156,7 +156,7 @@ class PurgeTest {
 
     // R-PRX-37
     @Test
-    void purgesTheSpilledBatchesAndTheParkedKeysAndAnswersWithTheirNumber() throws Exception {
+    void purgesTheSpilledBatchesAndAnswersWithTheirNumber() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
         var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
@@ -164,25 +164,20 @@ class PurgeTest {
         long last = 0;
         for (int i = 0; i < 4; i++) {
             last = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "purge-realm", 1L,
-                    List.of("purge-s" + i), List.of(), null, List.of(), null, null, null, null), 100, limits, false).seqIdOrThrow();
+                    List.of("purge-s" + i), List.of(), null, List.of(), null, null, null), 100, limits, false).seqIdOrThrow();
             first = i == 0 ? last : first;
         }
-        store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("purge-parked")), 1,
-                new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
         assertEquals(1, store.stats(ClusterName.GREEN).spilledBatches());
-        assertEquals(1, store.stats(ClusterName.GREEN).parkedKeys());
 
         JsonNode body = mapper.readTree(purge("GREEN").body());
 
         assertEquals(4, body.get("purged").asLong(), "three in memory and one spilled");
         assertEquals(first, body.get("fromSeqId").asLong());
         assertEquals(last, body.get("toSeqId").asLong());
-        assertEquals(1, body.get("parkedKeys").asLong());
         var stats = store.stats(ClusterName.GREEN);
         assertEquals(0, stats.spilledBatches());
-        assertEquals(0, stats.parkedKeys());
         assertFalse(stats.behindSpill());
-        assertEquals(0, mapper.readTree(purge("GREEN").body()).get("parkedKeys").asLong());
+        assertEquals(0, mapper.readTree(purge("GREEN").body()).get("purged").asLong());
     }
 
     // R-PRX-37
