@@ -213,4 +213,29 @@ class RoutingDecisionsTest {
         }
         assertEquals(CaptureState.SLEEPING, queued.get(10, TimeUnit.SECONDS).get(ClusterName.BLUE));
     }
+
+    // a cluster that does not answer holds a pass's read for the readiness timeout of 2 s, so the pass reads outside the state lock, which requests take too
+    @Test
+    @Order(8)
+    void aClusterThatDoesNotAnswerDoesNotHoldTheStateLock() throws Exception {
+        green.hold = new CompletableFuture<>();
+        try {
+            CompletableFuture<Map<ClusterName, CaptureState>> held = decisions.passQueued().toCompletableFuture();
+            long longest = 0;
+            for (long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500); System.nanoTime() < end;) {
+                long start = System.nanoTime();
+                synchronized (cutoverRun.stateChange()) {
+                    longest = Math.max(longest, System.nanoTime() - start);
+                }
+                Thread.sleep(20);
+            }
+            assertTrue(longest < TimeUnit.MILLISECONDS.toNanos(500), "the state lock was held for " + TimeUnit.NANOSECONDS.toMillis(longest) + " ms");
+            Map<ClusterName, CaptureState> answers = held.get(10, TimeUnit.SECONDS);
+            assertEquals(CaptureState.SLEEPING, answers.get(ClusterName.BLUE));
+            assertFalse(answers.containsKey(ClusterName.GREEN), "a cluster that does not answer is no evidence");
+        } finally {
+            green.hold.complete(null);
+            green.hold = CompletableFuture.completedFuture(null);
+        }
+    }
 }

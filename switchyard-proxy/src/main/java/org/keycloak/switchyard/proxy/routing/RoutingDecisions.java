@@ -299,11 +299,41 @@ public class RoutingDecisions {
         return answered;
     }
 
-    /** One pass, under the state-change boundary, so it never interleaves with a transition that a request or the cutover commits. */
+    /**
+     * One pass that never interleaves with a transition that a request or the cutover commits: it commits under the state-change boundary, but reads the
+     * clusters outside it, as a cluster that does not answer holds the read for the wait limit and requests take that lock too.
+     * Reads during which a decision was committed or attempted are no evidence, so the pass then returns none.
+     */
     private Map<ClusterName, Optional<CaptureRecord>> passOnce() {
-        Map<ClusterName, Optional<CaptureRecord>> reads;
+        Map<ClusterName, Optional<CaptureRecord>> reads = null;
+        DecisionRecord before = null;
         synchronized (cutoverRun.stateChange()) {
-            reads = passLocked();
+            if (!established) {
+                reads = passLocked();
+            } else {
+                try {
+                    settle();
+                    before = states.decisions();
+                } catch (RuntimeException e) {
+                    failures.warn("pass", "The routing pass failed: %s; the controller tries again", e.toString());
+                    return Map.of();
+                }
+            }
+        }
+        if (before != null) {
+            reads = reads();
+            synchronized (cutoverRun.stateChange()) {
+                // every transition commits a decision first, so an unchanged decision record means none ran during the reads
+                if (!before.equals(states.decisions())) {
+                    return Map.of();
+                }
+                try {
+                    reads = sendSleeps(reads);
+                } catch (RuntimeException e) {
+                    failures.warn("pass", "The routing pass failed: %s; the controller tries again", e.toString());
+                    return Map.of();
+                }
+            }
         }
         observe(reads, true);
         return reads;
@@ -349,20 +379,20 @@ public class RoutingDecisions {
                 recover();
                 return established ? reads() : Map.of();
             }
-            if (states.decisions().proposal() != null) {
-                await(writer.resolve());
-            } else {
-                transition();
-            }
-            Map<ClusterName, Optional<CaptureRecord>> reads = reads();
-            RoutingDecision committed = committed();
-            if (committed != null && states.decisions().proposal() == null && sendSleeps(RouteRecovery.sleeps(committed, reads))) {
-                reads = reads();
-            }
-            return reads;
+            settle();
+            return sendSleeps(reads());
         } catch (RuntimeException e) {
             failures.warn("pass", "The routing pass failed: %s; the controller tries again", e.toString());
             return Map.of();
+        }
+    }
+
+    /** Resolves an earlier commit whose outcome is unknown, otherwise commits a transition the state needs; call it under the state-change boundary. */
+    private void settle() {
+        if (states.decisions().proposal() != null) {
+            await(writer.resolve());
+        } else {
+            transition();
         }
     }
 
@@ -464,6 +494,15 @@ public class RoutingDecisions {
     }
 
     /** Sends the conditional sleeps and waits for their answers; returns whether it sent any. */
+    /** Sends the conditional sleeps that the reads call for and returns the reads, read again after a sleep; call it under the state-change boundary. */
+    private Map<ClusterName, Optional<CaptureRecord>> sendSleeps(Map<ClusterName, Optional<CaptureRecord>> reads) {
+        RoutingDecision committed = committed();
+        if (committed != null && states.decisions().proposal() == null && sendSleeps(RouteRecovery.sleeps(committed, reads))) {
+            return reads();
+        }
+        return reads;
+    }
+
     private boolean sendSleeps(List<RouteRecovery.ConditionalSleep> sleeps) {
         for (RouteRecovery.ConditionalSleep sleep : sleeps) {
             LOG.infof("%s still records the ended epoch %s; the controller puts it to sleep at generation %d", sleep.cluster(), sleep.decision().endedEpoch(),
