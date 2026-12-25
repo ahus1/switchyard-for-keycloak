@@ -1036,6 +1036,26 @@ Deviations:
 
 Results: the controller's module verify passes (200 s); the extension's module verify passes; `DrainingIT` (8 tests, 94 s), `SwitchRecoveryIT` (8 tests, 148 s), `RecoveryIT` (1 test, 32 s) and `SchemaIT` (4 tests, 243 s) pass; `CheckIds` and `dev/ci.sh lint docs` pass.
 
+### Refuse instead of park behind the spill (T-446)
+
+While a cluster is behind its spill and unserved, the controller refuses a batch from it with a state snapshot, a single-use put or an unknown item type whole with `503 BEHIND_SPILL` before anything changes, and queues batches of terminal and append-only items with their echo as before (`R-PRX-164`).
+The source counts a controller that answers `BEHIND_SPILL` as not ready for the proxy route, so the refused groups wait without being charged retry time until a batch is answered otherwise (`R-SPI-120`).
+A single-use key's later group waits for its earlier pending, reserved or in-flight group and never joins its claim; a dead letter holds nothing back (`R-SPI-121`).
+With nothing parked, the key file, the parked-key resync, the outcome ledger's parked and expected keys, their status fields, metrics, example alerts and dashboard panels, the `resync` flag of the batch, `ParkedKey`, the extension's resync endpoint for the controller and the dispatcher's resync path are gone; the administrator's resync stays and records ordinary outbox obligations.
+
+`BehindSpillTest` covers the refusal of a snapshot, single-use or unknown batch without a change, the forwarding of terminal and append-only items with their echo, and the acceptance once the cluster is no longer behind; `IngestionTest` covers the refusal without a sequence number at ingestion.
+`DispatcherTest.aRefusalBehindTheSpillKeepsTheControllerNotReadyUntilABatchIsAnsweredOtherwise` shows that the refusal makes no dead letter after the retry time and does not hold back other owners, and `DispatchStoreTest.aSingleUseKeysLaterGroupWaitsForTheEarlierOneUntilItIsResolved` the order of a single-use key's groups.
+`SpillIT` shows `GREEN`'s user change and its approval of a device code waiting in `GREEN`'s outbox as `rejected 503` while it is behind its spill, and reaching `BLUE` after the catch-up without a resync, so the device code yields a token for the approving user there; `ResyncIT` shows that the controller's endpoint answers `404`.
+
+Deviations:
+
+- Addition, a fix outside the task: a routing pass held the cutover's state lock while it read both clusters, so a paused cluster held it for the readiness timeout on every pass and a capture change starved past the client's 10 s; this was the sleep timeout of `SwitchRecoveryIT` that T-444 observed.
+  The pass now commits under the lock, reads outside it and uses the reads only if the decision record is unchanged; `RoutingDecisionsTest.aClusterThatDoesNotAnswerDoesNotHoldTheStateLock` fails without the fix.
+- Addition: `SwitchRecoveryIT` waits after a controller restart with its state kept until the proxy has polled the restarted controller, as the kept state lists the proxy as active before, and a login submit in the next direction could time out.
+- `DirectSendCounts.Origin.RESYNC` stays, as `R-SPI-95` names it, but no send counts towards it now.
+
+Results: the controller's module verify passes (3:18 min); the extension's module verify passes (3:46 min); `SpillIT` (2 tests, 77 s, `-Pextended`), `ResyncIT` (6 tests, 67 s), `SwitchRecoveryIT` (8 tests, 197 s), `RecoveryIT`, `MetricsIT`, `ApplyIT`, `CaptureIT`, `CompletenessIT`, `FederatedUsersIT`, `WriterBoundaryIT` and `DrainingIT` pass; `CheckIds` and `dev/ci.sh lint docs` pass.
+
 ## Design
 
 ### Durable records in `switchyard-spi`
