@@ -21,8 +21,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -324,7 +322,7 @@ class FederatedUsersIT {
 
     /**
      * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
-     * proxy's log; a graceful shutdown counts the batches it discards at INFO, as nothing is lost (R-DLV-9), and BLUE sends the discarded change
+     * proxy's log; a graceful shutdown completes with an INFO line (R-LOG-11), and BLUE sends the discarded change
      * and the discarded administrator's resync again (R-SPI-103, R-SPI-104, R-TST-31, R-RSY-1). ItemCipherTest shows that the item's body hides it.
      */
     @Test
@@ -358,16 +356,9 @@ class FederatedUsersIT {
             assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
 
             environment.restartProxy();
-            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discards the queue of GREEN: ")).findFirst()
-                    .orElseThrow(() -> new AssertionError("no shutdown line for GREEN\n" + environment.stoppedProxyLogs()));
-            Matcher counts = Pattern.compile("(\\d+) batches in memory, (\\d+) of them in delivery").matcher(line);
-            assertTrue(counts.find(), line);
-            assertTrue(Long.parseLong(counts.group(1)) >= 2, "both discarded batches: " + line);
-            // The delivery can time out between observing it in flight and the shutdown report.
-            assertTrue(Long.parseLong(counts.group(2)) <= Long.parseLong(counts.group(1)), "the count in delivery: " + line);
-            assertFalse(line.contains(user.id()), "the line names no user: " + line);
-            assertTrue(line.matches(".* INFO .*"), "nothing is lost, so the line is INFO: " + line);
-            assertFalse(line.contains("lost"), line);
+            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Completed the graceful shutdown of the controller role")).findFirst()
+                    .orElseThrow(() -> new AssertionError("no completion line\n" + environment.stoppedProxyLogs()));
+            assertTrue(line.matches(".* INFO .*"), line);
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
             Await.until(SharedEnvironment.TIMEOUT, "the discarded password change on GREEN", () -> {

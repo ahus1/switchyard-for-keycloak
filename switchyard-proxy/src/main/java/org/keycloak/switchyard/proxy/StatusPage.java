@@ -34,7 +34,7 @@ import org.keycloak.switchyard.proxy.state.ControllerStatus;
  */
 final class StatusPage {
 
-    private static final String SPILL_FAULT_REMEDY = "inspect the controller's log, correct the cause, then restart the controller; its shutdown line names the batches that the clusters send again and those that need a resync or a new clone.";
+    private static final String SPILL_FAULT_REMEDY = "inspect the controller's log, correct the cause, then restart the controller; the clusters send the unread batches again.";
 
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
     private static final String LOGO_PATH = "/switchyard-compact.svg";

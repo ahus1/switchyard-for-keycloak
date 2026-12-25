@@ -43,7 +43,7 @@ groups:
           severity: page
         annotations:
           summary: "The controller cannot read the spill for {{ $labels.target }}"
-          description: "A record of the spill for {{ $labels.target }} could not be read, so the controller delivers nothing to {{ $labels.target }} until it restarts. Check the controller's log and the disk of the spill directory, correct the cause, then restart the controller and follow its shutdown line."
+          description: "A record of the spill for {{ $labels.target }} could not be read, so the controller delivers nothing to {{ $labels.target }} until it restarts. Check the controller's log and the disk of the spill directory, correct the cause, then restart the controller; the clusters send the unread batches again."
 
       # The nodes of a cluster read the same outbox, so the rules take the maximum of their gauges, not the sum.
       # A cluster without a gauge has no value, so the rules never turn it into zero: no alert fires for it, and an alert that fired resolves

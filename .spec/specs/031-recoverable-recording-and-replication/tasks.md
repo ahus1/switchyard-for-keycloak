@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-449 and T-450, which the maintainer asked for before acceptance after T-447: the removal of the shutdown report and of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
+Next: T-450, which the maintainer asked for before acceptance after T-447: the removal of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -350,11 +350,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-447.
   Outcome: the node report carries the process identity instead of the counts, and the controller orders reports and matches departures by it; the counts, their status field, page table, metric and dashboard panel are gone; module verifies and lint pass, see the plan.
 
-- [ ] **T-449 Remove the shutdown report.**
+- [x] **T-449 Remove the shutdown report.**
   Remove `ShutdownReport`, the store's discard summary and its tests, and log at `INFO` when each role completes its graceful shutdown (`R-DLV-9` withdrawn, `R-PRX-52`, `R-LOG-11`, `R-DOC-26` restated); update the end-to-end tests that read the report's line, the operations guide, the code map, `docs/feedback.md` and the release notes.
   Done when: a test shows the completion line of each role, the controller's module verify passes, and the end-to-end tests that used the report pass.
   Prerequisites: T-448.
-  Outcome:
+  Outcome: the report and the store's discard summary are gone; each role logs the completion of its graceful shutdown at `INFO`; the spill fault's remedy no longer names the shutdown line; verifies and the two end-to-end tests pass, see the plan.
 
 - [ ] **T-450 Drop the log line of a batch answered before it was applied.**
   Remove the controller's `ERROR` line for a batch answered before it was applied while the nodes switch between the routes, and what only it uses (`R-PRX-114`, `R-LOG-14` restated); update the reference, the operations guide and the release notes.

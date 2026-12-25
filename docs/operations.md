@@ -1481,19 +1481,9 @@ The clusters keep each change in their [outbox](#the-outbox) until the other clu
 With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the nodes send their changes to each other while the controller is down, so a restart does not even delay them.
 The timeline records whether the last stop was graceful.
 Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.
-During a drain, and on the proxy route, the rest of this section applies.
-On a graceful stop, the controller logs one `INFO` line for each cluster whose queue holds batches, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued:
-
-```text
-INFO  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z; the clusters keep these changes in their outboxes and send them again to the next controller
-```
-
-The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the controller does not read the spill files.
-Nothing it counts is lost, and nothing needs a clone or a resync: each recorded change, an administrator's [resync](#resync-users-and-sessions) included, stays in its source's outbox until the source learns the outcome.
-The controller also queues some sign-outs and deletions back to the cluster that made them, as echoes; when the queue holds such echoes, the line ends `apart from … echoes of sign-outs and deletions that GREEN already holds`.
-An echo repeats what its target already holds, so losing it costs nothing. <!-- L-56 -->
+A graceful stop logs `Completed the graceful shutdown of the controller role` at `INFO` once the controller has closed its services; it reports nothing about the queue it discards, as the clusters send those changes again.
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
-A crash or a forced kill logs nothing; the clusters send the recorded changes again all the same.
+A crash or a forced kill logs no such line; the clusters send the recorded changes again all the same.
 
 ### An unreadable spill
 
@@ -1501,7 +1491,7 @@ When the controller cannot read, decrypt or parse a record of a cluster's [spill
 It logs an `ERROR` line that names the cluster, the cause and the number of unread batches:
 
 ```text
-ERROR [org.keycloak.switchyard.proxy.queue.InMemoryEventStore] (switchyard-spill-reader-GREEN) The spill of cluster GREEN cannot be read (…); delivery to GREEN stops with 40 unread batches until the controller restarts. Correct the cause, such as the disk of the spill directory, then restart the controller and follow its shutdown line
+ERROR [org.keycloak.switchyard.proxy.queue.InMemoryEventStore] (switchyard-spill-reader-GREEN) The spill of cluster GREEN cannot be read (…); delivery to GREEN stops with 40 unread batches until the controller restarts. Correct the cause, such as the disk of the spill directory, then restart the controller; the clusters send the unread batches again
 ```
 
 The status shows the fault in `targets.<cluster>.spill.fault`, the metric `switchyard_spill_fault` is `1`, and the controller refuses to start a switch with `409 SPILL_FAULT`, even a forced one.
@@ -1509,8 +1499,7 @@ The controller keeps the batches it holds for the cluster and still accepts new 
 Neither a [purge](#purge-the-queue-of-a-cluster-that-will-not-return) nor a sleep clears the fault, as only a restart replaces the spill.
 
 1. Read the controller's log for the cause, and correct it, for example by freeing or replacing the disk of the spill directory.
-2. Restart the controller gracefully.
-   Its shutdown line for the cluster, see [After a controller restart](#after-a-controller-restart), counts the batches that the clusters send again to the restarted controller.
+2. Restart the controller gracefully; the clusters send the unread batches again to the restarted controller, see [After a controller restart](#after-a-controller-restart).
 3. Watch the status of both clusters until their queues are empty again.
 
 ### A controller that cannot be restarted

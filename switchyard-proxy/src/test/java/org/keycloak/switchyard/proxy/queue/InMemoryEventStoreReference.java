@@ -157,7 +157,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     /** A batch in the spill that is not yet read back; the spill keeps what a regular entry needs besides the batch. */
-    private record Spilled(long size, Instant acceptedAt, Set<String> holdKeys, boolean protectedBatch) {
+    private record Spilled(long size, Instant acceptedAt, Set<String> holdKeys) {
     }
 
     /** The spill state of one target, guarded by the store's lock. */
@@ -316,7 +316,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Set<String> holdKeys, Context context) {
-        spill.spilled.put(seqId, new Spilled(size, clock.instant(), holdKeys, batch.attemptId() != null));
+        spill.spilled.put(seqId, new Spilled(size, clock.instant(), holdKeys));
         spill.spilledBytes += size;
         spill.lastSpilledSeqId = seqId;
         spill.handoffs.add(new BatchWork(seqId, batch, size, spill.episode, SpillPayload.headers(context)));
@@ -541,39 +541,6 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         Spill spill = queue.spill;
         return spill.fault != null || spill.episode != null || !spill.spilled.isEmpty()
                 || !queue.open.isEmpty() && queue.open.firstKey() <= spill.lastSpilledSeqId;
-    }
-
-    @Override
-    public Optional<DiscardReport> discardReport(ClusterName target) {
-        synchronized (lock) {
-            Queue queue = queues.get(target);
-            Spill spill = queue.spill;
-            if (queue.open.isEmpty() && spill.spilled.isEmpty()) {
-                return Optional.empty();
-            }
-            Long from = null;
-            Long to = null;
-            Instant oldest = null;
-            for (Entry entry : queue.open.values()) {
-                from = from == null ? entry.seqId : Math.min(from, entry.seqId);
-                to = to == null ? entry.seqId : Math.max(to, entry.seqId);
-                if (oldest == null || entry.acceptedAt.isBefore(oldest)) {
-                    oldest = entry.acceptedAt;
-                }
-            }
-            for (var entry : spill.spilled.entrySet()) {
-                from = from == null ? entry.getKey() : Math.min(from, entry.getKey());
-                to = to == null ? entry.getKey() : Math.max(to, entry.getKey());
-                if (oldest == null || entry.getValue().acceptedAt().isBefore(oldest)) {
-                    oldest = entry.getValue().acceptedAt();
-                }
-            }
-            long inDelivery = queue.open.values().stream().filter(e -> e.claimed).count();
-            long echoes = queue.open.values().stream().filter(e -> e.batch.attemptId() == null).count()
-                    + spill.spilled.values().stream().filter(spilled -> !spilled.protectedBatch()).count();
-            return Optional.of(new DiscardReport(queue.open.size(), inDelivery, spill.spilled.size(), queue.memoryBytes + spill.spilledBytes, from, to, oldest,
-                    echoes));
-        }
     }
 
     @Override
