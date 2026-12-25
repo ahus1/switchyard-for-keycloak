@@ -37,7 +37,7 @@ class PublicBlockIT {
         List<String> paths = List.of(
                 "/realms/" + REALM + "/switchyard/apply",
                 "/admin/realms/" + REALM + "/switchyard/resync",
-                "/realms/" + REALM + "/switchyard/resync",
+                "/realms/master/switchyard/decision",
                 "/realms/" + REALM + "/switchyard/outcomes",
                 "/realms/" + REALM + "/%73witchyard/apply",
                 "/admin/realms/" + REALM + "/%73witchyard/resync",
