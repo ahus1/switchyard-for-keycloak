@@ -258,11 +258,17 @@ class SchemaIT {
         return SwitchyardEnvironment.imageBuild(prefix + E2eSettings.imageTag(keycloakVersion))
                 .withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar())
                 .withFileFromPath("switchyard-spi.jar", spiJar)
-                .withDockerfileFromBuilder(builder -> builder.from(settings.keycloakImage(keycloakVersion))
-                        .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
-                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
-                        .env("PROBE_NODE", "build")
-                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true"));
+                .withDockerfileFromBuilder(builder -> {
+                    builder.from(settings.keycloakImage(keycloakVersion))
+                            .copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/")
+                            .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
+                    if (E2eSettings.isNightly(keycloakVersion)) {
+                        // the nightly build refuses a database that a release migrated, as in the Keycloak upgrade step, unless allowed
+                        builder.env("KC_SPI_DATASTORE__LEGACY__ALLOW_MIGRATE_EXISTING_DATABASE_TO_SNAPSHOT", "true");
+                    }
+                    builder.env("PROBE_NODE", "build")
+                            .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true");
+                });
     }
 
     @AfterAll
