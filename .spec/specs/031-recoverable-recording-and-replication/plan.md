@@ -1460,6 +1460,12 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   A new offline session that the other cluster creates under a logged-out ID arrives with its next sync after the confirmation.
   Rejected: waiting for tombstones, which leaves `L-56` as wide as it is until release 1.0; reading the controller's queue, which the extension does not see.
   Revisit with the tombstones, which replace the check.
+- **D-382** Call pending outbox entries stalled when the oldest is older than the rate's observation interval of `D-379`, the longer of one minute and four refresh intervals, or when that interval saw no confirmation, and only while the peer is ready and the counts are fresh.
+  One interval serves both, so the page shows a stall exactly when the trend could have shown progress and did not; a shorter threshold flickers with each retry's backoff, a longer one hides a stall that the trend already shows.
+  The age uses the oldest pending entry, not the oldest entry, so a dead letter, already a problem, does not make the pending entries stall.
+  Stale counts and a peer that is not ready give no stall, as their own conditions name the cause.
+  Rejected: a separate option for the threshold, which an operator would have to size against the refresh interval; the trend alone, which is unknown until enough reports arrived and so would hide a stall after a restart.
+  Revisit if operators report stalls that the page shows too late or too often.
 
 ## Requirement → verification mapping
 
@@ -1478,6 +1484,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`, `SwitchRecoveryIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
 | `R-APL-38`, `R-TST-40` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`, `SwitchRecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
 | `R-APL-39` | `DispatchStoreTest` (the source's entries of one kind and owner), `WriterBoundaryIT` (a sync after an unconfirmed sign-out leaves the session removed) |
+| `R-STA-8` (restated) | `OutboxStallTest` (age past the interval, no confirmations, a peer not ready, stale counts), `StatusTest` and `StatusOutboxStaleTest` (pending entries for a peer that is not ready raise no code; dead letters stay a problem) |
 | `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
 | `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `InMemoryEventStoreTest`, `OutcomeResourceTest`, `DispatchStoreTest`, `OutboxIT`, `PublicBlockIT`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
 | `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |

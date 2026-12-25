@@ -269,7 +269,8 @@ public class NodeReports {
         }
     }
 
-    private static long window(long refreshIntervalMillis) {
+    /** The interval over which the rates are observed (D-379), which also tells a stalled outbox entry from one under way (R-STA-8, D-382). */
+    public static long window(long refreshIntervalMillis) {
         return Math.max(RATE_WINDOW_MILLIS, 4 * refreshIntervalMillis);
     }
 

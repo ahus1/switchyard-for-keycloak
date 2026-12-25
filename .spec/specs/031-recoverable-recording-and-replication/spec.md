@@ -500,6 +500,9 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
   A purge does not clear the fault.
   After the operator restarts the controller, use normal queue replacement and recovery checks (`R-DLV-29`, `R-SPI-107`, `R-PRX-156`, `R-PRX-159`).
 - **R-STA-1** (restated) THE controller SHALL retain failed-batch diagnostics without resync bodies in authenticated status.
+- **R-STA-8** (restated) THE verdict SHALL give `Attention` with `OUTBOX_PENDING` for a cluster's pending outbox entries only when its fresh counts show that they stall while its peer is ready: when the oldest pending entry is older than the observation interval of `R-STA-45`, or no confirmations arrived during it although entries are pending.
+  Pending entries alone are information in the outbox column of the page and in the status JSON, not a condition: the outbox keeps every obligation until the peer confirms it (`D-377`), so entries are pending under any traffic, and a peer that is not ready already shows as a condition of its own.
+  Dead letters and `BACKLOG_TOO_LARGE` stay problems.
 - **R-STA-19** (restated) WHEN an active proxy has not acknowledged a desired version that the controller published less than two seconds ago, THE status page SHALL count it as applying the change, not as behind, raise no notice for it, and refresh after one second until it acknowledges or the two seconds pass.
   The rest of `R-STA-19` stands.
   Why: the controller publishes a change within its tick and the proxy acknowledges it with its next poll, well within a second; a page that rendered in that moment showed a healthy proxy as behind until its next refresh, ten seconds later.

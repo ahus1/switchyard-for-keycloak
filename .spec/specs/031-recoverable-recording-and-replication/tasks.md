@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-442, ask for attention only when outbox entries stall; T-443 then reports the shutdown's loss by real loss, including the echo and resync finding that T-437 recorded.
+Next: T-443, report a controller shutdown by what is really lost, including the echo and resync finding that T-437 recorded.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -285,11 +285,12 @@ Default `verify` includes the module tests and the shared-environment continuati
   Outcome: every recovery case passes with real Keycloak on both routes and in both directions, on every supported upgrade path and the nightly of the day; the cases fixed a status stall after a sleep, a sweep that never repeated, and a sign-out that a crossing refresh revived.
   Prerequisites: T-436.
 
-- [ ] **T-442 Ask for attention only when outbox entries stall.**
+- [x] **T-442 Ask for attention only when outbox entries stall.**
   Since the outbox keeps every obligation until the target confirms it (`D-377`), pending entries are the normal state under traffic, and a target that is not ready already shows as its own problem; a verdict of `Attention` for every pending entry flickers with each write and repeats that cause on the source.
   Restate `R-STA-8` so that pending entries alone are information in the outbox column and the status JSON, and the source's verdict is `Attention` with `OUTBOX_PENDING` only when its oldest pending entry is older than a few refresh intervals or no confirmations arrived in the observation interval (`R-STA-45`), while the target and the route are ready; dead letters and `BACKLOG_TOO_LARGE` stay problems.
   Update the reference's status codes, the operations guide's troubleshooting table and the release notes.
   Done when: status tests cover pending entries with a ready target that confirms, a target that is not ready, a stalled oldest entry and missing confirmations, and the page shows `OUTBOX_PENDING` only for the stalls.
+  Outcome: pending entries are information; `OUTBOX_PENDING` asks for attention only while the peer is ready and the oldest entry is older than the observation window or no confirmations arrived in it.
   Prerequisites: T-437.
 
 - [ ] **T-443 Report a controller shutdown by what is really lost.**
