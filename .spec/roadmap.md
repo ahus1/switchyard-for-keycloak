@@ -50,6 +50,23 @@ Milestones:
   The control plane's leader is elected on the shared volume with atomic file operations (an atomic create or rename) and a heartbeat, never file locks, which are unreliable on network volumes, and its lease carries an epoch that the leader increments, as the clocks of the nodes and the volume differ.
   A first version states the shared volume as a precondition (ReadWriteMany on Kubernetes); later, each send carries the instance ID and the epoch, an extension that sees two instances with the same epoch reports it so the preflight check fails, and rejecting an older epoch (fencing) prevents two instances from sequencing at once.
   An outbox entry for a batch that the sequencer answered `queued` is probably not part of it: the relay sends the entity's state as it reads it later, which can overwrite a newer change that the sequencer would have ordered (`L-37`, `L-50`).
+- Logout tombstones and bounded receipts, both cleared by a watermark that the source sends, before release 1.0 (`L-56`, user input).
+  Tombstones in the extension's own tables make a logout final by state rather than by the order of delivery.
+  A local logout writes a tombstone with the session's ID, form and start time in the transaction that deletes the session's row, and an applied logout writes one even when the session is absent; an apply of a `SESSION_SYNC` reads it with a locking read under the guard's row locks and does not re-create the session, unless the session started after the tombstone, as an offline session reuses the ID of the online one it comes from.
+  A sign-out of all of a user's sessions and a revoked grant become a tombstone per user, or per user and client, for the sessions that started before it.
+  The echo of `R-PRX-27` and `D-55` then has nothing left to do, so a controller restart or a dead letter can no longer leave a signed-out session alive.
+  It revises `D-37`, which rejected tombstones in Keycloak's single-use store for their writes on both clusters and a lifespan tied to the idle timeouts.
+  Receipts: [031](specs/031-recoverable-recording-and-replication/spec.md) keeps every receipt until sleep, and a week at 50 protected items per second fills about 30 million rows, 7–8 GB on PostgreSQL (user input).
+  The leading candidate is a time watermark that the source sends (user input).
+  Each protected item carries its recording time in its authenticated data, and the receipt's primary key gets the recording hour after source and epoch.
+  The source computes the watermark as the oldest creation time of its outbox entries for the epoch, dead letters included, minus the longest time a transaction can stay open and the allowed clock difference between its nodes, as a row can commit after a younger one.
+  An item that waits in the controller's queue or spill keeps its outbox entry until confirmed, so it holds the watermark back for as long as an outage lasts.
+  The source sends the watermark in the authenticated batch envelope or its capture report; the target keeps the highest value per source and epoch, persists it before removing any receipt, and deletes the hours wholly below it in bounded passes on a prefix of the receipt key, without another index.
+  The target acknowledges an item recorded before the persisted watermark without applying it, as the source holds nothing older outstanding; this also stops a queued copy of an entry that an administrator removed.
+  A dead letter holds the watermark back until it is resolved, and both the watermark and the item's time come from the source's clocks, so the target's clock does not matter.
+  Rejected: a time horizon set by the target, which refuses items recorded before it; an entry can wait in the controller's spill for as long as a target is unavailable, which has no bound, so a horizon short enough to save storage refuses changes that are still valid once the target returns, and one long enough to cover every outage saves nothing (user input).
+  Rejected: a watermark derived from obligation IDs, as random IDs give no order.
+  The same watermark clears tombstones: a tombstone can go once the other cluster's watermark has passed the time that cluster applied the logout, as it then holds no snapshot read before the logout; the spec works out which time the other cluster reports; the end of the recording epoch removes the rest.
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
   Clients are a good first kind: a new application, a changed redirect URI and a rotated client secret are edits that cannot wait for a window, and Keycloak writes a client's secret expiry itself at a login, which the freeze cannot refuse (`L-44`).
@@ -64,17 +81,6 @@ Milestones:
   Leave room for it, but do not implement it (`C-13`, user input).
 
 Enhancements:
-
-- Bound receipt storage during long recording cycles before release 1.0, as [031](specs/031-recoverable-recording-and-replication/spec.md) keeps every receipt until sleep, and a week at 50 protected items per second fills about 30 million rows, 7–8 GB on PostgreSQL (user input).
-  The leading candidate is a time watermark that the source sends (user input).
-  Each protected item carries its recording time in its authenticated data, and the receipt's primary key gets the recording hour after source and epoch.
-  The source computes the watermark as the oldest creation time of its outbox entries for the epoch, dead letters included, minus the longest time a transaction can stay open and the allowed clock difference between its nodes, as a row can commit after a younger one.
-  An item that waits in the controller's queue or spill keeps its outbox entry until confirmed, so it holds the watermark back for as long as an outage lasts.
-  The source sends the watermark in the authenticated batch envelope or its capture report; the target keeps the highest value per source and epoch, persists it before removing any receipt, and deletes the hours wholly below it in bounded passes on a prefix of the receipt key, without another index.
-  The target acknowledges an item recorded before the persisted watermark without applying it, as the source holds nothing older outstanding; this also stops a queued copy of an entry that an administrator removed.
-  A dead letter holds the watermark back until it is resolved, and both the watermark and the item's time come from the source's clocks, so the target's clock does not matter.
-  Rejected: a time horizon set by the target, which refuses items recorded before it; an entry can wait in the controller's spill for as long as a target is unavailable, which has no bound, so a horizon short enough to save storage refuses changes that are still valid once the target returns, and one long enough to cover every outage saves nothing (user input).
-  Rejected: a watermark derived from obligation IDs, as random IDs give no order.
 
 - A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), before, with or after the move to Antora in [010](specs/010-public/spec.md) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
