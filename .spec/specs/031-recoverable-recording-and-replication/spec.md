@@ -491,6 +491,15 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-DLV-20** (withdrawn) Negative outcomes refer to the existing obligations instead of asking the source to recreate them from keys.
 - **R-RSY-11** (withdrawn) The `outbox` resync flag served `R-DLV-20` only.
   Keep administrative resync and internal resync for parked keys.
+- **R-RSY-1** (restated) WHEN an administrator with the `manage-users` role of a realm sends `POST /admin/realms/{realm}/switchyard/resync` with a list of user IDs and a list of session IDs with their user IDs, THE SPI SHALL record, in the request's transaction, an outbox obligation for each item that `R-RSY-1` lists, and answer `202` with the number it recorded (`D-383`).
+  Users and sessions are recorded as snapshots, which the send reads, so a user or session gone by then is sent as its deletion or logout; a session without a row when the request runs, its user's `USER_SESSIONS`, revoked tokens (`R-RSY-5`) and stored events (`R-RSY-6`) are sealed as read.
+  The obligations carry no `resync` flag; they are ordered behind the earlier changes of the same users and sessions, retried, confirmed and kept as dead letters like every recorded change, and survive a controller restart.
+  The resync is the only administrator's call that records entries, and only from the current state (`R-APL-33`).
+- **R-RSY-2** (restated) WHEN the SPI records a resync, THE SPI SHALL take no guard; the send reads and sends its entries under the guard like every recorded change (`R-SPI-32`), and a failure leaves them for retry instead of failing the administrator's request.
+- **R-RSY-3** (restated) WHEN the controller receives a batch with the `resync` flag, THE controller SHALL accept it under `R-ING-1` only while it resyncs the parked keys of the batch's source cluster (`R-RSY-7`), and otherwise respond `409` with the reason and store nothing.
+  Why: an administrator's resync is now an ordinary recorded change, accepted in any mode; the operations guide tells administrators to resync on the cluster that serves, as a resync on the other one sends its older state (user decision).
+- **R-RSY-4** (restated) IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without recording anything; WHILE the cluster sleeps, THE SPI SHALL answer `409`.
+- **R-RSY-10** (withdrawn) A resync no longer sends while the request runs, so it holds no row locks for the administrator's request (`D-383`).
 - **R-DLV-5** (restated) WHEN delivery retries expire, THE controller SHALL count and report the failure under `R-DLV-32` and `R-LOG-13`.
 - **R-DLV-16** (restated) WHEN a target rejects delivery with `422`, THE controller SHALL report the permanent rejection under `R-DLV-32` and `R-LOG-13`.
 - **R-PRX-79** (restated) WHEN a spill write fails, THE controller SHALL report the failed attempt under `R-DLV-32` and `R-LOG-13` after rolling back the incomplete write.
@@ -518,7 +527,8 @@ Only the changed parts are stated here; unrelated behaviour stays in force.
 - **R-CFG-17** (restated) THE SPI SHALL use the existing `direct-apply-window` for direct apply, controller admission and initial dispatch grace, without adding another option.
 - **R-SPI-93** (restated) WHEN checking the outbox for a switch, THE SPI SHALL determine from current database state whether any blocker of `R-PRX-156` or `R-PRX-159` exists for the applicable backlog and return `503` if the read fails.
   A switch must not depend on an exact backlog count or on sampled statistics.
-- **R-DLV-9** (restated) WHEN shutting down, THE controller SHALL distinguish buffered work recoverable from source obligations from work whose recovery is unknown in its existing per-target summary.
+- **R-DLV-9** (restated) WHEN shutting down gracefully, THE controller SHALL log at `INFO` one line per target whose queue holds batches or parked keys, with the counts of `R-DLV-9`, the number of echoes among the batches, and that the sources send the recorded changes and the parked keys' changes again to the next controller (`R-DLV-30`); WHILE the clusters record, THE controller SHALL log at `INFO` that the clusters keep what they record in their outboxes until a controller runs again.
+  An echo that the shutdown discards counts as recoverable: its cluster already holds the sign-out or deletion, and the case where a stale update arrived before it is `L-56`, which the tombstones of the roadmap close (user decision).
 - **R-PRX-37** (restated) WHEN the controller purges a target's delivery buffer, THE controller SHALL replace only that queue's incarnation ID as part of the purge, leaving the recording epoch and source outboxes unchanged.
   The existing purge restrictions (`R-PRX-38`) and exclusion of batches in delivery remain.
 - **R-PRX-84** (restated) WHEN parking or suppression leaves no items to deliver, THE controller SHALL distinguish a protected batch still awaiting resync from one fully superseded, so an empty delivery list alone never confirms pending work.

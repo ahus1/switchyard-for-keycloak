@@ -518,6 +518,7 @@ A record that cannot be read, decrypted or parsed latches a `SpillFault` with it
 The queue then delivers nothing, keeps its batches, spill files and incarnation, and still admits batches up to the queue's limit, so their sources keep their obligations instead of exhausting their retries; the other direction runs on.
 A purge removes the batches but keeps the fault, and the status shows `spill.fault` instead of `lostBatches` and `needsClone`, the gauge `switchyard_spill_fault` replaces `switchyard_spill_lost_batches_total`, and a switch, forced or not, is refused with `SPILL_FAULT` before `BACKLOG_SPILLED`.
 `ShutdownReport` counts the batches carrying an attempt, in memory and in the spill, apart from the unknown ones and the parked keys, and logs at `WARN` when all are recoverable (`R-DLV-9`, `R-STA-37`).
+T-443 restates it: every batch in the queue is recoverable, so `ShutdownReport` logs at `INFO` and counts only the echoes apart (`D-383`).
 
 ```shell
 ./mvnw -B test -pl switchyard-proxy -Dtest='SpillTest,BehindSpillTest,EventStoreEquivalenceTest,OutcomeLedgerTest,OutcomeCallbacksTest,QueueMetricsTest,StatusTest,StatusPageTest,StatusPageViewTest,AdviceTest,CutoverCheckTest,CutoverTest,ShutdownReportTest,InMemoryEventStoreTest,ParkedKeyResyncTest' -Dsurefire.failIfNoSpecifiedTests=false
@@ -1466,6 +1467,12 @@ Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboa
   Stale counts and a peer that is not ready give no stall, as their own conditions name the cause.
   Rejected: a separate option for the threshold, which an operator would have to size against the refresh interval; the trend alone, which is unknown until enough reports arrived and so would hide a stall after a restart.
   Revisit if operators report stalls that the page shows too late or too often.
+- **D-383** An administrator's resync records outbox obligations in the request's transaction and answers `202` with their number, instead of sending a batch with the `resync` flag and answering with the controller's response.
+  The outbox gives it what every recorded change has: order behind earlier changes of the same owner, retries, confirmation, dead letters and survival of a controller restart, so the shutdown report has no lost category left, and the request holds no locks while it waits for the controller.
+  The controller's mode check of `R-RSY-3` no longer applies to it, as its batch is ordinary; the operations guide tells administrators to resync on the cluster that serves (user decision).
+  The controller's resync of parked keys keeps the `resync` flag and its synchronous answer, as the controller links the parked obligations to that batch (`R-DLV-30`).
+  Rejected: the synchronous send, which a controller restart loses; the extension refusing a resync unless its cluster serves, which needs the mode in the extension's view (user decision); keeping the flag for the controller's check, which turns a refused resync into retries that end as a dead letter.
+  Revisit if administrators need a resync to answer only once the other cluster applied it.
 
 ## Requirement → verification mapping
 
@@ -1491,7 +1498,8 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `GroupDispatchTest`, `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
 | `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeLedgerTest`, `ParkedKeyResyncTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
 | `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
-| `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
+| `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`, `FederatedUsersIT`: unreadable segment, isolated fault, operator remedy, restart and recovered work, echoes and parked keys counted as recoverable, an administrator's resync recovered after a restart. |
+| `R-RSY-1`, `R-RSY-2`, `R-RSY-3`, `R-RSY-4` (restated), `R-RSY-10` (withdrawn) | `ResyncTest`, `ResyncResourceTest`, `ResyncIT`, `IngestionTest`: recorded obligations and their number, no guard and no flag, an answer while the controller stalls, a flagged batch refused outside a parked-key resync. |
 | `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `RouteRecoveryTest`, `DecisionWriterTest`, `RecoveryIT`, `SwitchRecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
 | `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-PRX-162`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `SourceCutTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`, `SwitchRecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
