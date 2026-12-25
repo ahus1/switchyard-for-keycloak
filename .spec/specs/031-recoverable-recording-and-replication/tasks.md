@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-446, refuse instead of park while a cluster is behind its spill; then T-438, rehearse the operator procedures.
+Next: T-438, rehearse the operator procedures; then T-439, the maintainer's acceptance.
 T-436 found no decision to revisit; T-438's sizing guidance states that a `switchyard.drain.max-backlog` above about a million exceeds the 10 s entry budget.
 Record the evidence for each feasibility gate before proceeding.
 
@@ -323,13 +323,14 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-444.
   Outcome: the controller fences an uncertain commit's generation on its site before it reads the decision there, so a commit that arrives late is refused instead of leaving the cluster refusing every later decision.
 
-- [ ] **T-446 Refuse instead of park while a cluster is behind its spill.**
+- [x] **T-446 Refuse instead of park while a cluster is behind its spill.**
   While a cluster is behind its spill, the controller parks the keys of the unserved cluster's user and session snapshots and drops its single-use puts (`R-PRX-82`), and resyncs the parked keys after the catch-up (`R-RSY-7`, `R-RSY-9`); this was needed while its queue was the only copy, and causes `L-40` and `L-41`.
   Every change now waits in its source's outbox until the controller confirms it, so the controller refuses a batch with a snapshot, a single-use put or an unknown type with `BEHIND_SPILL`, and queues the cluster's terminal and append-only batches with their echo as before (`R-PRX-164`); the source does not count the refusal towards its retry time (`R-SPI-120`) and keeps each single-use key's groups in order, so a removal never overtakes a refused put (`R-SPI-121`, user decision).
   Withdraw `R-PRX-82`, `R-PRX-85`, `R-RSY-3`, `R-RSY-7` to `R-RSY-9` and the envelope's `resync` flag (`R-WIRE-8`), and restate the requirements that mention parked keys (031's spec); at the fold, `R-PRX-164` supersedes `D-221`, and `D-227` and `D-228` go with `R-RSY-7`; `L-40` is removed and `L-41` narrowed to a delay; the spill itself stays.
   Remove `ParkedKeyResync`, the key file and parking in the store, the extension's resync endpoint for the controller, `Resync.send` and the flag, and the parked keys in the shutdown report, status, status page, metrics, cutover refusal and advice; update the operations guide, the reference, the threat model, the code map and the release notes.
   Done when: `IngestionTest` covers the refusal of a snapshot batch and the queuing of a terminal batch with its echo from a cluster behind its spill, and the acceptance after the catch-up; a source test shows that the refusal neither makes a dead letter after the retry time nor holds back other owners, and that a later group of a single-use key waits for an earlier one that is neither accepted, confirmed nor a dead letter; `SpillIT` shows a single-use record and a user change of the unserved cluster reaching the serving cluster after the catch-up without a resync.
   Prerequisites: T-445.
+  Outcome: the controller refuses a snapshot, single-use or unknown batch of a cluster behind its spill, which waits in its source's outbox and arrives after the catch-up, so nothing is parked, lost or resynced by the controller.
 
 - [ ] **T-438 Rehearse the operator procedures.**
   Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
