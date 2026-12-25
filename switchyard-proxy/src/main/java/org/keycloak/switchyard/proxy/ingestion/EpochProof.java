@@ -5,7 +5,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -22,6 +24,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.CloneEvidence;
 import org.keycloak.switchyard.common.ClusterName;
@@ -76,6 +79,7 @@ public class EpochProof {
     private volatile CaptureRecord sourceRecord;
     private volatile String observedEpoch;
     private volatile Instant wakeAt;
+    private final Set<ClusterName> notEligible = ConcurrentHashMap.newKeySet();
 
     /** Starts following the epoch with the extension's clone routes; the controller role calls it before the routing decisions start. */
     public synchronized void follow() {
@@ -113,6 +117,14 @@ public class EpochProof {
         return current != null && current.ready();
     }
 
+    /**
+     * Whether the cluster records the established epoch without the clone-ready marker of its active source, so it cannot take part in the epoch
+     * until it is rebuilt from a new clone (R-STA-48); a cluster that did not answer keeps the last result.
+     */
+    public boolean notEligible(ClusterName cluster) {
+        return notEligible.contains(cluster);
+    }
+
     /** The cluster whose database the established epoch's standby is cloned from, or {@code null} while unknown. */
     public ClusterName activeSource() {
         return decisions.establishedEpoch() == null ? null : activeSource;
@@ -130,6 +142,7 @@ public class EpochProof {
             activeSource = null;
             sourceRecord = null;
             cloneReadiness = null;
+            notEligible.clear();
             for (ClusterName cluster : ClusterName.values()) {
                 epochs.left(cluster);
             }
@@ -142,6 +155,7 @@ public class EpochProof {
             activeSource = null;
             sourceRecord = null;
             cloneReadiness = null;
+            notEligible.clear();
         }
         reads.values().stream().flatMap(Optional::stream).filter(record -> epoch.equals(record.recordingEpoch()) && record.activeSource() != null)
                 .findFirst().ifPresent(record -> activeSource = record.activeSource());
@@ -156,6 +170,13 @@ public class EpochProof {
             } else {
                 epochs.left(cluster);
             }
+            if (read.isPresent()) {
+                if (notEligible(read.get(), evidence, epoch)) {
+                    notEligible.add(cluster);
+                } else {
+                    notEligible.remove(cluster);
+                }
+            }
         });
         if (!regular || source == null) {
             return;
@@ -168,6 +189,12 @@ public class EpochProof {
         if (stepped != null) {
             cloneReadiness = stepped;
         }
+    }
+
+    /** Whether {@code read} records {@code epoch} without the clone-ready marker of {@code evidence}, the active source's record, once that has one (R-STA-48). */
+    static boolean notEligible(CaptureRecord read, CaptureRecord evidence, String epoch) {
+        return evidence != null && evidence.cloneMarker() != null && read.state() == CaptureState.RECORDING && epoch.equals(read.recordingEpoch())
+                && !CloneEvidence.peerEligible(read, evidence);
     }
 
     private CloneBarrier.Readiness await(CompletionStage<CloneBarrier.Readiness> stage) {

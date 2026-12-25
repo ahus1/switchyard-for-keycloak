@@ -380,4 +380,19 @@ class CloneBarrierTest {
         assertTrue(r.ready());
         assertNotEquals(first, database.markers.get(1));
     }
+
+    // R-STA-48
+    @Test
+    void aClusterOfTheEpochWithoutTheSourcesMarkerIsNotEligible() {
+        var source = new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e1", "m1");
+        assertTrue(EpochProof.notEligible(new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e1", null), source, "e1"), "cloned before the marker");
+        assertTrue(EpochProof.notEligible(new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e1", "m0"), source, "e1"), "cloned from another marker");
+        assertFalse(EpochProof.notEligible(new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e1", "m1"), source, "e1"), "an eligible standby");
+        assertFalse(EpochProof.notEligible(source, source, "e1"), "the source itself");
+        assertFalse(EpochProof.notEligible(new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e0", null), source, "e1"), "a cluster of another epoch");
+        assertFalse(EpochProof.notEligible(new CaptureRecord(CaptureState.SLEEPING, 1L, null, 1L, null, "e1", null), source, "e1"), "a sleeping cluster");
+        var unmarked = new CaptureRecord(CaptureState.RECORDING, 1L, null, 1L, null, "e1", null);
+        assertFalse(EpochProof.notEligible(unmarked, unmarked, "e1"), "nothing is known while the source has no marker yet");
+        assertFalse(EpochProof.notEligible(unmarked, null, "e1"), "nothing is known without the source's record");
+    }
 }

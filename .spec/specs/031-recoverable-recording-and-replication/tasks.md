@@ -25,7 +25,7 @@ After the checks pass, the coordinator ticks the box, updates the handover and c
 ## Handover
 
 The specification, plan and task list are accepted.
-Next: T-447 to T-450, which the maintainer asked for before acceptance: the status reason for a standby that is not eligible, the removal of the direct-send counts, of the shutdown report, and (T-450) of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
+Next: T-448 to T-450, which the maintainer asked for before acceptance after T-447: the removal of the direct-send counts, of the shutdown report, and (T-450) of the log line of a batch answered before it was applied; then T-439, the maintainer's acceptance.
 Record the evidence for each feasibility gate before proceeding.
 
 ## Verification gates
@@ -338,11 +338,11 @@ Default `verify` includes the module tests and the shared-environment continuati
   Prerequisites: T-437, T-444, T-445 and T-446.
   Outcome: the guide sizes the outbox and receipts from measured figures, rebuilds a standby within the cycle and checks the clone point on every database, and the examples wait for `cloneReady` before they clone.
 
-- [ ] **T-447 Show a standby that is not eligible.**
+- [x] **T-447 Show a standby that is not eligible.**
   Show a cluster that records the established epoch without the active source's clone-ready marker as `STANDBY_NOT_ELIGIBLE`, with the remedy to rebuild it, in the status JSON, the status page and the next switch's blockers (`R-STA-48`); update the reference, the operations guide and the release notes.
   Done when: a controller test shows the code for a standby without the marker or with another one, and none for an eligible standby or one of another epoch, and the proxy's module verify passes.
   Prerequisites: T-438.
-  Outcome:
+  Outcome: `STANDBY_NOT_ELIGIBLE` shows in the status, on the page and as a blocker and refusal of a switch, forced or not; not a preflight check (maintainer agreed).
 
 - [ ] **T-448 Drop the direct-send counts.**
   Remove the extension's direct send counts by origin and outcome, their field in the node report, the controller's accumulated totals, their status fields and page, the metric and any dashboard panel or alert (`R-SPI-95`, `R-STA-34`, `R-MET-32` withdrawn, `R-CAP-20` restated); update the reference, the observability guide, the code map and the release notes.

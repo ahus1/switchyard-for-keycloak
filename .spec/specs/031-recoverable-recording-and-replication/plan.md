@@ -1081,6 +1081,17 @@ Results: `dev/ci.sh kubernetes` passes (7:17 min), `dev/ci.sh compose` passes (1
 
 Open for T-439: no status reason names a standby that is not eligible because it was cloned before the clone-ready marker; the only symptom is a backlog that does not shrink and `BACKLOG_TOO_OLD`.
 
+### T-447 Show a standby that is not eligible
+
+`EpochProof` now marks, on each read of the capture records, a cluster that records the established epoch without the clone-ready marker of the epoch's active source, once the source has one (`EpochProof.notEligible`); a cluster that did not answer keeps the last result, and a new or ended epoch clears them.
+The controller shows such a cluster as `STANDBY_NOT_ELIGIBLE`, level `PROBLEM`, with the remedy to rebuild it from a new clone, in the status JSON, on the status page and as a blocker of the next switch (`R-STA-48`).
+As the next switch's blockers are the cutover request's refusals (`R-STA-44`), a request that starts a switch is refused with `409 STANDBY_NOT_ELIGIBLE`, forced or not: a forced switch into a cluster that receives no changes would lose them unseen.
+It is not a preflight check: the status shows it within one capture refresh interval after the cloned cluster starts, and a preflight check would report the same twice (maintainer agreed).
+
+Tests: `CloneBarrierTest.aClusterOfTheEpochWithoutTheSourcesMarkerIsNotEligible` (no marker and another marker give the code; an eligible standby, the source itself, another epoch, a sleeping cluster and a source without a marker do not) and `AdviceTest.aStandbyClonedBeforeTheMarkerBlocksTheNextSwitchAndTheRequestForcedOrNot` (blocker, `BLOCKED`, the advice sentence and the refusal; none for an eligible standby).
+
+Results: the proxy's module verify passes (3:11 min).
+
 ## Design
 
 ### Durable records in `switchyard-spi`
@@ -1606,7 +1617,7 @@ Use real Keycloak for transaction, migration and cross-process evidence.
 | `R-PRX-164`, `R-SPI-120`, `R-SPI-121`, `R-PRX-84` (restated), `R-MET-10` and `R-MET-24` (restated) | `IngestionTest`, `BehindSpillTest`: a snapshot, put or unknown batch refused with `BEHIND_SPILL`, a terminal batch queued with its echo, an all-superseded batch answered `applied`; `GroupDispatchTest`, `DispatchStoreTest`: no dead letter while refused, other owners not held, a later group of a single-use key held behind an unresolved earlier one and kept out of its claim; `SpillIT`: a user change and a single-use record of the unserved cluster reach the serving cluster after the catch-up. |
 | `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-PRX-162`, `R-DLV-12`, `R-TST-43` | `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
 | `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `SourceCutTest`, `SourceCutIT`, `CutoverTest`, `RecoveryIT`, `SwitchRecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
-| `R-STA-41`, `R-STA-42`, `R-STA-47`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
+| `R-STA-41`, `R-STA-42`, `R-STA-47`, `R-STA-48`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
 | `R-PRE-2`, `R-PRE-19`, `R-PRE-20` | `PreflightTest`, `CutoverTest`: a node with sessions only in memory or written in batches, a node that reports neither and a cluster of mixed nodes; a wake and a cutover refused while a node writes in batches. |
 | `R-STA-19` | `StatusPageViewTest`, `StatusResponseTest`: a proxy behind a version younger than two seconds is applying, without a notice and with a one-second refresh, and behind once the version is older; the version's age restarts with each new version. |
 | `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |

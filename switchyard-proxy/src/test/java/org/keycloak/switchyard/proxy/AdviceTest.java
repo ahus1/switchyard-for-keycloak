@@ -430,6 +430,21 @@ class AdviceTest {
         return new Advice.ClusterInput(true, withOutbox(outbox), healthy().stats(), 0, List.of(), false, 0, false, backlogTooLarge);
     }
 
+    // R-STA-48
+    @Test
+    void aStandbyClonedBeforeTheMarkerBlocksTheNextSwitchAndTheRequestForcedOrNot() {
+        var h = healthy();
+        var ineligible = new Advice.ClusterInput(true, h.observed(), h.stats(), 0, List.of(), false, 0, false, false, false, true);
+        var next = next(state(Mode.BLUE, CaptureState.RECORDING, null), h, ineligible);
+        assertEquals(Advice.Readiness.BLOCKED, next.readiness());
+        assertEquals(List.of(new Blocker(StatusCode.STANDBY_NOT_ELIGIBLE, ClusterName.GREEN)), next.blockedBy());
+        var blocked = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), h, ineligible), StatusCode.SWITCH);
+        assertTrue(Advice.sentence(blocked, c -> 0, NOW).contains("GREEN was cloned before Switchyard marked the database ready to clone; rebuild it from a new clone"));
+        assertEquals(List.of(new Blocker(StatusCode.STANDBY_NOT_ELIGIBLE, ClusterName.GREEN)), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true,
+                c -> h.observed(), c -> List.of(), c -> null, c -> false, c -> c == ClusterName.GREEN));
+        assertEquals(List.of(), next(state(Mode.BLUE, CaptureState.RECORDING, null), h, h).blockedBy(), "an eligible standby blocks nothing");
+    }
+
     private static Advice.NextSwitch next(StateStore.State state, Advice.ClusterInput blue, Advice.ClusterInput green) {
         var clusters = clusters(blue, green);
         return Advice.nextSwitch(state, clusters, Advice.of(state, clusters, NOW));

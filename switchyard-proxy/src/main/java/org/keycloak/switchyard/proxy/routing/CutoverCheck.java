@@ -44,6 +44,13 @@ public final class CutoverCheck {
         return refusals(current, requested, ready, captures, nodes, c -> null, c -> false);
     }
 
+    /** As below, with no cluster that lacks the clone-ready marker of the epoch's active source. */
+    public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
+            Function<ClusterName, ObservedCapture> captures,
+            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal, Predicate<ClusterName> backlogTooLarge) {
+        return refusals(current, requested, ready, captures, nodes, spillRefusal, backlogTooLarge, c -> false);
+    }
+
     /**
      * Why the target's spill refuses a cutover into draining, or null: a spill fault, which only a restart of the controller clears (R-PRX-80), or spilled batches,
      * which the cutover waits for (R-PRX-12).
@@ -71,10 +78,12 @@ public final class CutoverCheck {
      * The outboxes need not be empty: the entry step checks that the controller accepted what they held (R-PRX-156).
      *
      * @param backlogTooLarge whether the nodes of a source report more outstanding obligations than the limit, which a forced request skips (R-PRX-162)
+     * @param notEligible     whether a cluster records the epoch without the clone-ready marker of its active source (R-STA-48)
      */
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
-            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal, Predicate<ClusterName> backlogTooLarge) {
+            Function<ClusterName, List<CacheClusterSummary>> nodes, Function<ClusterName, StatusCode> spillRefusal, Predicate<ClusterName> backlogTooLarge,
+            Predicate<ClusterName> notEligible) {
         var refusals = new ArrayList<Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
             return List.of(new Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
@@ -110,6 +119,11 @@ public final class CutoverCheck {
             for (ClusterName cluster : ClusterName.values()) {
                 if (backlogTooLarge.test(cluster)) {
                     refusals.add(new Blocker(StatusCode.BACKLOG_TOO_LARGE, cluster));
+                }
+            }
+            for (ClusterName cluster : ClusterName.values()) {
+                if (notEligible.test(cluster)) {
+                    refusals.add(new Blocker(StatusCode.STANDBY_NOT_ELIGIBLE, cluster));
                 }
             }
         }

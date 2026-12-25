@@ -55,6 +55,8 @@ public enum StatusCode {
     BACKLOG_TOO_OLD(Kind.REFUSAL),
     /** A target has spilled batches, so a switch would lose or reorder changes. */
     BACKLOG_SPILLED(Kind.REFUSAL),
+    /** A cluster records the epoch without the clone-ready marker of the epoch's active source, so it gets no changes until it is rebuilt from a new clone (R-STA-48). */
+    STANDBY_NOT_ELIGIBLE(Kind.REFUSAL),
     /** A source holds more outstanding obligations of the epoch than {@code switchyard.drain.max-backlog}, which refuses a switch (R-PRX-162, R-STA-47). */
     BACKLOG_TOO_LARGE(Kind.REFUSAL),
     /** The spill of a target has a record that cannot be read, which stops the target's delivery until the controller restarts (R-PRX-80). */
