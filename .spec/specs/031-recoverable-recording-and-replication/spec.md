@@ -240,6 +240,11 @@ These are proposed changes to the living capabilities, not a description of the 
   The cancellation must outrank every attempted generation, including the uncertain one, and must itself be confirmed committed before publication.
   A delayed commit or reply for the superseded decision must not undo the cancellation.
   This does not authorize automatic failover or guessing a generation after state loss.
+- **R-PRX-163** WHEN the controller resolves a routing commit whose outcome is unknown, THE controller SHALL first fence that commit's generation at its commit site, so that the commit, if it arrives later, is refused, and only then read the site: a stored decision is settled, any other is abandoned.
+  The extension refuses every commit and copy at or below the highest fenced generation, under the same lock as a commit, also before the cluster stores any decision.
+  A fence that does not answer leaves the commit uncertain, and the controller fences again.
+  Why: a read alone cannot tell a lost commit from a delayed one; a delayed wake that lands after the controller abandoned it starts an epoch that only a sleep naming it can end, so the cluster refuses every later decision and the controller is stuck, and a delayed sleep would stop recording while the controller believes it records.
+  Rejected: sending a conditional sleep for an unknown epoch above the committed generation, which repairs only a late wake; resuming the proposal by committing it again, which a restart must not do (`R-PRX-158`).
 - **R-PRX-160** WHEN recovering without a controller state file and only one cluster is reachable after cloning, THE controller SHALL restore `SLEEPING` and route to that cluster if a fresh read of its persisted decision confirms `SLEEPING` with itself as the destination.
   A cached report, a default sleeping state without a committed generation or a copy naming the absent peer does not suffice.
   Why: the next wake must commit on the serving cluster before any further switch, so its own sleeping decision cannot survive that wake.
