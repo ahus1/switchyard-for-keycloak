@@ -222,7 +222,7 @@ The rules file warns on `switchyard_crossing_refused_total{reason="serving"}` (`
 | `R-DLV-34`, `R-DLV-5`, `R-DLV-26` | `DelivererTest`, `OutcomeLedgerTest`: `returned` leaves the lane, next batch goes |
 | `R-PRX-156` | `SwitchEntryTest`, `SourceCutIT`: the cut of the cluster that is not serving without incarnation |
 | Withdrawn controller rules | `InMemoryEventStoreTest`, `IngestionTest`: no drop, no echo, no `503`, only `queued` |
-| `R-WIRE-19` | `WireFormatTest` round trips of the new records |
+| `R-WIRE-19` | `WireContractTest` round trips of the new records |
 | `R-STA-49`, `R-STA-23`, `R-STA-13` | `StatusResponseTest`, `StatusPageTest` |
 | `R-MET-36`, `R-MET-10`, `R-MET-25`, `R-MET-26` | `ExtensionMetricsTest`, `QueueMetricsTest`, the dashboard and rules test of `R-TST-5` |
 | `R-SPI-85` | `EpochCleanupTest` for the new tables |

@@ -15,14 +15,15 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-454.
+Next: T-455.
 
 ## Phase A: contracts and schema
 
-- [ ] **T-454 Define the version 5 wire contracts.**
+- [x] **T-454 Define the version 5 wire contracts.**
   Add `CrossingChange`, `ApplyAnswer` with the listed attempts per item, `Release`, `ObligationOutcomes.Attempt.listed` and the refusal's names in `ObligationOutcomes.Failure`; raise `SwitchyardBatch.SCHEMA_VERSION` to 5 and update every caller, without compatibility for version 4 (`R-WIRE-19`).
-  Done when: `WireFormatTest` round-trips the new records and `./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs` passes.
+  Done when: `WireContractTest` round-trips the new records and `./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs` passes.
   Prerequisites: none.
+  Outcome: `CrossingChange` with its reasons `end`, `serving` and `listed` and the `409` body `CrossingChange.Refusal` (`CROSSING_CHANGE`), `ApplyAnswer` with a listing per item, `Release` with at most 100 obligations, `ObligationOutcomes.Attempt.listed` and `Failure.crossing`; schema version 5; the apply still answers `204` until T-459; module verify 223 s.
 
 - [ ] **T-455 Install the schema of 040.**
   New change sets in `switchyard-changelog-1.xml`: `SWITCHYARD_OUTBOX.SETTLE_ON_OUTCOME`, `SWITCHYARD_DISPATCH.NO_RELEASE`, the state `PARKED`, `SWITCHYARD_RECEIPT_LIST`, `SWITCHYARD_LISTED_ATTEMPT`, `SWITCHYARD_RELEASE` and `SWITCHYARD_KEY_STRIPE` with its 256 rows, with `NCLOB` and no `oid` columns; their entities; the purge of an ended epoch covers the new tables (`R-SPI-85`).
