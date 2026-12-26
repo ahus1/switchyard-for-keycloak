@@ -93,19 +93,28 @@ class DispatchStoreTest {
     }
 
     @Test
-    void sealedItemsReadOnlyTheSourcesEntriesOfTheKindAndOwnerInEveryEpoch() {
+    void ownObligationsFindTheSourcesObligationsOfTheKindsByOwnerOrContainerInTheEpochWithTheirDeadLetters() {
+        String dead = UUID.randomUUID().toString();
         inTransaction(em -> {
             DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "mine"),
                     logout("session:s2", "realm", "other session"), logout("session:s1", "other", "other realm")), NOW, NOW);
             DispatchStore.record(em, SOURCE, "epoch-0", UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "older epoch")), NOW, NOW);
             DispatchStore.record(em, ClusterName.GREEN, EPOCH, UUID.randomUUID().toString(), List.of(logout("session:s1", "realm", "clone")), NOW, NOW);
-            DispatchStore.record(em, SOURCE, EPOCH, UUID.randomUUID().toString(), List.of(new NewObligation(UUID.randomUUID().toString(), "realm",
+            DispatchStore.record(em, SOURCE, EPOCH, dead, List.of(new NewObligation(UUID.randomUUID().toString(), "realm",
                     "SESSION_SYNC", "session:s1", "user:u1", "sync", null)), NOW, NOW);
+            em.find(SwitchyardDispatchEntity.class, dead).setState(DispatchState.DEAD_LETTER);
             return null;
         });
 
-        assertEquals(Set.of("mine", "older epoch"),
-                Set.copyOf(inTransaction(em -> DispatchStore.sealedItems(em, SOURCE, "realm", "SESSION_LOGOUT", "session:s1"))));
+        List<DispatchStore.OwnObligation> logouts = inTransaction(em -> DispatchStore.ownObligations(em, SOURCE, EPOCH, Set.of("session:s1"),
+                Set.of("SESSION_LOGOUT")));
+        assertEquals(Set.of("mine", "other realm"), Set.copyOf(logouts.stream().map(DispatchStore.OwnObligation::sealedItem).toList()));
+        assertTrue(logouts.stream().noneMatch(DispatchStore.OwnObligation::deadLetter));
+        List<DispatchStore.OwnObligation> syncs = inTransaction(em -> DispatchStore.ownObligations(em, SOURCE, EPOCH, Set.of("user:u1"),
+                Set.of("SESSION_SYNC")));
+        assertEquals(1, syncs.size(), "the logouts that the user contains are of another kind");
+        assertEquals("user:u1", syncs.get(0).ownerKey());
+        assertTrue(syncs.get(0).deadLetter());
     }
 
     @Test

@@ -26,6 +26,7 @@ final class SwitchyardSingleUseObjectProvider implements SingleUseObjectProvider
 
     @Override
     public void put(String key, long lifespanSeconds, Map<String, String> notes) {
+        SingleUseWrites.lock(session, writer, key);
         delegate.put(key, lifespanSeconds, notes);
         SingleUseWrites.put(session, writer, key, lifespanSeconds, notes);
     }
@@ -37,6 +38,7 @@ final class SwitchyardSingleUseObjectProvider implements SingleUseObjectProvider
 
     @Override
     public Map<String, String> remove(String key) {
+        SingleUseWrites.lock(session, writer, key);
         Map<String, String> removed = delegate.remove(key);
         if (removed != null) {
             SingleUseWrites.remove(session, writer, key);
@@ -46,6 +48,7 @@ final class SwitchyardSingleUseObjectProvider implements SingleUseObjectProvider
 
     @Override
     public boolean replace(String key, Map<String, String> notes) {
+        SingleUseWrites.lock(session, writer, key);
         boolean replaced = delegate.replace(key, notes);
         if (replaced) {
             SingleUseWrites.replace(session, writer, key, notes);
@@ -55,6 +58,7 @@ final class SwitchyardSingleUseObjectProvider implements SingleUseObjectProvider
 
     @Override
     public boolean putIfAbsent(String key, long lifespanInSeconds) {
+        SingleUseWrites.lock(session, writer, key);
         boolean stored = delegate.putIfAbsent(key, lifespanInSeconds);
         if (stored) {
             SingleUseWrites.putIfAbsent(session, writer, key, lifespanInSeconds);

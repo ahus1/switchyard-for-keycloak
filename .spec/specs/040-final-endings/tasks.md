@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-458.
+Next: T-459.
 
 ## Phase A: contracts and schema
 
@@ -45,10 +45,11 @@ Next: T-458.
   Prerequisites: T-455.
   Outcome: `WireCodes` lists the codes of the apply and of the controller, and `NodeReply` carries the controller's request timeout; the controller sets `Switchyard-Version` on every answer to an ingest; `Dispatcher` makes any other answer, or one without a known code, an unknown outcome that keeps the fence, and on the direct route an unanswered send; `QueueRecovery` and the recheck after an acceptance make lost groups due at the time the new queue was seen plus the request timeout, as their fence; `DispatchStore.noRelease` marks single-use-only groups with an unknown outcome; `DispatcherTest` covers the answers on both routes (the timeout in its existing test), and the `QueueRecovery` cases of `GroupDispatchTest` cover the fence and `NO_RELEASE`; module verify 236 s; `RecoveryIT`, `SwitchRecoveryIT`, `SpillIT` and `OperatingIT` pass.
 
-- [ ] **T-458 Refuse crossing updates in the apply.**
+- [x] **T-458 Refuse crossing updates in the apply.**
   The refusals of `R-APL-40`, `R-APL-41` and `R-APL-43` in `BatchApplier` after `Guard`'s locks and before the receipt, with one owner-key join per batch (`D-388`), answered `409 CROSSING_CHANGE` with the names; the single-use stripe lock in the apply and in the writer (`D-390`); `loggingOut()` goes (`R-APL-39` withdrawn).
   Done when: `CrossingRefusalTest` covers each reason, dead letters, the serving rule on and off, an end never refused and no receipt on a refusal; `CrossingRefusalIT` on PostgreSQL and H2 covers the join, the lock against a local end in progress and the stripe, and measures the join with a large outbox (plan's risks); the module verify passes.
   Prerequisites: T-454, T-455, T-456.
+  Outcome: `CrossingRefusals.check` runs inside `ReceiptGate.admit` after the epoch check and the receipt lookup, before any receipt, under `Guard`'s rows and the key stripes, so a copy with a receipt is never refused and a refusal rolls back everything; `ApplyResource` answers `409 CROSSING_CHANGE` with the names and logs it at `INFO`, rate-limited; `DispatchStore.ownObligations` is the one owner-key join and `listedAttempts` reads `SWITCHYARD_LISTED_ATTEMPT`; `KeyStripes` locks `SWITCHYARD_KEY_STRIPE` in stripe order, the writer waiting before Keycloak changes the cache, the apply without waiting; `loggingOut()` is gone and a sync creates a missing session; `CrossingRefusalTest` passes on H2, and `CrossingRefusalIT` on PostgreSQL and H2: the join of 101 owner keys takes a median of 2.3 ms on PostgreSQL and 2.2 ms on H2 with 1,000,000 obligations, a held stripe answers busy within 6 ms, and the writer waits for the apply's stripe; the lock against a local end of a user or session in progress stays `Guard`'s row locks (`GuardIT`); module verify 227 s.
 
 - [ ] **T-459 Settle and list in the apply.**
   `R-APL-42`: settle or mark the target's replaced obligations, make parked groups due, store the list with the receipt, answer `200` with the list and repeat it for a copy (`D-389`); each settled obligation gets its release row.

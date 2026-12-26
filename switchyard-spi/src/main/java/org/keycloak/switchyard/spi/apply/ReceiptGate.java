@@ -69,6 +69,21 @@ final class ReceiptGate {
      * @throws NotActive when the local cycle does not accept the batch
      */
     public Set<Integer> admit(EntityManager em, String realmId, SwitchyardBatch batch) {
+        return admit(em, realmId, batch, applying -> {
+        });
+    }
+
+    /** What runs after the receipts are read and before any is written, with the positions whose effects apply; it refuses by throwing. */
+    @FunctionalInterface
+    interface Check {
+        void before(Set<Integer> applying);
+    }
+
+    /**
+     * Admits the batch as {@link #admit(EntityManager, String, SwitchyardBatch)}, running {@code check} on the items that have no receipt yet,
+     * so a refusal stores no receipt and a copy of an applied item is never refused (R-APL-40).
+     */
+    public Set<Integer> admit(EntityManager em, String realmId, SwitchyardBatch batch, Check check) {
         lockStripes(em, stripes(batch));
         String refusal = refusal(StateStore.read(em).orElse(null), batch.recordingEpoch());
         if (refusal != null) {
@@ -83,6 +98,7 @@ final class ReceiptGate {
             }
         }
         if (obligations.isEmpty()) {
+            check.before(new TreeSet<>());
             return skip;
         }
         Set<String> receipted = new HashSet<>(em.createQuery("SELECT r.obligationId FROM SwitchyardReceiptEntity r WHERE r.epoch = :epoch"
@@ -97,6 +113,13 @@ final class ReceiptGate {
                 skip.add(i);
             }
         }
+        Set<Integer> applying = new TreeSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            if (!skip.contains(i)) {
+                applying.add(i);
+            }
+        }
+        check.before(applying);
         for (String obligation : obligations) {
             if (!receipted.contains(obligation)) {
                 SwitchyardReceiptEntity receipt = new SwitchyardReceiptEntity();

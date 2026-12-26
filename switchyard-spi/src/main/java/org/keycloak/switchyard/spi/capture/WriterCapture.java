@@ -49,6 +49,7 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.KeyStripes;
 import org.keycloak.utils.KeycloakSessionUtil;
 
 /**
@@ -231,6 +232,21 @@ public final class WriterCapture {
             Collector collector = collector(source(session), session);
             collector.factory = session.getKeycloakSessionFactory();
             collector.sealed(realmId, payload, true);
+        }
+    }
+
+    /**
+     * Locks the stripe of a single-use key, given in its wire form, before Keycloak writes it to its cache, while recording: an apply of the
+     * same key then waits for this transaction, or this transaction for the apply, so neither misses the other's write (D-390). It waits in
+     * Keycloak's transaction until the commit.
+     */
+    public void lockKey(KeycloakSession session, String wireKey) {
+        if (mirrored(session)) {
+            return;
+        }
+        CaptureRecord current = view.get();
+        if (current != null && current.state() == CaptureState.RECORDING) {
+            KeyStripes.lock(session.getProvider(JpaConnectionProvider.class).getEntityManager(), List.of(wireKey), true);
         }
     }
 

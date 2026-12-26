@@ -269,6 +269,19 @@ Each group is rescheduled only if nothing changed it since it was read, and keep
 The target inserts a receipt for each obligation in the transaction that applies it, and skips the items whose receipt exists already, so a group that arrives twice, for example after a lost answer, is applied once. <!-- R-APL-38 -->
 An administrator's resync records ordinary obligations, which get receipts as any other. <!-- D-383 -->
 
+### Crossing changes
+
+A cluster refuses an update from the other cluster that crosses a change of its own, so the newer change is not overwritten on either cluster.
+After `Guard` locked the batch's users and sessions and before any receipt, the apply reads, in one query per batch, its own obligations of the batch's users, sessions and single-use keys through their owner keys in `SWITCHYARD_OWNER`, joined with the outbox and the groups. <!-- D-388 -->
+
+- **End**: its own sign-out, user deletion or used single-use record that is not confirmed, also as a dead letter, refuses each update it covers: a deletion covers the user's sessions, and a sign-out only the session in its form, online or offline. <!-- R-APL-40 -->
+- **Serving**: while the cluster serves users, its own unconfirmed update of the same user, session or single-use record refuses the other cluster's update, unless it is a dead letter. <!-- R-APL-41 -->
+- **Listed**: a copy of an attempt that the confirmation of one of its own items listed is refused. <!-- R-APL-43 -->
+
+The apply then answers `409` with `CROSSING_CHANGE` and names each refused update with the obligations or the confirmed item that refuse it; the batch changes nothing and stores no receipt.
+It never refuses an end.
+Keycloak keeps single-use records in a cache, not in rows that `Guard` could lock, so the writer of a single-use record and the apply both lock one of 256 rows of `SWITCHYARD_KEY_STRIPE`, chosen by the hash of the key: the writer waits for it before it changes the cache, and the apply takes it without waiting and retries as for `Guard`'s rows. <!-- D-390 -->
+
 ### Dead letters
 
 A group becomes a dead letter when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready, when the destination refuses it as not applicable with `422`, when the controller reports that its delivery expired or was refused, or when the extension cannot read it. <!-- R-SPI-81, R-SPI-113 -->
