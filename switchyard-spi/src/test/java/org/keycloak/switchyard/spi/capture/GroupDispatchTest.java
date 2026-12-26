@@ -37,10 +37,12 @@ import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.NodeReply;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -60,6 +62,7 @@ import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
 import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
 
 /** One attempt of the common dispatch path on the changelog's schema in H2, with a fake clock, guard and destination, and crash barriers. */
 class GroupDispatchTest {
@@ -76,8 +79,9 @@ class GroupDispatchTest {
     private static final long SKEW = 5_000;
     private static final long MAX_RETRY = Duration.ofHours(1).toMillis();
     private static final long REQUEST_TIMEOUT = 30_000;
+    private static final long REFRESH = 60_000;
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final GroupDispatch.Settings SETTINGS = new GroupDispatch.Settings(SOURCE, VERSION, WINDOW, SKEW, 16, MAX_RETRY,
+    private static final GroupDispatch.Settings SETTINGS = new GroupDispatch.Settings(SOURCE, VERSION, WINDOW, SKEW, 16, MAX_RETRY, REFRESH,
             GroupDispatch.Budget.live(Duration.ofMillis(300)), GroupDispatch.Budget.relay(Duration.ofSeconds(5)));
 
     private final ItemCipher cipher = new ItemCipher(new SecretKeySpec(new byte[32], "AES"));
@@ -100,7 +104,7 @@ class GroupDispatchTest {
         counter.metrics(SwitchyardMetrics.of(registry));
     }
     private Function<SwitchyardBatch, GroupDispatch.Answer> destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null,
-            null, true);
+            null, true, null, null);
     private long lockWait;
     private boolean lockTaken = true;
     private boolean realmGone;
@@ -261,7 +265,7 @@ class GroupDispatchTest {
         clock.set(fence);
         assertEquals(DispatchStore.Refusal.NOT_DUE, dispatch.attempt(group, GroupDispatch.Origin.RELAY).refusal(), "not before the fence");
         clock.set(fence + 1);
-        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true, null, null);
         assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind());
         assertEquals(0L, rows());
     }
@@ -291,7 +295,7 @@ class GroupDispatchTest {
 
         users.put("u2", upsert("u2", "bob"));
         String rejected = record(NOW, user("u2"));
-        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true);
+        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true, null, null);
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(rejected, GroupDispatch.Origin.LIVE).kind());
         assertEquals(NOW + GroupDispatch.FIRST_BACKOFF_MILLIS, row(rejected).getDueAt());
         assertEquals("rejected 503", row(rejected).getReason());
@@ -312,7 +316,7 @@ class GroupDispatchTest {
 
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(singleUse, GroupDispatch.Origin.LIVE).kind());
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(mixed, GroupDispatch.Origin.LIVE).kind());
-        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true);
+        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true, null, null);
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(rejected, GroupDispatch.Origin.LIVE).kind());
 
         assertTrue(row(singleUse).isNoRelease());
@@ -325,7 +329,7 @@ class GroupDispatchTest {
         String unanswered = record(NOW, user("u1"));
         destination = batch -> GroupDispatch.Answer.none("timeout");
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(unanswered, GroupDispatch.Origin.LIVE).kind());
-        destination = batch -> new GroupDispatch.Answer(200, null, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(200, null, null, null, true, null, null);
 
         String later = record(NOW + 2_000, session("s1", "u1"));
         GroupDispatch.Result held = dispatch.attempt(later, GroupDispatch.Origin.LIVE);
@@ -335,14 +339,14 @@ class GroupDispatchTest {
         assertEquals(0, rows(), "the retry carries both groups");
 
         String rejected = record(clock.get(), user("u1"));
-        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true);
+        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true, null, null);
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(rejected, GroupDispatch.Origin.LIVE).kind());
         assertNull(row(rejected).getRetryFence(), "nothing of a rejected send can apply later");
-        destination = batch -> new GroupDispatch.Answer(200, null, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(200, null, null, null, true, null, null);
         List<SwitchyardBatch> sent = new ArrayList<>();
         destination = batch -> {
             sent.add(batch);
-            return new GroupDispatch.Answer(200, null, null, null, true);
+            return new GroupDispatch.Answer(200, null, null, null, true, null, null);
         };
         String next = record(clock.get() + 2_000, session("s1", "u1"));
         assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(next, GroupDispatch.Origin.LIVE).kind(), "nothing of the rejected send can apply later");
@@ -451,7 +455,7 @@ class GroupDispatchTest {
         String old = record(NOW, user("u1"));
         clock.set(NOW + MAX_RETRY / 2);
         String recent = record(NOW + MAX_RETRY / 2, session("s1", "u1"));
-        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true);
+        destination = batch -> new GroupDispatch.Answer(503, null, null, "unavailable", true, null, null);
 
         readySince.set(NOW + MAX_RETRY / 4);
         clock.set(NOW + MAX_RETRY);
@@ -474,7 +478,7 @@ class GroupDispatchTest {
         view.set(recording(CaptureRoute.PROXY));
         queue.set("queue-1");
         String group = record(NOW, user("u1"));
-        destination = batch -> new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true);
+        destination = batch -> new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true, null, null);
 
         GroupDispatch.Result queued = dispatch.attempt(group, GroupDispatch.Origin.LIVE);
 
@@ -485,7 +489,7 @@ class GroupDispatchTest {
         assertEquals(1, inTransaction(em -> DispatchStore.retired(em, queued.attemptId(), List.of(group))).groups(), "the delayed confirmation");
 
         String rejected = record(NOW, user("u1"));
-        destination = batch -> new GroupDispatch.Answer(422, null, null, "unprocessable", true);
+        destination = batch -> new GroupDispatch.Answer(422, null, null, "unprocessable", true, null, null);
         assertEquals(GroupDispatch.Kind.DEAD_LETTERED, dispatch.attempt(rejected, GroupDispatch.Origin.LIVE).kind());
         assertEquals(DispatchState.DEAD_LETTER, row(rejected).getState());
     }
@@ -505,7 +509,7 @@ class GroupDispatchTest {
         assertEquals(java.util.Collections.singletonList(null), refreshed);
 
         queue.set("queue-1");
-        destination = batch -> new GroupDispatch.Answer(409, null, "queue-2", "the controller responded 409", true);
+        destination = batch -> new GroupDispatch.Answer(409, null, "queue-2", "the controller responded 409", true, null, null);
 
         GroupDispatch.Result mismatch = dispatch.attempt(group, GroupDispatch.Origin.LIVE);
 
@@ -524,7 +528,7 @@ class GroupDispatchTest {
         String group = record(NOW, user("u1"));
         destination = batch -> {
             queue.set("queue-2");
-            return new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true);
+            return new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true, null, null);
         };
 
         assertEquals(GroupDispatch.Kind.QUEUED, dispatch.attempt(group, GroupDispatch.Origin.LIVE).kind());
@@ -636,7 +640,7 @@ class GroupDispatchTest {
         String queued = queuedIn("queue-1", 1).getFirst();
         String acceptedBy = row(queued).getAttemptId();
         view.set(recording(CaptureRoute.DIRECT));
-        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true, null, null);
         String later = record(NOW, user("queue-1-u0"));
 
         GroupDispatch.Result blocked = dispatch.attempt(later, GroupDispatch.Origin.LIVE);
@@ -655,7 +659,7 @@ class GroupDispatchTest {
     void aQueuedChangeThatTheControllerLostIsSentDirectlyBeforeTheLaterChangeOfItsOwner() {
         String queued = queuedIn("queue-1", 1).getFirst();
         view.set(recording(CaptureRoute.DIRECT));
-        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true, null, null);
         String later = record(NOW, user("queue-1-u0"));
         assertEquals(GroupDispatch.Kind.REFUSED, dispatch.attempt(later, GroupDispatch.Origin.LIVE).kind());
 
@@ -686,7 +690,7 @@ class GroupDispatchTest {
     private List<String> queuedIn(String incarnation, int count) {
         view.set(recording(CaptureRoute.PROXY));
         queue.set(incarnation);
-        destination = batch -> new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, incarnation, null, true);
+        destination = batch -> new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, incarnation, null, true, null, null);
         List<String> groups = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             String userId = incarnation + "-u" + i;
@@ -704,8 +708,8 @@ class GroupDispatchTest {
         queue.set("queue-1");
         String here = record(NOW, user("u1"));
         String there = record(NOW, user("u1", OTHER_REALM_ID));
-        destination = batch -> REALM.equals(batch.realm()) ? new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true)
-                : new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true);
+        destination = batch -> REALM.equals(batch.realm()) ? new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true, null, null)
+                : new GroupDispatch.Answer(202, DeliveryOutcome.QUEUED, "queue-1", null, true, null, null);
 
         GroupDispatch.Result queued = dispatch.attempt(here, GroupDispatch.Origin.LIVE);
 
@@ -717,12 +721,52 @@ class GroupDispatchTest {
         users.put("u2", upsert("u2", "bob"));
         String notReached = record(NOW, user("u2"));
         String rejected = record(NOW, user("u2", OTHER_REALM_ID));
-        destination = batch -> new GroupDispatch.Answer(503, null, null, null, true);
+        destination = batch -> new GroupDispatch.Answer(503, null, null, null, true, null, null);
 
         assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(notReached, GroupDispatch.Origin.LIVE).kind());
         assertEquals("rejected 503", row(rejected).getReason());
         assertEquals(DispatchState.PENDING, row(notReached).getState(), "the realm after the failed one was never sent");
         assertEquals(GroupDispatch.NOT_SENT, row(notReached).getReason());
+    }
+
+    // R-SPI-122: a returned batch parks the refused update, which never becomes a dead letter, and sends the rest at once
+    @Test
+    void aReturnedBatchParksTheRefusedUpdateAndSendsTheRestAtOnce() {
+        String group = record(NOW, user("u1"), session("s1", "u1"));
+        List<String> obligations = obligations(group);
+        CrossingChange refusal = new CrossingChange(obligations.get(0), List.of("p1"), null, CrossingChange.Reason.SERVING);
+        destination = batch -> new GroupDispatch.Answer(409, null, null, CrossingChange.Refusal.ERROR, true, List.of(refusal), null);
+
+        GroupDispatch.Result result = dispatch.attempt(group, GroupDispatch.Origin.LIVE);
+
+        assertEquals(GroupDispatch.Kind.RETURNED, result.kind());
+        assertEquals(2, lockDeadlines.size(), "the return is settled under the guard's locks");
+        assertEquals(DispatchState.PARKED, row(group).getState());
+        assertEquals(Long.valueOf(NOW + REFRESH), row(group).getDueAt());
+        assertEquals(List.of(obligations.get(0)), obligations(group));
+        String moved = inTransaction(em -> em.find(SwitchyardObligationEntity.class, obligations.get(1)).getGroupId());
+        assertPendingWithoutAttempt(moved, NOW);
+
+        clock.set(NOW + MAX_RETRY + REFRESH);
+        assertEquals(GroupDispatch.Kind.RETURNED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind());
+        assertEquals(DispatchState.PARKED, row(group).getState(), "a parked group never becomes a dead letter");
+    }
+
+    // R-APL-43: the lists of a confirmation are stored in the transaction that retires its group
+    @Test
+    void theListsOfAConfirmationAreStoredWithItsRetirement() {
+        String group = record(NOW, user("u1"));
+        String confirmed = obligations(group).get(0);
+        UUID listed = UUID.randomUUID();
+        destination = batch -> new GroupDispatch.Answer(200, DeliveryOutcome.APPLIED, null, null, true, null,
+                List.of(new ApplyAnswer.Listing(confirmed, List.of(new ApplyAnswer.ListedAttempt(listed, List.of("p1"))))));
+
+        assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(group, GroupDispatch.Origin.LIVE).kind());
+
+        assertNull(row(group));
+        assertEquals(2, lockDeadlines.size());
+        assertEquals(Long.valueOf(1), inTransaction(em -> em.createQuery("SELECT COUNT(l) FROM SwitchyardListedAttemptEntity l WHERE l.attemptId = :a"
+                + " AND l.confirmedObligationId = :c", Long.class).setParameter("a", listed.toString()).setParameter("c", confirmed).getSingleResult()));
     }
 
     @Test

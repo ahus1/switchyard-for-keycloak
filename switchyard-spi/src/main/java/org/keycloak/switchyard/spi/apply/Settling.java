@@ -43,6 +43,8 @@ public final class Settling {
         for (int i : applied) {
             keys.addAll(CrossingRefusals.replacedKeys(items.get(i)));
         }
+        // R-SPI-122: an applied change of the other cluster may be what refused this cluster's parked groups of the same entities
+        DispatchStore.wakeParked(em, local, batch.recordingEpoch(), realmId, keys, now);
         List<Replaceable> found = DispatchStore.replaceable(em, local, batch.recordingEpoch(), realmId, keys, CrossingRefusals.UPDATES);
         if (found.isEmpty()) {
             return List.of();

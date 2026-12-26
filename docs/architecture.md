@@ -284,6 +284,12 @@ After `Guard` locked the batch's users and sessions and before any receipt, the 
 The apply then answers `409` with `CROSSING_CHANGE` and names each refused update with the obligations or the confirmed item that refuse it; the batch changes nothing and stores no receipt.
 It never refuses an end.
 
+The source settles a returned batch under `Guard`'s locks of the batch's users and sessions, on the direct answer and on the controller's outcome alike. <!-- R-SPI-122 -->
+It settles the obligations marked to settle on the outcome, and moves the obligations that the refusal does not name into a new group of their own, with their positions, due at once the first time and after the backoff when the group comes back again.
+A refused update whose refusing obligations all have receipts at the source, or that a confirmation listed, goes again after the backoff, as its next read follows what refused it; the others park until the capture's refresh interval has passed, or until an apply of the other cluster's change of the same user, session or single-use record wakes them.
+A parked group never becomes a dead letter, and neither the wait nor the refusal counts towards `outbox-max-retry-time`: the retry time starts again at the latest return, which `SWITCHYARD_DISPATCH.RETURNED_AT` keeps.
+The confirmation of a batch stores the attempts that its items listed under `Guard`'s locks in the transaction that retires the batch's groups, so a copy that the other cluster sends later is refused as listed. <!-- R-APL-43 -->
+
 ### Settling and lists
 
 An applied item replaces on the target what the target's own updates of the same user, session or single-use record would send, so after the batch's effects and in the same transaction the apply settles them instead of sending them back. <!-- R-APL-42 -->

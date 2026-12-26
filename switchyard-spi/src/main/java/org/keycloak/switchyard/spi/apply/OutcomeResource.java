@@ -9,7 +9,9 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.ObligationOutcomes;
 import org.keycloak.switchyard.spi.store.DispatchStore.Disposition;
 
@@ -26,8 +28,20 @@ final class OutcomeResource {
     /** The delay before a group that the controller reports as retryable is sent again. */
     static final long RETRY_DELAY_MILLIS = 100;
 
-    /** One attempt to settle: the failed groups of its batch, keyed by group, and nothing for a confirmed batch. */
-    record Settlement(String attemptId, Map<String, Disposition> failures) {
+    /**
+     * One attempt to settle: the failed groups of its batch, keyed by group, and nothing for a confirmed batch; the refusals of a batch that the
+     * other cluster returned (R-SPI-122), and the attempts that the confirmation of its items listed (R-APL-43).
+     */
+    record Settlement(String attemptId, Map<String, Disposition> failures, List<CrossingChange> crossing, List<ApplyAnswer.Listing> listed) {
+
+        Settlement {
+            crossing = List.copyOf(crossing);
+            listed = List.copyOf(listed);
+        }
+
+        boolean returned() {
+            return !crossing.isEmpty();
+        }
     }
 
     /** Settles the attempts of an epoch in one transaction and returns only after it committed; throws if it did not. */
@@ -61,6 +75,7 @@ final class OutcomeResource {
                 return Answer.invalid("every attempt must name its attemptId");
             }
             Map<String, Disposition> failures = new HashMap<>();
+            List<CrossingChange> crossing = new ArrayList<>();
             for (ObligationOutcomes.Failure failure : attempt.failures()) {
                 if (failure == null || failure.groupId() == null || isBlank(failure.reason())) {
                     return Answer.invalid("every failure must name its groupId and reason");
@@ -69,8 +84,11 @@ final class OutcomeResource {
                         : Disposition.deadLetter(failure.reason());
                 // the worst failure of a group settles it: a dead letter over a retry, the latest retry over an earlier one
                 failures.merge(failure.groupId().toString(), disposition, OutcomeResource::worse);
+                if (failure.crossing() != null) {
+                    crossing.add(failure.crossing());
+                }
             }
-            settlements.add(new Settlement(attempt.attemptId().toString(), Map.copyOf(failures)));
+            settlements.add(new Settlement(attempt.attemptId().toString(), Map.copyOf(failures), crossing, attempt.listed()));
         }
         try {
             store.settle(outcomes.recordingEpoch(), settlements, now);

@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
@@ -71,8 +72,10 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.Applying;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.GroupDispatch;
 import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.Cycles;
 import org.keycloak.switchyard.spi.store.DispatchStore;
@@ -95,6 +98,8 @@ final class ApplyResource implements RealmResourceProvider {
     private static final RateLimit CROSSINGS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     // its lock waits are not the capture's, so it counts none (R-MET-7)
     private static final Guard FENCE = new Guard();
+    /** How long an outcome waits for the guard's locks before the controller reports it again. */
+    private static final long OUTCOME_LOCK_MILLIS = 1_000;
 
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
@@ -155,22 +160,68 @@ final class ApplyResource implements RealmResourceProvider {
         ClusterName local = config.orElseThrow().cluster();
         OutcomeResource.Answer answer = OutcomeResource.handle(local, realm.getName(), body, Time.currentTimeMillis(),
                 (epoch, settlements, now) -> {
-                    DispatchStore.Settled result = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
-                    EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
-                    DispatchStore.Settled settled = DispatchStore.Settled.NONE;
-                    for (OutcomeResource.Settlement settlement : settlements) {
-                        settled = settled.plus(DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now));
+                    DispatchStore.Settled result = DispatchStore.Settled.NONE;
+                    List<OutcomeResource.Settlement> plain = settlements.stream().filter(s -> !s.returned() && s.listed().isEmpty()).toList();
+                    if (!plain.isEmpty()) {
+                        result = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> {
+                            EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
+                            DispatchStore.Settled settled = DispatchStore.Settled.NONE;
+                            for (OutcomeResource.Settlement settlement : plain) {
+                                settled = settled.plus(DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now));
+                            }
+                            return settled;
+                        });
                     }
-                    return settled;
-                    });
+                    for (OutcomeResource.Settlement settlement : settlements) {
+                        if (!settlement.returned() && settlement.listed().isEmpty()) {
+                            continue;
+                        }
+                        result = result.plus(guardedOutcome(local, realm, epoch, settlement, now));
+                    }
+                    DispatchStore.Settled stored = result;
                     // R-STA-45, R-MET-27: counted once its transaction committed
                     dispatcher.ifPresent(d -> {
-                        d.obligations().confirmed(epoch, result.confirmed());
-                        d.obligations().deadLettered(result.deadLettered());
+                        d.obligations().confirmed(epoch, stored.confirmed());
+                        d.obligations().deadLettered(stored.deadLettered());
                     });
-                    return result.groups();
+                    return stored.groups();
                 });
         return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));
+    }
+
+    /**
+     * Settles a returned batch (R-SPI-122) or stores the lists of a confirmed one with its retirement (R-APL-43) under the guard's locks of the
+     * attempt's users and sessions, as the direct route does; throws if the locks were not taken in time, so the controller reports it again.
+     */
+    private DispatchStore.Settled guardedOutcome(ClusterName local, RealmModel realm, String epoch, OutcomeResource.Settlement settlement, long now) {
+        Set<String> users = new TreeSet<>();
+        Set<String> sessions = new TreeSet<>();
+        KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(), job -> {
+            EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
+            for (DispatchStore.Member member : DispatchStore.members(em, DispatchStore.attemptGroups(em, local, epoch, realm.getId(), settlement.attemptId()))) {
+                // a hashed key names no ID to lock, such as a federated user's without import
+                OwnerKeys.id(member.ownerKey(), "user").ifPresent(users::add);
+                OwnerKeys.id(member.containerKey(), "user").ifPresent(users::add);
+                OwnerKeys.id(member.ownerKey(), "session").ifPresent(sessions::add);
+            }
+        });
+        DispatchStore.Settled[] settled = {DispatchStore.Settled.NONE};
+        long refreshMillis = config.orElseThrow().captureRefreshInterval().toMillis();
+        boolean locked = FENCE.run(session, realm.getId(), users, sessions, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OUTCOME_LOCK_MILLIS),
+                (locking, lockedRealm, rows) -> {
+                    EntityManager em = locking.getProvider(JpaConnectionProvider.class).getEntityManager();
+                    if (settlement.returned()) {
+                        DispatchStore.returned(em, local, epoch, lockedRealm.getId(), settlement.attemptId(), settlement.crossing(), null, now, refreshMillis,
+                                GroupDispatch::backoff);
+                    } else {
+                        DispatchStore.storeListings(em, local, epoch, lockedRealm.getId(), settlement.listed());
+                        settled[0] = DispatchStore.settle(em, local, epoch, lockedRealm.getId(), settlement.attemptId(), settlement.failures(), now);
+                    }
+                });
+        if (!locked) {
+            throw new IllegalStateException("the race guard's lock for attempt " + settlement.attemptId() + " was not taken in time");
+        }
+        return settled[0];
     }
 
     @GET

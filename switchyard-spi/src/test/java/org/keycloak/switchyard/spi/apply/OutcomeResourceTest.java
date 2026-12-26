@@ -12,7 +12,9 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.ObligationOutcomes;
 import org.keycloak.switchyard.common.ObligationOutcomes.Attempt;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
@@ -39,9 +41,25 @@ class OutcomeResourceTest {
                         new Failure("o3", OTHER_GROUP, true, "expired", null)), null))));
 
         assertEquals(new Answer(204, null, null), answer);
-        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of()), new Settlement(ATTEMPT.toString(),
+        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of()), new Settlement(ATTEMPT.toString(),
                 Map.of(GROUP.toString(), Disposition.deadLetter("no resync"), OTHER_GROUP.toString(),
-                        Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "expired")))), stored);
+                        Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "expired")), List.of(), List.of())), stored);
+    }
+
+    // R-SPI-122, R-APL-43: a returned batch carries its refusals, a confirmed one the attempts that its items listed
+    @Test
+    void theRefusalsOfAReturnedBatchAndTheListsOfAConfirmedOneReachTheStore() throws Exception {
+        UUID confirmed = UUID.randomUUID();
+        CrossingChange crossing = new CrossingChange("o1", List.of("p1"), null, CrossingChange.Reason.SERVING);
+        ApplyAnswer.Listing listing = new ApplyAnswer.Listing("o9", List.of(new ApplyAnswer.ListedAttempt(UUID.randomUUID(), List.of("p2"))));
+        Answer answer = handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(confirmed, null, List.of(listing)),
+                new Attempt(ATTEMPT, List.of(new Failure("o1", GROUP, true, "crossing change", crossing)), null))));
+
+        assertEquals(new Answer(204, null, null), answer);
+        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of(listing)), new Settlement(ATTEMPT.toString(),
+                Map.of(GROUP.toString(), Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "crossing change")), List.of(crossing), List.of())),
+                stored);
+        assertTrue(stored.get(1).returned());
     }
 
     @Test

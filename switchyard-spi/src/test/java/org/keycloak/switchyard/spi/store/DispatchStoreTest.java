@@ -30,8 +30,10 @@ import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -51,8 +53,10 @@ import org.keycloak.switchyard.spi.store.DispatchStore.Refusal;
 import org.switchyardforkeycloak.spi.store.Buckets;
 import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardListedAttemptEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
 
 /** Records, scans and claims scheduling groups on the changelog's schema in H2; {@code DispatchClaimIT} races claims on PostgreSQL. */
 class DispatchStoreTest {
@@ -61,6 +65,7 @@ class DispatchStoreTest {
     private static final String EPOCH = "epoch-1";
     private static final long NOW = 1_000_000;
     private static final long FENCE = NOW + 5_000;
+    private static final long REFRESH = 60_000;
 
     private Connection keepAlive;
     private SessionFactory factory;
@@ -711,7 +716,7 @@ class DispatchStoreTest {
         assertTrue(test(em -> DispatchStore.markInFlight(em, retry, FENCE + 10_000)));
         assertEquals(0, count(em -> DispatchStore.failed(em, claim.attemptId(), claim.groupIds(), FENCE + 200, "stale", FENCE, false)));
         assertEquals(1, count(em -> DispatchStore.failed(em, retry.attemptId(), retry.groupIds(), FENCE + 300, "again", FENCE + 200, false)));
-        assertEquals(new DispatchStore.Progress(NOW, NOW + 10), inTransaction(em -> DispatchStore.progress(em, List.of(group)).get(group)),
+        assertEquals(new DispatchStore.Progress(NOW, NOW + 10, null), inTransaction(em -> DispatchStore.progress(em, List.of(group)).get(group)),
                 "a retry keeps the first failure");
 
         Claim third = claim(group, FENCE + 300).claim();
@@ -726,6 +731,133 @@ class DispatchStoreTest {
             return null;
         });
         assertEquals(0, count(em -> DispatchStore.deadLettered(em, third.attemptId(), third.groupIds(), "late", NOW)), "a queued group waits");
+    }
+
+    // R-SPI-122: a returned batch settles what was marked, sends what was not refused at once, and parks what may stay refused
+    @Test
+    void aReturnedBatchSettlesTheMarkedSendsTheUnnamedAtOnceAndParksTheRefused() {
+        NewObligation refused = obligation("user:u1", null);
+        NewObligation unnamed = obligation("user:u2", null);
+        NewObligation marked = obligation("user:u3", null);
+        String group = group(List.of(refused, unnamed, marked), NOW);
+        Claim claim = inFlight(group, NOW);
+        inTransaction(em -> {
+            em.find(SwitchyardObligationEntity.class, marked.obligationId()).setSettleOnOutcome(true);
+            return null;
+        });
+
+        DispatchStore.Returned result = returned(claim, List.of(crossing(refused, "p1", CrossingChange.Reason.SERVING)), NOW + 10);
+
+        assertEquals(new DispatchStore.Returned(1, 1, 1, 1), result);
+        assertEquals(List.of(refused.obligationId()), obligations(group));
+        String moved = inTransaction(em -> em.find(SwitchyardObligationEntity.class, unnamed.obligationId()).getGroupId());
+        inTransaction(em -> {
+            SwitchyardDispatchEntity parked = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PARKED, parked.getState());
+            assertEquals(NOW + 10 + REFRESH, parked.getDueAt());
+            assertNull(parked.getFailedSince(), "a parked group never runs out of retry time");
+            assertEquals(DispatchStore.CROSSING_CHANGE, parked.getReason());
+            SwitchyardDispatchEntity split = em.find(SwitchyardDispatchEntity.class, moved);
+            assertEquals(DispatchState.PENDING, split.getState());
+            assertEquals(NOW + 10, split.getDueAt(), "the first return sends what was not refused at once");
+            assertEquals(Long.valueOf(NOW + 10), split.getReturnedAt());
+            assertEquals(Buckets.of(moved), em.find(SwitchyardObligationEntity.class, unnamed.obligationId()).getBucket());
+            assertEquals(1L, em.createQuery("SELECT COUNT(r) FROM SwitchyardReleaseEntity r WHERE r.obligationId = :id", Long.class)
+                    .setParameter("id", marked.obligationId()).getSingleResult());
+            return null;
+        });
+        assertEquals(NOW + 10, inTransaction(em -> DispatchStore.progress(em, List.of(group)).get(group)).retryStart(),
+                "the retry time runs from the return");
+        assertEquals(DispatchStore.Returned.NONE, returned(claim, List.of(), NOW + 20), "a repeated outcome finds no group");
+        assertEquals(Refusal.NOT_DUE, claim(group, NOW + 10 + REFRESH - 1).refusal(), "parked until the refresh interval passed");
+        assertEquals(List.of(group), claim(group, NOW + 10 + REFRESH).claim().groupIds());
+    }
+
+    // R-SPI-122: a refused update whose refusing items have receipts here, or that was listed, goes again with the backoff
+    @Test
+    void aRefusalThatFollowsWhatRefusedItGoesAgainWithTheBackoff() {
+        NewObligation update = obligation("user:u1", null);
+        String group = group(List.of(update), NOW);
+        Claim first = inFlight(group, NOW);
+        inTransaction(em -> {
+            SwitchyardReceiptEntity receipt = new SwitchyardReceiptEntity();
+            receipt.setEpoch(EPOCH);
+            receipt.setSourceCluster(SOURCE.peer());
+            receipt.setRealmId("realm");
+            receipt.setObligationId("p1");
+            em.persist(receipt);
+            return null;
+        });
+
+        assertEquals(new DispatchStore.Returned(1, 0, 1, 0), returned(first, List.of(crossing(update, "p1", CrossingChange.Reason.SERVING)), NOW));
+        assertEquals(Long.valueOf(NOW + 100), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, group).getDueAt()));
+
+        Claim second = inFlight(group, NOW + 100);
+        assertEquals(new DispatchStore.Returned(1, 0, 1, 0), returned(second, List.of(crossing(update, "p2", CrossingChange.Reason.LISTED)), NOW + 200));
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PENDING, row.getState());
+            assertEquals(NOW + 200 + 100 + 200, row.getDueAt(), "the backoff grows with the time the group has been returned");
+            return null;
+        });
+    }
+
+    // R-SPI-122: an apply of the other cluster wakes the parked groups of its entities
+    @Test
+    void anApplyWakesOnlyTheParkedGroupsOfItsEntities() {
+        String parked = group(List.of(obligation("user:u1", null)), NOW);
+        String other = group(List.of(obligation("user:u2", null)), NOW);
+        String pending = group(List.of(obligation("session:s1", "user:u1")), NOW + 50);
+        for (String group : List.of(parked, other)) {
+            inTransaction(em -> {
+                SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+                row.setState(DispatchState.PARKED);
+                row.setDueAt(NOW + REFRESH);
+                return null;
+            });
+        }
+
+        assertEquals(1, count(em -> DispatchStore.wakeParked(em, SOURCE, EPOCH, "realm", Set.of("user:u1"), NOW + 1)));
+        assertEquals(Long.valueOf(NOW + 1), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, parked).getDueAt()));
+        assertEquals(Long.valueOf(NOW + REFRESH), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, other).getDueAt()));
+        assertEquals(Long.valueOf(NOW + 50), inTransaction(em -> em.find(SwitchyardDispatchEntity.class, pending).getDueAt()), "only parked groups");
+        assertEquals(0, count(em -> DispatchStore.wakeParked(em, SOURCE, "epoch-0", "realm", Set.of("user:u1"), NOW + 2)));
+    }
+
+    // R-APL-43: the lists of a confirmation are stored with the owner key of the confirmed item, once
+    @Test
+    void theListsOfAConfirmationAreStoredOnceForItemsStillInTheOutbox() {
+        NewObligation confirmed = obligation("user:u1", null);
+        group(List.of(confirmed), NOW);
+        UUID attempt = UUID.randomUUID();
+        List<ApplyAnswer.Listing> listings = List.of(new ApplyAnswer.Listing(confirmed.obligationId(),
+                List.of(new ApplyAnswer.ListedAttempt(attempt, List.of("p1", "p2")))), new ApplyAnswer.Listing("gone",
+                List.of(new ApplyAnswer.ListedAttempt(attempt, List.of("p3")))));
+
+        assertEquals(2, count(em -> DispatchStore.storeListings(em, SOURCE, EPOCH, "realm", listings)));
+        assertEquals(0, count(em -> DispatchStore.storeListings(em, SOURCE, EPOCH, "realm", listings)), "a copy stores nothing more");
+        inTransaction(em -> {
+            SwitchyardListedAttemptEntity row = em.find(SwitchyardListedAttemptEntity.class,
+                    new SwitchyardListedAttemptEntity.Key(EPOCH, "realm", attempt.toString(), "p1"));
+            assertEquals("user:u1", row.getOwnerKey());
+            assertEquals(confirmed.obligationId(), row.getConfirmedObligationId());
+            return null;
+        });
+    }
+
+    private Claim inFlight(String group, long now) {
+        Claim claim = claim(group, now).claim();
+        assertTrue(test(em -> DispatchStore.markInFlight(em, claim, now + 5_000)));
+        return claim;
+    }
+
+    private DispatchStore.Returned returned(Claim claim, List<CrossingChange> changes, long now) {
+        return inTransaction(em -> DispatchStore.returned(em, SOURCE, EPOCH, "realm", claim.attemptId(), changes, null, now, REFRESH,
+                failing -> 100 + failing));
+    }
+
+    private static CrossingChange crossing(NewObligation refused, String refusing, CrossingChange.Reason reason) {
+        return new CrossingChange(refused.obligationId(), List.of(refusing), null, reason);
     }
 
     private static Function<EntityManager, Integer> settle(Claim claim, Map<String, Disposition> failures, long now) {
