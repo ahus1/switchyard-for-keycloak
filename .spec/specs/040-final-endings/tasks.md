@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-455.
+Next: T-456.
 
 ## Phase A: contracts and schema
 
@@ -25,10 +25,11 @@ Next: T-455.
   Prerequisites: none.
   Outcome: `CrossingChange` with its reasons `end`, `serving` and `listed` and the `409` body `CrossingChange.Refusal` (`CROSSING_CHANGE`), `ApplyAnswer` with a listing per item, `Release` with at most 100 obligations, `ObligationOutcomes.Attempt.listed` and `Failure.crossing`; schema version 5; the apply still answers `204` until T-459; module verify 223 s.
 
-- [ ] **T-455 Install the schema of 040.**
+- [x] **T-455 Install the schema of 040.**
   New change sets in `switchyard-changelog-1.xml`: `SWITCHYARD_OUTBOX.SETTLE_ON_OUTCOME`, `SWITCHYARD_DISPATCH.NO_RELEASE`, the state `PARKED`, `SWITCHYARD_RECEIPT_LIST`, `SWITCHYARD_LISTED_ATTEMPT`, `SWITCHYARD_RELEASE` and `SWITCHYARD_KEY_STRIPE` with its 256 rows, with `NCLOB` and no `oid` columns; their entities; the purge of an ended epoch covers the new tables (`R-SPI-85`).
-  Done when: the schema test on each supported minor and on PostgreSQL passes, `EpochCleanupTest` covers the new tables, and the module verify passes.
+  Done when: the schema test on each supported minor and on PostgreSQL passes, `CycleStoreTest` covers the new tables, and the module verify passes.
   Prerequisites: none.
+  Outcome: four new tables and two flags in five change sets, 13 entities; `SOURCE_CLUSTER` on the listed attempts and the releases lets clone isolation drop the original's rows (plan updated); `CycleStoreTest` covers the purge and the isolation, `SchemaIT` passes on PostgreSQL with 26.6.4, 26.7.5 and 26.8.3; module verify 220 s.
 
 ## Phase B: the extension decides
 

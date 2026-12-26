@@ -14,11 +14,15 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.switchyardforkeycloak.spi.store.SwitchyardCutEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardListedAttemptEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReceiptListEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReleaseEntity;
 
 /**
  * Keeps the outbox to the local source's running cycle: turns the work a clone copied from the other source into receipts, and removes the
- * work, dead letters, cuts and receipts of cycles that the stored state shows have ended (R-SPI-85, R-SPI-87, R-SPI-105, R-CAP-28).
+ * work, dead letters, cuts, receipts with their lists, listed attempts and releases of cycles that the stored state shows have ended (R-SPI-85,
+ * R-SPI-87, R-SPI-105, R-CAP-28).
  * Every method runs in the caller's transaction; {@link Cycles} runs it in transactions of their own.
  */
 public final class CycleStore {
@@ -26,18 +30,26 @@ public final class CycleStore {
     private CycleStore() {
     }
 
-    /** What one cleanup pass removed; a pass that reached its limit in any part leaves more for the next one. */
-    public record Pass(int groups, int cuts, int receipts, boolean more) {
+    /**
+     * What one cleanup pass removed; a pass that reached its limit in any part leaves more for the next one.
+     *
+     * @param lists the attempts listed with receipts and the other cluster's listed attempts (R-APL-42, R-APL-43)
+     * @param releases the retired obligations not yet released (R-SPI-125)
+     */
+    public record Pass(int groups, int cuts, int receipts, int lists, int releases, boolean more) {
 
-        static final Pass NONE = new Pass(0, 0, 0, false);
+        static final Pass NONE = new Pass(0, 0, 0, 0, 0, false);
     }
 
     /**
      * Turns every outbox entry of another source, dead letters included, into a receipt for its epoch, source, realm and obligation ID, and
      * removes the entries with their scheduling rows, owner relations and cuts, so the clone neither sends the original source's work nor
-     * applies it a second time when the original source delivers it (R-SPI-105). Returns the number of entries turned into receipts.
+     * applies it a second time when the original source delivers it (R-SPI-105). It also removes the original source's releases and the
+     * attempts its confirmations listed, which belong to the original's own items. Returns the number of entries turned into receipts.
      */
     public static int isolateClone(EntityManager em, ClusterName self) {
+        em.createQuery("DELETE FROM SwitchyardReleaseEntity r WHERE r.sourceCluster <> :self").setParameter("self", self).executeUpdate();
+        em.createQuery("DELETE FROM SwitchyardListedAttemptEntity l WHERE l.sourceCluster <> :self").setParameter("self", self).executeUpdate();
         em.createQuery("INSERT INTO SwitchyardReceiptEntity (epoch, sourceCluster, realmId, obligationId)"
                 + " SELECT b.epoch, b.sourceCluster, b.realmId, b.obligationId FROM SwitchyardObligationEntity b WHERE b.sourceCluster <> :self"
                 + " AND NOT EXISTS (SELECT r.obligationId FROM SwitchyardReceiptEntity r WHERE r.epoch = b.epoch AND r.sourceCluster = b.sourceCluster"
@@ -93,8 +105,24 @@ public final class CycleStore {
                 .setMaxResults(limit)
                 .getResultList();
         receipts.forEach(em::remove);
+        List<SwitchyardReceiptListEntity> lists = ended(em, "SELECT l FROM SwitchyardReceiptListEntity l", "l.epoch",
+                "l.epoch, l.sourceCluster, l.realmId, l.obligationId, l.attemptId, l.listedObligationId", SwitchyardReceiptListEntity.class, running)
+                .setMaxResults(limit)
+                .getResultList();
+        lists.forEach(em::remove);
+        List<SwitchyardListedAttemptEntity> listed = ended(em, "SELECT l FROM SwitchyardListedAttemptEntity l", "l.epoch",
+                "l.epoch, l.realmId, l.attemptId, l.obligationId", SwitchyardListedAttemptEntity.class, running)
+                .setMaxResults(limit)
+                .getResultList();
+        listed.forEach(em::remove);
+        List<SwitchyardReleaseEntity> releases = ended(em, "SELECT r FROM SwitchyardReleaseEntity r", "r.epoch", "r.obligationId",
+                SwitchyardReleaseEntity.class, running)
+                .setMaxResults(limit)
+                .getResultList();
+        releases.forEach(em::remove);
         em.flush();
-        return new Pass(groups.size(), cuts.size(), receipts.size(), groups.size() == limit || cuts.size() == limit || receipts.size() == limit);
+        return new Pass(groups.size(), cuts.size(), receipts.size(), lists.size() + listed.size(), releases.size(), groups.size() == limit
+                || cuts.size() == limit || receipts.size() == limit || lists.size() == limit || listed.size() == limit || releases.size() == limit);
     }
 
     /**

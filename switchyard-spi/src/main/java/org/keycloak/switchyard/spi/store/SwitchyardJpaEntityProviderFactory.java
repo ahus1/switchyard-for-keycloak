@@ -13,9 +13,13 @@ import org.switchyardforkeycloak.spi.store.SwitchyardCutMemberEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardDecisionFenceEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardEpochGuardEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardKeyStripeEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardListedAttemptEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReceiptListEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReleaseEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
 
 /**
@@ -31,7 +35,8 @@ public final class SwitchyardJpaEntityProviderFactory implements JpaEntityProvid
 
     public static final List<Class<?>> ENTITIES = List.of(SwitchyardStateEntity.class, SwitchyardEpochGuardEntity.class, SwitchyardObligationEntity.class,
             SwitchyardDispatchEntity.class, SwitchyardReceiptEntity.class, SwitchyardCutEntity.class, SwitchyardCutMemberEntity.class,
-            SwitchyardOwnerEntity.class, SwitchyardDecisionFenceEntity.class);
+            SwitchyardOwnerEntity.class, SwitchyardDecisionFenceEntity.class, SwitchyardReceiptListEntity.class, SwitchyardListedAttemptEntity.class,
+            SwitchyardReleaseEntity.class, SwitchyardKeyStripeEntity.class);
 
     @Override
     public JpaEntityProvider create(KeycloakSession session) {

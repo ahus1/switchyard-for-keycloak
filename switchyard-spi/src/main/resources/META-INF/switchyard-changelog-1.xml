@@ -297,4 +297,370 @@
         </insert>
     </changeSet>
 
+    <!-- obligations settled by the outcome of their open send, groups without a release (R-APL-42, R-SPI-123, D-387) -->
+    <changeSet author="switchyard" id="switchyard-1-final-endings-flags">
+        <addColumn tableName="SWITCHYARD_OUTBOX">
+            <column name="SETTLE_ON_OUTCOME" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <addColumn tableName="SWITCHYARD_DISPATCH">
+            <column name="NO_RELEASE" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
+    <!-- the target's attempts listed with a receipt, deleted with it (R-APL-42) -->
+    <changeSet author="switchyard" id="switchyard-1-receipt-list">
+        <createTable tableName="SWITCHYARD_RECEIPT_LIST">
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REALM_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ATTEMPT_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="LISTED_OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_RECEIPT_LIST" columnNames="EPOCH, SOURCE_CLUSTER, REALM_ID, OBLIGATION_ID, ATTEMPT_ID, LISTED_OBLIGATION_ID"
+                       constraintName="PK_SWITCHYARD_RECEIPT_LIST"/>
+    </changeSet>
+
+    <!-- the other cluster's attempts that a confirmation listed, refused until released (R-APL-43) -->
+    <changeSet author="switchyard" id="switchyard-1-listed-attempt">
+        <createTable tableName="SWITCHYARD_LISTED_ATTEMPT">
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REALM_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ATTEMPT_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="CONFIRMED_OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="OWNER_KEY" type="VARCHAR(64)"/>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_LISTED_ATTEMPT" columnNames="EPOCH, REALM_ID, ATTEMPT_ID, OBLIGATION_ID" constraintName="PK_SWITCHYARD_LISTED_ATTEMPT"/>
+        <createIndex tableName="SWITCHYARD_LISTED_ATTEMPT" indexName="IDX_SWITCHYARD_LISTED_OBL">
+            <column name="OBLIGATION_ID" type="VARCHAR(36)"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- retired obligations to release, due no earlier than their retry fence (R-SPI-125, D-391) -->
+    <changeSet author="switchyard" id="switchyard-1-release">
+        <createTable tableName="SWITCHYARD_RELEASE">
+            <column name="OBLIGATION_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="EPOCH" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="REALM_ID" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="RETIRED_AT" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="DUE_AT" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_RELEASE" columnNames="OBLIGATION_ID" constraintName="PK_SWITCHYARD_RELEASE"/>
+        <createIndex tableName="SWITCHYARD_RELEASE" indexName="IDX_SWITCHYARD_RELEASE_DUE">
+            <column name="SOURCE_CLUSTER" type="VARCHAR(16)"/>
+            <column name="EPOCH" type="VARCHAR(36)"/>
+            <column name="REALM_ID" type="VARCHAR(36)"/>
+            <column name="DUE_AT" type="BIGINT"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- fixed stripes that serialize the apply and the local writer of a single-use key (D-390) -->
+    <changeSet author="switchyard" id="switchyard-1-key-stripe">
+        <createTable tableName="SWITCHYARD_KEY_STRIPE">
+            <column name="STRIPE" type="SMALLINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addPrimaryKey tableName="SWITCHYARD_KEY_STRIPE" columnNames="STRIPE" constraintName="PK_SWITCHYARD_KEY_STRIPE"/>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="0"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="1"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="2"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="3"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="4"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="5"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="6"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="7"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="8"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="9"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="10"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="11"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="12"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="13"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="14"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="15"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="16"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="17"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="18"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="19"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="20"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="21"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="22"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="23"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="24"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="25"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="26"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="27"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="28"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="29"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="30"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="31"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="32"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="33"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="34"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="35"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="36"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="37"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="38"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="39"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="40"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="41"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="42"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="43"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="44"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="45"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="46"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="47"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="48"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="49"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="50"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="51"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="52"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="53"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="54"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="55"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="56"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="57"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="58"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="59"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="60"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="61"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="62"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="63"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="64"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="65"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="66"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="67"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="68"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="69"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="70"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="71"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="72"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="73"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="74"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="75"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="76"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="77"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="78"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="79"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="80"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="81"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="82"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="83"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="84"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="85"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="86"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="87"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="88"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="89"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="90"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="91"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="92"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="93"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="94"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="95"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="96"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="97"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="98"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="99"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="100"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="101"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="102"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="103"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="104"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="105"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="106"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="107"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="108"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="109"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="110"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="111"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="112"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="113"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="114"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="115"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="116"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="117"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="118"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="119"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="120"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="121"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="122"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="123"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="124"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="125"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="126"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="127"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="128"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="129"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="130"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="131"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="132"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="133"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="134"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="135"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="136"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="137"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="138"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="139"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="140"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="141"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="142"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="143"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="144"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="145"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="146"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="147"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="148"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="149"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="150"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="151"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="152"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="153"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="154"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="155"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="156"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="157"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="158"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="159"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="160"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="161"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="162"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="163"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="164"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="165"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="166"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="167"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="168"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="169"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="170"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="171"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="172"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="173"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="174"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="175"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="176"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="177"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="178"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="179"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="180"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="181"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="182"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="183"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="184"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="185"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="186"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="187"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="188"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="189"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="190"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="191"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="192"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="193"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="194"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="195"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="196"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="197"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="198"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="199"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="200"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="201"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="202"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="203"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="204"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="205"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="206"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="207"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="208"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="209"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="210"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="211"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="212"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="213"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="214"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="215"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="216"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="217"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="218"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="219"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="220"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="221"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="222"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="223"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="224"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="225"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="226"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="227"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="228"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="229"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="230"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="231"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="232"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="233"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="234"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="235"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="236"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="237"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="238"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="239"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="240"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="241"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="242"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="243"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="244"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="245"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="246"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="247"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="248"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="249"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="250"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="251"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="252"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="253"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="254"/></insert>
+        <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="255"/></insert>
+    </changeSet>
+
 </databaseChangeLog>
