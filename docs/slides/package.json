@@ -10,7 +10,7 @@
     "@fontsource/barlow-condensed": "5.3.1",
     "@fontsource/jetbrains-mono": "5.3.1",
     "@iconify-json/noto": "1.2.10",
-    "@slidev/cli": "53.2.1",
+    "@slidev/cli": "53.5.1",
     "@slidev/theme-default": "0.25.0",
     "playwright-chromium": "1.66.1"
   },
