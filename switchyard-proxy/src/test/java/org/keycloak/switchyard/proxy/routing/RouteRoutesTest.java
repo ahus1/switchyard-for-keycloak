@@ -121,7 +121,7 @@ class RouteRoutesTest {
     void backToProxy() throws Exception {
         modes.setRoute(CaptureRoute.PROXY);
         cutoverRun.entryLimit(CutoverRun.ENTRY_LIMIT);
-        green.applyStatus = 204;
+        green.applyStatus = 200;
         await("the queue toward GREEN empty").atMost(Duration.ofSeconds(10)).until(() -> store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight() == 0);
         green.applyStatus = 404;
         reportRoutes(CaptureRoute.PROXY);
@@ -341,7 +341,7 @@ class RouteRoutesTest {
     @Test
     void answersOnceQueuedWhileTheNodesSwitchBetweenTheRoutes() throws Exception {
         bothClustersReadyAndReaching();
-        green.applyStatus = 204;
+        green.applyStatus = 200;
 
         var waiting = chooseAsync("direct");
         await("the nodes are told direct").until(() -> green.route.equals("direct"));

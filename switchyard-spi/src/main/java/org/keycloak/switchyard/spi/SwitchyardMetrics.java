@@ -77,7 +77,7 @@ public class SwitchyardMetrics {
         return new Active(registry);
     }
 
-    /** Counts the answer to a batch: {@code 204} as {@code applied}, every other status as {@code rejected} (R-MET-8). */
+    /** Counts the answer to a batch: {@code 200} as {@code applied}, every other status as {@code rejected} (R-MET-8). */
     public void applied(int status) {
     }
 
@@ -210,7 +210,7 @@ public class SwitchyardMetrics {
 
         @Override
         public void applied(int status) {
-            (status == 204 ? applied : rejected).increment();
+            (status == 200 ? applied : rejected).increment();
         }
 
         @Override

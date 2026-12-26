@@ -45,6 +45,7 @@ import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
@@ -129,7 +130,7 @@ final class ApplyResource implements RealmResourceProvider {
             Response response = applyBatch(body, applyBy);
             metrics().applied(response.getStatus());
             Tracing.outcome(span, switch (response.getStatus()) {
-                case 204 -> "applied";
+                case 200 -> "applied";
                 case 409 -> "retry";
                 case 422 -> "not_applicable";
                 case 503 -> "too_late";
@@ -465,6 +466,7 @@ final class ApplyResource implements RealmResourceProvider {
             }
         }
         boolean[] ran = {false};
+        List<List<ApplyAnswer.Listing>> listings = new ArrayList<>(List.of(List.of()));
         Guard.Work work = (applying, applyingRealm, rows) -> {
             if (applyBy != null && Time.currentTimeMillis() > applyBy) {
                 throw new TooLate();
@@ -475,11 +477,12 @@ final class ApplyResource implements RealmResourceProvider {
             EntityManager em = applying.getProvider(JpaConnectionProvider.class).getEntityManager();
             lockKeys(em, items);
             ClusterName local = config.orElseThrow().cluster();
-            Set<Integer> skip = admission.admit(em, applyingRealm.getId(), batch,
+            ReceiptGate.Admitted admitted = admission.admit(em, applyingRealm.getId(), batch,
                     positions -> CrossingRefusals.check(em, local, applyingRealm.getId(), batch, sealed, items, positions));
             BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
+            List<Integer> applied = new ArrayList<>();
             for (int i = 0; i < items.size(); i++) {
-                if (skip.contains(i)) {
+                if (admitted.skip().contains(i)) {
                     continue;
                 }
                 try {
@@ -487,7 +490,12 @@ final class ApplyResource implements RealmResourceProvider {
                 } catch (NotApplicableException | ModelException e) {
                     throw new Rejected(i, e);
                 }
+                applied.add(i);
             }
+            // R-APL-42: after the effects, so the lists name only attempts that read the state before them
+            List<ApplyAnswer.Listing> listed = new ArrayList<>(admitted.stored());
+            listed.addAll(Settling.settle(em, local, applyingRealm.getId(), batch, sealed, items, applied, Time.currentTimeMillis()));
+            listings.set(0, listed);
         };
         try {
             if (applyBy == null) {
@@ -525,7 +533,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!ran[0]) {
             return error(422, WireCodes.NOT_APPLICABLE, null, "the realm " + realm.getName() + " no longer exists");
         }
-        return Response.noContent().build();
+        return json(200, new ApplyAnswer(listings.get(0)));
     }
 
     // D-390: without waiting, as the guard holds rows, so a local writer that holds a stripe makes the guard retry

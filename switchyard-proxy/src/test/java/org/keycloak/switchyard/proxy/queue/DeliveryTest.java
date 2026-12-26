@@ -91,7 +91,7 @@ class DeliveryTest {
         final List<String> applyBys = new CopyOnWriteArrayList<>();
         final List<String> resyncBodies = new CopyOnWriteArrayList<>();
         final Map<String, Promise<Integer>> gates = new ConcurrentHashMap<>();
-        volatile Function<String, Integer> auto = label -> 204;
+        volatile Function<String, Integer> auto = label -> 200;
         volatile String body422 = "{\"error\":\"not_applicable\",\"item\":1,\"reason\":\"nope\"}";
 
         Stub() throws Exception {
@@ -381,7 +381,7 @@ class DeliveryTest {
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         AtomicInteger calls = new AtomicInteger();
-        greenStub.auto = label -> calls.incrementAndGet() == 1 ? 503 : 204;
+        greenStub.auto = label -> calls.incrementAndGet() == 1 ? 503 : 200;
 
         IngestResponse response = get(ingestion.ingest(batch(ClusterName.BLUE, "u", "x"), 100, caller()));
 
@@ -515,18 +515,18 @@ class DeliveryTest {
         assertFalse(greenStub.arrivals.contains("a2"), "a user's next batch waits for the previous one");
         assertFalse(greenStub.arrivals.contains("d1"), "the concurrency limit is 3");
 
-        greenStub.gate("b1").complete(204);
+        greenStub.gate("b1").complete(200);
         await("d1 takes the free slot", () -> greenStub.arrivals.contains("d1"));
         assertFalse(greenStub.arrivals.contains("a2"));
 
-        greenStub.gate("a1").complete(204);
+        greenStub.gate("a1").complete(200);
         await("a2", () -> greenStub.arrivals.contains("a2"));
         assertFalse(greenStub.arrivals.contains("a3"));
-        greenStub.gate("a2").complete(204);
+        greenStub.gate("a2").complete(200);
         await("a3", () -> greenStub.arrivals.contains("a3"));
-        greenStub.gate("a3").complete(204);
-        greenStub.gate("c1").complete(204);
-        greenStub.gate("d1").complete(204);
+        greenStub.gate("a3").complete(200);
+        greenStub.gate("c1").complete(200);
+        greenStub.gate("d1").complete(200);
         await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 6);
     }
 
@@ -543,10 +543,10 @@ class DeliveryTest {
         await("a1 and c1 in flight", () -> greenStub.arrivals.containsAll(List.of("a1", "c1")));
         assertFalse(greenStub.arrivals.contains("b1"), "a session's next batch waits for the previous one");
 
-        greenStub.gate("a1").complete(204);
+        greenStub.gate("a1").complete(200);
         await("b1", () -> greenStub.arrivals.contains("b1"));
-        greenStub.gate("b1").complete(204);
-        greenStub.gate("c1").complete(204);
+        greenStub.gate("b1").complete(200);
+        greenStub.gate("c1").complete(200);
         await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 3);
     }
 
@@ -563,17 +563,17 @@ class DeliveryTest {
         await("a1 and c1 in flight", () -> greenStub.arrivals.containsAll(List.of("a1", "c1")));
         assertFalse(greenStub.arrivals.contains("b1"), "a key's next batch waits for the previous one");
 
-        greenStub.gate("a1").complete(204);
+        greenStub.gate("a1").complete(200);
         await("b1", () -> greenStub.arrivals.contains("b1"));
-        greenStub.gate("b1").complete(204);
-        greenStub.gate("c1").complete(204);
+        greenStub.gate("b1").complete(200);
+        greenStub.gate("c1").complete(200);
         await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 3);
     }
 
     @Test
     void marksRejectedBatchesFailedAndContinues() throws Exception {
         greenStub.ready = true;
-        greenStub.auto = label -> label.equals("r1") ? 422 : 204;
+        greenStub.auto = label -> label.equals("r1") ? 422 : 200;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
         assertEquals(DeliveryOutcome.FAILED, get(toGreen("u", "r1")).outcome());
@@ -600,7 +600,7 @@ class DeliveryTest {
         await("eight deliveries in flight", () -> greenStub.arrivals.size() == 8);
         Awaitility.await("the ninth waits for a free slot").during(Duration.ofMillis(100)).until(() -> greenStub.arrivals.size() == 8);
         await("all delivered", () -> {
-            greenStub.gates.values().forEach(g -> g.tryComplete(204));
+            greenStub.gates.values().forEach(g -> g.tryComplete(200));
             return store.stats(ClusterName.GREEN).delivered() == 9;
         });
     }
@@ -654,8 +654,8 @@ class DeliveryTest {
         AtomicInteger flaky = new AtomicInteger();
         greenStub.auto = label -> switch (label) {
             case "bad" -> 422;
-            case "flaky" -> flaky.getAndIncrement() == 0 ? 500 : 204;
-            default -> 204;
+            case "flaky" -> flaky.getAndIncrement() == 0 ? 500 : 200;
+            default -> 200;
         };
 
         get(toGreen("a", "ok"));
@@ -679,7 +679,7 @@ class DeliveryTest {
         toGreen("b", "s2");
         await("both in flight", () -> greenStub.arrivals.size() == 2);
         Thread.sleep(300);
-        greenStub.gates.values().forEach(g -> g.tryComplete(204));
+        greenStub.gates.values().forEach(g -> g.tryComplete(200));
         await("both delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
 
         double seconds = registry.get("switchyard.delivery.slot").tag("target", "GREEN").counter().count();
@@ -700,14 +700,14 @@ class DeliveryTest {
         Future<IngestResponse> draining = toGreen("a", "d1");
         await("the apply", () -> greenStub.arrivals.size() == 1);
         Thread.sleep(150);
-        greenStub.gates.values().forEach(g -> g.tryComplete(204));
+        greenStub.gates.values().forEach(g -> g.tryComplete(200));
         assertEquals(DeliveryOutcome.APPLIED, get(draining).outcome());
 
         assertEquals(1, lag("true").count());
         assertTrue(lag("true").totalTime(TimeUnit.MILLISECONDS) >= 150, "the wait for the apply counts");
         assertEquals(0, lag("false").count());
 
-        greenStub.auto = label -> 204;
+        greenStub.auto = label -> 200;
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         Ingestion idle = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
@@ -725,7 +725,7 @@ class DeliveryTest {
     void retriesWithBackoffAndBlocksOnlyTheAffectedUser() throws Exception {
         greenStub.ready = true;
         AtomicInteger attempts = new AtomicInteger();
-        greenStub.auto = label -> label.equals("a1") && attempts.incrementAndGet() <= 3 ? 500 : 204;
+        greenStub.auto = label -> label.equals("a1") && attempts.incrementAndGet() <= 3 ? 500 : 200;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
         assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "a1")).outcome());
@@ -752,7 +752,7 @@ class DeliveryTest {
         greenStub.ready = true;
         AtomicInteger first = new AtomicInteger();
         AtomicInteger second = new AtomicInteger();
-        greenStub.auto = label -> label.equals("a1") ? (first.incrementAndGet() <= 3 ? 500 : 204) : (second.incrementAndGet() <= 1 ? 500 : 204);
+        greenStub.auto = label -> label.equals("a1") ? (first.incrementAndGet() <= 3 ? 500 : 200) : (second.incrementAndGet() <= 1 ? 500 : 200);
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
         toGreen("a", "a1");
@@ -792,7 +792,7 @@ class DeliveryTest {
         assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
         assertEquals(0, ingestion.backlog(ClusterName.GREEN), "a batch under synchronous delivery is no backlog");
 
-        greenStub.gate("slow").complete(204);
+        greenStub.gate("slow").complete(200);
         await("the delivery to finish on its own", () -> store.stats(ClusterName.GREEN).delivered() == 1);
         assertEquals(0, ingestion.backlog(ClusterName.GREEN));
         assertEquals(1, greenStub.arrivalsOf("slow"));
@@ -809,9 +809,9 @@ class DeliveryTest {
 
         assertEquals(DeliveryOutcome.QUEUED, second.outcome());
         assertEquals(1, ingestion.backlog(ClusterName.GREEN), "the queued second batch is backlog");
-        greenStub.gate("first").complete(204);
+        greenStub.gate("first").complete(200);
         await("second to follow", () -> greenStub.arrivals.contains("second"));
-        greenStub.gate("second").complete(204);
+        greenStub.gate("second").complete(200);
         await("both delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
     }
 
@@ -820,7 +820,7 @@ class DeliveryTest {
         restart(Map.of("switchyard.delivery.max-retry-time", "300ms"));
         blueStub.ready = true;
         greenStub.ready = true;
-        greenStub.auto = label -> label.equals("x1") ? 500 : 204;
+        greenStub.auto = label -> label.equals("x1") ? 500 : 200;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
         assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "x1")).outcome());

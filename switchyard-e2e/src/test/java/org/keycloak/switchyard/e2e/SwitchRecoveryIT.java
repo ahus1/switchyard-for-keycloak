@@ -358,7 +358,7 @@ class SwitchRecoveryIT {
             assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id IN ('" + delayedObligations.get(0)
                     + "', '" + currentObligations.get(0) + "')").strip(), "a refused batch commits no receipt");
 
-            assertEquals(204, SharedEnvironment.apply(green, secret, current).statusCode());
+            assertEquals(200, SharedEnvironment.apply(green, secret, current).statusCode());
             assertEquals(200, green.admin().send("GET", REALM_PATH + "/users/" + currentUser, "").statusCode(), "a batch of the new epoch applies");
         } finally {
             environment.recordAgain();

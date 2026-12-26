@@ -311,9 +311,9 @@ class IngestionTest {
                 arrivals.incrementAndGet();
                 Promise<Void> held = gate;
                 if (held == null) {
-                    request.response().setStatusCode(204).end();
+                    request.response().setStatusCode(200).end();
                 } else {
-                    held.future().onSuccess(v -> request.response().setStatusCode(204).end());
+                    held.future().onSuccess(v -> request.response().setStatusCode(200).end());
                 }
             })).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
             Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);

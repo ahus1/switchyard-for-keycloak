@@ -487,7 +487,7 @@ class WriterBoundaryIT {
         int now = now();
         long since = lastMarker();
         HttpResponse<String> response = apply(upsert(userId, "applied", "Applied", List.of()), sync(sid, userId, "applied", now, now, Map.of()));
-        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, response.statusCode(), response.body());
         await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
         assertAppliedTogether("apply-new", since, userId, sid, Map.of(
                 "user", xmin("SELECT xmin FROM user_entity WHERE id = ?", userId),
@@ -503,7 +503,7 @@ class WriterBoundaryIT {
         String userId = UUID.randomUUID().toString();
         String sid = UUID.randomUUID().toString();
         int now = now() - 60;
-        assertEquals(204, apply(upsert(userId, "updated", "Updated", List.of()), sync(sid, userId, "updated", now, now, Map.of())).statusCode());
+        assertEquals(200, apply(upsert(userId, "updated", "Updated", List.of()), sync(sid, userId, "updated", now, now, Map.of())).statusCode());
         await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
         // the other node caches the session as it was, so a stale entry would show the old refresh time
         await(() -> observedSession(node2, userId, sid) != null);
@@ -511,7 +511,7 @@ class WriterBoundaryIT {
         long since = lastMarker();
         HttpResponse<String> response = apply(upsert(userId, "updated", "Changed", List.of()), sync(sid, userId, "updated", now, now + 30,
                 Map.of("probe", "1")));
-        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, response.statusCode(), response.body());
         await(() -> "1".equals(value("SELECT data::jsonb->'notes'->>'probe' FROM offline_user_session WHERE user_session_id = ? AND offline_flag = '0'",
                 sid)));
         assertAppliedTogether("apply-update", since, userId, sid, Map.of(
@@ -531,13 +531,13 @@ class WriterBoundaryIT {
         String userId = UUID.randomUUID().toString();
         String sid = UUID.randomUUID().toString();
         int now = now();
-        assertEquals(204, apply(upsert(userId, "removed", "Removed", List.of()), sync(sid, userId, "removed", now, now, Map.of())).statusCode());
+        assertEquals(200, apply(upsert(userId, "removed", "Removed", List.of()), sync(sid, userId, "removed", now, now, Map.of())).statusCode());
         await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
         await(() -> observedSession(node2, userId, sid) != null);
 
         long since = lastMarker();
         HttpResponse<String> response = apply(upsert(userId, "removed", "Removed", List.of()), new SessionLogout(sid, userId));
-        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, response.statusCode(), response.body());
         await(() -> count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid) == 0
                 && count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 0);
         // a removed row has no xmin left; the transactions of its DELETE markers stand for it
@@ -596,7 +596,7 @@ class WriterBoundaryIT {
             List<Long> receipts = receipts();
             LOG.info("EVIDENCE apply-failed {} {} status={} receipts={} user={} userSession={} clientSession={}", effect[0], effect[1],
                     response.statusCode(), receipts.size(), users, sessions, clients);
-            if (response.statusCode() == 204 || !receipts.isEmpty() || users + sessions + clients > 0) {
+            if (response.statusCode() == 200 || !receipts.isEmpty() || users + sessions + clients > 0) {
                 escapes.add(effect[0] + " " + effect[1] + ": status " + response.statusCode() + ", receipts " + receipts.size() + ", user " + users
                         + ", userSession " + sessions + ", clientSession " + clients);
             }

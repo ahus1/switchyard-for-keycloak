@@ -134,7 +134,7 @@ class ApplyIT {
         JsonNode source = session(environment.blueNode(), userId, sid);
         // The proxy has copied the session to GREEN already; remove it there, so the apply below creates it.
         awaitDelivered();
-        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new SessionLogout(sid, userId))).statusCode());
+        assertEquals(200, apply(target, secrets.switchyardSecret(), batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid));
         int started = (int) (source.get("start").asLong() / 1000);
         int lastAccess = (int) (source.get("lastAccess").asLong() / 1000);
@@ -149,8 +149,8 @@ class ApplyIT {
 
             // the deadline lies beyond the target's clock, which runs ahead
             long applyBy = System.currentTimeMillis() + 120_000;
-            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode());
-            assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode(), "applying twice");
+            assertEquals(200, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode());
+            assertEquals(200, apply(target, secrets.switchyardSecret(), batch(sync), applyBy).statusCode(), "applying twice");
 
             JsonNode copied = session(target, userId, sid);
             assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
@@ -174,8 +174,8 @@ class ApplyIT {
         UserUpsert upsert = basic(userId, username, username + "@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L,
                 List.of("switchyard-user"));
 
-        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode());
-        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode(), "applying twice");
+        assertEquals(200, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode());
+        assertEquals(200, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode(), "applying twice");
 
         JsonNode user = target.admin().get("/" + SwitchyardEnvironment.REALM + "/users/" + userId);
         assertEquals(username + "@example.org", user.get("email").asText());
@@ -184,12 +184,12 @@ class ApplyIT {
         assertEquals(List.of(), ownEvents(target, userId), "no events of the target's own");
 
         UserUpsert withoutRoles = basic(userId, null, null, null, null, null, null, null, List.of());
-        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
+        assertEquals(200, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
         assertEquals(List.of(), roleNames(userId), "role mappings are exactly the listed ones");
 
         awaitDelivered();
         long fromGreenBefore = accepted("BLUE");
-        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new UserDelete(userId))).statusCode());
+        assertEquals(200, apply(target, secrets.switchyardSecret(), batch(new UserDelete(userId))).statusCode());
         assertEquals(404, target.admin().send("GET", "/" + SwitchyardEnvironment.REALM + "/users/" + userId, "").statusCode());
         assertEquals(fromGreenBefore, accepted("BLUE"), "an applied delete produces no batch");
     }
@@ -213,7 +213,7 @@ class ApplyIT {
                         "tags", List.of("a", "b")), List.of("CONFIGURE_TOTP"), List.of("switchyard-user", "switchyard-auditor"), List.of("/staff"),
                 new IdentityProviderLink(IDP, "idp-" + userId, "dora@idp", "token-1"), "MANAGED", List.of("profile", "email"));
 
-        assertEquals(204, apply(node, secret, batch(created)).statusCode());
+        assertEquals(200, apply(node, secret, batch(created)).statusCode());
         assertEquals(204, apply(node, secret, batch(created)).statusCode(), "applying twice");
         assertUser(node, created);
         assertEquals(List.of(), ownEvents(node, userId), "no events of the target's own");

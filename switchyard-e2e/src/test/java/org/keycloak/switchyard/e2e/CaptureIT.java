@@ -294,7 +294,7 @@ class CaptureIT {
                 List.of(new OrganizationMembership(ORGANIZATION, "MANAGED")), null, null, null, null);
         SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(), null, List.of(managed), null);
         for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
-            assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
+            assertEquals(200, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
             assertEquals("MANAGED", node.admin().get(REALM_PATH + "/organizations/" + organizationId(node) + "/members/" + userId)
                     .get("membershipType").asText(), node.name());
         }
@@ -401,7 +401,7 @@ class CaptureIT {
                 null, null, List.of(new ConsentSnapshot(SwitchyardEnvironment.CLIENT_ID, List.of("profile"))), null, null);
         SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, List.of(consent), null);
         for (KeycloakNode node : List.of(blueNode, greenNode)) {
-            assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
+            assertEquals(200, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
         }
 
         blueNode.admin().delete(path + "/consents/" + SwitchyardEnvironment.CLIENT_ID);

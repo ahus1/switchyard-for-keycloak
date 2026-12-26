@@ -161,10 +161,10 @@ public class Deliverer {
         DeliveryOutcome outcome;
         String spanOutcome = "retry";
         try {
-            if (response != null && (response.statusCode() == 204 || response.statusCode() == 422)) {
+            if (response != null && (response.statusCode() == 200 || response.statusCode() == 422)) {
                 versions.record(target, response::getHeader);
             }
-            if (response != null && response.statusCode() == 204) {
+            if (response != null && response.statusCode() == 200) {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
                 // the deliver span is current while the lag is recorded, so the lag's histogram carries its trace as an exemplar (D-230)
                 try (Scope ignored = span.makeCurrent()) {

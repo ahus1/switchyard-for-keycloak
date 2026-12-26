@@ -1620,7 +1620,7 @@ If that fails, the user's request still succeeds: the node keeps the change in i
 This holds as well when the controller refuses the batch because the queue for the other cluster is full (`switchyard.queue.max-size`); the controller then logs only when the queue becomes full and when it accepts batches again, and counts the refused batches as `rejected` in the status.
 You resync only the changes that end as [dead letters](#dead-letters) and that you cannot requeue.
 
-The controller retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
+The controller retries a batch whose delivery fails with an error or a status other than `200` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
 When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs it without its content:
 
 ```text

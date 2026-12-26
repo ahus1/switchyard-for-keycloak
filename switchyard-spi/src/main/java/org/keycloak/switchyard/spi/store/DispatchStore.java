@@ -22,6 +22,7 @@ import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardObligationEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardOwnerEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReleaseEntity;
 
 /**
  * Records immutable obligations with one dispatch row per scheduling group, and claims due groups for one attempt (D-364, D-365, D-366).
@@ -725,11 +726,6 @@ public final class DispatchStore {
         return count;
     }
 
-    /**
-     * The counts of the obligations of {@code source} and {@code epoch}, exact: those still to settle, in any state but a dead letter, and the
-     * dead letters, with the creation time of the oldest of either and of the oldest still to settle (R-PRE-21).
-     */
-
     /** An obligation of the cluster's own outbox that an owner key of an incoming update finds (R-APL-40, R-APL-41). */
     public record OwnObligation(String ownerKey, String obligationId, String kind, String sealedItem, boolean deadLetter) {
     }
@@ -777,6 +773,114 @@ public final class DispatchStore {
         return listed;
     }
 
+    /**
+     * An update obligation of the cluster's own outbox that an owner key of an applied item finds, which the item may replace (R-APL-42).
+     */
+    public record Replaceable(String ownerKey, String obligationId, String kind, String sealedItem, String groupId) {
+    }
+
+    /**
+     * The cluster's own obligations of {@code kinds} in {@code epoch} and the realm that any of {@code ownerKeys} owns, in any state, in one join
+     * per batch. An obligation appears once per matching owner key.
+     */
+    public static List<Replaceable> replaceable(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> ownerKeys,
+            Collection<String> kinds) {
+        if (ownerKeys.isEmpty() || kinds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("SELECT o.ownerKey, b.obligationId, b.kind, b.sealedItem, b.groupId FROM SwitchyardOwnerEntity o,"
+                        + " SwitchyardObligationEntity b WHERE o.ownerKey IN :owners AND b.obligationId = o.obligationId AND b.sourceCluster = :source"
+                        + " AND b.epoch = :epoch AND b.realmId = :realm AND b.kind IN :kinds", Object[].class)
+                .setParameter("owners", new TreeSet<>(ownerKeys))
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("realm", realmId)
+                .setParameter("kinds", new TreeSet<>(kinds))
+                .getResultList().stream()
+                .map(row -> new Replaceable((String) row[0], (String) row[1], (String) row[2], (String) row[3], (String) row[4]))
+                .toList();
+    }
+
+    /**
+     * What settling replaced obligations did to one group: with an open send, its attempt and the obligations marked to settle on its outcome;
+     * otherwise the obligations settled.
+     */
+    public record Replaced(String groupId, boolean openSend, String attemptId, List<String> obligationIds) {
+    }
+
+    /**
+     * Settles the named obligations of each group that have no open send, deleting them with their owner relations, and the group's dispatch row
+     * once it is empty, and inserting a release row for each; marks them to settle on the outcome where the group has an open send; and makes a
+     * parked group that keeps other obligations due at {@code now} (R-APL-42, R-SPI-122). Groups lock in order; obligations already gone are
+     * skipped.
+     */
+    public static List<Replaced> settleReplaced(EntityManager em, Map<String, ? extends Collection<String>> byGroup, long now) {
+        List<Replaced> replaced = new ArrayList<>();
+        for (String groupId : new TreeSet<>(byGroup.keySet())) {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
+            if (row == null) {
+                continue;
+            }
+            List<SwitchyardObligationEntity> obligations = em.createQuery("SELECT b FROM SwitchyardObligationEntity b WHERE b.groupId = :group"
+                            + " AND b.obligationId IN :ids ORDER BY b.obligationId", SwitchyardObligationEntity.class)
+                    .setParameter("group", groupId)
+                    .setParameter("ids", new TreeSet<>(byGroup.get(groupId)))
+                    .getResultList();
+            if (obligations.isEmpty()) {
+                continue;
+            }
+            List<String> ids = obligations.stream().map(SwitchyardObligationEntity::getObligationId).toList();
+            if (openSend(row, now)) {
+                obligations.forEach(obligation -> obligation.setSettleOnOutcome(true));
+                replaced.add(new Replaced(groupId, true, row.getAttemptId(), ids));
+                continue;
+            }
+            Set<String> owners = new TreeSet<>();
+            for (SwitchyardObligationEntity obligation : obligations) {
+                owners.addAll(owners(obligation.getOwnerKey(), obligation.getContainerKey()));
+                SwitchyardReleaseEntity release = new SwitchyardReleaseEntity();
+                release.setObligationId(obligation.getObligationId());
+                release.setSourceCluster(obligation.getSourceCluster());
+                release.setEpoch(obligation.getEpoch());
+                release.setRealmId(obligation.getRealmId());
+                release.setRetiredAt(now);
+                release.setDueAt(now);
+                em.persist(release);
+            }
+            if (!owners.isEmpty()) {
+                em.createQuery("DELETE FROM SwitchyardOwnerEntity o WHERE o.ownerKey IN :owners AND o.obligationId IN :obligations")
+                        .setParameter("owners", owners)
+                        .setParameter("obligations", ids)
+                        .executeUpdate();
+            }
+            em.createQuery("DELETE FROM SwitchyardObligationEntity b WHERE b.obligationId IN :obligations").setParameter("obligations", ids)
+                    .executeUpdate();
+            if (size(em, groupId) == 0) {
+                em.remove(row);
+            } else if (row.getState() == DispatchState.PARKED) {
+                row.setDueAt(now);
+            }
+            replaced.add(new Replaced(groupId, false, null, ids));
+        }
+        em.flush();
+        return replaced;
+    }
+
+    /**
+     * Whether a copy of the group's attempt might still be applied: reserved, as the reservation's members may carry sealed items read before;
+     * in flight; accepted into a queue; with an unknown outcome of only single-use items; or before its retry fence.
+     */
+    static boolean openSend(SwitchyardDispatchEntity row, long now) {
+        return switch (row.getState()) {
+            case RESERVED, IN_FLIGHT, QUEUED -> true;
+            default -> row.isNoRelease() || row.getRetryFence() != null && row.getRetryFence() >= now;
+        };
+    }
+
+    /**
+     * The counts of the obligations of {@code source} and {@code epoch}, exact: those still to settle, in any state but a dead letter, and the
+     * dead letters, with the creation time of the oldest of either and of the oldest still to settle (R-PRE-21).
+     */
     public static OutboxSummary summary(EntityManager em, ClusterName source, String epoch) {
         return summary(em, source, epoch, null);
     }

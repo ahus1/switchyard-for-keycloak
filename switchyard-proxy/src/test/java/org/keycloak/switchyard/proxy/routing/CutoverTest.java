@@ -143,9 +143,9 @@ class CutoverTest {
                     }
                     Promise<Void> g = gate;
                     if (g == null) {
-                        request.response().setStatusCode(204).end();
+                        request.response().setStatusCode(200).end();
                     } else {
-                        g.future().onSuccess(v -> request.response().setStatusCode(204).end());
+                        g.future().onSuccess(v -> request.response().setStatusCode(200).end());
                     }
                 });
             }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
