@@ -47,6 +47,8 @@ final class Browser {
     private final String publicUrl;
     private final String targetUrl;
     private final HttpClient http;
+    private String requestUri;
+
     private final Map<String, String> cookies = new LinkedHashMap<>();
     private Element loginForm;
     private String scope = "openid";
@@ -76,6 +78,12 @@ final class Browser {
     /** Sets the client of later authorization and token requests; the default is {@link SwitchyardEnvironment#CLIENT_ID}. */
     Browser client(String clientId) {
         this.clientId = clientId;
+        return this;
+    }
+
+    /** Sets the pushed authorization request that later authorization requests name instead of their parameters. */
+    Browser requestUri(String requestUri) {
+        this.requestUri = requestUri;
         return this;
     }
 
@@ -151,8 +159,14 @@ final class Browser {
     /** Starts an authorization request and keeps the login form it answers with. */
     void openLoginForm() {
         HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
+        String location = page.headers().firstValue("Location").orElse("");
+        if (page.statusCode() == 302 && location.contains("/login-actions/authenticate")) {
+            // 26.8 continues a pushed authorization request on the authentication page
+            page = send(HttpRequest.newBuilder(uri(location)).GET());
+        }
         if (page.statusCode() != 200) {
-            throw new IllegalStateException("Login page returned " + page.statusCode() + ": " + page.body());
+            throw new IllegalStateException("Login page returned " + page.statusCode() + ": " + page.headers().firstValue("Location").orElse("") + " "
+                    + page.body());
         }
         Document document = Jsoup.parse(page.body());
         loginForm = document.selectFirst("form#kc-form-login");
@@ -530,6 +544,9 @@ final class Browser {
     }
 
     private String authorizeUrl() {
+        if (requestUri != null) {
+            return publicUrl + "/realms/" + realm + "/protocol/openid-connect/auth?" + form(Map.of("client_id", clientId, "request_uri", requestUri));
+        }
         return publicUrl + "/realms/" + realm + "/protocol/openid-connect/auth?"
                 + form(Map.of("client_id", clientId, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
                         "response_type", "code", "scope", scope, "state", "s1"))

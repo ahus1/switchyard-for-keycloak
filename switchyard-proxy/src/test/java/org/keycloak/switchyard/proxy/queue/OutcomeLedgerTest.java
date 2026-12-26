@@ -37,7 +37,7 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Rejection;
 
 /**
- * The original items of an attempt through queueing, suppression, spill, refusal and echo (R-DLV-26, R-DLV-27, R-DLV-30,
+ * The original items of an attempt through queueing, spill and refusal (R-DLV-26, R-DLV-27, R-DLV-30,
  * R-PRX-84, R-TST-32, R-TST-36).
  */
 public class OutcomeLedgerTest {
@@ -293,7 +293,7 @@ public class OutcomeLedgerTest {
         return small;
     }
 
-    /** R-DLV-31: a full window pauses its direction's attempts only; echoes and the other direction go on, and the acknowledgement resumes it. */
+    /** R-DLV-31: a full window pauses its direction's attempts only; batches without an attempt and the other direction go on, and the acknowledgement resumes it. */
     @Test
     void aFullWindowPausesOnlyTheAttemptsOfItsDirectionUntilTheSourceAcknowledges() {
         OutcomeLedger small = window(1);
@@ -303,14 +303,14 @@ public class OutcomeLedgerTest {
         SwitchyardBatch second = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
         long a = store(first);
         long b = store(second);
-        long echo = store(itemBatch(GREEN, upsert("u3")));
+        long untracked = store(itemBatch(GREEN, upsert("u3")));
         long other = store(attempt(itemBatch(BLUE, upsert("u5")), UUID.randomUUID(), "o5"));
         for (int i = 0; i < 5; i++) {
             assertTrue(store.store(attempt(itemBatch(GREEN, upsert("q" + i)), UUID.randomUUID(), "q" + i), 10, Limits.inMemory(Long.MAX_VALUE), false).accepted(),
                     "the window bounds the outcomes, not the queue");
         }
 
-        assertEquals(List.of(a, echo), seqIds(store.claimNext(BLUE, 3)), "the second attempt waits for a slot, the batches behind it pass");
+        assertEquals(List.of(a, untracked), seqIds(store.claimNext(BLUE, 3)), "the second attempt waits for a slot, the batches behind it pass");
         assertEquals(List.of(other), seqIds(store.claimNext(GREEN, 10)), "the other direction has its own window");
         assertTrue(store.claim(BLUE, b).isEmpty());
         store.complete(a, DeliveryOutcome.APPLIED, null);

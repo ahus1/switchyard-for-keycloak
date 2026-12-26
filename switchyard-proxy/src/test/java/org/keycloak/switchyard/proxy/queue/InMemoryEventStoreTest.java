@@ -815,7 +815,7 @@ public class InMemoryEventStoreTest {
             assertEquals(List.of(store.queueId(ClusterName.GREEN)), seen, "the check sees the target queue's current ID");
             assertEquals(store.queueId(ClusterName.GREEN), refused.queueId(), "and the refusal returns it (R-ING-10)");
             assertEquals(items(sync("s1", "u", false)), itemsOf(ClusterName.BLUE, queued), "the refused logout drops nothing");
-            assertEquals(1, store.stats(ClusterName.BLUE).pending(), "nor is it echoed while draining");
+            assertEquals(1, store.stats(ClusterName.BLUE).pending(), "nor does it add to its source's queue");
             assertEquals(0, store.stats(ClusterName.GREEN).pending());
             assertEquals(0, store.stats(ClusterName.GREEN).rejected(), "a refusal at admission is no rejection of the queue");
         }

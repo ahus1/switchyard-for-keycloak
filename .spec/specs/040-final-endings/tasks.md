@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-467.
+Next: T-468.
 
 ## Phase A: contracts and schema
 
@@ -103,10 +103,14 @@ Next: T-467.
 
 ## Phase D: proof and documents
 
-- [ ] **T-467 Prove final endings end to end.**
+- [x] **T-467 Prove final endings end to end.**
   `FinalEndingsIT` on both routes for `R-TST-50`, `R-TST-51` and `R-TST-52`, with a controller restart, the spill, a drain and dead letters; the restated `R-TST-32` in the existing tests.
   Done when: the new tests pass in the default or extended profile as `docs/development/testing.md` decides, and the root `./mvnw -B verify` passes with its runtime reported.
   Prerequisites: T-465, T-466.
+  Outcome: `FinalEndingsIT` (16 cases, extended profile, about 6.5 min) cuts the links between the clusters and the controller with a relay (`SwitchyardEnvironment.startWithClusterLinks`) and covers a controller restart, the spill, a drain, dead letters and the direct route; a PAR record ends only when its authorization completes on 26.8, so the single-use case completes a login through it.
+  `SpillIT` test 2 asserts the converged state: GREEN learns of BLUE's refusals only once the controller reaches it again (`R-DLV-28`).
+  Receipts of earlier cases, such as of a dead letter, may stay (`R-SPI-125`), so the receipt check covers only the case's own crossing.
+  Root `./mvnw -B verify` passes in 12 min 35 s.
 
 - [ ] **T-468 Update the user documents.**
   The operations guide (`R-DOC-69`, `R-DOC-53`, `R-DOC-55`, the section on a cluster behind its spill folded in), the architecture guide, the reference, the release notes of 0.6.0, the threat model and the examples.

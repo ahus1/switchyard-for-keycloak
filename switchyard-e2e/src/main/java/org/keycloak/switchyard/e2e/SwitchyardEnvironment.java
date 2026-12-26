@@ -101,6 +101,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String CIBA_STUB_ALIAS = "ciba-stub";
     private static final String GREEN_RELAY_ALIAS = "kc-green-relay";
     private static final String SECOND_PROXY_RELAY_ALIAS = "second-proxy-controller-relay";
+    private static final String LINK_RELAY_ALIAS = "kc-links";
+    /** The relay's port for each cluster's link to the other cluster and to the controller. */
+    private static final Map<String, Integer> LINK_PORTS = Map.of("BLUE-peer", 8081, "BLUE-controller", 8082, "GREEN-peer", 8083, "GREEN-controller", 8084);
     private static final int TOXIPROXY_API_PORT = 8474;
 
     private final E2eSettings settings;
@@ -146,6 +149,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Map<String, String> proxyEnv = Map.of();
     /** The relay between the proxy and {@code GREEN}, or {@code null} when the proxy reaches {@code GREEN} directly. */
     private GenericContainer<?> greenRelay;
+    private GenericContainer<?> linkRelay;
     private GenericContainer<?> secondProxyRelay;
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
@@ -216,6 +220,42 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             throw new IllegalStateException("Start the environment with startWithRelayToGreen");
         }
         toxiproxy(greenRelay, "POST", "/proxies/green", "{\"enabled\":" + enabled + "}", 200);
+    }
+
+    /**
+     * Starts the same environment with every link from a cluster to the other cluster and to the controller through a Toxiproxy relay, which
+     * {@link #clusterLinks} cuts and restores per cluster: a cluster whose links are cut keeps running and accepts writes, but sends nothing on
+     * either route, so the two clusters' changes cross once the links return (040).
+     */
+    public static SwitchyardEnvironment startWithClusterLinks() {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
+        environment.linkRelay = new GenericContainer<>(DockerImageName.parse(environment.settings.toxiproxyImage()))
+                .withNetwork(environment.network)
+                .withNetworkAliases(LINK_RELAY_ALIAS)
+                .withExposedPorts(TOXIPROXY_API_PORT)
+                .waitingFor(Wait.forHttp("/version").forPort(TOXIPROXY_API_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        try {
+            environment.start(environment.linkRelay);
+            for (Map.Entry<String, Integer> link : LINK_PORTS.entrySet()) {
+                String upstream = link.getKey().endsWith("-controller") ? CONTROLLER_ALIAS + ":8080"
+                        : (link.getKey().startsWith("BLUE") ? "kc-green" : "kc-blue") + ":8080";
+                environment.toxiproxy(environment.linkRelay, "POST", "/proxies", "{\"name\":\"" + link.getKey() + "\",\"listen\":\"0.0.0.0:"
+                        + link.getValue() + "\",\"upstream\":\"" + upstream + "\",\"enabled\":true}", 201);
+            }
+        } catch (RuntimeException e) {
+            environment.close();
+            throw e;
+        }
+        return start(environment);
+    }
+
+    /** Cuts or restores the links of {@code cluster} to the other cluster and to the controller; the links to the cluster stay. */
+    public void clusterLinks(String cluster, boolean peer, boolean controller) {
+        if (linkRelay == null) {
+            throw new IllegalStateException("Start the environment with startWithClusterLinks");
+        }
+        toxiproxy(linkRelay, "POST", "/proxies/" + cluster + "-peer", "{\"enabled\":" + peer + "}", 200);
+        toxiproxy(linkRelay, "POST", "/proxies/" + cluster + "-controller", "{\"enabled\":" + controller + "}", 200);
     }
 
     private void toxiproxy(GenericContainer<?> relay, String method, String path, String body, int expected) {
@@ -1215,6 +1255,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", sandbox == null ? "1s" : "10s");
         String peerAlias = "BLUE".equals(cluster) ? "kc-green" : "kc-blue";
         container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PEER_URL", "http://" + peerAlias + ":8080");
+        if (linkRelay != null) {
+            container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PEER_URL", "http://" + LINK_RELAY_ALIAS + ":" + LINK_PORTS.get(cluster + "-peer"));
+            container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CONTROLLER_URL", "http://" + LINK_RELAY_ALIAS + ":" + LINK_PORTS.get(cluster + "-controller"));
+        }
         container.withEnv(env);
         if (DEBUG) {
             // kc.sh opens the debug port without suspending; in the tests, a debugger attaches at the mapped port that the log names

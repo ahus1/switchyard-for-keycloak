@@ -41,7 +41,8 @@ import org.testcontainers.images.builder.Transferable;
 
 /**
  * A spill of the unserved cluster's queue end to end (R-TST-8, A-76): the proxy, with a memory size of {@code 16K}, reaches {@code GREEN} through a relay
- * that the test cuts, so {@code GREEN} keeps running and accepts writes past the proxy while it is behind its spill (D-231).
+ * that the test cuts, so {@code GREEN} keeps running and accepts writes past the proxy while it is behind its spill (D-231): those that cross no change of
+ * {@code BLUE} reach {@code BLUE} at once, and a crossing update waits until {@code BLUE}'s change arrived from the spill (R-TST-50, R-TST-51).
  * An unreadable spill stops only its queue until a controlled restart, after which the sources send their changes again (R-TST-47).
  * <p>
  * Only the Maven profile {@code extended} runs it (D-50).
@@ -137,6 +138,8 @@ class SpillIT {
         String clientSecret = environment.secrets().clientSecret();
         TestUser signingIn = createUser(blue);
         TestUser updated = createUser(blue);
+        TestUser crossed = createUser(blue);
+        TestUser deletedOnBoth = createUser(blue);
         TestUser signedOut = createUser(blue);
         TestUser deleted = createUser(blue);
         TestUser approving = createUser(blue);
@@ -155,38 +158,50 @@ class SpillIT {
             spilledSids.add(sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(signingIn.username(), signingIn.password(), clientSecret)));
         }
 
-        // 2. writes on GREEN past the proxy, while GREEN is behind its spill
+        // 2. changes of BLUE that wait in GREEN's spill
+        String crossedPath = REALM_PATH + "/users/" + crossed.id();
+        String deletedOnBothPath = REALM_PATH + "/users/" + deletedOnBoth.id();
+        blue.admin().put(crossedPath, Map.of("firstName", "Serving"));
+        blue.admin().put(deletedOnBothPath, Map.of("firstName", "Blue"));
+        blue.admin().delete(deletedOnBothPath);
+
+        // 3. writes on GREEN past the proxy, while GREEN is behind its spill: those that cross no change of BLUE reach BLUE at once
         String updatedPath = REALM_PATH + "/users/" + updated.id();
         ObjectNode representation = (ObjectNode) green.admin().get(updatedPath);
         representation.put("firstName", "Behind");
         green.admin().put(updatedPath, representation);
         green.admin().delete(REALM_PATH + "/sessions/" + signedOutSid);
         green.admin().delete(REALM_PATH + "/users/" + deleted.id());
-        Await.until(TIMEOUT, "BLUE applies the sign-out and the delete that GREEN forwarded",
-                () -> session(blue, signedOut.id(), signedOutSid) == null && blue.admin().get(REALM_PATH + "/users/" + deleted.id()) == null);
         new Browser(environment.publicUrl(), green.baseUrl()).client(DEVICE_CLIENT)
                 .approveDevice(device.get("verification_uri_complete").asText(), approving.username(), approving.password());
-        // R-PRX-164, R-SPI-120: the controller refuses the update and the approval, and GREEN's outbox keeps them
-        Await.until(TIMEOUT, "GREEN's outbox keeps the batches that the controller refused", () -> Integer.parseInt(environment.queryGreenDatabase(
-                "SELECT count(*) FROM switchyard_dispatch WHERE source_cluster = 'GREEN' AND reason = 'rejected 503'").strip()) > 0);
-        assertEquals("Test", blue.admin().get(updatedPath).get("firstName").asText(), "BLUE waits for the update until GREEN has caught up");
+        Await.until(TIMEOUT, "BLUE applies the update, the sign-out and the delete that GREEN sent",
+                () -> "Behind".equals(blue.admin().get(updatedPath).get("firstName").asText()) && session(blue, signedOut.id(), signedOutSid) == null
+                        && blue.admin().get(REALM_PATH + "/users/" + deleted.id()) == null);
 
-        // 3. a cutover toward a cluster whose queue spills is refused
+        // R-APL-41, R-APL-40: BLUE, which serves, refuses GREEN's crossing update and GREEN's update of the user that BLUE deleted; GREEN learns
+        // of the refusals, and parks the updates, only once the controller reaches it again (R-DLV-28)
+        green.admin().put(crossedPath, Map.of("firstName", "Standby"));
+        green.admin().put(deletedOnBothPath, Map.of("firstName", "Green"));
+        green.admin().delete(deletedOnBothPath);
+        try {
+            Thread.sleep(5_000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        assertEquals("Serving", blue.admin().get(crossedPath).get("firstName").asText(), "the serving cluster keeps its change");
+
+        // 4. a cutover toward a cluster whose queue spills is refused
         HttpResponse<String> cutover = proxy.requestCutover("GREEN");
         assertEquals(409, cutover.statusCode(), cutover.body());
         assertTrue(cutover.body().contains("BACKLOG_SPILLED"), cutover.body());
 
-        // 4. GREEN reads its spill back and catches up, and its outbox sends the refused batches again
+        // 5. GREEN reads its spill back and catches up, and the changes of BLUE settle GREEN's parked groups
         environment.relayToGreen(true);
-        Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> {
-            JsonNode spill = spill(proxy);
-            return !spill.get("spilling").asBoolean();
-        });
-        Await.until(TIMEOUT, "GREEN's outbox has sent the refused batches", () -> Integer.parseInt(environment.queryGreenDatabase(
-                "SELECT count(*) FROM switchyard_dispatch WHERE source_cluster = 'GREEN' AND reason = 'rejected 503'").strip()) == 0);
+        Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> !spill(proxy).get("spilling").asBoolean());
         awaitDelivered(environment);
 
-        // 5. both clusters agree
+        // 6. both clusters agree
         JsonNode spill = spill(proxy);
         assertFalse(spill.has("fault"), spill.toString());
         for (String sid : spilledSids) {
@@ -194,9 +209,13 @@ class SpillIT {
         }
         for (KeycloakNode node : List.of(blue, green)) {
             assertEquals("Behind", node.admin().get(updatedPath).get("firstName").asText(), "the update on " + node.name());
+            assertEquals("Serving", node.admin().get(crossedPath).get("firstName").asText(), "the serving cluster's change on " + node.name());
+            assertNull(node.admin().get(deletedOnBothPath), "the user that both clusters deleted on " + node.name());
             assertNull(session(node, signedOut.id(), signedOutSid), "the signed-out session on " + node.name());
             assertNull(node.admin().get(REALM_PATH + "/users/" + deleted.id()), "the deleted user on " + node.name());
+            assertTrue(node.admin().get(REALM_PATH + "/switchyard/outbox").get("deadLetters").isEmpty(), "no dead letters on " + node.name());
         }
+        assertEquals("0", environment.queryGreenDatabase("SELECT count(*) FROM switchyard_dispatch WHERE state = 'PARKED'").strip(), "no parked group");
         // the approval of the device on GREEN reached BLUE
         JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).client(DEVICE_CLIENT).pollDevice(device.get("device_code").asText(), clientSecret);
         assertEquals(approving.id(), Browser.claims(tokens.get("access_token").asText()).get("sub").asText());
