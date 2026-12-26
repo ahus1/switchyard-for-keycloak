@@ -10,8 +10,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param queueId the current incarnation of the target queue
  * @param targetReady whether the target accepts batches
  * @param directionIdle whether nothing of the direction is queued or in flight
+ * @param requestTimeoutMillis how long one delivery of a queued batch may take, after which a queue that the controller replaced delivers
+ *     nothing more (D-387)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record NodeReply(String queueId, boolean targetReady, boolean directionIdle) {
+public record NodeReply(String queueId, boolean targetReady, boolean directionIdle, long requestTimeoutMillis) {
 }

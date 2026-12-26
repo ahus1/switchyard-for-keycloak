@@ -127,6 +127,9 @@ A later batch of the same user waits for the lock until an earlier apply that st
 
 A direct send carries the same header, the time of the send plus `direct-apply-window`, `5s` by default, while the user's request does not wait for it outside a switch. <!-- R-SPI-118 -->
 When a direct send gets no answer, it may still run in the other cluster until that time, so the outbox keeps the attempt's fence, that time plus 5 seconds, and starts no other attempt on the same users or sessions, nor the same group again, before it. <!-- R-SPI-90 -->
+An answer is the other cluster's, or the controller's, only with the header `Switchyard-Version` and a `2xx` or a code the sender knows; any other answer, such as a load balancer's `502`, leaves the outcome unknown, and the attempt keeps its fence as without an answer. <!-- D-387 -->
+A queue that the controller replaced, at a restart or a purge, may still deliver what it held until its request timed out, so a node makes the groups it accepted due again only when the controller's request timeout has passed since a report named the new queue, with that time as their fence.
+A group of only single-use records whose outcome is unknown is marked never to be released, as no row lock holds back its late apply.
 The time is the sender's clock, and the target compares it with its own, so the preflight check refuses a wake and a switch on the direct route while the clocks of two live nodes differ by more than half the smallest window.
 The extension answers only after its transaction has committed.
 Users and sessions without stored rows, such as new users or users without import, are protected only by the time.

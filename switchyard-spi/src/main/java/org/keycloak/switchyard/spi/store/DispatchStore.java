@@ -405,33 +405,68 @@ public final class DispatchStore {
      * rescheduled.
      */
     public static int reschedule(EntityManager em, Collection<Queued> groups, long now) {
+        return reschedule(em, groups, now, false);
+    }
+
+    /**
+     * Makes the groups that the controller accepted into a queue that it has since replaced due at {@code fence}, each only if it is still
+     * queued at the version it was read, as {@link #reschedule(EntityManager, Collection, long)}: the old queue may still deliver them until
+     * its request timed out, so the fence also holds back the later groups of their owners and their obligations are never released if they
+     * are all single-use (D-387). Returns the number rescheduled.
+     */
+    public static int rescheduleLost(EntityManager em, Collection<Queued> groups, long fence) {
+        return reschedule(em, groups, fence, true);
+    }
+
+    private static int reschedule(EntityManager em, Collection<Queued> groups, long dueAt, boolean fenced) {
         int changed = 0;
+        List<String> rescheduled = new ArrayList<>();
         for (Queued group : groups) {
-            changed += em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :now, d.version = d.version + 1"
+            int one = em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :due,"
+                    + (fenced ? " d.retryFence = :due," : "") + " d.version = d.version + 1"
                     + " WHERE d.groupId = :group AND d.version = :version AND d.state = :queued")
                     .setParameter("pending", DispatchState.PENDING)
-                    .setParameter("now", now)
+                    .setParameter("due", dueAt)
                     .setParameter("group", group.groupId())
                     .setParameter("version", group.version())
                     .setParameter("queued", DispatchState.QUEUED)
                     .executeUpdate();
+            changed += one;
+            if (one > 0) {
+                rescheduled.add(group.groupId());
+            }
+        }
+        if (fenced) {
+            noRelease(em, rescheduled);
         }
         return changed;
     }
 
     /**
-     * Makes the groups due at {@code now} that an attempt recorded as accepted into a queue other than {@code current}: an acceptance that
-     * committed while the queue was replaced, behind the sweep's position (R-SPI-107). Returns the number rescheduled.
+     * Makes the groups due at {@code fence} that an attempt recorded as accepted into a queue other than {@code current}: an acceptance that
+     * committed while the queue was replaced, behind the sweep's position (R-SPI-107). As {@link #rescheduleLost}, the fence holds back their
+     * owners and single-use-only groups are never released (D-387). Returns the number rescheduled.
      */
-    public static int rescheduleObsolete(EntityManager em, Collection<String> groupIds, String current, long now) {
-        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :now, d.version = d.version + 1"
-                + " WHERE d.groupId IN :groups AND d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :current)")
-                .setParameter("pending", DispatchState.PENDING)
-                .setParameter("now", now)
+    public static int rescheduleObsolete(EntityManager em, Collection<String> groupIds, String current, long fence) {
+        List<String> obsolete = em.createQuery("SELECT d.groupId FROM SwitchyardDispatchEntity d WHERE d.groupId IN :groups AND d.state = :queued"
+                + " AND (d.incarnation IS NULL OR d.incarnation <> :current)", String.class)
                 .setParameter("groups", groupIds)
                 .setParameter("queued", DispatchState.QUEUED)
                 .setParameter("current", current)
+                .getResultList();
+        if (obsolete.isEmpty()) {
+            return 0;
+        }
+        int changed = em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.state = :pending, d.dueAt = :fence, d.retryFence = :fence,"
+                + " d.version = d.version + 1 WHERE d.groupId IN :groups AND d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :current)")
+                .setParameter("pending", DispatchState.PENDING)
+                .setParameter("fence", fence)
+                .setParameter("groups", obsolete)
+                .setParameter("queued", DispatchState.QUEUED)
+                .setParameter("current", current)
                 .executeUpdate();
+        noRelease(em, obsolete);
+        return changed;
     }
 
     /**
@@ -456,6 +491,22 @@ public final class DispatchStore {
                 .setParameter("attempt", attemptId)
                 .setParameter("inFlight", DispatchState.IN_FLIGHT)
                 .setParameter("groups", groupIds)
+                .executeUpdate();
+    }
+
+    /**
+     * Marks the groups whose obligations all have single-use keys so that their obligations are never released: an attempt of theirs with an
+     * unknown outcome can still apply after its fence, as no lock of {@code Guard} holds it back (D-387, L-43). Returns the number marked.
+     */
+    public static int noRelease(EntityManager em, Collection<String> groupIds) {
+        if (groupIds.isEmpty()) {
+            return 0;
+        }
+        return em.createQuery("UPDATE SwitchyardDispatchEntity d SET d.noRelease = true WHERE d.groupId IN :groups AND NOT EXISTS"
+                + " (SELECT b.obligationId FROM SwitchyardObligationEntity b WHERE b.groupId = d.groupId AND (b.ownerKey IS NULL"
+                + " OR b.ownerKey NOT LIKE :singleUse))")
+                .setParameter("groups", groupIds)
+                .setParameter("singleUse", OwnerKeys.singleUsePattern())
                 .executeUpdate();
     }
 

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
@@ -27,6 +28,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.WireCodes;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -185,9 +187,19 @@ public final class Dispatcher {
         CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+            if (response.headers().firstValue(WireHeaders.SWITCHYARD_VERSION).isEmpty()) {
+                // D-387: another server's answer, such as a load balancer's 502, leaves the outcome unknown
+                reached(direct, false);
+                return GroupDispatch.Answer.none(destinationName(direct) + " responded " + response.statusCode() + " without Switchyard's answer" + refusal);
+            }
             reached(direct, true);
             if (response.statusCode() / 100 != 2) {
-                String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+                String code = code(response.body(), direct ? "error" : "code");
+                if (code == null || !(direct ? WireCodes.APPLY : WireCodes.INGEST).contains(code)) {
+                    // D-387: only a code the source knows makes the failure certain
+                    return GroupDispatch.Answer.none(destinationName(direct) + " responded " + response.statusCode() + " without a known code" + refusal);
+                }
                 return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
                         destinationName(direct) + " responded " + response.statusCode() + refusal, true);
             }
@@ -290,6 +302,18 @@ public final class Dispatcher {
     }
 
     /** The queue that a refusal of the controller names as current, as a hint to refresh, or {@code null} (R-SPI-115). */
+    private static String code(String body, String field) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode code = MAPPER.readTree(body).get(field);
+            return code == null || !code.isTextual() ? null : code.asText();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     private static String currentQueue(String body) {
         if (body == null || body.isBlank()) {
             return null;

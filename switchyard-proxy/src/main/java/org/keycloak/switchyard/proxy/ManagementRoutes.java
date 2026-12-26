@@ -180,6 +180,11 @@ public class ManagementRoutes {
     /** Registers the routes; {@link RoleRoutes} calls it in the controller role only. */
     public void register(Router router) {
         router.route("/q/switchyard/*").handler(this::authenticate);
+        router.post("/q/switchyard/events").order(-1).handler(ctx -> {
+            // D-387: the extension counts only an answer with this header as the controller's, also a refusal before the body is read
+            ctx.response().putHeader(WireHeaders.SWITCHYARD_VERSION, proxyVersion);
+            ctx.next();
+        });
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
@@ -260,7 +265,7 @@ public class ManagementRoutes {
         nodeReports.put(report, started == null ? 0 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         try {
             ctx.response().setStatusCode(200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate()).reply(report)));
+                    .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate(), config.delivery().requestTimeout().toMillis()).reply(report)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }

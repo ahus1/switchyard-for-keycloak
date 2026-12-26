@@ -29,6 +29,8 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
     private final Runnable reportNow;
     private final Runnable wake;
     private volatile String known;
+    private volatile long seenAt;
+    private volatile long requestTimeoutMillis;
     private long polls;
     private long answeredUpTo;
     private String idleCursor;
@@ -56,6 +58,11 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
     }
 
     @Override
+    public long lostFence(long now) {
+        return Math.max(now, seenAt + requestTimeoutMillis);
+    }
+
+    @Override
     public void refresh(String named) {
         reportNow.run();
     }
@@ -80,8 +87,10 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
         }
         answeredUpTo = poll.seq();
         String currentEpoch = epoch.get();
+        requestTimeoutMillis = reply.requestTimeoutMillis();
         if (!reply.queueId().equals(known)) {
             // R-SPI-107: published before the sweep, so an acceptance that commits behind the sweep sees it and reschedules itself
+            seenAt = clock.getAsLong();
             known = reply.queueId();
             idleCursor = null;
             sweepOwed = true;
@@ -111,7 +120,9 @@ public final class QueueRecovery implements GroupDispatch.QueueView {
             if (page.isEmpty()) {
                 return rescheduled;
             }
-            rescheduled += transactions.call(em -> DispatchStore.reschedule(em, page, clock.getAsLong()));
+            // D-387: the replaced queue may still deliver a group until its request timed out
+            long fence = lostFence(clock.getAsLong());
+            rescheduled += transactions.call(em -> DispatchStore.rescheduleLost(em, page, fence));
             if (page.size() < pageSize) {
                 return rescheduled;
             }

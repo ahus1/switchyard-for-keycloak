@@ -779,6 +779,8 @@ Before you choose the direct route:
 
 When the other cluster goes down on the direct route, the nodes' sends to it fail, and each change waits in the outbox until the other cluster is ready again; the status shows the outbox's pending entries growing, and the route stays `direct`.
 A node whose send gets no answer stops sending to the other cluster and checks it again, first after 100 milliseconds and then less often, up to once a minute; it sends again once a check finds the other cluster reachable, recording the same cycle and cloned after the mark.
+An answer that does not come from Switchyard, such as a load balancer's `502` or an error page, counts as no answer: the other cluster may still apply the batch, so the node sends it, and later changes of the same users and sessions, only after the batch's deadline plus 5 seconds.
+The same holds on the proxy route for an answer that does not come from the controller.
 
 To see whether an outbox catches up, read the outstanding work in the Replication diagnostics of the status page, or `capture.progress` in the status JSON.
 It compares the changes that the cluster's nodes recorded with those the other cluster confirmed per second, over the last minute or less:
@@ -1469,6 +1471,7 @@ A public proxy restart does not lose the controller's queue; a controller restar
 The controller keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
 After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the controller deletes the spill files when it starts. <!-- R-DLV-30 -->
 The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, in order, once the new controller answers their nodes' reports; the changes arrive later, and nothing needs a clone or a resync.
+A node sends them again only when `switchyard.delivery.request-timeout`, 30 seconds by default, has passed since a report named the new queue, as the old controller may still have been delivering them; the same holds after a [purge](#purge-the-queue-of-a-cluster-that-will-not-return).
 With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the nodes send their changes to each other while the controller is down, so a restart does not even delay them.
 The timeline records whether the last stop was graceful.
 Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.

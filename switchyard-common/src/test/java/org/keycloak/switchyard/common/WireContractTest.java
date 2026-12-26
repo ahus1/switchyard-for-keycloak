@@ -430,7 +430,7 @@ class WireContractTest {
         assertEquals(decision, mapper.readValue(mapper.writeValueAsString(decision), RoutingDecision.class));
         RoutingDecision sleep = new RoutingDecision(4, ClusterName.GREEN, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null, null, EPOCH);
         assertEquals(sleep, mapper.readValue(mapper.writeValueAsString(sleep), RoutingDecision.class));
-        NodeReply reply = new NodeReply("queue-1", true, false);
+        NodeReply reply = new NodeReply("queue-1", true, false, 30_000);
         assertEquals(reply, mapper.readValue(mapper.writeValueAsString(reply), NodeReply.class));
         ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH,
                 List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of(), null), new ObligationOutcomes.Attempt(UUID.randomUUID(),

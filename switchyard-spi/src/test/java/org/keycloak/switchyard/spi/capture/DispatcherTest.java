@@ -52,6 +52,8 @@ import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.WireCodes;
+import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
@@ -99,7 +101,8 @@ class DispatcherTest {
     private volatile long proxyDelayMillis;
     private volatile long peerDelayMillis;
     private volatile String peerResponseBody = "";
-    private volatile String proxyResponseBody = "";
+    private volatile String proxyResponseBody = "{\"code\":\"QUEUE_FULL\"}";
+    private volatile boolean versioned = true;
 
     private record Seen(String path, String applyBy, String acceptBy, String authorization, String queueId) {
     }
@@ -133,6 +136,9 @@ class DispatcherTest {
                 Thread.currentThread().interrupt();
             }
             byte[] response = (direct ? peerResponseBody : proxyResponseBody).getBytes(StandardCharsets.UTF_8);
+            if (versioned) {
+                exchange.getResponseHeaders().add(WireHeaders.SWITCHYARD_VERSION, "test");
+            }
             exchange.sendResponseHeaders(status.get(), response.length == 0 ? -1 : response.length);
             if (response.length > 0) {
                 exchange.getResponseBody().write(response);
@@ -250,8 +256,8 @@ class DispatcherTest {
                 peerRequests.clear();
                 proxyStatus.set(status);
                 peerStatus.set(status);
-                peerResponseBody = status == 409 ? "{\"code\":\"apply_retry\"}" : "";
-                proxyResponseBody = status / 100 == 2 ? "{\"seqId\":1,\"outcome\":\"queued\",\"queueId\":\"queue-1\"}" : "";
+                peerResponseBody = status / 100 == 2 ? "" : "{\"error\":\"" + (status == 409 ? WireCodes.APPLY_RETRY : WireCodes.NOT_APPLICABLE) + "\"}";
+                proxyResponseBody = status / 100 == 2 ? "{\"seqId\":1,\"outcome\":\"queued\",\"queueId\":\"queue-1\"}" : "{\"code\":\"QUEUE_FULL\"}";
 
                 GroupDispatch.Answer answer = send(dispatcher(route, Duration.ofSeconds(2)));
 
@@ -277,10 +283,51 @@ class DispatcherTest {
         }
     }
 
+    /**
+     * D-387: only an answer with Switchyard's header and a 2xx or a known code is the destination's; a load balancer's 502, an HTML page or an
+     * unknown code leaves the outcome unknown, and on the direct route such an answer counts as no answer from the other cluster.
+     */
+    @Test
+    void anAnswerThatIsNotSwitchyardsLeavesTheOutcomeUnknownOnBothRoutes() {
+        record Case(String name, int status, boolean versioned, String body) {
+        }
+        List<Case> unknown = List.of(new Case("a load balancer's 502", 502, false, ""),
+                new Case("an HTML page", 503, false, "<html><body>Service Unavailable</body></html>"),
+                new Case("a 2xx of another server", 200, false, "{\"seqId\":1,\"outcome\":\"queued\",\"queueId\":\"queue-1\"}"),
+                new Case("an unknown code", 503, true, "{\"error\":\"other\",\"code\":\"OTHER\"}"),
+                new Case("an HTML page with the header", 500, true, "<html></html>"));
+        for (CaptureRoute route : CaptureRoute.values()) {
+            for (Case c : unknown) {
+                proxyStatus.set(c.status());
+                peerStatus.set(c.status());
+                versioned = c.versioned();
+                proxyResponseBody = c.body();
+                peerResponseBody = c.body();
+                Dispatcher dispatcher = dispatcher(route, Duration.ofSeconds(2));
+
+                GroupDispatch.Answer answer = send(dispatcher);
+
+                assertEquals(-1, answer.status(), route + " " + c.name());
+                assertTrue(answer.sent(), route + " " + c.name() + ": the destination may still apply it");
+                if (route == CaptureRoute.DIRECT) {
+                    assertEquals(c.versioned(), dispatcher.peer().ready(), route + " " + c.name() + ": only Switchyard's answer reaches the other cluster");
+                } else {
+                    assertEquals(c.versioned(), dispatcher.proxyReachable(), route + " " + c.name());
+                }
+            }
+            versioned = true;
+            proxyStatus.set(409);
+            peerStatus.set(409);
+            proxyResponseBody = "{\"code\":\"QUEUE_CHANGED\",\"queueId\":\"queue-1\"}";
+            peerResponseBody = "{\"error\":\"apply_retry\"}";
+            assertEquals(409, send(dispatcher(route, Duration.ofSeconds(2))).status(), route + ": a known code is a certain refusal");
+        }
+    }
+
     @Test
     void directApplyCanReturnItsFenceRefusalAfterApplyBy() {
         peerStatus.set(503);
-        peerResponseBody = "{\"code\":\"apply_too_late\"}";
+        peerResponseBody = "{\"error\":\"apply_too_late\"}";
         waitPastApplyBy.set(true);
         Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
 
@@ -298,7 +345,7 @@ class DispatcherTest {
     void proxySendsCarryTheExpectedQueueAndARefusalNamesTheCurrentOne() throws IOException, InterruptedException {
         Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
         proxyStatus.set(409);
-        proxyResponseBody = "{\"queueId\":\"queue-2\"}";
+        proxyResponseBody = "{\"code\":\"QUEUE_CHANGED\",\"queueId\":\"queue-2\"}";
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "key",
                 "realm", 1L, List.of(), null, null, List.of(), null, null, null);
 

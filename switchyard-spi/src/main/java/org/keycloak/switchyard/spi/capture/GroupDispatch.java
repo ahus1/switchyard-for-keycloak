@@ -129,6 +129,14 @@ public final class GroupDispatch {
         /** The controller named {@code named} instead of the expected queue, or none is known: a hint to ask a node report, never authority. */
         default void refresh(String named) {
         }
+
+        /**
+         * When a group lost with an older queue may be sent again: once the controller's last delivery from that queue has timed out, which is the
+         * time this node saw the current queue plus the controller's request timeout (D-387).
+         */
+        default long lostFence(long now) {
+            return now;
+        }
     }
 
     /**
@@ -458,7 +466,8 @@ public final class GroupDispatch {
                     .flatMap(accepted -> accepted.getValue().stream())
                     .toList();
             if (!obsolete.isEmpty()) {
-                transactions.call(em -> DispatchStore.rescheduleObsolete(em, obsolete, current, now));
+                long fence = queue.lostFence(now);
+                transactions.call(em -> DispatchStore.rescheduleObsolete(em, obsolete, current, fence));
             }
         }
 
@@ -492,6 +501,7 @@ public final class GroupDispatch {
             List<String> expired = new ArrayList<>();
             Map<Answer, List<String>> retry = new LinkedHashMap<>();
             Map<Answer, Long> due = new HashMap<>();
+            List<String> unknown = new ArrayList<>();
             if (!failed.isEmpty()) {
                 List<String> failing = failed.values().stream().flatMap(List::stream).toList();
                 Map<String, DispatchStore.Progress> progress = transactions.call(em -> DispatchStore.progress(em, failing));
@@ -502,6 +512,9 @@ public final class GroupDispatch {
                         rejected.addAll(groups);
                         LOG.errorf("The dispatch groups %s are dead letters: %s; fix the cause, then requeue or remove them", groups, failure.reason());
                         return;
+                    }
+                    if (uncertain(failure)) {
+                        unknown.addAll(groups);
                     }
                     long failingSince = now;
                     for (String group : groups) {
@@ -540,6 +553,7 @@ public final class GroupDispatch {
                 if (!expired.isEmpty()) {
                     deadLettered += DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
                 }
+                DispatchStore.noRelease(em, unknown);
                 return retired.plus(new DispatchStore.Settled(0, 0, deadLettered));
             });
             // R-STA-45, R-MET-27: counted once its transaction committed

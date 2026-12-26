@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-457.
+Next: T-458.
 
 ## Phase A: contracts and schema
 
@@ -39,10 +39,11 @@ Next: T-457.
   Prerequisites: none.
   Outcome: `Serving` reads the destination of the stored decision; `PeerReadiness` checks the other cluster after an unanswered direct send, from 100 ms up to once a minute, and wakes the replication when it is ready again; `Dispatcher` stays the node's sender (plan corrected); direct sends wait until both clusters store the same epoch and marker; `DirectRouteIT` and `DirectDeliveryIT` pass; module verify 227 s; phase A root verify 760 s.
 
-- [ ] **T-457 Tell unknown outcomes from answers of the extension.**
+- [x] **T-457 Tell unknown outcomes from answers of the extension.**
   An answer counts as the target extension's only with `Switchyard-Version` and a known code; the controller sets the header on its own answers; `QueueRecovery` fences the groups of an old incarnation until the new one was seen plus the request timeout; a single-use-only group with an unknown outcome gets `NO_RELEASE` (`D-387`, `A-103`).
   Done when: `GroupDispatchTest` covers a `502`, an HTML page, a timeout and a known code on both routes, `QueueRecoveryTest` covers the fence, and the module verify passes.
   Prerequisites: T-455.
+  Outcome: `WireCodes` lists the codes of the apply and of the controller, and `NodeReply` carries the controller's request timeout; the controller sets `Switchyard-Version` on every answer to an ingest; `Dispatcher` makes any other answer, or one without a known code, an unknown outcome that keeps the fence, and on the direct route an unanswered send; `QueueRecovery` and the recheck after an acceptance make lost groups due at the time the new queue was seen plus the request timeout, as their fence; `DispatchStore.noRelease` marks single-use-only groups with an unknown outcome; `DispatcherTest` covers the answers on both routes (the timeout in its existing test), and the `QueueRecovery` cases of `GroupDispatchTest` cover the fence and `NO_RELEASE`; module verify 236 s; `RecoveryIT`, `SwitchRecoveryIT`, `SpillIT` and `OperatingIT` pass.
 
 - [ ] **T-458 Refuse crossing updates in the apply.**
   The refusals of `R-APL-40`, `R-APL-41` and `R-APL-43` in `BatchApplier` after `Guard`'s locks and before the receipt, with one owner-key join per batch (`D-388`), answered `409 CROSSING_CHANGE` with the names; the single-use stripe lock in the apply and in the writer (`D-390`); `loggingOut()` goes (`R-APL-39` withdrawn).
