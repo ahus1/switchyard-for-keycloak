@@ -139,7 +139,7 @@ Users and sessions without stored rows, such as new users or users without impor
 
 ### Kinds of items
 
-The controller's rules treat the item types of a batch in three kinds:
+Switchyard treats the item types of a batch in three kinds:
 
 | Kind | Item types | What applying it does |
 |---|---|---|
@@ -147,17 +147,8 @@ The controller's rules treat the item types of a batch in three kinds:
 | Terminal items | `SESSION_LOGOUT`, `USER_LOGOUT`, `GRANT_REVOKE`, `TOKEN_REVOKE`, `SINGLE_USE_REMOVE`, `USER_DELETE` | Ends an object: a session, the user's sessions, a grant, a token, a single-use record or the user; applied late or twice, it never grants access. |
 | Append-only items | `STORED_EVENT`, `STORED_ADMIN_EVENT` | Adds a record to the event store and changes nothing else. |
 
-A terminal item is undone only by a snapshot of the same object that was read before the end reached the cluster it came from, which is what the rules on [sign-outs and session updates](#sign-outs-and-session-updates) prevent.
+A terminal item is undone only by a snapshot of the same object that was read before the end reached the cluster it came from, which the cluster where the end happened refuses as a [crossing change](#crossing-changes) until the other cluster confirmed the end.
 An offline session takes the ID of the online session it comes from, so a grant given again after a revoke reuses the ID; a late sign-out of it removes the new grant too, which errs on the side of security.
-
-### Sign-outs and session updates
-
-A sign-out on one cluster can race with a session update that the other cluster read just before the sign-out reached it.
-When the controller ingests a sign-out, it drops the queued updates of the signed-out sessions for the cluster the sign-out goes to, and drops later updates of them that the other cluster read before the sign-out arrived there.
-A batch whose items were all dropped stays in the queue, empty, so the order of the remaining batches is unchanged.
-
-While draining, both clusters serve the user, so the controller also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user.
-This errs on the side of signing out: a session that the user started there at the same moment is removed as well, as a sign-out a moment later would.
 
 ## Consistency and availability
 
@@ -171,7 +162,7 @@ Sending before the commit, or committing on both clusters together, would make e
 
 A batch carries the state, not the change, so a later batch of the same user or session from the same cluster repairs whatever an earlier one missed; this is the automatic healing that most rows rely on.
 The other side of it is that the last write wins: the apply replaces the user or session with the batch's state, without comparing versions, so the order of delivery decides, which the [ordering](#ordering) and the [race guard](#the-race-guard) keep for the batches of one cluster.
-While draining, both clusters serve, and nothing orders a change on one against a change of the same user on the other at the same moment: each applies the other's state over its own, so they can end with each other's. <!-- L-37 -->
+While draining, both clusters serve, and a change on one that crosses a change of the same user on the other at the same moment gives way to the change of the cluster that traffic drains to, which refuses it as a [crossing change](#crossing-changes); the other change is lost. <!-- R-APL-41, L-41 -->
 The [holds](#the-hold) narrow this to changes in flight and to logins: a request that names a user in a bearer token or an admin path waits for the batches of that user already queued for its cluster, while the steps of a login name no user that the proxy can read.
 What the operator does by hand is to handle a [dead letter](#dead-letters) of the outbox, or a [resync](operations.md#failed-dispatches-and-resync) of what a forced switch passed.
 
@@ -188,7 +179,7 @@ What the operator does by hand is to handle a [dead letter](#dead-letters) of th
 | The controller's restart | Controller | None: the queue is in memory and scratch files | The queue is lost. The sources learn the new incarnation of the queue from their nodes' reports and send every change that it held again. | The changes queued for the other cluster arrive late, an administrator's resync included. <!-- R-DLV-30 --> | Automatically, by the outboxes, see [After a controller restart](operations.md#after-a-controller-restart). |
 | The entry step of a switch | Controller | 10 seconds for the queue of the drained-to cluster, for the nodes' handover to the proxy route on the direct route, and for the controller's queue to accept each source's [cut](#the-cut-of-a-switch); `switchyard.drain.max-backlog` for the size of an outbox | The controller refuses the switch and keeps its mode and the route. | The switch waits; no user notices. | By the operator, who requests the switch again. |
 | The closing step's check of the drained-from cluster | Controller | None: neither `force` nor the drain's deadline ends it | The switch waits in its closing step until the controller's queue has accepted the drained-from cluster's [cut](#the-cut-of-a-switch). | The switch takes longer; users are served by the drained-to cluster. | By the operator, who fixes a failing delivery and requeues its dead letters, or returns to the mode the switch came from. |
-| A sign-out while draining | Controller | None | The controller sends the sign-out back to the cluster it came from, after the batches queued there. | A session that the user started on that cluster at the same moment is removed too. | By the user, who signs in again; this errs on the side of security. |
+| A crossing change | Extension | None | The cluster where an end happened, or the serving cluster, refuses the other cluster's update that crosses its own unconfirmed change, and the source parks the update. | The update of the cluster that is not serving is lost; an end wins on both clusters. | Not needed; the parked update is settled once the crossing change arrives, or sent again. |
 | Structural edits and unknown writes while recording | Proxy | None | The proxy refuses the write. | The administrator or client cannot make the change until Switchyard sleeps, unless an operator's rule opens it. | Nothing to heal: the clusters stay consistent. |
 
 ## The outbox
@@ -446,11 +437,11 @@ Each item of a batch travels as its type, a few clear fields, a nonce and an enc
 The body holds all of the item's fields, encrypted with AES-256-GCM under a key that both clusters share and the proxy never holds; the key ID in the batch header names it.
 
 The clear fields are what the proxy needs: the user ID, a session's ID, its offline flag and its clients, a revoked grant's client, the hash and expiry of a single-use key, the ID and expiry of a revoked token, and the ID, type and time of a stored event.
-With them, the proxy orders, holds and drops items, and logs each batch it discards with its outbox entries on the cluster that recorded it, without reading a body.
+With them, the proxy orders and holds batches, and logs each batch it discards with its outbox entries on the cluster that recorded it, without reading a body.
 
 The authenticated data of each body is the batch's schema version, key ID, realm, source version and recording epoch, with the item's type, obligation ID, group ID and clear fields.
 So the other cluster rejects an item whose body or clear fields were changed, or that was moved to a batch of another realm or key, and it compares the decrypted fields with the clear ones.
-It leaves out the batch ID, the source cluster, the time and the item's position, because the proxy rebuilds batches by design, when it drops superseded items or sends a sign-out back to the cluster it came from, and it is trusted with the order.
+It leaves out the batch ID, the source cluster, the time and the item's position, as the proxy is trusted with the order of batches, not with their contents.
 
 The other cluster decrypts every item before it applies any, so a batch with one bad item applies nothing, and is rejected with the key ID and the item's index.
 The key ID is a one-way function of the key, an HMAC with a fixed label, so it names the key without revealing it.
@@ -597,16 +588,9 @@ A refused or failed write to the spill returns its attempts to the source for an
 
 ### Behind its spill
 
-A cluster is behind its spill from its first spilled batch until it has taken the last one, which the store tells from the last spilled `seqId` and the first one still open. <!-- D-226 -->
+A cluster is behind its spill from its first spilled batch until it has taken the last one.
 Until then, the cluster's database lacks changes of the serving cluster, so a snapshot that it sends, read from that database, may undo a newer change waiting in its spill.
-While the controller routes no traffic to such a cluster, it decides on each batch from it by the [kind of each item](#kinds-of-items): <!-- R-PRX-164 -->
-
-- a batch of terminal and append-only items only goes to the serving cluster as usual, and its sign-outs, revoked grants, used single-use records and deleted users also go back to the cluster that sent them, behind its spill, as while draining;
-- a batch that holds a state snapshot, a new or changed single-use record or an item type that the controller does not know is refused whole with `503` and the code `BEHIND_SPILL`, before anything changes.
-
-The source's outbox keeps a refused batch and sends it again with the backoff of any failure. <!-- R-SPI-120 -->
-Its nodes count the controller as not ready until it answers a batch without that code, so the wait does not count towards the outbox's retry time.
-Once the cluster has caught up, the send reads the current state, which then holds the changes of both clusters, as for any recorded change.
+The controller queues and delivers its batches as any other; the serving cluster refuses such a snapshot as a [crossing change](#crossing-changes) of its own unconfirmed change, and the source parks it until that change has come through the spill and settles it. <!-- R-APL-41, R-SPI-122 -->
 A single-use record's put and removal are sealed, so the outbox keeps their order: it sends no group of a single-use key while an earlier group of the same key is pending, reserved or in flight, and never both in one request. <!-- R-SPI-121 -->
 A cutover waits until no cluster spills.
 

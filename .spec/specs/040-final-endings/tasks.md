@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-468.
+Next: T-469.
 
 ## Phase A: contracts and schema
 
@@ -112,10 +112,12 @@ Next: T-468.
   Receipts of earlier cases, such as of a dead letter, may stay (`R-SPI-125`), so the receipt check covers only the case's own crossing.
   Root `./mvnw -B verify` passes in 12 min 35 s.
 
-- [ ] **T-468 Update the user documents.**
+- [x] **T-468 Update the user documents.**
   The operations guide (`R-DOC-69`, `R-DOC-53`, `R-DOC-55`, the section on a cluster behind its spill folded in), the architecture guide, the reference, the release notes of 0.6.0, the threat model and the examples.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
   Prerequisites: T-467.
+  Outcome: the operations guide gains "Crossing changes" and "Changes on the cluster that is not serving", which replaces the section on a cluster behind its spill; the outbox sizing names releases and the receipts that stay; the alerts and the dashboard name `SwitchyardServingChangeCrossed` and the Crossings row.
+  The architecture guide, the threat model, the reference, the code map, the new-item-type recipe (end, update, covers, replaces) and the release notes of 0.6.0 (final endings, parked changes, `L-41` instead of `L-56`) follow; the 0.3.0 notes link to the new section.
 
 - [ ] **T-469 The maintainer accepts the feature.**
   Present the evidence to the maintainer: the end-to-end results of `R-TST-50` to `R-TST-52`, the cost of the apply's join (`T-458`), and the receipts shrinking by releases during a long recording.

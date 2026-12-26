@@ -226,7 +226,7 @@ To size it from your own traffic, turn on the metrics some days before and read 
 The controller keeps the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, which lasts about 4 minutes in the example.
 Beyond that, the queue of the cluster that serves no traffic spills to encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, and the controller reads them back as that cluster takes its batches.
 The queue of the serving cluster never spills, so its limit is `switchyard.queue.memory-size`.
-A cutover waits until the spill is read back, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
+A cutover waits until the spill is read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
 
 The files are scratch space: the controller deletes them when it starts, and the clusters send their changes again, see [After a controller restart](#after-a-controller-restart).
 The container image writes them to `/home/build/spill`.
@@ -263,8 +263,11 @@ The outbox grows for as long as the other cluster does not take its entries, so 
 - an outage of the other cluster or of the controller;
 - after a cutover, the time that the cluster you left stays stopped, for example for an upgrade, while you still want it as the target of a rollback.
 
-Each cluster releases the changes that the other cluster confirmed every capture refresh interval, `60s` by default, after the change's last send could still arrive, and the other cluster then deletes their receipts.
-Receipts therefore grow only while a cluster cannot send its releases, for example while the other cluster or, with the route `proxy`, the controller is unavailable; the receipts that are never released stay until Switchyard sleeps.
+Each cluster releases the changes that the other cluster confirmed, or that a later change replaced, every capture refresh interval, `60s` by default, once no earlier send of the change can still arrive, and the other cluster then deletes their receipts. <!-- R-DOC-69 -->
+A release names up to 100 changes, and while more are due the node sends the next release at once, so releases keep pace with the changes.
+Receipts therefore grow only while a cluster cannot send its releases, for example while the other cluster or, with the route `proxy`, the controller is unavailable, and shrink again once it can.
+A few receipts are never released and stay until Switchyard sleeps: those of a [dead letter](#dead-letters), of a send whose outcome stays unknown, such as one in the queue of a controller that never returns, and of a send of only single-use records whose outcome was unknown.
+The status shows each cluster's receipts under `targets.<cluster>.capture.outbox.receipts`, and the metric `switchyard_receipts` their growth.
 
 Measure the growth on your own traffic: wake Switchyard while only `BLUE` runs, and read the size of the tables `SWITCHYARD_OUTBOX`, `SWITCHYARD_DISPATCH` and `SWITCHYARD_OWNER` twice, for example an hour apart, on PostgreSQL with `SELECT pg_size_pretty(sum(pg_total_relation_size(c.oid))) FROM pg_class c WHERE c.relname IN ('switchyard_outbox', 'switchyard_dispatch', 'switchyard_owner');`.
 Their growth per hour times the hours of the longest interruption, with a margin, for example twice that, is the space the outbox needs.
@@ -543,7 +546,7 @@ The migration verdict is not an end-to-end availability check: a standby that ha
 Current cluster problems, lost spill data and proxy coordination warnings remain visible in the overview.
 
 Choose **Diagnostics**, at `/?view=diagnostics`, for the cluster URLs, replication routes and peers, outboxes, queue storage and full counters.
-Its delivery table counts, for each cluster, pending, delivered, in-flight, failed and rejected batches and the items dropped because a logout supersedes them, and shows how long ago the controller accepted the oldest pending batch.
+Its delivery table counts, for each cluster, pending, delivered, in-flight, failed and rejected batches, and shows how long ago the controller accepted the oldest pending batch.
 The following table shows requests held and holds that timed out for each cluster.
 Cumulative counters are historical observations, separate from unresolved failures.
 The holds are the sum of the proxies' last reports, and show `unavailable` while no proxy has reported.
@@ -1035,29 +1038,27 @@ The procedure:
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.
 
-### While a cluster is behind its spill
+### Changes on the cluster that is not serving
 
-A cluster is behind its spill from the moment its queue spills until it has taken every batch from the spill, as the status shows in `targets.<cluster>.spill.behindSpill`.
-Until then, its database lacks changes that the serving cluster made, so the controller treats what that cluster writes itself, for example through a workflow, an administrator or a client that calls it directly, with care:
+The serving cluster is the one the mode routes all traffic to, and while a switch drains, the cluster that traffic drains to.
+In a planned upgrade, nothing writes to the other cluster except Switchyard itself.
+A workflow, an administrator or a client that calls that cluster directly still can, and Switchyard handles its changes this way: <!-- R-DOC-53 -->
 
-- Sign-outs, revoked grants, used single-use records and deleted users reach the serving cluster at once, and the cluster they came from gets them again after its spill, so a session it had not yet received ends there too.
+- Sign-outs, deleted users and used single-use records reach the serving cluster at once and stay final on both clusters.
 - Revoked tokens and stored events reach the serving cluster at once.
-- Other changes of users and sessions, and new or changed single-use records such as the approval of a device code, reach the serving cluster only once the cluster has caught up.
-  The controller refuses them with `503 BEHIND_SPILL`, and the cluster keeps them in its outbox and sends them again; the send then reads the current state, which by then holds the changes of both clusters.
-  The used single-use records of the same key wait behind them, so a removal never overtakes its approval.
-  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, still applies after it, as the last write wins. <!-- L-41 -->
+- A change of a user, a session or a single-use record that the serving cluster changed too, while its change has not reached the other cluster yet, gives way: the serving cluster refuses it, the other cluster keeps it parked in its outbox until the serving cluster's change arrives, and then drops it, as that change replaced it.
+  So both clusters end with the serving cluster's change, and the other change is lost. <!-- L-41 -->
+  A consent revoked on that cluster is such a change of its user, so it comes back if the serving cluster changed the same user meanwhile, and the user revokes it again.
+- Other changes reach the serving cluster as usual.
 
-The wait does not count towards `outbox-max-retry-time`, so these changes don't become dead letters while the cluster catches up.
-They stay in the cluster's outbox, so a restart of the controller does not lose them.
-
-A change made directly on such a cluster, for example through its admin console or its admin API, reaches the serving cluster only after the catch-up, so avoid it until `behindSpill` is `false`.
+This also holds while that cluster is behind its spill, from the moment its queue spills until it has taken every batch from the spill: its database then lacks the serving cluster's changes, for hours if the spill is large, so its changes of the users and sessions that changed meanwhile park until the spill is read back.
+A parked change is not a dead letter, and its wait does not count towards `outbox-max-retry-time`; the status shows a cluster's parked groups and the age of the oldest under `targets.<cluster>.capture.outbox`, see [Crossing changes](#crossing-changes).
 
 The controller refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill; `"force": true` does not skip this check.
 
-In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
 Before you clone the database, pause Keycloak's workflows on the cluster you build, and keep clients and scripts from calling it directly until the cutover.
 A workflow that deletes users it finds inactive, run on a cluster that is hours behind, deletes users who logged in meanwhile on the serving cluster too, and a deleted user cannot be restored.
-To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the controller logs an `ERROR` line with the realm and the user for each deleted user it forwards.
+To find the cause of such writes, read `switchyard_crossing_refused_total` with the reason `serving` on the serving cluster, by item type, and the alert `SwitchyardServingChangeCrossed`.
 
 ### Force a cutover
 
@@ -1119,8 +1120,8 @@ The proxy also sends a logout that started on the drained-from cluster back to i
 Every other step goes to the drained-to cluster, where it works because Switchyard replicated the state it needs: refreshes, user info and logouts, device and CIBA polls, pushed authorization requests, SAML artifact resolution and action token links from emails.
 The architecture guide lists [each protocol step](architecture.md#protocol-steps-while-draining) with how it is routed.
 
-A sign-out on one cluster can race with a session update that the other cluster read before the sign-out reached it.
-The controller drops such session updates from the queue, which the status counts as `droppedItems`, and while draining it also sends each sign-out and revoked grant back to the cluster it came from, counted as `echoedLogouts`.
+A sign-out on one cluster can race with a session update that the other cluster read before the sign-out reached it; the sign-out stays final on both clusters, see [Crossing changes](#crossing-changes).
+While draining, a change of the cluster that traffic drains from that crosses a change of the same user, session or single-use record on the cluster that traffic drains to gives way to it, so both clusters end with the change of the cluster that serves after the switch.
 A session that the user starts at the same moment as a sign-out of all of the user's sessions, or as a revoked grant, may be signed out as well, as if the sign-out had come a moment later.
 
 ## After the upgrade
@@ -1452,14 +1453,13 @@ See the [endpoint reference](reference.md#for-operators) for its answers.
 
 The reference lists [all log messages](reference.md#log-messages) that ask for an action.
 
-### Lost, delayed or superseded
+### Lost or delayed
 
-The counters of the status JSON fall into three kinds:
+The counters of the status JSON fall into two kinds:
 
 - **Missing until you act**: `failed`, batches the other cluster refused or the controller gave up, listed in `failedBatches`, the latest 100 of them, whose changes wait as dead letters in the outbox of the cluster that recorded them; and an outbox's dead letters.
   The other cluster misses these changes until you fix the cause and [requeue the dead letters](#dead-letters), or [resync](#failed-dispatches-and-resync) them from the active cluster.
 - **Delayed**: `pending` and `inFlight`, batches on their way; the controller delivers them once the cluster is ready, in order; `rejected`, batches the controller refused because the queue was full; batches that the controller lost when it restarted; and an outbox's pending entries, which its nodes send, or send again, until the other cluster has applied them.
-- **Superseded on purpose**: `droppedItems`, session updates that a later sign-out replaced; nothing to do.
 
 The controller keeps these counters and its list of failed batches in memory, with its queue, so they all reset when it restarts, and clearing the list resets the list only: after a restart, the dead letters in each cluster's outbox still show what failed before it.
 
@@ -1576,7 +1576,7 @@ As every change has an entry until it is applied, a busy cluster always shows so
 The verdict is `ATTENTION` with `OUTBOX_PENDING` only when the entries stall while the peer is ready: the oldest pending entry is older than the observation interval of the progress in the [replication route](#the-route-of-replication), the longer of one minute and four refresh intervals, or no entry was confirmed in that interval.
 The [metrics](#metrics) and the [alerts](#the-alerts) show the same, with the counts capped at one more than `switchyard.drain.max-backlog`.
 A pending entry is only delayed: it is sent once its destination is ready.
-An entry that the other cluster refused because it crosses a newer change there shows the reason `CROSSING_CHANGE` and waits, at most for the extension's `capture-refresh-interval`, `60s` by default, until that change reached this cluster; it is then sent again with what this cluster holds by then, and never becomes a dead letter.
+An entry that the other cluster refused because it crosses a change there waits, parked, until that change reached this cluster, see [Crossing changes](#crossing-changes).
 A switch waits only until the controller has accepted the entries, and refuses with `OUTBOX_NOT_ACCEPTED` if one remains after 10 seconds, or at once with `BACKLOG_TOO_LARGE` when a cluster has more than `switchyard.drain.max-backlog` entries, see [Cutover](#cutover).
 The outbox only grows while the other cluster does not take its entries; plan the database's space as [Size the outbox](#size-the-outbox) shows.
 
@@ -1586,13 +1586,28 @@ A sign-out of all of a user's sessions that waits in the outbox can reach the ot
 It happens rarely: on the other cluster, when the race guard's lock was not taken in time, and on the cluster that made the sign-out, while the controller drains.
 It never leaves a session open that should be closed.
 
+### Crossing changes
+
+Both clusters can change the same user, session or single-use record before either change reached the other cluster, for example a sign-out on one cluster while the session is refreshed on the other.
+Each cluster decides from its own outbox which change wins, so the outcome does not depend on the order in which the controller delivers, and a restart of the controller, its spill, a dead letter or a drain that ended does not change it: <!-- R-DOC-69 -->
+
+- A sign-out, a deleted user and a used single-use record stay final on both clusters: the cluster where it happened refuses the other cluster's crossing change until the other cluster has confirmed the sign-out, the deletion or the removal, which then removes what that change would bring back.
+- Otherwise, the change of the serving cluster wins, and while a switch drains, the change of the cluster that traffic drains to; the crossing change of the other cluster is lost, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
+- A cluster that applies the other cluster's change drops its own entries that this change replaced, so it never sends the other cluster's state back to it.
+- A user deleted and created again under the same ID, on either cluster, replicates on both clusters: the new user's changes wait until the other cluster has confirmed the deletion.
+
+A refused change waits, parked, in the outbox of the cluster that made it, until the change that crossed it arrives; the cluster then drops it if that change replaced it, or sends it again with what the cluster holds by then.
+If that change never arrives, for example because an administrator removed it from the other cluster's dead letters, the cluster sends the parked change again once per `capture-refresh-interval`, `60s` by default.
+A parked change never becomes a dead letter and does not hold back later changes of its user or session.
+The status shows each cluster's parked groups, `parkedGroups`, and the age of the oldest, `oldestParkedAgeMillis`, under `targets.<cluster>.capture.outbox`, and the metrics `switchyard_parked_groups` and `switchyard_crossing_refused_total` show them over time.
+
 ### Dead letters
 
 An entry becomes a dead letter when the destination refuses it as not applicable, with `422`, when the controller reports that the other cluster refused it or that it gave up its delivery, or when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready.
 The node logs it at `ERROR` with the dispatch group and the reason, for example `The dispatch groups [7c1e…] are dead letters after PT1H of failures: HTTP 500; fix the cause, then requeue or remove them`; the [admin endpoint](reference.md#endpoints-of-the-extension) lists each entry with its type, its user or session and its reason.
 A dead letter stays until you requeue or remove it.
 A dead letter of a change to a user or session does not hold back later changes of that user or session, which may repair it.
-A dead letter of a user deletion, a sign-out or the removal of a single-use record holds back the later changes of that user, session or record until you requeue or remove it, so handle it first; this also holds back a user or session created again under the same ID.
+A dead letter of a user deletion, a sign-out or the removal of a single-use record holds the changes of that user, session or record on both clusters until you requeue or remove it: the cluster that recorded it holds back its later changes, and refuses the other cluster's changes of them, so handle it first; this also holds back a user or session created again under the same ID. <!-- R-DOC-69 -->
 A destination that becomes ready and not ready again, without end, restarts the retry time each time, so its entries never become dead letters; they stay pending, and the status, the metrics and the cutover's refusal show them. <!-- L-49 -->
 
 To handle a dead letter, read the reason in the node's log line, fix the cause, usually a structural change that broke the [freeze](#the-freeze) or another [encryption key](#the-encryption-key), as for a [rejected batch](#failed-dispatches-and-resync), and requeue it.
@@ -1960,8 +1975,7 @@ The top row shows the mode, each cluster's readiness, the queue for the target c
 
 The row **Spill** shows, for the target cluster, the memory against its limit, the disk of the spill against its unread bytes, the mean and the maximum time of a write, and an estimate of the time until the spill is read back.
 The estimate divides the unread bytes by the rate at which they fell over the last 5 minutes, and it appears only while they fall.
-The row shows whether the spill has a fault, and the items that the target cluster wrote while it was behind its spill, by type and action.
-The cluster behind its spill is the one whose queue spills, so that panel shows the target cluster's own writes.
+The row shows whether the spill has a fault.
 
 The row **Outboxes and direct replication** shows both clusters side by side, whatever the target variable says.
 It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, confirmed as applied by the other cluster, dead-lettered and removed.
@@ -1978,6 +1992,9 @@ Read the row with these three caveats:
   Check the scrape targets of that cluster before you read it as an empty outbox.
   The alerts below never turn missing data into zero: a cluster without a value raises no alert, and an alert that was firing resolves once its series disappears, which does not mean that the outbox is empty or healthy.
   A node that stops reporting keeps its last value until its series goes stale, which can delay the end of an alert.
+
+The row **Crossings** shows both clusters too, with the same caveats: the parked groups of each cluster, its receipts and the other cluster's sends it refuses until they are released, the batches it refused by reason and item type, and the rates at which it settled and released entries, see [Crossing changes](#crossing-changes).
+Receipts that keep growing while both clusters are ready mean that releases do not get through.
 
 ### The alerts
 
@@ -1997,8 +2014,7 @@ Read the row with these three caveats:
 | `SwitchyardDrainingTooLong` | `warning` | The controller has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
 | `SwitchyardDeliverySaturated` | `warning` | All delivery slots are busy and the queue grows. | Check how fast the target applies, or raise `switchyard.delivery.concurrency`. |
 | `SwitchyardClusterNotReady` | `warning` | A cluster that the mode needs is not ready. | Check its nodes and the readiness probe. |
-| `SwitchyardItemsBehindSpill` | `warning` | A cluster wrote while the controller still held its changes in a spill. | Look for a workflow or a client that calls that cluster directly while the other cluster is served. |
-| `SwitchyardUserDeleteBehindSpill` | `warning` | The controller forwarded the deletion of a user that a cluster behind its spill sent; it cannot be undone. | Find the user in the controller's log, and the workflow or client that deleted it. |
+| `SwitchyardServingChangeCrossed` | `warning` | The serving cluster refused changes of the other cluster that would overwrite its own; the other cluster's changes are lost. | Look for a workflow or a client that calls the cluster that is not served directly, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving). |
 | `SwitchyardSpillWriteSlow` | `warning` | A write to a spill took more than 150 ms, which shows a disk that stalls or too little room for the cache in the controller's memory limit. | Check the disk and the memory limit of the controller. |
 | `SwitchyardProxiesWithoutContact` | `warning` | The controller has lost contact with a known public proxy for 5 minutes; that does not mean the proxy is gone, and a switch waits for it, also with `force`. | Restore the proxy's connection, or first make sure it cannot serve or resume serving, for example by powering off or isolating its node, and only then [report it as fenced](#a-proxy-that-lost-contact). |
 | `SwitchyardProxyIsolated` | `warning` | A public proxy has lost the controller for 2 minutes and serves with its last applied state. | Check the controller and the network between them. |
@@ -2075,11 +2091,9 @@ Delivery and switching:
   When the hold times out during a long backlog, a poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
   A CIBA poll also waits, up to the hold timeout, while other logins of its realm are queued for the new cluster, as the proxy cannot tell which of their records it reads.
-- While draining, when both clusters change the same user or session at the same moment, for example an administrator on the new cluster and a required action of a login that started on the old one, each cluster applies the other's change over its own, so each ends with the other's and they disagree. <!-- L-37 -->
-  The [hold](#the-hold) narrows this to changes made within moments of each other: an administrator's request for a user, or a request with a user's bearer token, waits until the changes of that user already queued for its cluster are applied, but not for a change still on its way from the other cluster, and the steps of a login are not held.
-  The next change of that user on the cluster that serves repairs it; if you notice it, for example after concurrent edits during the drain, [resync](#failed-dispatches-and-resync) the user from that cluster.
-  To rule out the likely case, an administrator's edit, freeze the admin API's user writes for the drain only: add a frozen rule for `/admin/realms/{realm}/users/**` to the [rules file](#the-rules-file), reload it before you switch, and remove it and reload again once the drain has ended; logins go on as usual.
-  If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard-for-keycloak/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.
+- While draining, when both clusters change the same user, session or single-use record at the same moment, for example an administrator on the old cluster and a refresh on the new one, the change of the cluster that traffic drains to wins on both clusters, and the other change is lost. <!-- L-41 -->
+  The [hold](#the-hold) narrows this to changes made within moments of each other, and the steps of a login are not held.
+  To rule out the likely case, an administrator's edit on the old cluster, freeze the admin API's user writes for the drain only: add a frozen rule for `/admin/realms/{realm}/users/**` to the [rules file](#the-rules-file), reload it before you switch, and remove it and reload again once the drain has ended; logins go on as usual.
 
 - While the controller drains, a change that a node fails to send to the controller waits in the [outbox](#the-outbox), and the [hold](#the-hold) does not know of it until the outbox has sent it, so a request on the new cluster can miss that change until then. <!-- L-45 -->
   The status shows the cluster's pending entries; an entry that arises during the drain does not delay the switch, and a later switch is refused until the entry is sent or removed.
@@ -2100,10 +2114,6 @@ Logins and email links:
   While draining, the proxy sends each step of the logout to the cluster where it started, so only a logout that takes longer than the whole drain is affected.
   The user stays signed in to Keycloak on the new cluster, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
   A back-channel logout, where Keycloak calls each application directly, completes within one request and is not affected; a chain with at least one front-channel application is.
-- While draining, a user who signs out on one cluster at the moment the same session is refreshed on the other can stay signed in on the cluster where they signed out. <!-- L-56 -->
-  This happens when the refresh's update reaches that cluster after the other cluster applied the sign-out, or when the sign-out ended all of the user's sessions or revoked a grant, and the controller then stops, restarts or keeps failing to send the sign-out back to that cluster before the drain ends.
-  The session's refresh token keeps working on that cluster until the session expires; the sign-out itself reaches the other cluster.
-  The user signs out again on that cluster; an administrator can also sign out the user's sessions there in the admin console.
 - While draining, an email link of a login in progress, such as a password reset, an email verification or a required action, reaches the cluster where the login started only if the browser still carries that cluster's marker. <!-- L-16 -->
   It does not, for example, in another browser, after a newer login in the same browser, or after the draining ended.
   Then a password reset, an email verification or a required action starts a fresh flow on the other cluster and completes, and the user logs in again.
