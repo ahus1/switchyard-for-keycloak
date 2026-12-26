@@ -3,7 +3,6 @@ package org.keycloak.switchyard.proxy.queue;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -176,7 +175,6 @@ class PurgeTest {
         assertEquals(last, body.get("toSeqId").asLong());
         var stats = store.stats(ClusterName.GREEN);
         assertEquals(0, stats.spilledBatches());
-        assertFalse(stats.behindSpill());
         assertEquals(0, mapper.readTree(purge("GREEN").body()).get("purged").asLong());
     }
 

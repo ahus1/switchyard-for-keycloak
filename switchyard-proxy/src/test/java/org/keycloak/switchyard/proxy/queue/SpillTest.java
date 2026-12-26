@@ -40,7 +40,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
@@ -469,7 +468,6 @@ class SpillTest {
         assertTrue(faulted.spillFault().cause().contains("Exception"), faulted.spillFault().cause());
         assertEquals(3, faulted.spillFault().unreadBatches());
         assertEquals(3, faulted.spilledBatches(), "the unread batches are kept, not lost");
-        assertTrue(faulted.behindSpill());
         assertTrue(faulted.spilling(), "the episode stays");
         Stored after = put("after", THREE);
         assertTrue(after.accepted(), "admission stays open, so sources keep their obligations");
@@ -527,7 +525,6 @@ class SpillTest {
         assertEquals(1, after.pending() + after.inFlight());
         await("the files deleted by the writer", () -> files().isEmpty());
         complete(inFlight);
-        assertFalse(stats().behindSpill());
         long next = putOk("after", THREE);
         assertEquals(List.of(next), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
         assertEquals(0, stats().spilledBatches());
@@ -594,7 +591,6 @@ class SpillTest {
         assertEquals(3, purged.count());
         assertEquals(0, stats().spilledBatches());
         assertEquals(fault, stats().spillFault(), "only a restart of the controller clears the fault");
-        assertTrue(stats().behindSpill());
         assertFalse(store.direction(TARGET.peer()).idle(), "R-ING-11: the fault keeps its direction busy with an empty queue");
         assertTrue(store.direction(TARGET).idle(), "and only its direction");
         long next = putOk("after", THREE);
@@ -733,41 +729,6 @@ class SpillTest {
         assertFalse(threadRuns("switchyard-spill-writer-GREEN"));
         assertFalse(threadRuns("switchyard-spill-reader-GREEN"));
         assertEquals(List.of(), files());
-    }
-
-    @Test
-    void anEchoBehindASpillingOriginGoesThroughTheSpillAndNeverPassesAnOlderBatchOfItsKey() {
-        CountDownLatch gate = new CountDownLatch(1);
-        store.channelWrite = (channel, buffer, position) -> {
-            try {
-                gate.await();
-            } catch (InterruptedException e) {
-                throw new IOException(e);
-            }
-            return channel.write(buffer, position);
-        };
-        Limits two = new Limits(200, HEADROOM + 100_000, true);
-        List<Long> expected = new ArrayList<>();
-        for (String user : List.of("a", "b", "u")) {
-            expected.add(store.store(batch(ClusterName.GREEN, user), 100, two, false).seqIdOrThrow());
-        }
-        TargetStats origin = store.stats(ClusterName.BLUE);
-        assertEquals(1, origin.spilledBatches());
-
-        long original = store.store(InMemoryEventStoreTest.itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")), 100, THREE, true).seqIdOrThrow();
-        TargetStats afterEcho = store.stats(ClusterName.BLUE);
-        assertEquals(2, afterEcho.spilledBatches(), "the echo waits behind the spilled batch");
-        assertEquals(100, afterEcho.spilledBytes(), "an echo has no size, in memory or in the spill");
-        assertEquals(1, afterEcho.echoedLogouts());
-        assertEquals(List.of(expected.get(0), expected.get(1)), store.claimNext(ClusterName.BLUE, 10).stream().map(QueuedBatch::seqId).toList());
-
-        gate.countDown();
-        List<Long> delivered = new ArrayList<>(List.of(expected.get(0), expected.get(1)));
-        store.complete(expected.get(0), DeliveryOutcome.APPLIED, null);
-        store.complete(expected.get(1), DeliveryOutcome.APPLIED, null);
-        deliver(ClusterName.BLUE, 2).forEach(claimed -> delivered.add(claimed.seqId()));
-        assertEquals(expected.get(2), delivered.get(2));
-        assertTrue(delivered.get(3) > original, "the echo comes after the batch of its key");
     }
 
     @Test

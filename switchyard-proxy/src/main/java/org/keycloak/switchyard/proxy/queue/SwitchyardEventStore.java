@@ -44,14 +44,6 @@ public interface SwitchyardEventStore {
      * A target that may spill takes a batch to the spill once the bytes in memory would pass the memory size, and keeps doing so until it has read the spill back,
      * so no batch passes another (R-PRX-68, R-PRX-78); the {@code seqId} is assigned and the batch handed to the target's writer under the queue's lock,
      * and the call returns without waiting for the write (R-PRX-86).
-     * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
-     * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
-     * If {@code draining}, each logout (session, user or grant revoke) is also queued for the source cluster (R-PRX-27, D-55).
-     * If {@code limits.sourceUnserved()} and the source cluster is behind its spill, the check is one step under the queue's lock: a batch that holds a state
-     * snapshot, a single-use put or an item of a type the controller does not know is refused with {@link Rejection#BEHIND_SPILL} before anything changes (R-PRX-164);
-     * any other batch is queued, and its logouts, single-use removes and deletions are also queued for the source cluster (R-PRX-83).
-     * A batch whose items the rules of R-PRX-25 drop all takes no {@code seqId} and returns {@link Stored#supersededAll()} (R-PRX-84).
-     * A batch that needs an echo into a spilling source cluster whose writer is at its bound is refused with {@code WRITER_BEHIND}.
      * The {@code context} is kept with the batch for its delivery spans (R-TRC-2).
      */
     Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context);
@@ -104,18 +96,12 @@ public interface SwitchyardEventStore {
      * @param memorySize the bytes of batches in memory per target; the limit in force of a target that may not spill
      * @param maxSize    the bytes of all queued batches, memory and spill, that a target that may spill takes
      * @param maySpill   whether the target may spill: the mode is stable, the target is the unserved cluster and the spill is on
-     * @param sourceUnserved whether the batch's source cluster is the unserved cluster of a stable mode with the spill on, so that the store splits its batch
-     *                   if that cluster is behind its spill (R-PRX-82)
      */
-    record Limits(long memorySize, long maxSize, boolean maySpill, boolean sourceUnserved) {
-
-        public Limits(long memorySize, long maxSize, boolean maySpill) {
-            this(memorySize, maxSize, maySpill, false);
-        }
+    record Limits(long memorySize, long maxSize, boolean maySpill) {
 
         /** The limits of a target that does not spill: {@code bytes} in memory. */
         public static Limits inMemory(long bytes) {
-            return new Limits(bytes, bytes, false, false);
+            return new Limits(bytes, bytes, false);
         }
     }
 
@@ -130,63 +116,43 @@ public interface SwitchyardEventStore {
         /** The batch's admission deadline is missing, malformed or past (R-ING-9). */
         DEADLINE,
         /** The batch's expected target queue incarnation is missing or not the current one (R-ING-10). */
-        QUEUE_ID,
-        /** The batch's source cluster is behind its spill and the batch holds an item that the controller does not forward late (R-PRX-164). */
-        BEHIND_SPILL
+        QUEUE_ID
     }
 
     /**
-     * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code superseded} for a batch whose items the rules of
-     * R-PRX-25 dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
+     * The result of {@link #store}: the {@code seqId} of the stored batch or the reason it was refused.
      * The {@code queueId} is the target queue's incarnation that admitted or refused the batch through an {@link Admission}, and null without one.
      */
-    record Stored(long seqId, Rejection rejection, boolean superseded, String queueId) {
+    record Stored(long seqId, Rejection rejection, String queueId) {
 
         /** The same result under the queue incarnation {@code id}. */
         public Stored withQueueId(String id) {
-            return new Stored(seqId, rejection, superseded, id);
+            return new Stored(seqId, rejection, id);
         }
 
         public static Stored accepted(long seqId) {
-            return new Stored(seqId, null, false, null);
+            return new Stored(seqId, null, null);
         }
 
         public static Stored rejected(Rejection rejection) {
-            return new Stored(0, Objects.requireNonNull(rejection), false, null);
-        }
-
-        public static Stored supersededAll() {
-            return new Stored(0, null, true, null);
+            return new Stored(0, Objects.requireNonNull(rejection), null);
         }
 
         /** Whether the batch is queued, under a {@code seqId}. */
         public boolean accepted() {
-            return rejection == null && !superseded;
+            return rejection == null;
         }
 
         public long seqIdOrThrow() {
-            if (rejection != null || superseded) {
-                throw new IllegalStateException("The batch was not queued: " + (superseded ? "superseded" : rejection));
+            if (rejection != null) {
+                throw new IllegalStateException("The batch was not queued: " + rejection);
             }
             return seqId;
         }
     }
 
-    /** What the proxy did with an item of a cluster behind its spill (R-MET-24). */
-    enum BehindAction {
-        REFUSED, FORWARDED, ECHOED
-    }
-
     /** The source learned the batch's outcome as applied or failed from the answer to its dispatch, so it needs no callback for it (R-DLV-31). */
     default void answeredDirectly(SwitchyardBatch batch) {
-    }
-
-    /**
-     * Whether the cluster is behind its spill: its queue spills, or its first batch in memory is one that it read back from the spill, or its spill was lost and not yet cleared (D-226).
-     * It ends when the last batch read back is delivered; whoever waits for the end polls this.
-     */
-    default boolean behindSpill(ClusterName cluster) {
-        return false;
     }
 
     /** Called with the target after the spill's reader has added a batch to its memory, so its delivery picks the batch up; not under the queue's lock. */
@@ -195,10 +161,6 @@ public interface SwitchyardEventStore {
 
     /** Called with each batch whose write to the spill failed, once it is counted as failed, so it logs its resync body (R-PRX-79); not under the queue's lock. */
     default void onWriteFailed(BiConsumer<ClusterName, FailedBatch> listener) {
-    }
-
-    /** Called with the source cluster, the type and the action of items of a cluster behind its spill that the queue counted, once its lock is released, so a meter registers their series (R-MET-24). */
-    default void onBehindItem(BiConsumer<ClusterName, TargetStats.ItemAction> listener) {
     }
 
     /** Called with the target and the nanoseconds of each write of a batch to the spill, failed ones too; not under the queue's lock (R-MET-23). */

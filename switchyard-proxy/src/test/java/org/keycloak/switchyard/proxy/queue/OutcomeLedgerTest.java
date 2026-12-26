@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBatch;
-import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.sync;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.upsert;
 
 import java.io.IOException;
@@ -28,7 +27,6 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
-import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
@@ -47,7 +45,6 @@ public class OutcomeLedgerTest {
     private static final ClusterName BLUE = ClusterName.BLUE;
     private static final ClusterName GREEN = ClusterName.GREEN;
     private static final Limits THREE = new Limits(300, 16L * 1024 * 1024 + 100_000, true);
-    private static final Limits FROM_BEHIND = new Limits(1_000_000, 1_000_000, false, true);
 
     @TempDir
     Path dir;
@@ -95,7 +92,7 @@ public class OutcomeLedgerTest {
     private void catchUpGreen() {
         Awaitility.await().pollInSameThread().pollInterval(Duration.ofMillis(1)).until(() -> {
             deliver(GREEN);
-            return !store.behindSpill(GREEN) && store.stats(GREEN).pending() == 0;
+            return !store.stats(GREEN).spilling() && store.stats(GREEN).pending() == 0;
         });
     }
 
@@ -104,7 +101,7 @@ public class OutcomeLedgerTest {
         for (int i = 0; i < 5; i++) {
             store.store(batch(BLUE, "b" + i), 100, THREE, false).seqIdOrThrow();
         }
-        assertTrue(store.behindSpill(GREEN));
+        assertTrue(store.stats(GREEN).spilling());
     }
 
     private boolean idle(ClusterName source) {
@@ -133,9 +130,6 @@ public class OutcomeLedgerTest {
         assertEquals(store.queueId(GREEN), store.direction(BLUE).queueId(), "R-ING-8: the queue toward the source's peer");
 
         spillGreen();
-        SwitchyardBatch refused = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
-        assertEquals(Rejection.BEHIND_SPILL, store.store(refused, 1, FROM_BEHIND, false).rejection());
-        assertTrue(idle(GREEN), "a refused batch leaves nothing of GREEN tracked");
         assertFalse(idle(BLUE), "GREEN's spill holds BLUE's batches");
         catchUpGreen();
         assertTrue(idle(BLUE), "delivered without attempts, nothing of BLUE is left");
@@ -181,23 +175,6 @@ public class OutcomeLedgerTest {
         assertTrue(outcomes.getFirst().confirmed());
         assertEquals(List.of(listing), outcomes.getFirst().listed());
         assertEquals(1, store.stats(GREEN).delivered());
-    }
-
-    @Test
-    void anAttemptIsConfirmedAsAWholeOnceEveryItemIsAppliedOrSuperseded() {
-        UUID g = UUID.randomUUID();
-        SwitchyardBatch mixed = attempt(itemBatch(GREEN, upsert("u1"), sync("s1", "u1", false)), g, "o1", "o2");
-        store(mixed);
-        store(itemBatch(BLUE, new SessionLogout("s1", "u1")));
-
-        assertEquals(Set.of("o1"), ledger.unresolved(key(mixed)), "BLUE's logout superseded the snapshot queued for it");
-        assertEquals(List.of(), ledger.drain(), "no confirmation while an item is pending");
-        deliver(BLUE);
-
-        List<AttemptOutcome> outcomes = ledger.drain();
-        assertEquals(1, outcomes.size());
-        assertTrue(outcomes.getFirst().confirmed());
-        assertEquals(key(mixed), outcomes.getFirst().attempt());
     }
 
     @Test
@@ -249,23 +226,6 @@ public class OutcomeLedgerTest {
     }
 
     @Test
-    void aFullySupersededAttemptSettlesWithoutDeliveryWhileARefusedOneIsNotTracked() {
-        store(itemBatch(GREEN, new SessionLogout("s1", "u1")));
-        UUID g = UUID.randomUUID();
-        SwitchyardBatch superseded = attempt(itemBatch(BLUE, sync("s1", "u1", false)), g, "o1");
-        assertTrue(store.store(superseded, 10, Limits.inMemory(Long.MAX_VALUE), false).superseded(), "nothing left to deliver");
-
-        AttemptOutcome outcome = ledger.drain().getFirst();
-        assertTrue(outcome.confirmed(), "R-PRX-84: a fully superseded attempt is confirmed");
-
-        spillGreen();
-        SwitchyardBatch refused = attempt(itemBatch(GREEN, upsert("u2")), UUID.randomUUID(), "o2");
-        assertEquals(Rejection.BEHIND_SPILL, store.store(refused, 1, FROM_BEHIND, false).rejection());
-        assertEquals(List.of(), ledger.drain(), "R-PRX-164: a refused batch confirms nothing");
-        assertEquals(Set.of(), ledger.unresolved(key(refused)), "the source keeps the batch and sends it again");
-    }
-
-    @Test
     void identityAndOutcomesSurviveTheSpill() {
         List<SwitchyardBatch> attempts = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
@@ -273,7 +233,7 @@ public class OutcomeLedgerTest {
             attempts.add(b);
             store.store(b, 100, THREE, false).seqIdOrThrow();
         }
-        assertTrue(store.behindSpill(GREEN), "two of them spill");
+        assertTrue(store.stats(GREEN).spilling(), "two of them spill");
 
         catchUpGreen();
 
@@ -307,7 +267,7 @@ public class OutcomeLedgerTest {
     }
 
     @Test
-    void anUnprotectedBatchAndAnEchoAreNotTracked() {
+    void anUnprotectedBatchIsNotTracked() {
         store(batch(BLUE, "u1"));
         deliver(GREEN);
         assertEquals(List.of(), ledger.drain());
@@ -364,28 +324,6 @@ public class OutcomeLedgerTest {
 
         assertEquals(List.of(BLUE), freed);
         assertEquals(List.of(b), seqIds(store.claimNext(BLUE, 10)));
-    }
-
-    /** R-DLV-31: an attempt that a logout superseded while queued settles without a slot and waits in memory for one, counted against the queue. */
-    @Test
-    void anAttemptSupersededWhileQueuedWaitsForASlotAndCountsAgainstTheQueue() {
-        OutcomeLedger small = window(1);
-        long held = store(attempt(itemBatch(GREEN, upsert("u1")), UUID.randomUUID(), "o1"));
-        store.claimNext(BLUE, 10);
-        SwitchyardBatch gone = attempt(itemBatch(GREEN, sync("s2", "u2", false)), UUID.randomUUID(), "o2");
-        store(gone);
-        store(itemBatch(BLUE, new SessionLogout("s2", "u2")));
-
-        assertEquals(1, small.unslotted(GREEN));
-        assertEquals(10 + InMemoryEventStore.UNSLOTTED_BYTES, store.stats(BLUE).openBytes(), "the claimed batch and the outcome waiting for a slot");
-        store.complete(held, DeliveryOutcome.APPLIED, null);
-        small.acknowledged(keys(small.take(GREEN, 10)));
-
-        assertEquals(0, small.unslotted(GREEN));
-        assertEquals(0, store.stats(BLUE).openBytes());
-        List<AttemptOutcome> promoted = small.take(GREEN, 10);
-        assertEquals(List.of(key(gone)), keys(promoted));
-        assertTrue(promoted.getFirst().confirmed());
     }
 
     /** R-DLV-32: a failed attempt stays negative and pending until the source acknowledged its callback. */

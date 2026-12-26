@@ -16,7 +16,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param sessionIds the IDs of all sessions the items touch; absent means none (C-8)
  * @param singleUseKeys the hashes of the single-use keys the items touch, see {@link SingleUseKeys}; absent means none
  * @param unguarded  whether the source sent the batch without the row lock; absent means guarded (R-WIRE-11)
- * @param recordingEpoch the UUID of the recording cycle that captured the items; it stays the same through retries, spill, replays, rebatching and echoes,
+ * @param recordingEpoch the UUID of the recording cycle that captured the items; it stays the same through retries, spill, replays and rebatching,
  *                   and work of different epochs is never combined; (R-WIRE-17)
  * @param attemptId  the UUID of one dispatch attempt, new on every retry; it is neither the batch ID, which the controller changes when it rebuilds a batch,
  *                   nor an item's obligation (R-WIRE-18)

@@ -185,9 +185,9 @@ class StatusPageTest {
         }
         try {
             String page = get("/?view=diagnostics").body();
-            assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th>"), page);
-            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
-            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
+            assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th>"), page);
+            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
+            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
             assertFalse(page.contains("its spill cannot be read"), page);
         } finally {
             store.purge(ClusterName.GREEN);
@@ -358,11 +358,11 @@ class StatusPageTest {
             String body = get("/?view=diagnostics").body();
             String counters = "<th>Delivered</th>";
             assertTrue(body.contains(counters), body);
-            for (String header : new String[] {"Pending batches", "In flight", "Failed", "Rejected", "Dropped items", "Held requests", "Hold timeouts",
+            for (String header : new String[] {"Pending batches", "In flight", "Failed", "Rejected", "Held requests", "Hold timeouts",
                     "Oldest pending batch, accepted"}) {
                 assertTrue(body.contains("<th>" + header + "</th>"), header);
             }
-            assertTrue(row(body, counters, "GREEN").matches("(?s)<tr><td>GREEN</td><td>\\d+</td><td>\\d+</td><td>0</td><td>1</td><td>0</td><td>0</td><td>\\d+ s</td>"),
+            assertTrue(row(body, counters, "GREEN").matches("(?s)<tr><td>GREEN</td><td>\\d+</td><td>\\d+</td><td>0</td><td>1</td><td>0</td><td>\\d+ s</td>"),
                     row(body, counters, "GREEN"));
             assertTrue(row(body, "<th>Held requests</th>", "GREEN").matches("(?s)<tr><td>GREEN</td><td>(?:0|unavailable)</td><td>(?:0|unavailable)</td>"));
             assertTrue(row(body, counters, "BLUE").endsWith("<td>none</td>"), row(body, counters, "BLUE"));

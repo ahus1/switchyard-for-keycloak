@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-464.
+Next: T-465.
 
 ## Phase A: contracts and schema
 
@@ -83,10 +83,11 @@ Next: T-464.
   Prerequisites: T-454.
   Outcome: `Deliverer` ends a batch refused with `409 CROSSING_CHANGE` as returned, outside the attempt metrics, and the ledger reports each refused obligation with the reason `CROSSING_CHANGE` and its refusal; any other `409` retries; a `200` hands the answer's lists to the confirmed outcome, and a synchronous answer that has lists or a refusal says `queued`, as only the callback carries them; `ReleaseRelay` passes `POST /q/switchyard/releases` to the other cluster with the shared secret and answers `204` after its `2xx`, `400` for a malformed release and `502` otherwise; deviation: the cases are in `DeliveryTest`, `OutcomeLedgerTest` and a new `ReleaseRouteTest`, as `DelivererTest` and `ManagementRoutesTest` do not exist; proxy verify 3m17s.
 
-- [ ] **T-464 Remove the controller's item rules and the state behind the spill.**
+- [x] **T-464 Remove the controller's item rules and the state behind the spill.**
   Remove superseding, dropping, echoes, the logout index, the refusal behind the spill, `behindSpill`, the answer `applied` with `seqId` 0, `ItemKind`, the forwarded-delete log line and their counters, codes and status fields (withdrawn `R-PRX-24`, `R-PRX-25`, `R-PRX-26`, `R-PRX-27`, `R-PRX-83`, `R-PRX-84`, `R-PRX-93`, `R-PRX-94`, `R-PRX-164`, `R-LOG-9`, `R-MET-24`; restated `R-PRX-41`, `R-DLV-26`, `R-DLV-30`, `R-STA-13`, `R-STA-23`, `R-MET-10`; `D-394`).
   Done when: `InMemoryEventStoreTest` and `IngestionTest` show no drop, no echo, no `503` and only `queued`, the tests of the removed rules are gone, and the proxy verify passes.
   Prerequisites: T-458, T-463.
+  Outcome: the controller's queue drops, supersedes and echoes nothing and refuses nothing behind the spill; the ingest answers `queued` only; `ItemKind`, `BehindSpillTest`, `StatusCode.BEHIND_SPILL`, the status fields `droppedItems`, `echoedLogouts`, `behindSpill` and `behindSpillItems`, the counters of dropped items and of the items behind the spill, and the outcomes `refused` and `superseded` are gone; `InMemoryEventStoreTest` shows that a logout or deletion drops and echoes nothing, `IngestionTest` that a snapshot behind the spill and a batch behind a queued deletion are `queued`; `EventStoreEquivalenceTest` accepts one difference; `SpillIT` no longer waits for `behindSpill`; the dashboard's and the rules file's panels and alerts for the removed counters go in T-466; proxy verify 3m11s.
 
 - [ ] **T-465 Wait at the entry for the updates of the cluster that is not serving.**
   `SwitchEntry` reads that cluster's cut without its incarnation and without matching in-flight attempts (restated `R-PRX-156`).

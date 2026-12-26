@@ -88,15 +88,6 @@ public class QueueMetricsTest {
     }
 
     @Test
-    void droppedItemsFollowTheStore() {
-        var dropped = registry.get("switchyard.queue.dropped.items").tag("target", "GREEN").functionCounter();
-        assertEquals(0, dropped.count());
-        store.store(batch("a", "a1"), 10, SwitchyardEventStore.Limits.inMemory(1000), false);
-        store.claimNext(ClusterName.GREEN, 1);
-        assertEquals(store.stats(ClusterName.GREEN).droppedItems(), (long) dropped.count());
-    }
-
-    @Test
     void receivedAndAttemptsAreCountedPerTargetAndOutcome() {
         metrics.received(ClusterName.GREEN, true);
         metrics.received(ClusterName.GREEN, true);
@@ -125,7 +116,7 @@ public class QueueMetricsTest {
         String text = prometheus.scrape();
         for (String name : new String[] {"switchyard_queue_batches{target=\"GREEN\",", "switchyard_queue_bytes{target=\"GREEN\",",
                 "switchyard_queue_oldest_age_seconds{target=\"GREEN\",", "switchyard_queue_limit_bytes{target=\"GREEN\",",
-                "switchyard_queue_received_total{outcome=\"accepted\",target=\"GREEN\",", "switchyard_queue_dropped_items_total{target=\"GREEN\",",
+                "switchyard_queue_received_total{outcome=\"accepted\",target=\"GREEN\",",
                 "switchyard_delivery_attempts_total{outcome=\"delivered\",target=\"GREEN\",} 1.0",
                 "switchyard_delivery_slot_seconds_total{target=\"GREEN\",", "switchyard_delivery_concurrency{target=\"GREEN\","}) {
             assertTrue(text.contains(name), name + "\n" + text);
@@ -175,18 +166,6 @@ public class QueueMetricsTest {
             }
             await(() -> spilling.stats(ClusterName.GREEN).unreadBytes() > 0 && spillRegistry.get("switchyard.spill.write").tag("target", "GREEN").timer().count() == 2);
 
-            for (ClusterName source : ClusterName.values()) {
-                for (var series : new String[][] {{"USER_UPSERT", "refused"}, {"FEDERATED_USER_UPSERT", "refused"}, {"USER_SESSIONS", "refused"},
-                        {"SESSION_SYNC", "refused"}, {"SINGLE_USE_PUT", "refused"}, {"TOKEN_REVOKE", "forwarded"}, {"STORED_EVENT", "forwarded"},
-                        {"STORED_ADMIN_EVENT", "forwarded"}, {"SESSION_LOGOUT", "forwarded"}, {"SESSION_LOGOUT", "echoed"}, {"USER_LOGOUT", "echoed"},
-                        {"GRANT_REVOKE", "echoed"}, {"SINGLE_USE_REMOVE", "echoed"}, {"USER_DELETE", "forwarded"}, {"USER_DELETE", "echoed"}}) {
-                    assertEquals(0, spillRegistry.get("switchyard.behind.spill.items").tags("source", source.name(), "type", series[0], "action", series[1])
-                            .functionCounter().count());
-                }
-            }
-            assertTrue(spillRegistry.find("switchyard.behind.spill.items").tags("type", "TOKEN_REVOKE", "action", "echoed").functionCounters().isEmpty());
-            assertTrue(spillRegistry.find("switchyard.behind.spill.items").tags("type", "USER_UPSERT", "action", "forwarded").functionCounters().isEmpty());
-
             var stats = spilling.stats(ClusterName.GREEN);
             assertEquals(300, spillRegistry.get("switchyard.queue.memory").tag("target", "GREEN").gauge().value());
             assertEquals(0, spillRegistry.get("switchyard.queue.memory").tag("target", "BLUE").gauge().value());
@@ -199,19 +178,6 @@ public class QueueMetricsTest {
             var write = spillRegistry.get("switchyard.spill.write").tag("target", "GREEN").timer();
             assertTrue(write.totalTime(java.util.concurrent.TimeUnit.NANOSECONDS) > 0 && write.max(java.util.concurrent.TimeUnit.NANOSECONDS) > 0);
             assertEquals(0, spillRegistry.get("switchyard.spill.write").tag("target", "BLUE").timer().count());
-
-            var fromBehind = new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true);
-            assertEquals(SwitchyardEventStore.Rejection.BEHIND_SPILL,
-                    spilling.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("u1")), 1, fromBehind, false).rejection());
-            spilling.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, new org.keycloak.switchyard.common.UserLogout("u2")), 1, fromBehind, false);
-            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
-                    .tags("source", "GREEN", "type", "USER_UPSERT", "action", "refused").functionCounter().count());
-            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
-                    .tags("source", "GREEN", "type", "USER_LOGOUT", "action", "forwarded").functionCounter().count());
-            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
-                    .tags("source", "GREEN", "type", "USER_LOGOUT", "action", "echoed").functionCounter().count());
-            assertEquals(0, spillRegistry.get("switchyard.behind.spill.items")
-                    .tags("source", "BLUE", "type", "USER_UPSERT", "action", "refused").functionCounter().count());
 
             assertEquals(0, spillRegistry.get("switchyard.spill.fault").tag("target", "GREEN").gauge().value());
 

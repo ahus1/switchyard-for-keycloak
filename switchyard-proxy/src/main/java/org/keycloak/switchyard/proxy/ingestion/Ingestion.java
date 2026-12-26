@@ -50,13 +50,6 @@ public class Ingestion {
         }
     }
 
-    /** The batch's cluster is behind its spill and not served, and the batch holds an item that the controller does not forward late; it was not stored (R-PRX-164). */
-    public static final class BehindSpillException extends RuntimeException {
-        BehindSpillException(String message) {
-            super(message, null, false, false);
-        }
-    }
-
     private final SwitchyardEventStore store;
     private final Deliverer deliverer;
     private final DeliveryWorker worker;
@@ -135,7 +128,7 @@ public class Ingestion {
     private SwitchyardEventStore.Limits limits(Mode mode, ClusterName source) {
         ClusterName target = source.peer();
         return new SwitchyardEventStore.Limits(config.queue().memorySize().asLongValue(), config.queue().maxSize().asLongValue(),
-                spill.enabled() && mayBeSpilled(mode, target), spill.enabled() && mayBeSpilled(mode, source));
+                spill.enabled() && mayBeSpilled(mode, target));
     }
 
     /**
@@ -157,9 +150,6 @@ public class Ingestion {
      * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
      * it fails with {@link QueueFullException} when the target's queue is at its limit in force or its spill's writer is behind (R-DLV-10, R-PRX-86).
-     * It completes with the {@code seqId} 0 and the outcome {@code APPLIED} for a batch whose items the rules of R-PRX-25 dropped all (R-PRX-84), and fails with
-     * {@link BehindSpillException} for a batch that holds a state snapshot, a single-use put or an item of an unknown type from a cluster behind its spill and not
-     * served (R-PRX-164); the check happens in the store, under its lock.
      *
      * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
@@ -205,19 +195,6 @@ public class Ingestion {
             if (refusedAtAdmission(stored.rejection())) {
                 tracing.endIngest(traced, "refused");
                 return Future.failedFuture(new AdmissionRefusedException(stored.rejection(), queueId));
-            }
-            if (stored.rejection() == SwitchyardEventStore.Rejection.BEHIND_SPILL) {
-                metrics.receivedRefused(target);
-                tracing.endIngest(traced, "refused");
-                return Future.failedFuture(new BehindSpillException("cluster " + batch.sourceCluster() + " is behind its spill, so the controller takes no state snapshot, "
-                        + "single-use put or unknown item from it until it has caught up"));
-            }
-            if (stored.superseded()) {
-                metrics.receivedSuperseded(target);
-                tracing.endIngest(traced, "superseded");
-                // R-DLV-30: nothing of the batch is left to deliver, so its source learns the outcome from this answer
-                store.answeredDirectly(batch);
-                return Future.succeededFuture(new IngestResponse(0, DeliveryOutcome.APPLIED, queueId));
             }
             if (!stored.accepted()) {
                 String reason;

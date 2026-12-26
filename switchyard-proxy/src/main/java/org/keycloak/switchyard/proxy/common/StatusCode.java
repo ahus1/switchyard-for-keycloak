@@ -96,8 +96,6 @@ public enum StatusCode {
     DECISION_NOT_COMMITTED(Kind.REFUSAL),
     /** The queue of the target cluster is full (503). */
     QUEUE_FULL(Kind.REFUSAL),
-    /** A cluster behind its spill and not served sent a batch with a state snapshot, a single-use put or an item of an unknown type, which the controller refuses until the cluster has caught up (R-PRX-164). */
-    BEHIND_SPILL(Kind.REFUSAL),
     /** The controller has no established recording epoch, or the batch belongs to another one (409, R-ING-7). */
     EPOCH_MISMATCH(Kind.REFUSAL),
     /** The batch's {@code Switchyard-Accept-By} deadline is missing, malformed or past at admission (409, R-ING-9). */

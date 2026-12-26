@@ -5,13 +5,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -19,13 +16,12 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.ItemKind;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 
 /**
  * The meters of the queue, the delivery and the spill, registered at start with fixed tag values; the gauges read the
- * state the queue keeps already (R-MET-10 … R-MET-12, R-MET-23, R-MET-24, D-218, D-293).
+ * state the queue keeps already (R-MET-10 … R-MET-12, R-MET-23, D-218, D-293).
  */
 @ApplicationScoped
 public class QueueMetrics {
@@ -35,7 +31,6 @@ public class QueueMetrics {
     static final String QUEUE_OLDEST_AGE = "switchyard.queue.oldest.age";
     static final String QUEUE_LIMIT = "switchyard.queue.limit";
     static final String QUEUE_RECEIVED = "switchyard.queue.received";
-    static final String QUEUE_DROPPED = "switchyard.queue.dropped.items";
     static final String DELIVERY_ATTEMPTS = "switchyard.delivery.attempts";
     static final String DELIVERY_SLOT = "switchyard.delivery.slot";
     static final String DELIVERY_CONCURRENCY = "switchyard.delivery.concurrency";
@@ -49,16 +44,12 @@ public class QueueMetrics {
     static final String SPILL_UNREAD = "switchyard.spill.unread";
     static final String SPILL_WRITE = "switchyard.spill.write";
     static final String SPILL_FAULT = "switchyard.spill.fault";
-    static final String BEHIND_SPILL_ITEMS = "switchyard.behind.spill.items";
 
     private final Map<ClusterName, Timer> spillWrites = new EnumMap<>(ClusterName.class);
-    private final Map<BehindKey, FunctionCounter> behindItems = new ConcurrentHashMap<>();
     private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
     private final Clock clock;
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
-    private final Map<ClusterName, Counter> refused = new EnumMap<>(ClusterName.class);
-    private final Map<ClusterName, Counter> superseded = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Map<DeliveryOutcome, Counter>> attempts = new EnumMap<>(ClusterName.class);
 
@@ -72,16 +63,6 @@ public class QueueMetrics {
     /** Counts a batch the queue accepted or refused because it was full. */
     public void received(ClusterName target, boolean accepted) {
         (accepted ? this.accepted : rejected).get(target).increment();
-    }
-
-    /** Counts a batch refused because its cluster is behind its spill (R-PRX-164, R-MET-10). */
-    public void receivedRefused(ClusterName target) {
-        refused.get(target).increment();
-    }
-
-    /** Counts a batch whose items the rules of R-PRX-25 dropped all, so that it took no {@code seqId} (R-PRX-84, R-MET-10). */
-    public void receivedSuperseded(ClusterName target) {
-        superseded.get(target).increment();
     }
 
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
@@ -119,10 +100,6 @@ public class QueueMetrics {
                     .description("The queue's limit, switchyard.queue.max-size").register(registry);
             accepted.put(target, receivedCounter(registry, tag, "accepted"));
             rejected.put(target, receivedCounter(registry, tag, "rejected"));
-            refused.put(target, receivedCounter(registry, tag, "refused"));
-            superseded.put(target, receivedCounter(registry, tag, "superseded"));
-            FunctionCounter.builder(QUEUE_DROPPED, store, s -> s.stats(target).droppedItems()).tag("target", tag)
-                    .description("Items dropped because a logout overtook them").register(registry);
             Map<DeliveryOutcome, Counter> perOutcome = new EnumMap<>(DeliveryOutcome.class);
             perOutcome.put(DeliveryOutcome.APPLIED, attemptCounter(registry, tag, "delivered"));
             perOutcome.put(DeliveryOutcome.QUEUED, attemptCounter(registry, tag, "retried"));
@@ -159,25 +136,6 @@ public class QueueMetrics {
                     .description("1 while the target's spill has a record that could not be read, which stops its delivery until the controller restarts").register(registry);
         }
         store.onSpillWrite((target, nanos) -> spillWrites.get(target).record(nanos, TimeUnit.NANOSECONDS));
-        for (ClusterName source : ClusterName.values()) {
-            for (String type : ItemKind.types()) {
-                for (SwitchyardEventStore.BehindAction action : InMemoryEventStore.behindActions(type)) {
-                    behindItems(registry, store, source, new TargetStats.ItemAction(type, action));
-                }
-            }
-        }
-        // a type this version does not know, from a newer extension, registers its series with its first item
-        store.onBehindItem((source, item) -> behindItems(registry, store, source, item));
-    }
-
-    private void behindItems(MeterRegistry registry, SwitchyardEventStore store, ClusterName source, TargetStats.ItemAction item) {
-        behindItems.computeIfAbsent(new BehindKey(source, item), key ->
-                FunctionCounter.builder(BEHIND_SPILL_ITEMS, store, s -> s.stats(source).behindSpillItems().getOrDefault(item, 0L))
-                        .tag("source", source.name()).tag("type", item.type()).tag("action", item.action().name().toLowerCase(Locale.ROOT))
-                        .description("Items of a cluster behind its spill, by item type and action").register(registry));
-    }
-
-    private record BehindKey(ClusterName source, TargetStats.ItemAction item) {
     }
 
     private static Counter receivedCounter(MeterRegistry registry, String target, String outcome) {

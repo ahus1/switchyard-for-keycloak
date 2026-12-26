@@ -26,18 +26,16 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 
 /**
- * What became of each protected item of an original batch, by the batch's dispatch attempt, through the queue's transformations (R-DLV-30, R-PRX-84, D-361).
- * An attempt is tracked by its unresolved obligation IDs, not by a {@code seqId}: delivery resolves an item as applied, a logout or deletion that suppresses
- * it as superseded, a failed or expired delivery as failed.
- * Echoes and resyncs carry no attempt, so they never count as the original.
- * Purge abandons the attempts of the purged queue without an outcome, as purge is not supersession and the source sends the work again.
+ * What became of each protected item of an original batch, by the batch's dispatch attempt, through the queue's transformations (R-DLV-30, D-361).
+ * An attempt is tracked by its unresolved obligation IDs, not by a {@code seqId}: delivery resolves an item as applied, a failed or expired delivery as failed.
+ * Resyncs carry no attempt, so they never count as the original.
+ * Purge abandons the attempts of the purged queue without an outcome, and the source sends the work again.
  * An attempt settles once no item is unresolved, confirmed or with its failed items, and waits for the callback, which settles the source's groups of the
  * attempt (D-376).
  * <p>
  * The outcomes the source has not yet acknowledged are bounded by a window of {@link #CAPACITY} slots per source (R-DLV-31): an attempt takes a slot when
  * its delivery starts, and frees it once the source acknowledged its callback; with no slot free, delivery of that
- * direction's attempts pauses while echoes, which take none, go on. An attempt that settles without a slot, as one a logout superseded while
- * queued, waits for one in a list the store counts against the queue's bytes; a spill write failure's outcome is held in a reserve outside the window,
+ * direction's attempts pauses. An attempt that settles without a slot waits for one in a list the store counts against the queue's bytes; a spill write failure's outcome is held in a reserve outside the window,
  * which the store bounds by its writer's hand-offs.
  * Nothing here calls out except the listeners, which must not block, so the store may call it under its lock.
  */
@@ -49,7 +47,6 @@ public final class OutcomeLedger {
     /** What became of one item. */
     public enum Disposition {
         APPLIED,
-        SUPERSEDED,
         FAILED
     }
 
@@ -152,7 +149,7 @@ public final class OutcomeLedger {
         return key != null && slots.get(key.source()).contains(key);
     }
 
-    /** The protected obligations of the items, which only an original attempt carries; empty for echoes, resyncs and unprotected work. */
+    /** The protected obligations of the items, which only an original attempt carries; empty for resyncs and unprotected work. */
     public static List<Ref> refs(SwitchyardBatch batch, Collection<SwitchyardItem> items) {
         if (batch.attemptId() == null) {
             return List.of();
@@ -174,7 +171,7 @@ public final class OutcomeLedger {
         }
     }
 
-    /** Resolves the obligations as applied or superseded; an obligation of an abandoned or settled attempt is ignored. */
+    /** Resolves the obligations as applied; an obligation of an abandoned or settled attempt is ignored. */
     public synchronized void resolve(Collection<Ref> refs, Disposition disposition) {
         if (disposition == Disposition.FAILED) {
             throw new IllegalArgumentException("a failure needs its reason");

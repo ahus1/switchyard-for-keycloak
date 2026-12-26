@@ -2,7 +2,6 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import java.time.Instant;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 
@@ -15,8 +14,6 @@ import java.util.OptionalLong;
  * @param failedOmitted     the failed batches the list of failed batches left out since it was last cleared (R-STA-25)
  * @param failedOpen        the failed batches not yet cleared, the list's size plus {@code failedOmitted}, which the verdict and the advice use (D-283)
  * @param rejected          batches refused because the queue was full (R-DLV-10)
- * @param droppedItems      items dropped from batches queued for this target because a logout supersedes them (R-PRX-26)
- * @param echoedLogouts     logouts queued for this target as the echo of a logout that came from it (R-PRX-27, D-55)
  * @param openBytes         the JSON size of the pending and in-flight batches, in memory and in the spill, as the queue counts it against its limit (R-DLV-10)
  * @param oldestPendingSeqId the lowest {@code seqId} among pending and in-flight batches
  * @param oldestPendingAcceptedAt when the proxy accepted the oldest pending or in-flight batch
@@ -25,10 +22,8 @@ import java.util.OptionalLong;
  * @param diskBytes         the bytes the target's spill segments take on disk, from counters (R-MET-23)
  * @param unreadBytes      the bytes of complete records in the spill not yet read back, from counters (R-MET-23)
  * @param spilledBatches    their number; the pending count includes them
- * @param behindSpill       whether the cluster is behind its spill (D-226)
  * @param spilling          whether the target's queue spills now (R-STA-23)
  * @param spillFault        the fault of a spill with a record that could not be read, which stops the queue's delivery until the controller restarts, or null (R-PRX-80)
- * @param behindSpillItems  the items of the cluster, as a source, that arrived while it was behind its spill, by type and action (R-MET-24)
  * @param lastError         the most recent error text given to {@code release} or a failed {@code complete}, or null
  */
 public record TargetStats(
@@ -39,8 +34,6 @@ public record TargetStats(
         long failedOmitted,
         long failedOpen,
         long rejected,
-        long droppedItems,
-        long echoedLogouts,
         long openBytes,
         OptionalLong oldestPendingSeqId,
         Optional<Instant> oldestPendingAcceptedAt,
@@ -49,10 +42,8 @@ public record TargetStats(
         long diskBytes,
         long unreadBytes,
         long spilledBatches,
-        boolean behindSpill,
         boolean spilling,
         SpillFault spillFault,
-        Map<ItemAction, Long> behindSpillItems,
         String lastError) {
 
     /**
@@ -63,9 +54,5 @@ public record TargetStats(
      * @param unreadBatches the batches the spill held then
      */
     public record SpillFault(String cause, Instant since, long unreadBatches) {
-    }
-
-    /** The tags of the counter of the items of a cluster behind its spill. */
-    public record ItemAction(String type, SwitchyardEventStore.BehindAction action) {
     }
 }

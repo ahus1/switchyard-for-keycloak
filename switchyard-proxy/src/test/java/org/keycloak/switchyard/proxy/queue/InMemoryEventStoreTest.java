@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
-import static org.keycloak.switchyard.proxy.TestBodies.bytes;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -242,22 +241,16 @@ public class InMemoryEventStoreTest {
     }
 
     @Test
-    void aBatchWithFailedAttemptsLeavesNoEntryBehindWhenItIsPurgedOrEmptiedByALogout() {
+    void aBatchWithFailedAttemptsLeavesNoEntryBehindWhenItIsPurged() {
         long purged = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
         store.claimNext(ClusterName.GREEN, 1);
         store.release(purged, Duration.ofHours(1), "down");
-        long emptied = store.store(itemBatch(ClusterName.BLUE, sync("s2", "v", false)));
-        store.claim(ClusterName.GREEN, emptied);
-        store.release(emptied, Duration.ofHours(1), "down");
-
-        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s2", "v")));
 
         assertEquals(List.of(purged), ids(store.open(ClusterName.GREEN)));
-        assertTrue(store.claim(ClusterName.GREEN, emptied).isEmpty());
         assertEquals(1, store.purge(ClusterName.GREEN).count());
         assertEquals(List.of(), store.open(ClusterName.GREEN));
         assertTrue(store.claim(ClusterName.GREEN, purged).isEmpty());
-        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:u", "u:v")).isEmpty());
+        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:u")).isEmpty());
     }
 
     @Test
@@ -536,28 +529,6 @@ public class InMemoryEventStoreTest {
     }
 
     @Test
-    void anEchoJoinsTheChainsBehindTheBatchesThatNameItsSessionAndBlocksLaterOnes() {
-        long earlier = store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", true)));
-        long original = storeDraining(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u"), new UserLogout("v")));
-        long keyless = store.store(batch(ClusterName.GREEN));
-        long later = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of("w"), List.of("s1"), null, List.of(), null, null, null));
-        long echo = store.open(ClusterName.BLUE).stream().filter(q -> q.seqId() > original).findFirst().orElseThrow().seqId();
-
-        assertEquals(List.of(earlier, keyless), ids(store.claimNext(ClusterName.BLUE, 10)));
-        assertTrue(store.claim(ClusterName.BLUE, echo).isEmpty());
-        store.complete(earlier, DeliveryOutcome.APPLIED, null);
-        assertTrue(store.claim(ClusterName.BLUE, later).isEmpty(), "the echo is before it");
-        assertEquals(echo, store.claim(ClusterName.BLUE, echo).orElseThrow().seqId());
-        store.release(echo, Duration.ofSeconds(1), "boom");
-        assertTrue(store.claimNext(ClusterName.BLUE, 10).isEmpty());
-        clock.advance(Duration.ofSeconds(1));
-        assertEquals(List.of(echo), ids(store.claimNext(ClusterName.BLUE, 10)));
-        store.complete(echo, DeliveryOutcome.APPLIED, null);
-        assertEquals(List.of(later), ids(store.claimNext(ClusterName.BLUE, 10)));
-    }
-
-    @Test
     void batchesReadBackFromTheSpillJoinTheChainsInOrder(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         InMemoryEventStore spilling = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir,
                 new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
@@ -600,7 +571,7 @@ public class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, false, null, java.util.Map.of(), null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, null, null),
                 store.stats(ClusterName.GREEN));
     }
 
@@ -845,7 +816,6 @@ public class InMemoryEventStoreTest {
             assertEquals(store.queueId(ClusterName.GREEN), refused.queueId(), "and the refusal returns it (R-ING-10)");
             assertEquals(items(sync("s1", "u", false)), itemsOf(ClusterName.BLUE, queued), "the refused logout drops nothing");
             assertEquals(1, store.stats(ClusterName.BLUE).pending(), "nor is it echoed while draining");
-            assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
             assertEquals(0, store.stats(ClusterName.GREEN).pending());
             assertEquals(0, store.stats(ClusterName.GREEN).rejected(), "a refusal at admission is no rejection of the queue");
         }
@@ -889,188 +859,12 @@ public class InMemoryEventStoreTest {
         }
     }
 
-    @Test
-    void sessionLogoutDropsTheSameSessionInTheSameFormFromTheOtherClustersQueue() {
-        SessionSync online = sync("s1", "u", false);
-        SessionSync offline = sync("s1", "u", true);
-        SessionSync other = sync("s2", "u", false);
-        long queued = store.store(itemBatch(ClusterName.GREEN, online, offline, other));
-
-        store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")));
-
-        assertEquals(items(offline, other), itemsOf(ClusterName.BLUE, queued));
-        assertEquals(1, store.stats(ClusterName.BLUE).droppedItems());
-        store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u", true)));
-        assertEquals(items(other), itemsOf(ClusterName.BLUE, queued));
-        assertEquals(2, store.stats(ClusterName.BLUE).droppedItems());
-        assertEquals(0, store.stats(ClusterName.GREEN).droppedItems());
-    }
-
-    @Test
-    void userLogoutDropsTheUsersOnlineSessionsOnly() {
-        SessionSync mine = sync("s1", "u", false);
-        SessionSync mineOffline = sync("s2", "u", true);
-        SessionSync others = sync("s3", "v", false);
-        long queued = store.store(itemBatch(ClusterName.GREEN, mine, mineOffline, others));
-
-        store.store(itemBatch(ClusterName.BLUE, new UserLogout("u")));
-
-        assertEquals(items(mineOffline, others), itemsOf(ClusterName.BLUE, queued));
-    }
-
-    @Test
-    void grantRevokeDropsTheUsersOfflineSessionsThatListTheClient() {
-        SessionSync listed = sync("s1", "u", true, "app", "other");
-        SessionSync unlisted = sync("s2", "u", true, "other");
-        SessionSync online = sync("s3", "u", false, "app");
-        SessionSync otherUser = sync("s4", "v", true, "app");
-        long queued = store.store(itemBatch(ClusterName.GREEN, listed, unlisted, online, otherUser));
-
-        store.store(itemBatch(ClusterName.BLUE, new GrantRevoke("u", "app", null)));
-
-        assertEquals(items(unlisted, online, otherUser), itemsOf(ClusterName.BLUE, queued));
-    }
-
-    @Test
-    void aClaimedBatchIsNotSupersededButTheLogoutDropsLaterSnapshots() {
-        SessionSync snapshot = sync("s1", "u", false);
-        long claimed = store.store(itemBatch(ClusterName.GREEN, snapshot));
-        assertTrue(store.claim(ClusterName.BLUE, claimed).isPresent());
-
-        store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")));
-        assertEquals(items(snapshot), itemsOf(ClusterName.BLUE, claimed));
-        assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
-
-        assertTrue(ingest(itemBatch(ClusterName.GREEN, snapshot)).superseded());
-        assertEquals(1, store.stats(ClusterName.BLUE).droppedItems());
-    }
-
-    private SwitchyardEventStore.Stored ingest(SwitchyardBatch batch) {
-        return store.store(batch, 0, SwitchyardEventStore.Limits.inMemory(Long.MAX_VALUE), false);
-    }
-
-    @Test
-    void aSnapshotThatAnOpenLogoutOfTheOtherClusterSupersedesIsDroppedIncludingClaimedLogouts() {
-        SessionSync other = sync("s2", "u", false);
-        long logout = store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-        long userLogout = store.store(itemBatch(ClusterName.GREEN, new UserLogout("v")));
-        assertTrue(store.claim(ClusterName.BLUE, logout).isPresent());
-
-        long dropped = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false), other, sync("s9", "v", false), sync("s8", "v", true)));
-
-        assertEquals(items(other, sync("s8", "v", true)), itemsOf(ClusterName.GREEN, dropped));
-        assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
-        assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
-        assertEquals(1, itemsOf(ClusterName.BLUE, userLogout).size());
-    }
-
-    // R-PRX-24: a deletion drops every snapshot of the user from the other cluster's unclaimed batches
-    @Test
-    void userDeleteDropsTheUsersSnapshotsFromTheOtherClustersQueueButNotAClaimedBatch() {
-        SwitchyardPayload[] mine = {upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of("s1"), List.of()), sync("s1", "u", false), sync("s2", "u", true)};
-        long claimed = store.store(itemBatch(ClusterName.GREEN, upsert("u")));
-        assertTrue(store.claim(ClusterName.BLUE, claimed).isPresent());
-        long queued = store.store(itemBatch(ClusterName.GREEN, mine[0], mine[1], mine[2], mine[3], mine[4], upsert("v"), sync("s3", "v", false)));
-
-        store.store(itemBatch(ClusterName.BLUE, new UserDelete("u")));
-
-        assertEquals(items(upsert("v"), sync("s3", "v", false)), itemsOf(ClusterName.BLUE, queued));
-        assertEquals(items(upsert("u")), itemsOf(ClusterName.BLUE, claimed));
-        assertEquals(5, store.stats(ClusterName.BLUE).droppedItems());
-    }
-
-    // R-PRX-25: a snapshot or deletion of the user read before the other cluster's deletion reached this one is dropped, the deletion claimed or not
-    @Test
-    void aSnapshotOrDeletionOfAUserThatAPendingDeletionOfTheOtherClusterSupersedesIsDropped() {
-        long delete = store.store(itemBatch(ClusterName.GREEN, new UserDelete("u")));
-        assertTrue(store.claim(ClusterName.BLUE, delete).isPresent());
-
-        long dropped = store.store(itemBatch(ClusterName.BLUE, upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of(), List.of()),
-                sync("s1", "u", true), new UserDelete("u"), new UserLogout("u"), upsert("v")));
-
-        assertEquals(items(new UserLogout("u"), upsert("v")), itemsOf(ClusterName.GREEN, dropped));
-        assertEquals(5, store.stats(ClusterName.GREEN).droppedItems());
-    }
-
     public static UserUpsert upsert(String user) {
         return new UserUpsert(user, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     static FederatedUserUpsert federatedUpsert(String user) {
         return new FederatedUserUpsert(user, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
-    }
-
-    @Test
-    void aBatchWithAllItemsDroppedAtIngestTakesNoSeqIdAndIsNotQueued() {
-        long logout = store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-
-        assertTrue(ingest(itemBatch(ClusterName.BLUE, sync("s1", "u", false))).superseded());
-
-        assertEquals(Set.of(logout), Set.copyOf(ids(store.claimNext(ClusterName.BLUE, 5))));
-        assertEquals(List.of(), ids(store.open(ClusterName.GREEN)));
-        assertEquals(1, store.stats(ClusterName.GREEN).droppedItems());
-    }
-
-    @Test
-    void aBatchThatOnlyShrinksKeepsItsPlaceInTheChainsOfItsKeys() {
-        long shrunk = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false), sync("s2", "u", false)));
-        long behind = store.store(itemBatch(ClusterName.BLUE, sync("s3", "u", false)));
-
-        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-
-        assertEquals(items(sync("s2", "u", false)), itemsOf(ClusterName.GREEN, shrunk));
-        assertEquals(List.of(shrunk), ids(store.claimNext(ClusterName.GREEN, 5)), "the batch still blocks the one behind it through the user");
-        store.complete(shrunk, DeliveryOutcome.APPLIED, null);
-        assertEquals(List.of(behind), ids(store.claimNext(ClusterName.GREEN, 5)));
-        assertEquals(1, store.stats(ClusterName.GREEN).droppedItems());
-    }
-
-    @Test
-    void aBatchThatLosesItsLastItemEndsAtOnceAndReleasesTheOnesBehindIt() {
-        long emptied = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
-        long behind = store.store(itemBatch(ClusterName.BLUE, sync("s2", "u", false)));
-        long unrelated = store.store(itemBatch(ClusterName.BLUE, sync("s3", "v", false)));
-
-        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-
-        assertEquals(List.of(behind, unrelated), ids(store.open(ClusterName.GREEN)));
-        TargetStats stats = store.stats(ClusterName.GREEN);
-        assertEquals(2, stats.pending());
-        assertEquals(0, stats.inFlight());
-        assertEquals(1, stats.droppedItems());
-        assertEquals(0, stats.delivered());
-        assertEquals(List.of(behind, unrelated), ids(store.claimNext(ClusterName.GREEN, 5)), "the emptied batch is not delivered, and the next one is ready");
-        assertFalse(ids(store.open(ClusterName.GREEN)).contains(emptied));
-        assertFalse(store.blocking(ClusterName.GREEN, Set.of("s:s1")).isPresent());
-        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:u")).isPresent());
-        assertEquals(List.of(), store.failed(ClusterName.GREEN));
-    }
-
-    @Test
-    void aBatchInDeliveryIsNotPrunedAndEndsAsItDoes() {
-        long claimed = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
-        assertEquals(List.of(claimed), ids(store.claimNext(ClusterName.GREEN, 1)));
-
-        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-
-        assertEquals(items(sync("s1", "u", false)), itemsOf(ClusterName.GREEN, claimed));
-        assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
-        assertEquals(0, store.stats(ClusterName.GREEN).droppedItems());
-        store.complete(claimed, DeliveryOutcome.APPLIED, null);
-        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
-    }
-
-    @Test
-    void aBatchInBackoffThatLosesItsLastItemEndsAndDoesNotExpire() {
-        long failing = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
-        store.claimNext(ClusterName.GREEN, 1);
-        store.release(failing, Duration.ofSeconds(10), "boom");
-
-        store.store(itemBatch(ClusterName.GREEN, new UserLogout("u")));
-
-        assertEquals(List.of(), store.open(ClusterName.GREEN));
-        assertEquals(0, store.stats(ClusterName.GREEN).pending());
-        assertEquals(List.of(), store.expire(ClusterName.GREEN, true, Duration.ZERO));
     }
 
     static Stream<Arguments> logoutsAndTheirVictims() {
@@ -1086,102 +880,17 @@ public class InMemoryEventStoreTest {
 
     @ParameterizedTest
     @MethodSource("logoutsAndTheirVictims")
-    void aLogoutOfEveryKindDropsTheQueuedItemsItRemovesAndSparesTheOthers(SwitchyardPayload logout, SwitchyardPayload victim) {
+    void aLogoutOrDeletionDropsNothingAndEchoesNothingWhetherItIsQueuedBeforeOrAfter(SwitchyardPayload logout, SwitchyardPayload victim) {
         long victims = store.store(itemBatch(ClusterName.BLUE, victim, sync("s9", "w", false)));
-        long alone = store.store(itemBatch(ClusterName.BLUE, victim));
-
-        store.store(itemBatch(ClusterName.GREEN, logout));
-
-        assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, victims));
-        assertEquals(List.of(victims), ids(store.open(ClusterName.GREEN)), "the batch with nothing left ends");
-        assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
-        assertFalse(ids(store.open(ClusterName.GREEN)).contains(alone));
-        assertEquals(List.of(victims), ids(store.claimNext(ClusterName.GREEN, 5)));
-    }
-
-    @ParameterizedTest
-    @MethodSource("logoutsAndTheirVictims")
-    void aQueuedLogoutOfEveryKindDropsTheItemsOfALaterBatchThatItRemoves(SwitchyardPayload logout, SwitchyardPayload victim) {
-        store.store(itemBatch(ClusterName.GREEN, logout));
+        store.store(itemBatch(ClusterName.GREEN, logout), 0, Limits.inMemory(Long.MAX_VALUE), true);
         long claimed = ids(store.claimNext(ClusterName.BLUE, 1)).get(0);
+        long later = store.store(itemBatch(ClusterName.BLUE, victim));
 
-        long later = store.store(itemBatch(ClusterName.BLUE, victim, sync("s9", "w", false)));
-
-        assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, later), "a logout in delivery still drops");
-        SwitchyardEventStore.Stored emptied = ingest(itemBatch(ClusterName.BLUE, victim));
-        assertTrue(emptied.superseded(), "a batch emptied at ingest takes no seqId and is not queued (R-PRX-25, R-PRX-84)");
-        assertEquals(1, ids(store.open(ClusterName.GREEN)).size());
-        assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
-        store.complete(claimed, DeliveryOutcome.APPLIED, null);
-        long afterEnd = store.store(itemBatch(ClusterName.BLUE, victim));
-        assertEquals(items(victim), itemsOf(ClusterName.GREEN, afterEnd), "an ended logout drops nothing");
-    }
-
-    @Test
-    void whileDrainingLogoutsAreAlsoQueuedForItsSourceAfterEveryBatchNamingTheSession() {
-        long earlier = store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", true)));
-        SessionLogout logout = new SessionLogout("s1", "u");
-
-        long original = storeDraining(itemBatch(ClusterName.BLUE, logout, new UserLogout("v")));
-
-        List<QueuedBatch> source = store.open(ClusterName.BLUE);
-        assertEquals(2, source.size());
-        QueuedBatch echo = source.get(1);
-        assertTrue(echo.seqId() > original);
-        assertEquals(ClusterName.GREEN, echo.batch().sourceCluster());
-        assertEquals("realm", echo.batch().realm());
-        assertEquals("26.6.4", echo.batch().sourceVersion(), "the items come from the original batch");
-        assertEquals(items(logout, new UserLogout("v")), echo.batch().items());
-        assertEquals(List.of("u", "v"), echo.batch().userIds());
-        assertEquals(List.of("s1"), echo.batch().sessionIds());
-        assertEquals(2, store.stats(ClusterName.BLUE).echoedLogouts());
-        assertEquals(0, store.stats(ClusterName.GREEN).echoedLogouts());
-        assertEquals(List.of(earlier), ids(store.claimNext(ClusterName.BLUE, 5)), "the echo waits for the batch that names the session");
-        assertEquals(List.of(original), ids(store.claimNext(ClusterName.GREEN, 5)));
-    }
-
-    @Test
-    void noEchoInSteadyModes() {
-        store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")));
-        assertEquals(List.of(), store.open(ClusterName.BLUE));
-
-        assertEquals(0, store.stats(ClusterName.BLUE).echoedLogouts());
-    }
-
-    @Test
-    void whileDrainingAGrantRevokeAloneIsEchoedWithoutSessionIds() {
-        GrantRevoke revoke = new GrantRevoke("u", "app", null);
-
-        long original = storeDraining(itemBatch(ClusterName.BLUE, revoke));
-
-        List<QueuedBatch> source = store.open(ClusterName.BLUE);
-        assertEquals(1, source.size());
-        assertTrue(source.get(0).seqId() > original);
-        assertEquals(items(revoke), source.get(0).batch().items());
-        assertEquals(List.of("u"), source.get(0).batch().userIds());
-        assertEquals(List.of(), source.get(0).batch().sessionIds());
-        assertEquals(1, store.stats(ClusterName.BLUE).echoedLogouts());
-    }
-
-    @Test
-    void supersedeDropAndEchoPassNonceAndBodyThroughUnchangedAndKeepTheAuthenticatedHeader() {
-        SwitchyardItem snapshot = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s1", "u", false)), bytes("n-snapshot"), bytes("b-snapshot"), null, null);
-        SwitchyardItem kept = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s2", "u", false)), bytes("n-kept"), bytes("b-kept"), null, null);
-        SwitchyardItem logout = new SwitchyardItem(SessionLogout.TYPE, ClearFields.of(new SessionLogout("s1", "u")), bytes("n-logout"), bytes("b-logout"), null, null);
-        SwitchyardBatch original = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "fedcba9876543210",
-                "realm", 0L, List.of("u"), List.of("s1"), null, List.of(logout), null, null, null);
-        long queued = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "fedcba9876543210",
-                "realm", 0L, List.of("u"), List.of("s1", "s2"), null, List.of(snapshot, kept), null, null, null));
-
-        storeDraining(original);
-
-        assertEquals(List.of(kept), itemsOf(ClusterName.BLUE, queued));
-        SwitchyardBatch echo = store.open(ClusterName.BLUE).get(1).batch();
-        assertEquals(List.of(logout), echo.items());
-        assertEquals(original.schemaVersion(), echo.schemaVersion());
-        assertEquals("fedcba9876543210", echo.keyId());
-        assertEquals("realm", echo.realm());
-        assertEquals("26.6.4", echo.sourceVersion());
+        assertEquals(items(victim, sync("s9", "w", false)), itemsOf(ClusterName.GREEN, victims));
+        assertEquals(items(victim), itemsOf(ClusterName.GREEN, later));
+        assertEquals(List.of(victims, later), ids(store.open(ClusterName.GREEN)));
+        assertEquals(List.of(claimed), ids(store.open(ClusterName.BLUE)), "nothing is queued back for the source, also while draining");
+        assertEquals(2, store.stats(ClusterName.GREEN).pending());
     }
 
     private static void assertCounts(InMemoryEventStore.Counts counts, long pending, long pendingBytes, long inFlight, long inFlightBytes, long failing, long failingBytes) {
@@ -1351,17 +1060,6 @@ public class InMemoryEventStoreTest {
         store.purge(ClusterName.GREEN);
         assertTrue(purged.isDone());
         assertFalse(underLock[0], "no waiter runs under the store's lock");
-    }
-
-    @Test
-    void anEmptiedBatchCompletesItsStage() {
-        store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", false)));
-        var stage = store.blocking(ClusterName.BLUE, Set.of("u:u")).orElseThrow().toCompletableFuture();
-
-        store.store(itemBatch(ClusterName.BLUE, new UserLogout("u")));
-
-        assertTrue(stage.isDone());
-        assertFalse(store.blocking(ClusterName.BLUE, Set.of("u:u")).isPresent());
     }
 
     private static List<Long> ids2(List<FailedBatch> failed) {
