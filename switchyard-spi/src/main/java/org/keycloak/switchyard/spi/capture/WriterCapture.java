@@ -46,6 +46,7 @@ import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
+import org.keycloak.switchyard.spi.apply.Settling;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore;
@@ -337,6 +338,7 @@ public final class WriterCapture {
         if (obligations.isEmpty()) {
             return;
         }
+        settle(em, collector, now);
         record(em, collector, obligations, now);
         em.flush();
         collector.recorded = true;
@@ -362,6 +364,7 @@ public final class WriterCapture {
                 long now = clock.getAsLong();
                 Collector survivors = collector.survivors();
                 List<DispatchStore.NewObligation> obligations = survivors.obligations(em, true, now);
+                settle(em, survivors, now);
                 record(em, survivors, obligations, now);
                 survivors.recorded = true;
                 counted(survivors);
@@ -370,6 +373,13 @@ public final class WriterCapture {
         } catch (RuntimeException e) {
             LOG.errorf("Cannot record the single-use writes of a rolled-back transaction: %s; resync the affected keys", e.toString());
         }
+    }
+
+    // R-SPI-123: before the transaction's own obligations, which its ends and puts follow and do not replace
+    private void settle(EntityManager em, Collector collector, long now) {
+        Map<String, List<SwitchyardPayload>> byRealm = new LinkedHashMap<>();
+        collector.sealed.forEach(item -> byRealm.computeIfAbsent(item.realmId(), k -> new ArrayList<>()).add(item.payload()));
+        byRealm.forEach((realmId, items) -> Settling.atRecording(em, this.source, collector.epoch, realmId, items, now));
     }
 
     // D-376: one group per realm, as the target applies each realm's batch in a transaction of its own

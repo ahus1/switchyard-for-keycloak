@@ -59,6 +59,25 @@ public final class OutboxEntries {
         return userId == null ? null : OwnerKeys.user(userId);
     }
 
+    /**
+     * The form of a session's obligation of {@code kind}: offline or online, from its snapshot or its sealed item; {@code null} when unreadable or
+     * when the obligation names no session (R-APL-13).
+     */
+    public static Boolean offline(String kind, String sealedItem) {
+        if (sealedItem == null) {
+            return null;
+        }
+        try {
+            if (SessionSync.TYPE.equals(kind)) {
+                return Boolean.TRUE.equals(snapshot(sealedItem).offline());
+            }
+            SwitchyardItem sealed = MAPPER.readValue(sealedItem, SwitchyardItem.class);
+            return sealed.clear() == null ? null : Boolean.TRUE.equals(sealed.clear().offline());
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /** The payload of a snapshot obligation. */
     public static Snapshot snapshot(String payload) {
         try {

@@ -1588,7 +1588,9 @@ It never leaves a session open that should be closed.
 
 An entry becomes a dead letter when the destination refuses it as not applicable, with `422`, when the controller reports that the other cluster refused it or that it gave up its delivery, or when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready.
 The node logs it at `ERROR` with the dispatch group and the reason, for example `The dispatch groups [7c1e…] are dead letters after PT1H of failures: HTTP 500; fix the cause, then requeue or remove them`; the [admin endpoint](reference.md#endpoints-of-the-extension) lists each entry with its type, its user or session and its reason.
-A dead letter stays until you requeue or remove it, and it does not hold back later changes of its user or session, which may repair it.
+A dead letter stays until you requeue or remove it.
+A dead letter of a change to a user or session does not hold back later changes of that user or session, which may repair it.
+A dead letter of a user deletion, a sign-out or the removal of a single-use record holds back the later changes of that user, session or record until you requeue or remove it, so handle it first; this also holds back a user or session created again under the same ID.
 A destination that becomes ready and not ready again, without end, restarts the retry time each time, so its entries never become dead letters; they stay pending, and the status, the metrics and the cutover's refusal show them. <!-- L-49 -->
 
 To handle a dead letter, read the reason in the node's log line, fix the cause, usually a structural change that broke the [freeze](#the-freeze) or another [encryption key](#the-encryption-key), as for a [rejected batch](#failed-dispatches-and-resync), and requeue it.

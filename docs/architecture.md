@@ -93,7 +93,10 @@ The controller delivers the batches of one target in `seqId` order whenever they
 A failed delivery is retried with backoff and blocks only the later batches that share something with it, until it has failed for the maximum retry time while the target was ready; the controller then drops it as failed, frees them, and reports the failure to the source, whose outbox keeps the change as a [dead letter](#dead-letters).
 
 Before a batch leaves its cluster, the outbox keeps the order of its source: it starts no attempt on a user or session while an earlier attempt on it is in flight, or accepted by a queue other than the one the new attempt goes to, as only one queue keeps their order. <!-- R-SPI-76 -->
-A dead letter does not hold back later changes of its user or session, which may repair it.
+A dead letter of an update does not hold back later changes of its user or session, which may repair it.
+A deletion, sign-out or removal of a single-use record that the other cluster has not confirmed, also as a dead letter, holds back the later changes of what it covers, so a user or session created again under the same ID reaches the other cluster only after the end, which there also removes the ended user's sessions. <!-- R-SPI-124 -->
+A deletion covers the user and its sessions, a sign-out the syncs of its session in its form, online or offline, and the removal of a single-use record the puts of its key; "later" means recorded later, by the time the obligation was recorded.
+A parked group holds back nothing, except a later group of the same single-use record.
 
 ### The race guard
 
@@ -289,6 +292,7 @@ It reads, per batch, its own updates of what the applied items replace through t
 - an update whose group has no open send is settled: the apply deletes it with its owner rows, inserts its release row, and removes its group once empty, or makes a parked group due at once;
 - an update whose group has an open send is marked to be settled when its outcome arrives, and its attempt is listed under the item's receipt.
 
+A transaction that records an end or a single-use put settles, in the same way and before it records its own items, the cluster's earlier updates that the item replaces, also those of other transactions. <!-- R-SPI-123 -->
 A group has an open send while it is reserved, in flight or accepted by a queue, before its retry fence passes, or while it must not be released; a reserved group counts as open because its sender may already have read its members.
 A deletion replaces the user's upserts and sessions, a sign-out the syncs of its session in its form, and the removal of a single-use record its puts; the target's own ends are never settled, so an end wins on both clusters.
 The apply answers `200` with the list of attempts per item, and a copy of the batch that finds its receipts answers with the stored list, so a lost answer does not lose the list.
@@ -298,7 +302,8 @@ Keycloak keeps single-use records in a cache, not in rows that `Guard` could loc
 
 A group becomes a dead letter when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready, when the destination refuses it as not applicable with `422`, when the controller reports that its delivery expired or was refused, or when the extension cannot read it. <!-- R-SPI-81, R-SPI-113 -->
 The extension logs it at `ERROR` with the group and the reason.
-It stays until an administrator requeues or removes it through the extension's admin endpoint, and it does not hold back later sends of its users and sessions, which may repair it.
+It stays until an administrator requeues or removes it through the extension's admin endpoint.
+A dead letter of an update does not hold back later sends of its users and sessions, which may repair it, and is settled when a change that replaces it is applied or recorded; a dead letter of an end holds back the later sends of what it covers, see [Ordering](#ordering). <!-- R-SPI-83 -->
 Removing a dead letter invalidates every open [cut](#the-cut-of-a-switch). <!-- D-359 -->
 
 ### Counts

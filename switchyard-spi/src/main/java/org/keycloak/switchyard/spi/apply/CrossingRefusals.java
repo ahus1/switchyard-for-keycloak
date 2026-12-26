@@ -8,8 +8,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
@@ -34,15 +32,13 @@ import org.keycloak.switchyard.spi.store.StateStore;
  * Which updates of a batch cross a change of the target, from the target's own obligations that their owner keys find (R-APL-40, R-APL-41,
  * R-APL-43). Only updates are refused, never ends or items that only remove or add.
  */
-final class CrossingRefusals {
+public final class CrossingRefusals {
 
     /** The kinds of the target's obligations that refuse an update they cover in any state, a dead letter included (R-APL-40). */
     static final Set<String> ENDS = Set.of(SessionLogout.TYPE, UserDelete.TYPE, SingleUseRemove.TYPE);
 
     /** The kinds of the serving target's obligations that refuse an update of the same entity unless a dead letter (R-APL-41). */
-    static final Set<String> UPDATES = Set.of(UserUpsert.TYPE, FederatedUserUpsert.TYPE, SessionSync.TYPE, SingleUsePut.TYPE);
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    public static final Set<String> UPDATES = Set.of(UserUpsert.TYPE, FederatedUserUpsert.TYPE, SessionSync.TYPE, SingleUsePut.TYPE);
 
     /** Updates of the batch that cross changes of this cluster; thrown in the apply's transaction, it rolls the attempt back. */
     static final class Refused extends RuntimeException {
@@ -164,7 +160,7 @@ final class CrossingRefusals {
     }
 
     /** The owner keys that find the target's obligations an item may replace: the entity of an update, and what an end covers (R-APL-42). */
-    static Set<String> replacedKeys(SwitchyardPayload item) {
+    public static Set<String> replacedKeys(SwitchyardPayload item) {
         String key = switch (item) {
             case UserUpsert upsert -> upsert.userId() == null ? null : OwnerKeys.user(upsert.userId());
             case FederatedUserUpsert upsert -> upsert.userId() == null ? null : OwnerKeys.user(upsert.userId());
@@ -182,7 +178,7 @@ final class CrossingRefusals {
      * Whether the item replaces the target's obligation: an upsert of a user the user's upserts, a {@code SESSION_SYNC} the syncs of its session
      * in its form, a {@code SINGLE_USE_PUT} the puts of its key, and an end the updates of what it covers; nothing replaces an end (R-APL-42).
      */
-    static boolean replaces(SwitchyardPayload item, OwnObligation obligation) {
+    public static boolean replaces(SwitchyardPayload item, OwnObligation obligation) {
         if (!UPDATES.contains(obligation.kind())) {
             return false;
         }
@@ -234,17 +230,6 @@ final class CrossingRefusals {
     }
 
     private static Boolean offline(OwnObligation obligation) {
-        if (obligation.sealedItem() == null) {
-            return null;
-        }
-        try {
-            if (SessionSync.TYPE.equals(obligation.kind())) {
-                return Boolean.TRUE.equals(OutboxEntries.snapshot(obligation.sealedItem()).offline());
-            }
-            SwitchyardItem sealed = MAPPER.readValue(obligation.sealedItem(), SwitchyardItem.class);
-            return sealed.clear() == null ? null : Boolean.TRUE.equals(sealed.clear().offline());
-        } catch (JsonProcessingException | IllegalArgumentException e) {
-            return null;
-        }
+        return OutboxEntries.offline(obligation.kind(), obligation.sealedItem());
     }
 }
