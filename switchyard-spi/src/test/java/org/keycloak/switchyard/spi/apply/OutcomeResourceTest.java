@@ -34,9 +34,9 @@ class OutcomeResourceTest {
     @Test
     void aConfirmationAndTheFailuresOfEachGroupSettleInOneCommitBeforeTheAnswer() throws Exception {
         UUID confirmed = UUID.randomUUID();
-        Answer answer = handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(confirmed, null),
-                new Attempt(ATTEMPT, List.of(new Failure("o1", GROUP, true, "delivery failed"), new Failure("o2", GROUP, false, "no resync"),
-                        new Failure("o3", OTHER_GROUP, true, "expired"))))));
+        Answer answer = handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(confirmed, null, null),
+                new Attempt(ATTEMPT, List.of(new Failure("o1", GROUP, true, "delivery failed", null), new Failure("o2", GROUP, false, "no resync", null),
+                        new Failure("o3", OTHER_GROUP, true, "expired", null)), null))));
 
         assertEquals(new Answer(204, null, null), answer);
         assertEquals(List.of(new Settlement(confirmed.toString(), Map.of()), new Settlement(ATTEMPT.toString(),
@@ -46,7 +46,7 @@ class OutcomeResourceTest {
 
     @Test
     void aFailedCommitAnswers503SoTheControllerKeepsTheOutcome() throws Exception {
-        byte[] body = body(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(ATTEMPT, null))));
+        byte[] body = body(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(ATTEMPT, null, null))));
 
         Answer answer = OutcomeResource.handle(ClusterName.BLUE, "realm", body, NOW, (epoch, settlements, now) -> {
             throw new IllegalStateException("commit failed");
@@ -58,13 +58,13 @@ class OutcomeResourceTest {
 
     @Test
     void outcomesForAnotherSourceOrRealmOrWithoutTheirKeysAreRefusedAndSettleNothing() throws Exception {
-        List<Attempt> attempts = List.of(new Attempt(ATTEMPT, null));
+        List<Attempt> attempts = List.of(new Attempt(ATTEMPT, null, null));
         assertInvalid(handle(new ObligationOutcomes(ClusterName.GREEN, "realm", "epoch-1", attempts)), "source GREEN");
         assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "other", "epoch-1", attempts)), "realm other");
         assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", " ", attempts)), "recordingEpoch");
-        assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(null, null)))), "attemptId");
+        assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(null, null, null)))), "attemptId");
         assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(ATTEMPT,
-                List.of(new Failure("o1", null, false, "expired")))))), "groupId");
+                List.of(new Failure("o1", null, false, "expired", null)), null)))), "groupId");
         assertInvalid(OutcomeResource.handle(ClusterName.BLUE, "realm", "{".getBytes(StandardCharsets.UTF_8), NOW, this::store), "not valid JSON");
         assertTrue(stored.isEmpty());
     }

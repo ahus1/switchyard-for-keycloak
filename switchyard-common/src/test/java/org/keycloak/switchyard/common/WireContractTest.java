@@ -332,23 +332,23 @@ class WireContractTest {
 
         String reordered = """
                 {"items":[{"body":"Yg==","nonce":"bg==","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
-                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":4}""";
+                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":5}""";
         SwitchyardBatch parsed = mapper.readValue(reordered, SwitchyardBatch.class);
         assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0)), "another JSON field order");
 
         ClearFields clear = item.clear();
         for (byte[] changed : List.of(AssociatedData.of(3, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, clear),
-                AssociatedData.of(4, "fedcba9876543210", "r", "26.6.4", null, item.type(), null, null, clear),
-                AssociatedData.of(4, batch.keyId(), "other", "26.6.4", null, item.type(), null, null, clear),
-                AssociatedData.of(4, batch.keyId(), "r", "26.8.2", null, item.type(), null, null, clear),
-                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, "SESSION_SYNC", null, null, clear),
-                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u2", true))),
-                AssociatedData.of(4, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u1", null))))) {
+                AssociatedData.of(5, "fedcba9876543210", "r", "26.6.4", null, item.type(), null, null, clear),
+                AssociatedData.of(5, batch.keyId(), "other", "26.6.4", null, item.type(), null, null, clear),
+                AssociatedData.of(5, batch.keyId(), "r", "26.8.2", null, item.type(), null, null, clear),
+                AssociatedData.of(5, batch.keyId(), "r", "26.6.4", null, "SESSION_SYNC", null, null, clear),
+                AssociatedData.of(5, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u2", true))),
+                AssociatedData.of(5, batch.keyId(), "r", "26.6.4", null, item.type(), null, null, ClearFields.of(new SessionLogout("s1", "u1", null))))) {
             assertFalse(java.util.Arrays.equals(expected, changed));
         }
         // the length prefixes keep a value from moving into its neighbour
-        assertFalse(java.util.Arrays.equals(AssociatedData.of(4, "ab", "c", "v", null, "T", null, null, ClearFields.NONE),
-                AssociatedData.of(4, "a", "bc", "v", null, "T", null, null, ClearFields.NONE)));
+        assertFalse(java.util.Arrays.equals(AssociatedData.of(5, "ab", "c", "v", null, "T", null, null, ClearFields.NONE),
+                AssociatedData.of(5, "a", "bc", "v", null, "T", null, null, ClearFields.NONE)));
     }
 
     private static final String EPOCH = "6f1c1b5e-0c53-4c0e-9a55-2d8a4f7f9a10";
@@ -433,9 +433,35 @@ class WireContractTest {
         NodeReply reply = new NodeReply("queue-1", true, false);
         assertEquals(reply, mapper.readValue(mapper.writeValueAsString(reply), NodeReply.class));
         ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH,
-                List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of()), new ObligationOutcomes.Attempt(UUID.randomUUID(),
-                        List.of(new ObligationOutcomes.Failure("o2", UUID.randomUUID(), true, "expired")))));
+                List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of(), null), new ObligationOutcomes.Attempt(UUID.randomUUID(),
+                        List.of(new ObligationOutcomes.Failure("o2", UUID.randomUUID(), true, "expired", null)), null)));
         assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
+    }
+
+    @Test
+    void roundTripOfCrossingRefusalsListsAndReleases() throws Exception {
+        CrossingChange end = new CrossingChange("o1", List.of("t1", "t2"), null, CrossingChange.Reason.END);
+        CrossingChange listed = new CrossingChange("o2", null, "c1", CrossingChange.Reason.LISTED);
+        CrossingChange.Refusal refusal = CrossingChange.Refusal.of(List.of(end, listed));
+        String json = mapper.writeValueAsString(refusal);
+        assertTrue(json.contains("\"error\":\"CROSSING_CHANGE\""), json);
+        assertTrue(json.contains("\"reason\":\"end\"") && json.contains("\"reason\":\"listed\""), json);
+        assertEquals(refusal, mapper.readValue(json, CrossingChange.Refusal.class));
+        assertEquals(List.of(), mapper.readValue("{\"refusedObligationId\":\"o3\",\"reason\":\"serving\"}", CrossingChange.class).refusingObligationIds());
+
+        ApplyAnswer.Listing listing = new ApplyAnswer.Listing("o1", List.of(new ApplyAnswer.ListedAttempt(UUID.randomUUID(), List.of("t1", "t2"))));
+        ApplyAnswer answer = new ApplyAnswer(List.of(listing));
+        assertEquals(answer, mapper.readValue(mapper.writeValueAsString(answer), ApplyAnswer.class));
+        assertEquals(new ApplyAnswer(null), mapper.readValue("{}", ApplyAnswer.class));
+
+        ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.GREEN, "r", EPOCH, List.of(
+                new ObligationOutcomes.Attempt(UUID.randomUUID(), null, List.of(listing)),
+                new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of(new ObligationOutcomes.Failure("o1", UUID.randomUUID(), true,
+                        CrossingChange.Refusal.ERROR, end)), null)));
+        assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
+
+        Release release = new Release(ClusterName.BLUE, "r", EPOCH, List.of("o1", "o2"));
+        assertEquals(release, mapper.readValue(mapper.writeValueAsString(release), Release.class));
     }
 
     @Test

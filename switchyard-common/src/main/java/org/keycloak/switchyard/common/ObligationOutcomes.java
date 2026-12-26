@@ -25,12 +25,14 @@ public record ObligationOutcomes(ClusterName source, String realm, String record
      *
      * @param attemptId the attempt the source reserved for the batch
      * @param failures the items that did not apply, empty when the batch is confirmed
+     * @param listed the target's listed attempts per applied item, from its answer (R-APL-42)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Attempt(UUID attemptId, List<Failure> failures) {
+    public record Attempt(UUID attemptId, List<Failure> failures, List<ApplyAnswer.Listing> listed) {
 
         public Attempt {
             failures = failures == null ? List.of() : List.copyOf(failures);
+            listed = listed == null ? List.of() : List.copyOf(listed);
         }
 
         @JsonIgnore
@@ -46,8 +48,9 @@ public record ObligationOutcomes(ClusterName source, String realm, String record
      * @param groupId the group that recorded the item
      * @param retry whether sending the group again can succeed; otherwise it becomes a dead letter
      * @param reason a short code for the reason
+     * @param crossing the refused update and what refuses it, when the target answered {@code CROSSING_CHANGE}
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Failure(String obligationId, UUID groupId, boolean retry, String reason) {
+    public record Failure(String obligationId, UUID groupId, boolean retry, String reason, CrossingChange crossing) {
     }
 }

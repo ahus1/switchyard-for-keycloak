@@ -184,7 +184,7 @@ public final class OutcomeCallbacks {
         private int post(AttemptKey first, List<AttemptOutcome> taken) throws InterruptedException {
             try {
                 List<ObligationOutcomes.Attempt> attempts = taken.stream()
-                        .map(outcome -> new ObligationOutcomes.Attempt(outcome.attempt().attemptId(), outcome.failures()))
+                        .map(outcome -> new ObligationOutcomes.Attempt(outcome.attempt().attemptId(), outcome.failures(), null))
                         .toList();
                 byte[] body = mapper.writeValueAsBytes(new ObligationOutcomes(source, first.realm(), first.recordingEpoch(), attempts));
                 String realm = URLEncoder.encode(first.realm(), StandardCharsets.UTF_8).replace("+", "%20");

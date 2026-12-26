@@ -207,7 +207,7 @@ public final class OutcomeLedger {
             Tracked tracked = attempts.get(ref.attempt());
             if (tracked != null && tracked.unresolved.remove(ref.obligationId())) {
                 if (reason != null) {
-                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason));
+                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason, null));
                 }
                 touched.add(ref.attempt());
             }

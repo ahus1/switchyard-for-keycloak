@@ -140,7 +140,7 @@ public class OutcomeLedgerTest {
     }
 
     static Failure failure(String obligation, UUID group, String reason) {
-        return new Failure(obligation, group, false, reason);
+        return new Failure(obligation, group, false, reason, null);
     }
 
     @Test

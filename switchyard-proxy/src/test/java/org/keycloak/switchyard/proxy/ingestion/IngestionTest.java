@@ -230,7 +230,7 @@ class IngestionTest {
                 "{}",
                 valid.replace("\"BLUE\"", "\"OTHER\""),
                 valid.replace("\"BLUE\"", "null"),
-                valid.replace("\"schemaVersion\":4", "\"schemaVersion\":1"),
+                valid.replace("\"schemaVersion\":" + SwitchyardBatch.SCHEMA_VERSION, "\"schemaVersion\":1"),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\",", ""),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\"", "\"sourceVersion\":\"\""),
                 valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
