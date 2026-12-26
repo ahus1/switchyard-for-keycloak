@@ -63,6 +63,7 @@ Out of scope:
 | Extension cut endpoint (`/realms/master/switchyard/cut`, `/realms/master/switchyard/cut/{cut}`) | The controller | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The controller | Shared secret as a bearer token |
 | Extension outcome endpoint (`/realms/{realm}/switchyard/outcomes`) | The controller | Shared secret as a bearer token; the public listener answers `404` |
+| Extension release endpoint (`/realms/{realm}/switchyard/releases`) | With the direct route, the other cluster's nodes; with the proxy route, the controller | Shared secret as a bearer token; a release deletes only receipts of the other cluster's changes in the recording epoch it names |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Extension outbox endpoint (`/admin/realms/{realm}/switchyard/outbox`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Each cluster's outbox entries and receipts (`SWITCHYARD_OUTBOX`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_RECEIPT`) | The cluster's nodes | Database access; items that cannot be read again sealed under the encryption key |

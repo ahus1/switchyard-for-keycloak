@@ -166,7 +166,7 @@ class SourceCutIT {
         CompletableFuture<CutTaken> racing;
         try (EntityManager removal = node.createEntityManager()) {
             removal.getTransaction().begin();
-            assertEquals(1, DispatchStore.remove(removal, SOURCE, EPOCH, "realm", List.of("o-1")));
+            assertEquals(1, DispatchStore.remove(removal, SOURCE, EPOCH, "realm", List.of("o-1"), System.currentTimeMillis()));
             racing = CompletableFuture.supplyAsync(() -> inTransaction(em -> SourceCut.take(em, SOURCE, EPOCH, "after-removal", 1)));
             Thread.sleep(500);
             assertFalse(racing.isDone(), "the take waits for the removal's lock on the state");
@@ -175,7 +175,7 @@ class SourceCutIT {
         assertEquals(2L, racing.get(10, TimeUnit.SECONDS).members());
         assertEquals(Set.of("o-2", "o-3"), Set.copyOf(blockers("after-removal")), "listed by group, not by obligation");
 
-        assertEquals(1, (int) inTransaction(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-2"))));
+        assertEquals(1, (int) inTransaction(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-2"), System.currentTimeMillis())));
         CutPage page = inTransaction(em -> SourceCut.page(em, "after-removal", QUEUE, null, 10));
         assertFalse(page.open(), "a removal after the take invalidates the cut");
     }

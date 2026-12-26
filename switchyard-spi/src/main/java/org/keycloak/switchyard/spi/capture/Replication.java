@@ -2,6 +2,9 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
@@ -15,6 +18,7 @@ import org.keycloak.events.EventListenerProvider;
 import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureState;
@@ -22,11 +26,13 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.ReleaseStore;
 
 /**
  * The node's replication: the writer capture that records each protected transaction's obligations, the live dispatch of the proxy route after
  * the commit, and the delivery that sends what is due on either route, with the recovery of groups that a controller queue no longer settles
- * (C-3, R-SPI-10, R-SPI-101, R-SPI-102, R-SPI-107, R-SPI-118).
+ * (C-3, R-SPI-10, R-SPI-101, R-SPI-102, R-SPI-107, R-SPI-118), and the releases of retired obligations once per capture refresh interval
+ * (R-SPI-125).
  */
 public final class Replication implements AutoCloseable {
 
@@ -38,6 +44,7 @@ public final class Replication implements AutoCloseable {
     private final WriterCapture writer;
     private final GroupDispatch dispatch;
     private final QueueRecovery queue;
+    private final ScheduledExecutorService releasing;
     private volatile DirectDelivery delivery;
     private volatile Tracer tracer;
 
@@ -76,6 +83,57 @@ public final class Replication implements AutoCloseable {
                     }
                 }, Time::currentTimeMillis, point -> {
                 }, capture::initiating, dispatcher.obligations());
+        long sendTimeout = config.outboxSendTimeout().toMillis();
+        Releases releases = new Releases(source, capture::view, releaseStore(factory, source), (route, release) -> dispatcher.release(route, release,
+                sendTimeout), Time::currentTimeMillis, sendTimeout);
+        long interval = Math.max(1, config.captureRefreshInterval().toMillis());
+        this.releasing = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "switchyard-releases");
+            thread.setDaemon(true);
+            return thread;
+        });
+        releasing.scheduleWithFixedDelay(() -> {
+            try {
+                releases.run();
+            } catch (RuntimeException e) {
+                LOG.warnf("The releases of retired obligations failed, they go again in %d ms: %s", interval, e.toString());
+            }
+        }, interval, interval, TimeUnit.MILLISECONDS);
+    }
+
+    private static Releases.Store releaseStore(KeycloakSessionFactory factory, ClusterName source) {
+        return new Releases.Store() {
+            @Override
+            public List<String> dueRealms(String epoch, long now) {
+                return KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> ReleaseStore.dueRealms(em(session), source, epoch, now));
+            }
+
+            @Override
+            public Releases.Claimed claim(String epoch, String realmId, long now, long holdUntil, int limit) {
+                return KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> {
+                    RealmModel realm = session.realms().getRealm(realmId);
+                    if (realm == null) {
+                        ReleaseStore.dropRealm(em(session), source, epoch, realmId);
+                        return null;
+                    }
+                    return new Releases.Claimed(realm.getName(), ReleaseStore.claim(em(session), source, epoch, realmId, now, holdUntil, limit));
+                });
+            }
+
+            @Override
+            public void acknowledged(List<String> obligationIds) {
+                KeycloakModelUtils.runJobInTransaction(factory, session -> ReleaseStore.acknowledged(em(session), obligationIds));
+            }
+
+            @Override
+            public void failed(List<String> obligationIds, long dueAt) {
+                KeycloakModelUtils.runJobInTransaction(factory, session -> ReleaseStore.failed(em(session), obligationIds, dueAt));
+            }
+        };
+    }
+
+    private static EntityManager em(KeycloakSession session) {
+        return session.getProvider(JpaConnectionProvider.class).getEntityManager();
     }
 
     /** Starts the delivery and binds the writer capture's signals to it; {@code reportNow} asks for a node report soon. */
@@ -165,6 +223,7 @@ public final class Replication implements AutoCloseable {
         });
         writer.onProxyRecording(session -> {
         });
+        releasing.shutdownNow();
         DirectDelivery current = delivery;
         if (current != null) {
             current.close();

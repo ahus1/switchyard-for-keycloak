@@ -579,12 +579,12 @@ public final class DispatchStore {
         }
     }
 
-    /** Retires the groups that the attempt still holds, in stable order. */
-    public static Settled retired(EntityManager em, String attemptId, Collection<String> groupIds) {
+    /** Retires the groups that the attempt still holds, in stable order, with a release row for each obligation (R-SPI-125). */
+    public static Settled retired(EntityManager em, String attemptId, Collection<String> groupIds, long now) {
         int retired = 0;
         int confirmed = 0;
         for (String groupId : new TreeSet<>(groupIds)) {
-            int obligations = retiring(em, groupId, attemptId);
+            int obligations = retiring(em, groupId, attemptId, now);
             if (obligations >= 0) {
                 retired++;
                 confirmed += obligations;
@@ -655,18 +655,21 @@ public final class DispatchStore {
         return true;
     }
 
-    /** Retires a group confirmed for {@code attemptId}: its obligations, owner relations and dispatch row, all in the caller's transaction. */
-    public static boolean retire(EntityManager em, String groupId, String attemptId) {
-        return retiring(em, groupId, attemptId) >= 0;
+    /**
+     * Retires a group confirmed for {@code attemptId}: its obligations, owner relations and dispatch row, all in the caller's transaction, with a
+     * release row for each obligation (R-SPI-125).
+     */
+    public static boolean retire(EntityManager em, String groupId, String attemptId, long now) {
+        return retiring(em, groupId, attemptId, now) >= 0;
     }
 
     // the obligations of the retired group, or -1 when the attempt no longer holds it
-    private static int retiring(EntityManager em, String groupId, String attemptId) {
+    private static int retiring(EntityManager em, String groupId, String attemptId, long now) {
         SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
         if (row == null || !attemptId.equals(row.getAttemptId())) {
             return -1;
         }
-        return delete(em, row);
+        return delete(em, row, now);
     }
 
     /**
@@ -690,7 +693,7 @@ public final class DispatchStore {
             }
             Disposition failure = failures.get(groupId);
             if (failure == null) {
-                confirmed += delete(em, row);
+                confirmed += delete(em, row, now);
             } else if (!settleMarked(em, row, now)) {
                 // R-SPI-123: the failure settled everything the group still held
             } else if (failure.kind() == Disposition.Kind.DEAD_LETTER) {
@@ -738,9 +741,10 @@ public final class DispatchStore {
 
     /**
      * Removes the groups of the named obligations, or all dead letters if {@code obligationIds} is null, without a receipt: removal is not
-     * confirmation, so it invalidates every open cut of the source in the same transaction (D-359). Returns the number of obligations removed.
+     * confirmation, so it invalidates every open cut of the source in the same transaction (D-359), but it releases them as a retirement does
+     * (R-SPI-125). Returns the number of obligations removed.
      */
-    public static int remove(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds) {
+    public static int remove(EntityManager em, ClusterName source, String epoch, String realmId, Collection<String> obligationIds, long now) {
         List<String> groups = selected(em, source, epoch, realmId, obligationIds);
         if (groups.isEmpty()) {
             return 0;
@@ -754,7 +758,7 @@ public final class DispatchStore {
                 continue;
             }
             count += (int) size(em, groupId);
-            delete(em, row);
+            delete(em, row, now);
         }
         if (count > 0) {
             SourceCut.invalidateOpen(em, source);
@@ -871,7 +875,7 @@ public final class DispatchStore {
                 replaced.add(new Replaced(groupId, true, row.getAttemptId(), ids));
                 continue;
             }
-            settleObligations(em, obligations, true, now);
+            settleObligations(em, obligations, !row.isNoRelease(), releaseDue(row, now), now);
             if (size(em, groupId) == 0) {
                 em.remove(row);
             } else if (row.getState() == DispatchState.PARKED) {
@@ -1093,7 +1097,7 @@ public final class DispatchStore {
         if (marked.isEmpty()) {
             return true;
         }
-        settleObligations(em, marked, !row.isNoRelease(), now);
+        settleObligations(em, marked, !row.isNoRelease(), releaseDue(row, now), now);
         if (size(em, row.getGroupId()) == 0) {
             em.remove(row);
             em.flush();
@@ -1102,8 +1106,8 @@ public final class DispatchStore {
         return true;
     }
 
-    // deletes the obligations with their owner relations, inserting a release row for each if asked
-    private static void settleObligations(EntityManager em, List<SwitchyardObligationEntity> obligations, boolean release, long now) {
+    // deletes the obligations with their owner relations, inserting a release row for each, due at dueAt, if asked
+    private static void settleObligations(EntityManager em, List<SwitchyardObligationEntity> obligations, boolean release, long dueAt, long now) {
         Set<String> owners = new TreeSet<>();
         List<String> ids = obligations.stream().map(SwitchyardObligationEntity::getObligationId).toList();
         for (SwitchyardObligationEntity obligation : obligations) {
@@ -1115,7 +1119,7 @@ public final class DispatchStore {
                 row.setEpoch(obligation.getEpoch());
                 row.setRealmId(obligation.getRealmId());
                 row.setRetiredAt(now);
-                row.setDueAt(now);
+                row.setDueAt(dueAt);
                 em.persist(row);
             }
         }
@@ -1258,16 +1262,28 @@ public final class DispatchStore {
     }
 
     // returns the number of obligations deleted
-    private static int delete(EntityManager em, SwitchyardDispatchEntity row) {
-        List<Object[]> members = em.createQuery("SELECT b.obligationId, b.ownerKey, b.containerKey FROM SwitchyardObligationEntity b"
+    // retires the group with its obligations and owner relations, releasing the obligations unless the group never releases (D-387)
+    private static int delete(EntityManager em, SwitchyardDispatchEntity row, long now) {
+        List<Object[]> members = em.createQuery("SELECT b.obligationId, b.ownerKey, b.containerKey, b.realmId FROM SwitchyardObligationEntity b"
                 + " WHERE b.groupId = :group", Object[].class)
                 .setParameter("group", row.getGroupId())
                 .getResultList();
         Set<String> obligations = new TreeSet<>();
         Set<String> owners = new TreeSet<>();
+        long dueAt = releaseDue(row, now);
         for (Object[] member : members) {
             obligations.add((String) member[0]);
             owners.addAll(owners((String) member[1], (String) member[2]));
+            if (!row.isNoRelease()) {
+                SwitchyardReleaseEntity release = new SwitchyardReleaseEntity();
+                release.setObligationId((String) member[0]);
+                release.setSourceCluster(row.getSourceCluster());
+                release.setEpoch(row.getEpoch());
+                release.setRealmId((String) member[3]);
+                release.setRetiredAt(now);
+                release.setDueAt(dueAt);
+                em.persist(release);
+            }
         }
         if (!owners.isEmpty()) {
             em.createQuery("DELETE FROM SwitchyardOwnerEntity o WHERE o.ownerKey IN :owners AND o.obligationId IN :obligations")
@@ -1279,6 +1295,11 @@ public final class DispatchStore {
         em.remove(row);
         em.flush();
         return obligations.size();
+    }
+
+    // R-SPI-125: retiring drops the group's retry fence, so its release waits for it, as a copy of the attempt may still be applied until then
+    private static long releaseDue(SwitchyardDispatchEntity row, long now) {
+        return row.getRetryFence() == null ? now : Math.max(now, row.getRetryFence());
     }
 
     private static boolean isDue(SwitchyardDispatchEntity row, long now) {

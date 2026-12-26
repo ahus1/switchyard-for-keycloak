@@ -356,8 +356,8 @@ class DispatchStoreTest {
         String other = group(List.of(obligation("user:u1", null)), NOW + 10);
         Claim claim = claim(group).claim();
 
-        assertFalse(test(em -> DispatchStore.retire(em, group, UUID.randomUUID().toString())));
-        assertTrue(test(em -> DispatchStore.retire(em, group, claim.attemptId())));
+        assertFalse(test(em -> DispatchStore.retire(em, group, UUID.randomUUID().toString(), NOW)));
+        assertTrue(test(em -> DispatchStore.retire(em, group, claim.attemptId(), NOW)));
 
         inTransaction(em -> {
             assertNull(em.find(SwitchyardDispatchEntity.class, group));
@@ -380,7 +380,7 @@ class DispatchStoreTest {
             SwitchyardDispatchEntity seen = relay.find(SwitchyardDispatchEntity.class, group);
             assertEquals(read, seen.getVersion());
 
-            assertTrue(test(em -> DispatchStore.retire(em, group, claim.attemptId())), "the callback commits first");
+            assertTrue(test(em -> DispatchStore.retire(em, group, claim.attemptId(), NOW)), "the callback commits first");
 
             seen.setState(DispatchState.PENDING);
             assertThrows(OptimisticLockException.class, relay::flush);
@@ -570,7 +570,7 @@ class DispatchStoreTest {
         List<String> ids = obligations(group);
         Claim claim = claim(group).claim();
 
-        assertEquals(2, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of(ids.get(0)))));
+        assertEquals(2, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of(ids.get(0)), NOW)));
 
         assertStoreEmpty();
         long receipts = inTransaction(em -> em.createQuery("SELECT COUNT(r) FROM SwitchyardReceiptEntity r", Long.class).getSingleResult());
@@ -588,7 +588,7 @@ class DispatchStoreTest {
         assertEquals(1, count(em -> DispatchStore.requeue(em, SOURCE, EPOCH, "realm", null, NOW + 1)));
         Claim again = claim(dead, FENCE + 1).claim();
         count(settle(again, Map.of(dead, Disposition.deadLetter("refused")), FENCE + 1));
-        assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", null)));
+        assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", null, NOW)));
 
         inTransaction(em -> {
             assertNull(em.find(SwitchyardDispatchEntity.class, dead));
@@ -697,7 +697,7 @@ class DispatchStoreTest {
             assertEquals(FENCE + 1, row.getDueAt());
             return null;
         });
-        assertEquals(1, count(em -> DispatchStore.retired(em, first.attemptId(), List.of(group)).groups()), "the first attempt's late confirmation");
+        assertEquals(1, count(em -> DispatchStore.retired(em, first.attemptId(), List.of(group), NOW).groups()), "the first attempt's late confirmation");
         assertStoreEmpty();
     }
 

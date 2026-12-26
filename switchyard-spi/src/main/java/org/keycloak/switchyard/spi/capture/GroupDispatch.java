@@ -591,7 +591,7 @@ public final class GroupDispatch {
                 });
             }
             DispatchStore.Settled settled = transactions.call(em -> {
-                DispatchStore.Settled retired = applied.isEmpty() ? DispatchStore.Settled.NONE : DispatchStore.retired(em, attemptId, applied);
+                DispatchStore.Settled retired = applied.isEmpty() ? DispatchStore.Settled.NONE : DispatchStore.retired(em, attemptId, applied, now);
                 int deadLettered = 0;
                 for (Map.Entry<String, List<String>> accepted : queued.entrySet()) {
                     DispatchStore.queued(em, attemptId, accepted.getValue(), accepted.getKey());
@@ -655,7 +655,7 @@ public final class GroupDispatch {
             DispatchStore.Settled[] retired = {DispatchStore.Settled.NONE};
             boolean locked = guarded.run(realmId, users(parts), sessions(parts), now + budget.lockMillis(), snapshots -> retired[0] = transactions.call(em -> {
                 DispatchStore.storeListings(em, settings.source(), epoch, realmId, listed);
-                return DispatchStore.retired(em, claim.attemptId(), groups);
+                return DispatchStore.retired(em, claim.attemptId(), groups, now);
             }));
             return locked ? retired[0] : null;
         }

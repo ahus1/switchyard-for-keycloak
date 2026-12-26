@@ -8,6 +8,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import jakarta.persistence.EntityManager;
+import org.keycloak.common.util.Time;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxEntryView;
@@ -46,6 +47,6 @@ public final class StoreOutboxAdministration implements OutboxAdministration {
 
     @Override
     public int remove(KeycloakSession session, String realmId, Collection<String> ids) {
-        return DispatchStore.remove(entityManager.apply(session), source, epoch.get(), realmId, ids);
+        return DispatchStore.remove(entityManager.apply(session), source, epoch.get(), realmId, ids, Time.currentTimeMillis());
     }
 }

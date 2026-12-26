@@ -30,6 +30,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
+import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireCodes;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -49,6 +50,8 @@ public final class Dispatcher {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final Duration DIRECT_APPLY_FENCE_MARGIN = Duration.ofSeconds(5);
     private static final String APPLY_PATH = "/switchyard/apply";
+    private static final String RELEASES_PATH = "/switchyard/releases";
+    static final String PROXY_RELEASES_PATH = "/q/switchyard/releases";
 
     private final SwitchyardConfig config;
     private final Guard guard;
@@ -255,6 +258,55 @@ public final class Dispatcher {
         }
     }
 
+    /**
+     * Sends a release of retired obligations by the route of the batches, to the other cluster or through the controller, and waits at most
+     * {@code timeoutMillis}; returns null once the other cluster's extension acknowledged it, or why it did not, and never throws (R-SPI-125,
+     * D-391). On the direct route nothing goes while the other cluster is not ready (R-SPI-126).
+     */
+    public String release(CaptureRoute route, Release release, long timeoutMillis) {
+        boolean direct = route == CaptureRoute.DIRECT;
+        if (direct && !peer.ready()) {
+            return "the other cluster is not ready";
+        }
+        URI destination = direct ? destination(release.realm(), RELEASES_PATH) : URI.create(config.controllerUrl().toString().replaceAll("/+$", "")
+                + PROXY_RELEASES_PATH);
+        if (destination == null) {
+            return "the other cluster's peer-url is not configured";
+        }
+        byte[] body;
+        try {
+            body = MAPPER.writeValueAsBytes(release);
+        } catch (IOException e) {
+            return "the release cannot be serialized: " + e.getMessage();
+        }
+        Duration timeout = Duration.ofMillis(Math.max(1, timeoutMillis));
+        CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request(destination, body, timeout, null, null, null),
+                HttpResponse.BodyHandlers.ofString());
+        try {
+            HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            boolean switchyard = response.headers().firstValue(WireHeaders.SWITCHYARD_VERSION).isPresent();
+            reached(direct, switchyard);
+            if (switchyard && response.statusCode() / 100 == 2) {
+                return null;
+            }
+            String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+            return destinationName(direct) + " responded " + response.statusCode() + (switchyard ? "" : " without Switchyard's answer") + refusal;
+        } catch (TimeoutException e) {
+            exchange.cancel(true);
+            reached(direct, false);
+            return NO_ANSWER + timeout;
+        } catch (ExecutionException e) {
+            reached(direct, false);
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            return timedOut(cause) ? NO_ANSWER + timeout
+                    : cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage());
+        } catch (InterruptedException e) {
+            exchange.cancel(true);
+            Thread.currentThread().interrupt();
+            return "interrupted";
+        }
+    }
+
     /** Whether the proxy answered the last call of this node, a send, a relayed batch or a node report (R-SPI-80). */
     boolean proxyReachable() {
         return proxyReachable;
@@ -345,14 +397,15 @@ public final class Dispatcher {
     }
 
     private URI destination(String realm, boolean direct) {
-        if (!direct) {
-            return config.eventsUrl();
-        }
+        return direct ? destination(realm, APPLY_PATH) : config.eventsUrl();
+    }
+
+    private URI destination(String realm, String path) {
         if (config.peerUrl() == null) {
             return null;
         }
         String encodedRealm = URLEncoder.encode(realm, StandardCharsets.UTF_8).replace("+", "%20");
-        return URI.create(config.peerUrl().toString().replaceAll("/+$", "") + "/realms/" + encodedRealm + APPLY_PATH);
+        return URI.create(config.peerUrl().toString().replaceAll("/+$", "") + "/realms/" + encodedRealm + path);
     }
 
     private static boolean timedOut(Throwable cause) {
