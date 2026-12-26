@@ -27,8 +27,9 @@ import org.keycloak.switchyard.proxy.queue.OutcomeLedger;
 
 /**
  * The entry of a cutover or rollback (R-PRX-156, R-PRX-162, D-377): refuses on unacknowledged negative outcomes and on a backlog above the limit,
- * takes a fixed cut on both sources in parallel and walks each with {@link SourceCutCheck} against the current incarnation of its pinned queue until
- * it is clear, all within one monotonic deadline that a retake does not restart. A cut that the source invalidates is taken again, and the cuts of a
+ * takes a fixed cut on both sources in parallel and walks each with {@link SourceCutCheck} until it is clear: the serving cluster's against the
+ * current incarnation of its pinned queue, the other's without, so only what was applied or superseded clears an update of the cluster that is
+ * not serving, and a parked group never does (R-APL-41); all within one monotonic deadline that a retake does not restart. A cut that the source invalidates is taken again, and the cuts of a
  * refused entry are invalidated. With {@code force} the limit and the wait for blockers are skipped, and the blockers left in the cuts are logged; the
  * epoch, the sources' answers and negative outcomes are never skipped (R-PRX-154, R-DLV-32). The cuts are taken after the sources acknowledged the
  * handover from the direct route, so they also hold the work that the direct route committed before (R-CAP-11).
@@ -90,7 +91,7 @@ public final class SwitchEntry {
         REPLACED
     }
 
-    /** A cut held by an entry, checked against the queue incarnation. */
+    /** A cut held by an entry, checked against the queue incarnation, or {@code null} for the cluster that is not serving. */
     public record Cut(String cutId, String incarnation) {
     }
 
@@ -183,14 +184,15 @@ public final class SwitchEntry {
     /**
      * Enters a switch for the epoch, once the sources acknowledged the handover from the direct route.
      *
-     * @param reported the outstanding obligations that the nodes of each source reported, if known
+     * @param reported   the outstanding obligations that the nodes of each source reported, if known
+     * @param notServing the cluster that is not serving, the switch's destination, whose cut its target queue does not clear
      */
-    public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, boolean force) {
-        return enter(epoch, reported, force, nanoTime.getAsLong() + budget.toNanos());
+    public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, ClusterName notServing, boolean force) {
+        return enter(epoch, reported, notServing, force, nanoTime.getAsLong() + budget.toNanos());
     }
 
     /** As above, within the deadline of an entry step that began earlier, by {@link System#nanoTime()}, so the handover and the cuts share one deadline. */
-    public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, boolean force, long deadline) {
+    public CompletionStage<Entry> enter(String epoch, Map<ClusterName, Long> reported, ClusterName notServing, boolean force, long deadline) {
         for (ClusterName source : ClusterName.values()) {
             int negative = queues.negativePending(source);
             if (negative > 0) {
@@ -208,7 +210,7 @@ public final class SwitchEntry {
         AtomicBoolean abandoned = new AtomicBoolean();
         Map<ClusterName, CompletableFuture<Side>> sides = new EnumMap<>(ClusterName.class);
         for (ClusterName source : ClusterName.values()) {
-            sides.put(source, take(source, epoch, force, deadline, abandoned).toCompletableFuture());
+            sides.put(source, take(source, epoch, force, source != notServing, deadline, abandoned).toCompletableFuture());
         }
         return CompletableFuture.allOf(sides.values().toArray(CompletableFuture[]::new)).thenCompose(done -> {
             Map<ClusterName, Cut> cuts = new EnumMap<>(ClusterName.class);
@@ -263,7 +265,8 @@ public final class SwitchEntry {
         }
         Entry refused = null;
         for (Map.Entry<ClusterName, Cut> cut : entry.cuts().entrySet()) {
-            if (!cut.getValue().incarnation().equals(queues.queueId(cut.getKey().peer()))) {
+            String incarnation = cut.getValue().incarnation();
+            if (incarnation != null && !incarnation.equals(queues.queueId(cut.getKey().peer()))) {
                 refused = Entry.refused(Refusal.REPLACED, cut.getKey(), null, null, null, null);
                 break;
             }
@@ -301,7 +304,7 @@ public final class SwitchEntry {
         return CompletableFuture.allOf(closes.toArray(CompletableFuture[]::new));
     }
 
-    private CompletionStage<Side> take(ClusterName source, String epoch, boolean force, long deadline, AtomicBoolean abandoned) {
+    private CompletionStage<Side> take(ClusterName source, String epoch, boolean force, boolean pinned, long deadline, AtomicBoolean abandoned) {
         if (abandoned.get()) {
             return CompletableFuture.completedFuture(new Side(source, null, null, null));
         }
@@ -314,7 +317,7 @@ public final class SwitchEntry {
         return take.handle((taken, failure) -> {
             if (failure != null || taken == null) {
                 return again(source, null, deadline, abandoned, Entry.refused(Refusal.UNAVAILABLE, source, null, null, null, String.valueOf(failure)),
-                        () -> take(source, epoch, force, deadline, abandoned));
+                        () -> take(source, epoch, force, pinned, deadline, abandoned));
             }
             if (!taken.taken()) {
                 Entry refused = taken.refusal() == CutTaken.Refusal.BACKLOG
@@ -323,44 +326,48 @@ public final class SwitchEntry {
                 abandoned.set(true);
                 return CompletableFuture.completedFuture(new Side(source, null, refused, null));
             }
-            return walk(source, epoch, taken.cutId(), force, deadline, abandoned);
+            return walk(source, epoch, taken.cutId(), force, pinned, deadline, abandoned);
         }).thenCompose(stage -> stage);
     }
 
-    private CompletionStage<Side> walk(ClusterName source, String epoch, String cutId, boolean force, long deadline, AtomicBoolean abandoned) {
+    /**
+     * Walks the cut against the source's pinned queue; the cut of the cluster that is not serving is {@code pinned = false}: read without an
+     * incarnation and without matching attempts in flight, so only what its target applied or what was superseded clears it (R-PRX-156).
+     */
+    private CompletionStage<Side> walk(ClusterName source, String epoch, String cutId, boolean force, boolean pinned, long deadline, AtomicBoolean abandoned) {
         if (abandoned.get()) {
             return CompletableFuture.completedFuture(new Side(source, new Cut(cutId, null), null, null));
         }
-        String incarnation = queues.queueId(source.peer());
+        String incarnation = pinned ? queues.queueId(source.peer()) : null;
         Cut cut = new Cut(cutId, incarnation);
         SourceCutCheck.Pages pages = after -> bounded(sources.page(source, cutId, incarnation, after), deadline);
-        SourceCutCheck.Admissions admissions = queues::admitted;
+        SourceCutCheck.Admissions admissions = pinned ? queues::admitted : (cluster, realmId, attemptEpoch, attemptId, obligationId) -> false;
         if (force) {
-            return forced(source, epoch, cut, pages, admissions, deadline, abandoned);
+            return forced(source, epoch, cut, pages, admissions, pinned, deadline, abandoned);
         }
         return SourceCutCheck.walk(source, epoch, pages, admissions, MAX_PAGES).thenCompose(result -> switch (result.outcome()) {
             case CLEAR -> CompletableFuture.completedFuture(new Side(source, cut, null, null));
-            case INVALID -> take(source, epoch, false, deadline, abandoned);
+            case INVALID -> take(source, epoch, false, pinned, deadline, abandoned);
             case BLOCKED -> again(source, cut, deadline, abandoned, Entry.refused(Refusal.BLOCKED, source, null, null, result.blocker(), null),
-                    () -> walk(source, epoch, cutId, false, deadline, abandoned));
+                    () -> walk(source, epoch, cutId, false, pinned, deadline, abandoned));
             case INCOMPLETE -> again(source, cut, deadline, abandoned, Entry.refused(Refusal.INCOMPLETE, source, null, null, null, null),
-                    () -> walk(source, epoch, cutId, false, deadline, abandoned));
+                    () -> walk(source, epoch, cutId, false, pinned, deadline, abandoned));
             case UNAVAILABLE -> again(source, cut, deadline, abandoned, Entry.refused(Refusal.UNAVAILABLE, source, null, null, null, result.reason()),
-                    () -> walk(source, epoch, cutId, false, deadline, abandoned));
+                    () -> walk(source, epoch, cutId, false, pinned, deadline, abandoned));
         });
     }
 
     /** Walks the whole cut once and keeps its blockers instead of waiting for them; an invalid cut is taken again and a failed read retried. */
     private CompletionStage<Side> forced(ClusterName source, String epoch, Cut cut, SourceCutCheck.Pages pages, SourceCutCheck.Admissions admissions,
-            long deadline, AtomicBoolean abandoned) {
+            boolean pinned, long deadline, AtomicBoolean abandoned) {
         List<Blocker> kept = new ArrayList<>();
         long[] omitted = {0};
         return collect(source, epoch, pages, admissions, null, MAX_PAGES, kept, omitted).thenCompose(outcome -> switch (outcome) {
             case CLEAR -> CompletableFuture.completedFuture(new Side(source, cut, null, new Forced(kept, omitted[0])));
             case INCOMPLETE -> CompletableFuture.completedFuture(new Side(source, cut, null, new Forced(kept, -1)));
-            case INVALID -> take(source, epoch, true, deadline, abandoned);
+            case INVALID -> take(source, epoch, true, pinned, deadline, abandoned);
             default -> again(source, cut, deadline, abandoned, Entry.refused(Refusal.UNAVAILABLE, source, null, null, null, "the cut cannot be read"),
-                    () -> walk(source, epoch, cut.cutId(), true, deadline, abandoned));
+                    () -> walk(source, epoch, cut.cutId(), true, pinned, deadline, abandoned));
         });
     }
 

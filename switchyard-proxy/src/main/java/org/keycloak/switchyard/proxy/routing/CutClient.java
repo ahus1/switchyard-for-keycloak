@@ -54,7 +54,10 @@ public final class CutClient implements SwitchEntry.Sources, AutoCloseable {
 
     @Override
     public CompletionStage<CutPage> page(ClusterName source, String cutId, String incarnation, String after) {
-        HttpRequest<Buffer> request = request(client.getAbs(url(source, "/" + encode(cutId))).addQueryParam("incarnation", incarnation));
+        HttpRequest<Buffer> request = request(client.getAbs(url(source, "/" + encode(cutId))));
+        if (incarnation != null) {
+            request.addQueryParam("incarnation", incarnation);
+        }
         if (after != null) {
             request.addQueryParam("after", after);
         }

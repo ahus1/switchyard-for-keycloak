@@ -8,6 +8,7 @@ import java.util.Map;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.TypedQuery;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CutPage;
@@ -26,8 +27,9 @@ import org.switchyardforkeycloak.spi.store.SwitchyardStateEntity;
  */
 public final class SourceCut {
 
+    // a parked group is neither applied nor accepted by a queue, so it blocks too (R-PRX-156, R-SPI-122)
     private static final List<DispatchState> BLOCKING = List.of(DispatchState.PENDING, DispatchState.RESERVED, DispatchState.IN_FLIGHT,
-            DispatchState.DEAD_LETTER);
+            DispatchState.DEAD_LETTER, DispatchState.PARKED);
 
     private SourceCut() {
     }
@@ -92,7 +94,8 @@ public final class SourceCut {
 
     /**
      * The blockers of the cut in up to {@code limit} groups after group ID {@code after}: members whose obligation still exists and whose group
-     * is not accepted by queue {@code incarnation}. Dead letters, other queues and attempts in flight all block; the controller may match an
+     * is not accepted by queue {@code incarnation}, or without an incarnation not accepted by any queue, as for the cluster that is not serving.
+     * Dead letters, parked groups, other queues and attempts in flight all block; the controller may match an
      * attempt in flight against its own admissions, never anything else. It reads the source's blocking groups of the epoch first, through
      * their index, and only then their members, so a check without a blocker never reads the cut's members (D-377); a blocking group that
      * holds no member, as a later commit wrote it, still counts against the limit, and a page may carry no blocker yet continue.
@@ -102,18 +105,21 @@ public final class SourceCut {
         if (taken == null) {
             return new CutPage(false, List.of(), null);
         }
-        List<Object[]> groups = em.createQuery("SELECT d.groupId, d.state, d.attemptId, d.incarnation, d.reason FROM SwitchyardDispatchEntity d"
+        TypedQuery<Object[]> query = em.createQuery("SELECT d.groupId, d.state, d.attemptId, d.incarnation, d.reason FROM SwitchyardDispatchEntity d"
                 + " WHERE d.sourceCluster = :source AND d.epoch = :epoch AND d.groupId > :after"
-                + " AND (d.state IN :blocking OR d.state = :queued AND (d.incarnation IS NULL OR d.incarnation <> :incarnation))"
+                + " AND (d.state IN :blocking OR d.state = :queued"
+                + (incarnation == null ? ")" : " AND (d.incarnation IS NULL OR d.incarnation <> :incarnation))")
                 + " ORDER BY d.groupId", Object[].class)
                 .setParameter("source", taken.getSourceCluster())
                 .setParameter("epoch", taken.getEpoch())
                 .setParameter("after", after == null ? "" : after)
                 .setParameter("blocking", BLOCKING)
                 .setParameter("queued", DispatchState.QUEUED)
-                .setParameter("incarnation", incarnation == null ? "" : incarnation)
-                .setMaxResults(limit + 1)
-                .getResultList();
+                .setMaxResults(limit + 1);
+        if (incarnation != null) {
+            query.setParameter("incarnation", incarnation);
+        }
+        List<Object[]> groups = query.getResultList();
         List<Object[]> read = groups.subList(0, Math.min(limit, groups.size()));
         Map<String, Object[]> byGroup = new HashMap<>();
         read.forEach(row -> byGroup.put((String) row[0], row));

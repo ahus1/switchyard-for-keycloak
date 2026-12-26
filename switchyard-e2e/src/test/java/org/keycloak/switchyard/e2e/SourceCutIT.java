@@ -207,6 +207,10 @@ class SourceCutIT {
             long checkedNone = millis(checking);
             assertEquals(count, cut.members());
             assertTrue(none.open() && none.blockers().isEmpty());
+            checking = System.nanoTime();
+            CutPage notServing = inTransaction(em -> SourceCut.page(em, clear, null, null, 1));
+            long checkedNotServing = millis(checking);
+            assertEquals(1, notServing.blockers().size(), "R-PRX-156: without an incarnation, a group the queue accepted still blocks");
 
             sql("UPDATE SWITCHYARD_DISPATCH SET STATE = 'PENDING', INCARNATION = NULL WHERE GROUP_ID = (SELECT MAX(OBLIGATION_ID) FROM SWITCHYARD_OUTBOX)");
             String late = "late-" + count;
@@ -223,8 +227,9 @@ class SourceCutIT {
                 passes++;
             }
             LOG.info("EVIDENCE cut of {} outstanding obligations on PostgreSQL: refused count above the limit {} ms, take {} ms,"
-                    + " first-blocker query without a blocker {} ms, with one late blocker {} ms; cleanup of both cuts {} ms in {} passes of 10000 members",
-                    count, counted, took, checkedNone, checkedLate, millis(cleaning), passes + 1);
+                    + " first-blocker query without a blocker {} ms, with one late blocker {} ms, for the cluster that is not serving {} ms;"
+                    + " cleanup of both cuts {} ms in {} passes of 10000 members",
+                    count, counted, took, checkedNone, checkedLate, checkedNotServing, millis(cleaning), passes + 1);
         }
     }
 

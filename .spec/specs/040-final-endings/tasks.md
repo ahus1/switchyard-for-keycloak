@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-465.
+Next: T-466.
 
 ## Phase A: contracts and schema
 
@@ -89,10 +89,11 @@ Next: T-465.
   Prerequisites: T-458, T-463.
   Outcome: the controller's queue drops, supersedes and echoes nothing and refuses nothing behind the spill; the ingest answers `queued` only; `ItemKind`, `BehindSpillTest`, `StatusCode.BEHIND_SPILL`, the status fields `droppedItems`, `echoedLogouts`, `behindSpill` and `behindSpillItems`, the counters of dropped items and of the items behind the spill, and the outcomes `refused` and `superseded` are gone; `InMemoryEventStoreTest` shows that a logout or deletion drops and echoes nothing, `IngestionTest` that a snapshot behind the spill and a batch behind a queued deletion are `queued`; `EventStoreEquivalenceTest` accepts one difference; `SpillIT` no longer waits for `behindSpill`; the dashboard's and the rules file's panels and alerts for the removed counters go in T-466; proxy verify 3m11s.
 
-- [ ] **T-465 Wait at the entry for the updates of the cluster that is not serving.**
+- [x] **T-465 Wait at the entry for the updates of the cluster that is not serving.**
   `SwitchEntry` reads that cluster's cut without its incarnation and without matching in-flight attempts (restated `R-PRX-156`).
   Done when: `SwitchEntryTest` and `SourceCutIT` cover both clusters and the proxy verify passes.
   Prerequisites: T-456.
+  Outcome: the switch's destination is the cluster that is not serving; its cut is read without an incarnation and with no admissions, and a replaced queue does not refuse it; the cut route accepts a page without an incarnation; a `PARKED` group now blocks every cut, which T-461 had missed; `SourceCutIT` times the page without an incarnation (3-5 ms at 10,000 and 100,000 members on PostgreSQL); proxy verify 209 s.
 
 - [ ] **T-466 Show parked groups, receipts and refusals.**
   `R-STA-49` in the status and its page from the node reports; `R-MET-36` in the extension; the rules file and dashboard (`R-MET-25`, `R-MET-26`) without the items behind the spill and with the new gauges and the warning on `reason="serving"`.
