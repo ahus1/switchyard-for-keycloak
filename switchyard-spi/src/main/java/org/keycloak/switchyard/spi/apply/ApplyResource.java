@@ -49,12 +49,15 @@ import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
 import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
@@ -72,6 +75,7 @@ import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.Cycles;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.KeyStripes;
 import org.keycloak.switchyard.spi.store.SourceCut;
 import org.keycloak.switchyard.spi.store.StateStore;
 
@@ -87,6 +91,7 @@ final class ApplyResource implements RealmResourceProvider {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final RateLimit FAILED_AUTHENTICATIONS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     private static final RateLimit LATE_APPLIES = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    private static final RateLimit CROSSINGS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     // its lock waits are not the capture's, so it counts none (R-MET-7)
     private static final Guard FENCE = new Guard();
 
@@ -467,8 +472,12 @@ final class ApplyResource implements RealmResourceProvider {
             ran[0] = true;
             applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
             Applying.mark(applying);
-            Set<Integer> skip = admission.admit(applying.getProvider(JpaConnectionProvider.class).getEntityManager(), applyingRealm.getId(), batch);
-            BatchApplier applier = new BatchApplier(applying, applyingRealm, config.orElseThrow().cluster(), batch.sourceVersion(), metrics());
+            EntityManager em = applying.getProvider(JpaConnectionProvider.class).getEntityManager();
+            lockKeys(em, items);
+            ClusterName local = config.orElseThrow().cluster();
+            Set<Integer> skip = admission.admit(em, applyingRealm.getId(), batch,
+                    positions -> CrossingRefusals.check(em, local, applyingRealm.getId(), batch, sealed, items, positions));
+            BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
             for (int i = 0; i < items.size(); i++) {
                 if (skip.contains(i)) {
                     continue;
@@ -492,6 +501,12 @@ final class ApplyResource implements RealmResourceProvider {
             }
         } catch (TooLate e) {
             return tooLate(batch, realm, applyBy);
+        } catch (CrossingRefusals.Refused e) {
+            if (CROSSINGS.allow("crossing")) {
+                LOG.infof("Refused batch %s from %s for realm %s, as %d of its updates cross changes of this cluster that are not confirmed yet;"
+                        + " the source settles or sends them again", batch.batchId(), batch.sourceCluster(), realm.getName(), e.changes().size());
+            }
+            return json(409, CrossingChange.Refusal.of(e.changes()));
         } catch (ReceiptGate.NotActive e) {
             LOG.warnf("Refused, for a retry, batch %s from %s for realm %s in epoch %s: %s",
                     batch.batchId(), batch.sourceCluster(), realm.getName(), batch.recordingEpoch(), e.getMessage());
@@ -511,6 +526,24 @@ final class ApplyResource implements RealmResourceProvider {
             return error(422, WireCodes.NOT_APPLICABLE, null, "the realm " + realm.getName() + " no longer exists");
         }
         return Response.noContent().build();
+    }
+
+    // D-390: without waiting, as the guard holds rows, so a local writer that holds a stripe makes the guard retry
+    private static void lockKeys(EntityManager em, List<SwitchyardPayload> items) {
+        List<String> keys = new ArrayList<>();
+        for (SwitchyardPayload item : items) {
+            switch (item) {
+                case SingleUsePut put -> keys.add(put.key());
+                case SingleUseRemove remove -> keys.add(remove.key());
+                default -> {
+                }
+            }
+        }
+        try {
+            KeyStripes.lock(em, keys, false);
+        } catch (KeyStripes.Busy e) {
+            throw new Guard.LockFailed(e.getCause());
+        }
     }
 
     private static Set<String> users(List<SwitchyardPayload> items) {

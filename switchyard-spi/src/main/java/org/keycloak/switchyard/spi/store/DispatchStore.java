@@ -729,18 +729,52 @@ public final class DispatchStore {
      * The counts of the obligations of {@code source} and {@code epoch}, exact: those still to settle, in any state but a dead letter, and the
      * dead letters, with the creation time of the oldest of either and of the oldest still to settle (R-PRE-21).
      */
+
+    /** An obligation of the cluster's own outbox that an owner key of an incoming update finds (R-APL-40, R-APL-41). */
+    public record OwnObligation(String ownerKey, String obligationId, String kind, String sealedItem, boolean deadLetter) {
+    }
+
     /**
-     * The sealed items of the source's entries of one kind and owner in every epoch, which the outbox keeps until the other cluster confirms
-     * them or an administrator removes their dead letters.
+     * The cluster's own obligations of {@code kinds} in {@code epoch} that any of {@code ownerKeys} owns, in any state, with whether their group
+     * is a dead letter, in one join per batch (D-388). An obligation appears once per matching owner key.
      */
-    public static List<String> sealedItems(EntityManager em, ClusterName source, String realmId, String kind, String ownerKey) {
-        return em.createQuery("SELECT b.sealedItem FROM SwitchyardOwnerEntity o, SwitchyardObligationEntity b WHERE o.ownerKey = :owner"
-                + " AND b.obligationId = o.obligationId AND b.ownerKey = :owner AND b.kind = :kind AND b.sourceCluster = :source AND b.realmId = :realm", String.class)
-                .setParameter("owner", ownerKey)
-                .setParameter("kind", kind)
+    public static List<OwnObligation> ownObligations(EntityManager em, ClusterName source, String epoch, Collection<String> ownerKeys,
+            Collection<String> kinds) {
+        if (ownerKeys.isEmpty() || kinds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("SELECT o.ownerKey, b.obligationId, b.kind, b.sealedItem, d.state FROM SwitchyardOwnerEntity o,"
+                        + " SwitchyardObligationEntity b, SwitchyardDispatchEntity d WHERE o.ownerKey IN :owners AND b.obligationId = o.obligationId"
+                        + " AND b.sourceCluster = :source AND b.epoch = :epoch AND b.kind IN :kinds AND d.groupId = b.groupId", Object[].class)
+                .setParameter("owners", new TreeSet<>(ownerKeys))
                 .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("kinds", new TreeSet<>(kinds))
+                .getResultList().stream()
+                .map(row -> new OwnObligation((String) row[0], (String) row[1], (String) row[2], (String) row[3], row[4] == DispatchState.DEAD_LETTER))
+                .toList();
+    }
+
+    /**
+     * The obligations among {@code obligationIds} of the other cluster's attempt {@code attemptId} that a confirmation of this cluster's items
+     * listed, each with the confirmed item that lists it (R-APL-43).
+     */
+    public static Map<String, String> listedAttempts(EntityManager em, ClusterName holder, String epoch, String realmId, String attemptId,
+            Collection<String> obligationIds) {
+        if (attemptId == null || obligationIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> listed = new TreeMap<>();
+        em.createQuery("SELECT l.obligationId, l.confirmedObligationId FROM SwitchyardListedAttemptEntity l WHERE l.epoch = :epoch"
+                        + " AND l.realmId = :realm AND l.attemptId = :attempt AND l.obligationId IN :ids AND l.sourceCluster = :holder", Object[].class)
+                .setParameter("epoch", epoch)
                 .setParameter("realm", realmId)
-                .getResultList();
+                .setParameter("attempt", attemptId)
+                .setParameter("ids", new TreeSet<>(obligationIds))
+                .setParameter("holder", holder)
+                .getResultList()
+                .forEach(row -> listed.putIfAbsent((String) row[0], (String) row[1]));
+        return listed;
     }
 
     public static OutboxSummary summary(EntityManager em, ClusterName source, String epoch) {

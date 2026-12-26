@@ -96,6 +96,25 @@ final class SingleUseWrites {
         record(session, writer, id + SingleUseKeys.REVOKED_SUFFIX, wireKey -> new TokenRevoke(id, expiry(lifespanSeconds)));
     }
 
+    /**
+     * Locks the stripe of a record's key before Keycloak writes it, for the keys that {@link #record} records; a revocation is neither an update
+     * nor an end, so it takes no stripe (D-390).
+     */
+    static void lock(KeycloakSession session, WriterCapture writer, String key) {
+        if (writer == null || key == null || key.startsWith("code:") || key.startsWith("refreshLock:") || revoked(key)
+                || !session.getTransactionManager().isActive()) {
+            return;
+        }
+        try {
+            String realmId = realm(session);
+            if (realmId != null) {
+                writer.lockKey(session, ParKeys.toWire(key, realmId));
+            }
+        } catch (RuntimeException e) {
+            LOG.error("Could not lock a single-use record's key; an apply of the same key may cross this write", e);
+        }
+    }
+
     private static void record(KeycloakSession session, Sink writer, String key, Function<String, SwitchyardPayload> write) {
         // A-30, D-32: authorization codes and refresh locks matter only on the cluster that wrote them; writes also happen outside transactions
         if (writer == null || key == null || key.startsWith("code:") || key.startsWith("refreshLock:") || !session.getTransactionManager().isActive()) {
