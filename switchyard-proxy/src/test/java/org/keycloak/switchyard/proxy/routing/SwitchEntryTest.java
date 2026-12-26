@@ -72,7 +72,7 @@ class SwitchEntryTest {
             }
             List<Blocker> blockers = outstanding.values().stream()
                     .filter(b -> cuts.get(cutId).contains(b.obligationId()))
-                    .filter(b -> !(b.state() == State.QUEUED && incarnation.equals(b.incarnation())))
+                    .filter(b -> !(b.state() == State.QUEUED && incarnation != null && incarnation.equals(b.incarnation())))
                     .filter(b -> after == null || b.groupId().compareTo(after) > 0)
                     .sorted((a, b) -> a.groupId().compareTo(b.groupId()))
                     .toList();
@@ -148,8 +148,9 @@ class SwitchEntryTest {
         return CompletableFuture.completedFuture(null);
     }, clock::get, LIMIT, BUDGET, RETRY);
 
+    /** A cutover from BLUE to GREEN: GREEN is not serving. */
     private Entry enter(Map<ClusterName, Long> reported, boolean force) {
-        return entry.enter(EPOCH, reported, force).toCompletableFuture().join();
+        return entry.enter(EPOCH, reported, GREEN, force).toCompletableFuture().join();
     }
 
     private Entry enter() {
@@ -170,15 +171,15 @@ class SwitchEntryTest {
     @Test
     void entersAtOnceWhenOnlyAdmittedAttemptsWhoseCallbacksAreDelayedAreLeftAndCompletesTheCutsOnCommit() {
         admit(BLUE, "o1");
-        clusters.get(GREEN).write("o2", State.QUEUED, null);
-        clusters.get(GREEN).outstanding.put("o2", new Blocker("o2", "g-o2", "realm", State.QUEUED, null, "q-blue-1", null));
+        clusters.get(BLUE).outstanding.put("o2", new Blocker("o2", "g-o2", "realm", State.QUEUED, null, "q-green-1", null));
 
         Entry entered = enter();
 
         assertTrue(entered.entered(), "R-PRX-156: accepted by the current queue, no wait for the positive callbacks");
         assertEquals(0, pauses);
         assertEquals(Set.of(BLUE, GREEN), entered.cuts().keySet());
-        assertEquals("q-green-1", entered.cuts().get(BLUE).incarnation(), "a source's cut is checked against its peer's queue");
+        assertEquals("q-green-1", entered.cuts().get(BLUE).incarnation(), "the serving source's cut is checked against its peer's queue");
+        assertNull(entered.cuts().get(GREEN).incarnation(), "the cut of the cluster that is not serving is never pinned to a queue");
         assertEquals(entered, entry.recheck(entered).toCompletableFuture().join());
         entry.close(entered, true).toCompletableFuture().join();
         assertEquals(Set.of("BLUE complete", "GREEN complete"), Set.copyOf(closes));
@@ -346,9 +347,46 @@ class SwitchEntryTest {
     }
 
     @Test
+    void theClusterThatIsNotServingBlocksUntilItsObligationsAreAppliedEvenWhenTheQueueAcceptedThem() {
+        clusters.get(GREEN).outstanding.put("o1", new Blocker("o1", "g-o1", "realm", State.QUEUED, null, "q-blue-1", null));
+        admit(GREEN, "o2");
+        betweenWalks.add(() -> clusters.get(GREEN).outstanding.remove("o1"));
+        betweenWalks.add(() -> clusters.get(GREEN).outstanding.remove("o2"));
+
+        Entry entered = enter();
+
+        assertTrue(entered.entered(), "R-PRX-156: an accepted or admitted update of the cluster that is not serving counts only once applied");
+        assertEquals(2, pauses);
+    }
+
+    @Test
+    void aParkedGroupOfTheClusterThatIsNotServingIsNeitherAppliedNorSupersededAndListedWhenForced() {
+        clusters.get(GREEN).write("o1", State.PARKED, null);
+
+        Entry refused = enter();
+        assertEquals(Refusal.BLOCKED, refused.refusal());
+        assertEquals(GREEN, refused.source());
+
+        clock.set(1_000);
+        Entry forced = enter(Map.of(), true);
+        assertTrue(forced.entered());
+        assertEquals(List.of("o1"), forced.forced().get(GREEN).blockers().stream().map(Blocker::obligationId).toList());
+    }
+
+    @Test
+    void aReplacedQueueDoesNotRefuseTheCutOfTheClusterThatIsNotServing() {
+        Entry entered = enter();
+        assertTrue(entered.entered());
+
+        queueIds.put(BLUE, "q-blue-2");
+
+        assertEquals(entered, entry.recheck(entered).toCompletableFuture().join());
+    }
+
+    @Test
     void aSourceThatFailsBrieflyIsAskedAgainWithinTheDeadline() {
         clusters.get(BLUE).failures = 2;
-        admit(GREEN, "o1");
+        admit(BLUE, "o1");
 
         Entry entered = enter();
 

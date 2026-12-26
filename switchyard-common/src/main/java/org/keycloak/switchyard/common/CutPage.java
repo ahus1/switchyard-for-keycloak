@@ -26,7 +26,7 @@ public record CutPage(boolean open, List<Blocker> blockers, String next) {
 
     /** How a blocker's group is scheduled at the source. */
     public enum State {
-        PENDING, RESERVED, IN_FLIGHT, QUEUED, DEAD_LETTER
+        PENDING, RESERVED, IN_FLIGHT, QUEUED, DEAD_LETTER, PARKED
     }
 
     /**

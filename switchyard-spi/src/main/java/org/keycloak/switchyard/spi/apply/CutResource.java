@@ -52,12 +52,14 @@ final class CutResource {
         });
     }
 
+    /** Without an incarnation every queued group blocks, as for the cluster that is not serving (R-PRX-156). */
     static Answer page(String cutId, String incarnation, String after, Integer limit, Store store) {
-        if (incarnation == null || incarnation.isBlank() || (limit != null && (limit < 1 || limit > MAX_PAGE))) {
-            return Answer.error(400, "invalid_request", "the incarnation is missing or the limit is not between 1 and " + MAX_PAGE);
+        if (limit != null && (limit < 1 || limit > MAX_PAGE)) {
+            return Answer.error(400, "invalid_request", "the limit is not between 1 and " + MAX_PAGE);
         }
         int size = limit == null ? MAX_PAGE : limit;
-        return reading("check a cut", () -> Answer.of(200, store.page(cutId, incarnation, after, size)));
+        String queue = incarnation == null || incarnation.isBlank() ? null : incarnation;
+        return reading("check a cut", () -> Answer.of(200, store.page(cutId, queue, after, size)));
     }
 
     static Answer close(String cutId, String outcome, Store store) {

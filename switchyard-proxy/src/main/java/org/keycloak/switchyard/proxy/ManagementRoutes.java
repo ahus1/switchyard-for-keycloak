@@ -936,7 +936,7 @@ public class ManagementRoutes {
         var wait = new EntryWait(handover);
         long deadline = System.nanoTime() + cutoverRun.entryLimit().toNanos();
         if (!handover) {
-            wait.cuts = enterCuts(epoch, force, deadline);
+            wait.cuts = enterCuts(epoch, target, force, deadline);
         }
         vertx.setPeriodic(ENTRY_POLL_MILLIS, timer -> {
             boolean gone = ctx.response().closed();
@@ -944,7 +944,7 @@ public class ManagementRoutes {
                 wait.unmet = RouteHandover.unmet(captures::observed, nodeReports::reports);
                 if (wait.unmet.isEmpty()) {
                     wait.handover = false;
-                    wait.cuts = enterCuts(epoch, force, deadline);
+                    wait.cuts = enterCuts(epoch, target, force, deadline);
                 }
             }
             boolean handingOver = !gone && wait.handover;
@@ -1019,7 +1019,7 @@ public class ManagementRoutes {
         });
     }
 
-    private CompletionStage<SwitchEntry.Entry> enterCuts(String epoch, boolean force, long deadline) {
+    private CompletionStage<SwitchEntry.Entry> enterCuts(String epoch, ClusterName target, boolean force, long deadline) {
         var reported = new EnumMap<ClusterName, Long>(ClusterName.class);
         for (ClusterName source : ClusterName.values()) {
             Long count = reportedOutstanding(source);
@@ -1029,7 +1029,7 @@ public class ManagementRoutes {
         }
         CompletionStage<SwitchEntry.Entry> stage;
         try {
-            stage = cutoverRun.switchEntry().enter(epoch, reported, force, deadline);
+            stage = cutoverRun.switchEntry().enter(epoch, reported, target, force, deadline);
         } catch (RuntimeException e) {
             stage = CompletableFuture.failedFuture(e);
         }

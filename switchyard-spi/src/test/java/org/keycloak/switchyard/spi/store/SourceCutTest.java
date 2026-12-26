@@ -166,6 +166,22 @@ class SourceCutTest {
     }
 
     @Test
+    void withoutAnIncarnationEveryQueuedGroupBlocksAndAParkedGroupAlwaysBlocks() {
+        record(EPOCH);
+        String accepted = group("o-1", SOURCE, EPOCH);
+        String parked = group("o-2", SOURCE, EPOCH);
+        set(accepted, DispatchState.QUEUED, "a-1", QUEUE, null);
+        set(parked, DispatchState.PARKED, "a-2", QUEUE, null);
+        take("cut-1");
+
+        assertEquals(Set.of(new Blocker("o-1", accepted, "realm", CutPage.State.QUEUED, "a-1", QUEUE, null),
+                new Blocker("o-2", parked, "realm", CutPage.State.PARKED, "a-2", null, null)),
+                Set.copyOf(inTransaction(em -> SourceCut.page(em, "cut-1", null, null, 10)).blockers()),
+                "R-PRX-156: the cluster that is not serving counts an update only once applied or superseded");
+        assertEquals(List.of("o-2"), ids(page("cut-1", null, 10)), "a parked group blocks even against the pinned queue");
+    }
+
+    @Test
     void aRetiredMemberStopsBlockingAndAnEmptyOpenCutIsClear() {
         record(EPOCH);
         String a = group("o-a", SOURCE, EPOCH);
