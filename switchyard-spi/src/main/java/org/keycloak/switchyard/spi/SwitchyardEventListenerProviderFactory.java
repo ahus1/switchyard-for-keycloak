@@ -183,6 +183,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         if (reporter != null) {
             reporter.close();
         }
+        if (dispatcher != null) {
+            dispatcher.close();
+        }
     }
 
     @Override

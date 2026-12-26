@@ -95,7 +95,6 @@ public final class NodeReporter implements AutoCloseable {
     private final Dispatcher dispatcher;
     private final URI url;
     private final HttpClient http;
-    private final PeerProbe peerProbe;
     private final Supplier<NodeReport> buildReport;
     private final Consumer<NodeReport> sendReport;
     private final Object lifecycle = new Object();
@@ -117,7 +116,6 @@ public final class NodeReporter implements AutoCloseable {
         this.factory = factory;
         this.dispatcher = dispatcher;
         this.url = URI.create(dispatcher.config().controllerUrl().toString().replaceAll("/+$", "") + NODES_PATH);
-        this.peerProbe = new PeerProbe(dispatcher.config());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build();
         this.buildReport = this::buildReport;
         this.sendReport = this::send;
@@ -127,7 +125,6 @@ public final class NodeReporter implements AutoCloseable {
         this.factory = null;
         this.dispatcher = null;
         this.url = null;
-        this.peerProbe = null;
         this.http = null;
         this.buildReport = buildReport;
         this.sendReport = sendReport;
@@ -174,8 +171,7 @@ public final class NodeReporter implements AutoCloseable {
     private NodeReport buildReport() {
         NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
         if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
-            PeerProbe.Result probe = peerProbe.probe();
-            dispatcher.peerProbed(probe.reachable(), probe.record());
+            PeerProbe.Result probe = dispatcher.peer().check();
             report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
             peerCheckedRoute = report.route();
         }
