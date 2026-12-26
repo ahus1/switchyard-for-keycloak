@@ -12,7 +12,7 @@
     "@iconify-json/noto": "1.2.10",
     "@slidev/cli": "53.2.1",
     "@slidev/theme-default": "0.25.0",
-    "playwright-chromium": "1.66.0"
+    "playwright-chromium": "1.66.1"
   },
   "overrides": {
     "dompurify": "3.5.0",
