@@ -46,7 +46,7 @@ final class ProbeDelivery {
         stop();
         ClusterName source = ClusterName.valueOf(System.getenv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER"));
         ItemCipher cipher = new ItemCipher(ItemCipher.parseKey(System.getenv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY")));
-        GroupDispatch.Settings settings = new GroupDispatch.Settings(source, Version.VERSION, 30_000, 1_000, 16, Duration.ofHours(1).toMillis(),
+        GroupDispatch.Settings settings = new GroupDispatch.Settings(source, Version.VERSION, 30_000, 1_000, 16, Duration.ofHours(1).toMillis(), 60_000,
                 GroupDispatch.Budget.live(Duration.ofMillis(sendMillis)), GroupDispatch.Budget.relay(Duration.ofMillis(sendMillis)));
         Guard guard = new Guard();
         GroupDispatch dispatch = new GroupDispatch(settings, cipher, ProbeCapture::view, () -> null, route -> 0L, KeycloakDispatch.transactions(factory),
@@ -94,8 +94,8 @@ final class ProbeDelivery {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(MAPPER.writeValueAsBytes(batch)))
                     .build();
             HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-            return response.statusCode() / 100 == 2 ? new GroupDispatch.Answer(response.statusCode(), DeliveryOutcome.APPLIED, null, null, true)
-                    : new GroupDispatch.Answer(response.statusCode(), null, null, "the receiver responded " + response.statusCode(), true);
+            return response.statusCode() / 100 == 2 ? new GroupDispatch.Answer(response.statusCode(), DeliveryOutcome.APPLIED, null, null, true, null, null)
+                    : new GroupDispatch.Answer(response.statusCode(), null, null, "the receiver responded " + response.statusCode(), true, null, null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return GroupDispatch.Answer.none("interrupted");
