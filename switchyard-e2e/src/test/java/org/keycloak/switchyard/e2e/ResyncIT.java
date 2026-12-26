@@ -127,7 +127,7 @@ class ResyncIT {
                 leftover(offline, user, now, Boolean.TRUE, SwitchyardEnvironment.CLIENT_ID),
                 // R-APL-16: the batch lists the client sessions of sid, so it keeps the one of the login
                 leftover(sid, user, now, null, "account", SwitchyardEnvironment.CLIENT_ID));
-        assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()),
+        assertEquals(200, apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()),
                 List.of(signedOut, offline, sid), null, List.copyOf(leftovers), null)).statusCode());
         assertNotNull(session(greenNode, user.id(), signedOut), "the session left by the lost sign-out");
         assertNotNull(offlineSession(greenNode, user.id(), offline), "the offline session left by the lost sign-out");

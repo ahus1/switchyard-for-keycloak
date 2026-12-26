@@ -98,7 +98,7 @@ class ReceiptGateTest {
         assertEquals(3, receipts());
 
         // the same obligation ID of another source or realm is a distinct change
-        assertEquals(Set.of(), inTransaction(em -> GATE.admit(em, "other-realm", batch(EPOCH, item("o1", group)))));
+        assertEquals(Set.of(), inTransaction(em -> GATE.admit(em, "other-realm", batch(EPOCH, item("o1", group))).skip()));
         assertEquals(Set.of(), admit(batch(ClusterName.GREEN, EPOCH, item("o1", group))));
         assertEquals(5, receipts());
     }
@@ -171,7 +171,7 @@ class ReceiptGateTest {
     }
 
     private Set<Integer> admit(SwitchyardBatch batch) {
-        return inTransaction(em -> GATE.admit(em, REALM, batch));
+        return inTransaction(em -> GATE.admit(em, REALM, batch).skip());
     }
 
     private long receipts() {

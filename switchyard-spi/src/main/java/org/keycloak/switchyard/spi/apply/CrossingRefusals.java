@@ -163,12 +163,46 @@ final class CrossingRefusals {
         return refusals;
     }
 
+    /** The owner keys that find the target's obligations an item may replace: the entity of an update, and what an end covers (R-APL-42). */
+    static Set<String> replacedKeys(SwitchyardPayload item) {
+        String key = switch (item) {
+            case UserUpsert upsert -> upsert.userId() == null ? null : OwnerKeys.user(upsert.userId());
+            case FederatedUserUpsert upsert -> upsert.userId() == null ? null : OwnerKeys.user(upsert.userId());
+            case SessionSync sync -> sync.sessionId() == null ? null : OwnerKeys.session(sync.sessionId());
+            case SingleUsePut put -> put.key() == null ? null : OwnerKeys.singleUse(put.key());
+            case UserDelete delete -> delete.userId() == null ? null : OwnerKeys.user(delete.userId());
+            case SessionLogout logout -> logout.sessionId() == null ? null : OwnerKeys.session(logout.sessionId());
+            case SingleUseRemove remove -> remove.key() == null ? null : OwnerKeys.singleUse(remove.key());
+            default -> null;
+        };
+        return key == null ? Set.of() : Set.of(key);
+    }
+
+    /**
+     * Whether the item replaces the target's obligation: an upsert of a user the user's upserts, a {@code SESSION_SYNC} the syncs of its session
+     * in its form, a {@code SINGLE_USE_PUT} the puts of its key, and an end the updates of what it covers; nothing replaces an end (R-APL-42).
+     */
+    static boolean replaces(SwitchyardPayload item, OwnObligation obligation) {
+        if (!UPDATES.contains(obligation.kind())) {
+            return false;
+        }
+        return switch (item) {
+            case UserDelete delete -> delete.userId() != null && obligation.ownerKey().equals(OwnerKeys.user(delete.userId()))
+                    && (isUser(obligation.kind()) || SessionSync.TYPE.equals(obligation.kind()));
+            case SessionLogout logout -> SessionSync.TYPE.equals(obligation.kind()) && logout.sessionId() != null
+                    && obligation.ownerKey().equals(OwnerKeys.session(logout.sessionId())) && sameForm(obligation, Boolean.TRUE.equals(logout.offline()));
+            case SingleUseRemove remove -> SingleUsePut.TYPE.equals(obligation.kind()) && remove.key() != null
+                    && obligation.ownerKey().equals(OwnerKeys.singleUse(remove.key()));
+            default -> same(obligation, item);
+        };
+    }
+
     // a SESSION_LOGOUT covers its session in its form, a USER_DELETE the user and its sessions, a SINGLE_USE_REMOVE its key
     private static boolean covers(OwnObligation end, SwitchyardPayload item) {
         return switch (end.kind()) {
             case UserDelete.TYPE -> end.ownerKey().equals(userKey(item));
             case SessionLogout.TYPE -> item instanceof SessionSync sync && end.ownerKey().equals(OwnerKeys.session(sync.sessionId()))
-                    && sameForm(end, sync);
+                    && sameForm(end, Boolean.TRUE.equals(sync.offline()));
             case SingleUseRemove.TYPE -> item instanceof SingleUsePut put && end.ownerKey().equals(OwnerKeys.singleUse(put.key()));
             default -> false;
         };
@@ -179,7 +213,7 @@ final class CrossingRefusals {
             case UserUpsert upsert -> isUser(update.kind()) && update.ownerKey().equals(OwnerKeys.user(upsert.userId()));
             case FederatedUserUpsert upsert -> isUser(update.kind()) && update.ownerKey().equals(OwnerKeys.user(upsert.userId()));
             case SessionSync sync -> SessionSync.TYPE.equals(update.kind()) && update.ownerKey().equals(OwnerKeys.session(sync.sessionId()))
-                    && sameForm(update, sync);
+                    && sameForm(update, Boolean.TRUE.equals(sync.offline()));
             case SingleUsePut put -> SingleUsePut.TYPE.equals(update.kind()) && update.ownerKey().equals(OwnerKeys.singleUse(put.key()));
             default -> false;
         };
@@ -194,9 +228,9 @@ final class CrossingRefusals {
     }
 
     // R-APL-13: the online and the offline session with the same ID are different entities; an unreadable form counts as the same, so it refuses
-    private static boolean sameForm(OwnObligation obligation, SessionSync sync) {
-        Boolean offline = offline(obligation);
-        return offline == null || offline == Boolean.TRUE.equals(sync.offline());
+    private static boolean sameForm(OwnObligation obligation, boolean offline) {
+        Boolean form = offline(obligation);
+        return form == null || form == offline;
     }
 
     private static Boolean offline(OwnObligation obligation) {

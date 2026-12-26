@@ -15,6 +15,7 @@ import jakarta.persistence.LockTimeoutException;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PessimisticLockException;
 import org.hibernate.exception.ConstraintViolationException;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
@@ -63,12 +64,18 @@ final class ReceiptGate {
     }
 
     /**
-     * Admits the batch in the apply's transaction, after the guard's row locks and before any effect; returns the positions of the items whose
-     * effects to skip.
+     * What admitting a batch found: the positions of the items whose effects to skip, and the lists stored with the receipts of the copies among
+     * them, which the answer repeats (R-APL-42).
+     */
+    record Admitted(Set<Integer> skip, List<ApplyAnswer.Listing> stored) {
+    }
+
+    /**
+     * Admits the batch in the apply's transaction, after the guard's row locks and before any effect.
      *
      * @throws NotActive when the local cycle does not accept the batch
      */
-    public Set<Integer> admit(EntityManager em, String realmId, SwitchyardBatch batch) {
+    public Admitted admit(EntityManager em, String realmId, SwitchyardBatch batch) {
         return admit(em, realmId, batch, applying -> {
         });
     }
@@ -83,7 +90,7 @@ final class ReceiptGate {
      * Admits the batch as {@link #admit(EntityManager, String, SwitchyardBatch)}, running {@code check} on the items that have no receipt yet,
      * so a refusal stores no receipt and a copy of an applied item is never refused (R-APL-40).
      */
-    public Set<Integer> admit(EntityManager em, String realmId, SwitchyardBatch batch, Check check) {
+    public Admitted admit(EntityManager em, String realmId, SwitchyardBatch batch, Check check) {
         lockStripes(em, stripes(batch));
         String refusal = refusal(StateStore.read(em).orElse(null), batch.recordingEpoch());
         if (refusal != null) {
@@ -99,7 +106,7 @@ final class ReceiptGate {
         }
         if (obligations.isEmpty()) {
             check.before(new TreeSet<>());
-            return skip;
+            return new Admitted(skip, List.of());
         }
         Set<String> receipted = new HashSet<>(em.createQuery("SELECT r.obligationId FROM SwitchyardReceiptEntity r WHERE r.epoch = :epoch"
                         + " AND r.sourceCluster = :source AND r.realmId = :realm AND r.obligationId IN :ids", String.class)
@@ -139,7 +146,7 @@ final class ReceiptGate {
             }
             throw e;
         }
-        return skip;
+        return new Admitted(skip, Settling.stored(em, batch, realmId, receipted));
     }
 
     /** Why the local state does not accept a batch of the epoch, or {@code null} when it does. */

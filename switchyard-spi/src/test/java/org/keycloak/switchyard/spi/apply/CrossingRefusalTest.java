@@ -233,7 +233,7 @@ class CrossingRefusalTest {
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.8.3", "key", "realm",
                 1L, List.of(), List.of(), null, sealed, null, EPOCH, attempt);
         return inTransaction(em -> ReceiptGate.INSTANCE.admit(em, REALM, batch,
-                positions -> CrossingRefusals.check(em, TARGET, REALM, batch, sealed, payloads, positions)));
+                positions -> CrossingRefusals.check(em, TARGET, REALM, batch, sealed, payloads, positions)).skip());
     }
 
     private long generation;

@@ -195,7 +195,7 @@ class FederatedUsersIT {
         SwitchyardPayload session = new SessionSync(leftover, userId, SwitchyardEnvironment.TEST_FEDERATION_USERS.get(6), "127.0.0.1",
                 "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
-        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(leftover), null,
+        assertEquals(200, apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(leftover), null,
                 List.of(stale, session), null)).statusCode());
         assertEquals("Stale", green.admin().get(path).path("firstName").asText(), "the stale attribute on GREEN");
         assertNotNull(session(green, userId, leftover), "the session that BLUE does not have");
@@ -416,7 +416,7 @@ class FederatedUsersIT {
         assertTrue(response.body().contains("\"item\":1"), response.body());
         assertEquals("Test", green.admin().get(path).get("firstName").asText(), "the first item, which authenticates, is not applied either");
 
-        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), sealed).statusCode());
+        assertEquals(200, apply(green, environment.secrets().switchyardSecret(), sealed).statusCode());
         assertEquals("Changed", green.admin().get(path).get("firstName").asText());
     }
 

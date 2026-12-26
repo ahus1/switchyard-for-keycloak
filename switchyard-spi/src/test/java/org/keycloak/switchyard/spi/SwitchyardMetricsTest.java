@@ -25,7 +25,7 @@ class SwitchyardMetricsTest {
         SwitchyardMetrics metrics = SwitchyardMetrics.of(global);
 
         assertSame(SwitchyardMetrics.NONE, metrics);
-        metrics.applied(204);
+        metrics.applied(200);
         metrics.skippedEvent("user");
         assertEquals(0, global.getMeters().size());
     }
@@ -58,13 +58,13 @@ class SwitchyardMetricsTest {
         assertEquals(0, registry.get(SwitchyardMetrics.LOCK_WAIT).timer().count());
     }
 
-    /** R-MET-8: a 204 counts as applied, every other answer as rejected. */
+    /** R-MET-8: a 200 counts as applied, every other answer as rejected. */
     @Test
     void countsTheApplyOutcomes() {
         MeterRegistry registry = new SimpleMeterRegistry();
         SwitchyardMetrics metrics = SwitchyardMetrics.of(registry);
 
-        metrics.applied(204);
+        metrics.applied(200);
         metrics.applied(422);
         metrics.applied(400);
         metrics.skippedEvent("admin");

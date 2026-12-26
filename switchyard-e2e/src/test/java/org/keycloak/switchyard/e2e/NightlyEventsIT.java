@@ -81,7 +81,7 @@ class NightlyEventsIT {
         ClusterName cluster = ClusterName.valueOf(source.name());
         String version = cluster == ClusterName.BLUE ? E2eSettings.load().blueVersion() : E2eSettings.load().greenVersion();
         SwitchyardBatch batch = Sealing.batch(cluster, version, List.of(), List.of(), null, again, null);
-        assertEquals(204, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), batch).statusCode());
+        assertEquals(200, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), batch).statusCode());
         assertEquals(targetEvents, events(target, user.id()), "reapplying the same events is idempotent");
     }
 
@@ -140,9 +140,9 @@ class NightlyEventsIT {
                 new StoredAdminEvent.AuthDetails(realmId, "admin-cli", userId, "10.0.0.1"),
                 "CREATE", "USER", "users/" + userId, null, null, null));
         SwitchyardBatch batch = Sealing.batch(source, version, List.of(), List.of(), null, List.of(unknown, custom, admin), null);
-        assertEquals(204, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), batch).statusCode());
+        assertEquals(200, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), batch).statusCode());
         SwitchyardBatch again = Sealing.batch(source, version, List.of(), List.of(), null, List.of(unknown, custom, admin), null);
-        assertEquals(204, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), again).statusCode());
+        assertEquals(200, SharedEnvironment.apply(target, environment.secrets().switchyardSecret(), again).statusCode());
         JsonNode stored = events(target, userId);
         assertEquals(customKnown ? 1 : 0, stored.size(), stored.toString());
         if (customKnown) {

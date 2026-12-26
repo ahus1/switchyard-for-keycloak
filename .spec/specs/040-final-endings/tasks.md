@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-459.
+Next: T-460.
 
 ## Phase A: contracts and schema
 
@@ -51,10 +51,11 @@ Next: T-459.
   Prerequisites: T-454, T-455, T-456.
   Outcome: `CrossingRefusals.check` runs inside `ReceiptGate.admit` after the epoch check and the receipt lookup, before any receipt, under `Guard`'s rows and the key stripes, so a copy with a receipt is never refused and a refusal rolls back everything; `ApplyResource` answers `409 CROSSING_CHANGE` with the names and logs it at `INFO`, rate-limited; `DispatchStore.ownObligations` is the one owner-key join and `listedAttempts` reads `SWITCHYARD_LISTED_ATTEMPT`; `KeyStripes` locks `SWITCHYARD_KEY_STRIPE` in stripe order, the writer waiting before Keycloak changes the cache, the apply without waiting; `loggingOut()` is gone and a sync creates a missing session; `CrossingRefusalTest` passes on H2, and `CrossingRefusalIT` on PostgreSQL and H2: the join of 101 owner keys takes a median of 2.3 ms on PostgreSQL and 2.2 ms on H2 with 1,000,000 obligations, a held stripe answers busy within 6 ms, and the writer waits for the apply's stripe; the lock against a local end of a user or session in progress stays `Guard`'s row locks (`GuardIT`); module verify 227 s.
 
-- [ ] **T-459 Settle and list in the apply.**
+- [x] **T-459 Settle and list in the apply.**
   `R-APL-42`: settle or mark the target's replaced obligations, make parked groups due, store the list with the receipt, answer `200` with the list and repeat it for a copy (`D-389`); each settled obligation gets its release row.
   Done when: `SettleTest` covers settled without an open send, marked with one, ends kept, lists stored and repeated; the module verify passes.
   Prerequisites: T-458.
+  Outcome: `Settling` settles, in the apply's transaction, the target's own updates that an applied item replaces and that have no open send (release row with `DUE_AT` now, owner rows and empty groups removed, a parked group made due), marks those with an open send `SETTLE_ON_OUTCOME` and lists their attempts in `SWITCHYARD_RECEIPT_LIST`; a reserved group counts as an open send, as its sender may have read its members; the apply answers `200` with `ApplyAnswer` and a copy repeats the stored list through `ReceiptGate.admit`; module verify 311 s.
 
 - [ ] **T-460 Settle at recording and hold back after an end.**
   `R-SPI-123` in `WriterCapture`; `R-SPI-124` and the restated `R-SPI-76`, `R-SPI-83` and `R-SPI-74` in `DispatchStore.blockedOwners` and `outstanding`, parked groups not blocking except a later group with the same single-use key.

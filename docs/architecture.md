@@ -280,6 +280,18 @@ After `Guard` locked the batch's users and sessions and before any receipt, the 
 
 The apply then answers `409` with `CROSSING_CHANGE` and names each refused update with the obligations or the confirmed item that refuse it; the batch changes nothing and stores no receipt.
 It never refuses an end.
+
+### Settling and lists
+
+An applied item replaces on the target what the target's own updates of the same user, session or single-use record would send, so after the batch's effects and in the same transaction the apply settles them instead of sending them back. <!-- R-APL-42 -->
+It reads, per batch, its own updates of what the applied items replace through the same join as for crossing changes, and locks their groups in order:
+
+- an update whose group has no open send is settled: the apply deletes it with its owner rows, inserts its release row, and removes its group once empty, or makes a parked group due at once;
+- an update whose group has an open send is marked to be settled when its outcome arrives, and its attempt is listed under the item's receipt.
+
+A group has an open send while it is reserved, in flight or accepted by a queue, before its retry fence passes, or while it must not be released; a reserved group counts as open because its sender may already have read its members.
+A deletion replaces the user's upserts and sessions, a sign-out the syncs of its session in its form, and the removal of a single-use record its puts; the target's own ends are never settled, so an end wins on both clusters.
+The apply answers `200` with the list of attempts per item, and a copy of the batch that finds its receipts answers with the stored list, so a lost answer does not lose the list.
 Keycloak keeps single-use records in a cache, not in rows that `Guard` could lock, so the writer of a single-use record and the apply both lock one of 256 rows of `SWITCHYARD_KEY_STRIPE`, chosen by the hash of the key: the writer waits for it before it changes the cache, and the apply takes it without waiting and retries as for `Guard`'s rows. <!-- D-390 -->
 
 ### Dead letters
