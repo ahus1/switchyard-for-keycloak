@@ -210,6 +210,7 @@
                         <exclude>**/ProxyHaIT.java</exclude>
                         <exclude>**/SchemaIT.java</exclude>
                         <exclude>**/SpillIT.java</exclude>
+                        <exclude>**/FinalEndingsIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
                         <exclude>**/SwitchRecoveryIT.java</exclude>
                         <exclude>**/VerifiableCredentialsIT.java</exclude>
@@ -262,6 +263,7 @@
                                 <include>**/ProxyHaIT.java</include>
                                 <include>**/SchemaIT.java</include>
                                 <include>**/SpillIT.java</include>
+                                <include>**/FinalEndingsIT.java</include>
                                 <include>**/StatelessIT.java</include>
                                 <include>**/SwitchRecoveryIT.java</include>
                                 <include>**/VerifiableCredentialsIT.java</include>

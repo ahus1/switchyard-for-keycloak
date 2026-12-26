@@ -568,7 +568,7 @@ class ApplyIT {
                 "state", "s", "par.created.time", Long.toString(System.currentTimeMillis()));
     }
 
-    private static int authorize(KeycloakNode node, String requestKey) {
+    static int authorize(KeycloakNode node, String requestKey) {
         URI uri = URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?client_id="
                 + SwitchyardEnvironment.CLIENT_ID + "&request_uri=" + URLEncoder.encode("urn:ietf:params:oauth:request_uri:" + requestKey,
                 StandardCharsets.UTF_8));

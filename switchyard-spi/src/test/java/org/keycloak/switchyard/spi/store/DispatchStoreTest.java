@@ -248,7 +248,7 @@ class DispatchStoreTest {
         assertEquals(sorted(put, user), first.groupIds(), "the removal stays out of the put's claim, a group of another owner joins it");
         assertEquals(Refusal.BLOCKED, claim(removal).refusal(), "a reserved earlier put holds the removal back");
 
-        test(em -> DispatchStore.failed(em, first.attemptId(), first.groupIds(), NOW + 10, "BEHIND_SPILL", NOW, false) >= 0);
+        test(em -> DispatchStore.failed(em, first.attemptId(), first.groupIds(), NOW + 10, "rejected 503", NOW, false) >= 0);
         assertEquals(Refusal.BLOCKED, claim(removal, NOW + 20).refusal(), "a refused put still holds the removal back");
 
         test(em -> DispatchStore.deadLettered(em, first.attemptId(), List.of(put), "rejected", NOW) >= 0);
