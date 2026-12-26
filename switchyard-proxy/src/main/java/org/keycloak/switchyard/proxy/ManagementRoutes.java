@@ -46,6 +46,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.common.BearerAuth;
@@ -70,6 +71,7 @@ import org.keycloak.switchyard.proxy.ingestion.NodeReplies;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
 import org.keycloak.switchyard.proxy.ingestion.RouteHandover;
+import org.keycloak.switchyard.proxy.queue.ReleaseRelay;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
@@ -110,6 +112,9 @@ public class ManagementRoutes {
 
     @Inject
     Ingestion ingestion;
+
+    @Inject
+    ReleaseRelay releases;
 
     @Inject
     Tracing tracing;
@@ -188,6 +193,14 @@ public class ManagementRoutes {
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
+        router.post("/q/switchyard/releases").order(-1).handler(ctx -> {
+            // as for the events: the extension counts only an answer with this header as the controller's
+            ctx.response().putHeader(WireHeaders.SWITCHYARD_VERSION, proxyVersion);
+            ctx.next();
+        });
+        router.post("/q/switchyard/releases")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
+                .handler(this::release);
         router.post("/q/switchyard/nodes").order(-1).handler(ctx -> {
             ctx.put(RECEIVE_STARTED, System.nanoTime());
             ctx.next();
@@ -269,6 +282,54 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    /** R-PRX-165: answers {@code 204} only after the other cluster acknowledged the release, and any other status or no answer makes the source send it again. */
+    private void release(RoutingContext ctx) {
+        Release release;
+        try {
+            release = mapper.readValue(ctx.body().buffer().getBytes(), Release.class);
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "malformed release");
+            return;
+        }
+        String problem = validate(release);
+        if (problem != null) {
+            reject(ctx, problem);
+            return;
+        }
+        releases.pass(release).onSuccess(status -> {
+            if (status / 100 == 2) {
+                ctx.response().setStatusCode(204).end();
+            } else {
+                LOG.debugf("Cluster %s answered the release of %d obligations with HTTP %d", release.source().peer(), release.obligationIds().size(), status);
+                ctx.response().setStatusCode(502).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain")
+                        .end("cluster " + release.source().peer() + " answered the release with HTTP " + status);
+            }
+        }).onFailure(e -> {
+            LOG.debugf("Cluster %s did not acknowledge the release of %d obligations: %s", release.source().peer(), release.obligationIds().size(), e.toString());
+            ctx.response().setStatusCode(502).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain")
+                    .end("cluster " + release.source().peer() + " did not acknowledge the release");
+        });
+    }
+
+    private static String validate(Release release) {
+        if (release == null || release.source() == null) {
+            return "missing source";
+        }
+        if (release.realm() == null || release.realm().isBlank() || release.realm().length() > MAX_NAME_CHARS) {
+            return "missing or too long realm";
+        }
+        if (release.recordingEpoch() == null || release.recordingEpoch().isBlank()) {
+            return "missing recordingEpoch";
+        }
+        if (release.obligationIds().isEmpty() || release.obligationIds().size() > Release.MAX_OBLIGATIONS) {
+            return "a release names between 1 and " + Release.MAX_OBLIGATIONS + " obligations";
+        }
+        if (release.obligationIds().stream().anyMatch(id -> id == null || id.isBlank())) {
+            return "blank obligation ID";
+        }
+        return null;
     }
 
     private void ingest(RoutingContext ctx) {

@@ -12,7 +12,9 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import io.opentelemetry.context.Context;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
@@ -221,6 +223,17 @@ public interface SwitchyardEventStore {
      * @throws IllegalArgumentException for any other outcome
      */
     void complete(long seqId, DeliveryOutcome outcome, String reason);
+
+    /** Finishes a claimed batch as applied and hands the target's lists of its answer to the batch's outcome (R-APL-42). */
+    void applied(long seqId, List<ApplyAnswer.Listing> listed);
+
+    /**
+     * Finishes a claimed batch that the target refused with {@code CROSSING_CHANGE}: it leaves the queue without a retry, counts neither as delivered nor as
+     * failed, and its outcome names the refusal (R-DLV-34).
+     *
+     * @throws IllegalStateException if the batch is not claimed
+     */
+    void returned(long seqId, List<CrossingChange> changes);
 
     /**
      * Returns a claimed batch to pending after a failed attempt.

@@ -23,7 +23,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -141,6 +143,44 @@ public class OutcomeLedgerTest {
 
     static Failure failure(String obligation, UUID group, String reason) {
         return new Failure(obligation, group, false, reason, null);
+    }
+
+    @Test
+    void aReturnedBatchLeavesTheQueueAndReportsTheRefusalWhileTheLaneGoesOn() {
+        UUID g = UUID.randomUUID();
+        SwitchyardBatch refused = attempt(itemBatch(BLUE, upsert("u1"), upsert("u2")), g, "o1", "o2");
+        long first = store(refused);
+        long next = store(itemBatch(BLUE, upsert("u1")));
+        assertEquals(List.of(first), store.claimNext(GREEN, 10).stream().map(QueuedBatch::seqId).toList(), "the next batch of the user waits");
+
+        CrossingChange change = new CrossingChange("o1", List.of("x9"), null, CrossingChange.Reason.END);
+        store.returned(first, List.of(change));
+
+        assertEquals(0, store.stats(GREEN).failed(), "a returned batch is not a failed one");
+        assertEquals(0, store.stats(GREEN).delivered());
+        assertEquals(List.of(next), store.claimNext(GREEN, 10).stream().map(QueuedBatch::seqId).toList(), "the lane goes on");
+        List<AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        assertFalse(outcomes.getFirst().confirmed());
+        assertEquals(List.of(new Failure("o1", g, true, "CROSSING_CHANGE", change), new Failure("o2", g, true, "CROSSING_CHANGE", null)),
+                outcomes.getFirst().failures());
+    }
+
+    @Test
+    void aConfirmedBatchCarriesTheTargetsListsOfItsAppliedItems() {
+        UUID g = UUID.randomUUID();
+        SwitchyardBatch applied = attempt(itemBatch(BLUE, upsert("u1"), upsert("u2")), g, "o1", "o2");
+        long seqId = store(applied);
+        assertTrue(store.claim(GREEN, seqId).isPresent());
+        ApplyAnswer.Listing listing = new ApplyAnswer.Listing("o2", List.of(new ApplyAnswer.ListedAttempt(UUID.randomUUID(), List.of("g1"))));
+
+        store.applied(seqId, List.of(listing));
+
+        List<AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        assertTrue(outcomes.getFirst().confirmed());
+        assertEquals(List.of(listing), outcomes.getFirst().listed());
+        assertEquals(1, store.stats(GREEN).delivered());
     }
 
     @Test

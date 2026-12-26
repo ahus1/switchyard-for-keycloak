@@ -18,7 +18,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -63,8 +65,13 @@ public final class OutcomeLedger {
      * What the callback reports for a settled attempt (R-SPI-113).
      *
      * @param failures the items that did not apply, empty when the attempt is confirmed
+     * @param listed the target's lists per applied item, which a confirmation carries to the source (R-APL-43)
      */
-    public record AttemptOutcome(AttemptKey attempt, List<Failure> failures) {
+    public record AttemptOutcome(AttemptKey attempt, List<Failure> failures, List<ApplyAnswer.Listing> listed) {
+
+        public AttemptOutcome(AttemptKey attempt, List<Failure> failures) {
+            this(attempt, failures, List.of());
+        }
 
         /** Whether the attempt is confirmed as a whole. */
         public boolean confirmed() {
@@ -75,6 +82,7 @@ public final class OutcomeLedger {
     private static final class Tracked {
         final Set<String> unresolved = new LinkedHashSet<>();
         final Map<String, Failure> failures = new LinkedHashMap<>();
+        final List<ApplyAnswer.Listing> listed = new ArrayList<>();
         boolean spillFailed;
     }
 
@@ -174,6 +182,31 @@ public final class OutcomeLedger {
         settle(refs, null, false);
     }
 
+    /** Resolves the obligations as applied, with the target's lists of its answer for the confirmation (R-APL-43). */
+    public synchronized void applied(Collection<Ref> refs, List<ApplyAnswer.Listing> listed) {
+        for (Ref ref : refs) {
+            Tracked tracked = attempts.get(ref.attempt());
+            if (tracked != null && tracked.unresolved.contains(ref.obligationId())) {
+                tracked.listed.addAll(listed.stream().filter(l -> ref.obligationId().equals(l.obligationId())).toList());
+            }
+        }
+        settle(refs, null, false);
+    }
+
+    /**
+     * The target returned the batch with {@code CROSSING_CHANGE}: its obligations fail with the refusal's names, and the source decides per group
+     * whether to send again, settle or park (R-DLV-34, R-SPI-122).
+     */
+    public synchronized void returned(Collection<Ref> refs, List<CrossingChange> changes) {
+        Map<String, CrossingChange> named = new HashMap<>();
+        for (CrossingChange change : changes) {
+            if (change != null && change.refusedObligationId() != null) {
+                named.put(change.refusedObligationId(), change);
+            }
+        }
+        settle(refs, CrossingChange.Refusal.ERROR, true, named);
+    }
+
     /** Resolves the obligations as failed for good for the reason, a short code such as {@code expired}: the source makes their groups dead letters (R-SPI-113). */
     public synchronized void fail(Collection<Ref> refs, String reason) {
         settle(refs, Objects.requireNonNull(reason), false);
@@ -202,12 +235,16 @@ public final class OutcomeLedger {
     }
 
     private void settle(Collection<Ref> refs, String reason, boolean retry) {
+        settle(refs, reason, retry, Map.of());
+    }
+
+    private void settle(Collection<Ref> refs, String reason, boolean retry, Map<String, CrossingChange> crossing) {
         Set<AttemptKey> touched = new LinkedHashSet<>();
         for (Ref ref : refs) {
             Tracked tracked = attempts.get(ref.attempt());
             if (tracked != null && tracked.unresolved.remove(ref.obligationId())) {
                 if (reason != null) {
-                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason, null));
+                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason, crossing.get(ref.obligationId())));
                 }
                 touched.add(ref.attempt());
             }
@@ -216,7 +253,8 @@ public final class OutcomeLedger {
             Tracked tracked = attempts.get(key);
             if (tracked.unresolved.isEmpty()) {
                 attempts.remove(key);
-                settled(new AttemptOutcome(key, List.copyOf(tracked.failures.values())), tracked.spillFailed);
+                settled(new AttemptOutcome(key, List.copyOf(tracked.failures.values()), tracked.failures.isEmpty() ? List.copyOf(tracked.listed) : List.of()),
+                        tracked.spillFailed);
             }
         }
     }

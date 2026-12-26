@@ -616,6 +616,19 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     @Override
+    public void applied(long seqId, List<org.keycloak.switchyard.common.ApplyAnswer.Listing> listed) {
+        complete(seqId, DeliveryOutcome.APPLIED, null);
+    }
+
+    @Override
+    public void returned(long seqId, List<org.keycloak.switchyard.common.CrossingChange> changes) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            freed(queue, queue.open.remove(seqId).size);
+        }
+    }
+
+    @Override
     public void release(long seqId, Duration backoff, String error) {
         synchronized (lock) {
             Queue queue = queueOfClaimed(seqId);

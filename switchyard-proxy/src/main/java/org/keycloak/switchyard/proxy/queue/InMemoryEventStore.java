@@ -38,8 +38,10 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
@@ -118,7 +120,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** How an entry ends (D-258). */
     private enum End {
-        APPLIED, FAILED, EXPIRED, PURGED, SUPERSEDED, ENDED_EPOCH
+        APPLIED, FAILED, EXPIRED, PURGED, SUPERSEDED, ENDED_EPOCH, RETURNED
     }
 
     private static final class Queue {
@@ -811,6 +813,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** D-258: the one end of an entry, which keeps the indexes consistent; the entries behind it that now head all their chains become ready. */
     private void end(Queue queue, Entry entry, End how) {
+        end(queue, entry, how, List.of(), List.of());
+    }
+
+    private void end(Queue queue, Entry entry, End how, List<ApplyAnswer.Listing> lists, List<CrossingChange> changes) {
         ended.add(entry.ended);
         queue.open.remove(entry.seqId);
         queue.ready.remove(entry);
@@ -855,12 +861,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         if (ledger != null && how != End.PURGED && how != End.ENDED_EPOCH) {
             List<Ref> refs = OutcomeLedger.refs(entry.batch, entry.batch.items());
             String reason = switch (how) {
-                case APPLIED, SUPERSEDED -> null;
+                case APPLIED, SUPERSEDED, RETURNED -> null;
                 case EXPIRED -> "expired";
                 default -> "delivery failed";
             };
-            if (reason == null) {
-                ledger.resolve(refs, how == End.APPLIED ? Disposition.APPLIED : Disposition.SUPERSEDED);
+            if (how == End.RETURNED) {
+                ledger.returned(refs, changes);
+            } else if (how == End.APPLIED) {
+                ledger.applied(refs, lists);
+            } else if (reason == null) {
+                ledger.resolve(refs, Disposition.SUPERSEDED);
             } else {
                 ledger.fail(refs, reason);
             }
@@ -960,6 +970,24 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 queue.fail(FailedBatch.of(seqId, entry.batch, reason, entry.context));
                 queue.lastError = reason;
             }
+        }
+        flush();
+    }
+
+    @Override
+    public void applied(long seqId, List<ApplyAnswer.Listing> listed) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            end(queue, queue.open.get(seqId), End.APPLIED, listed, List.of());
+        }
+        flush();
+    }
+
+    @Override
+    public void returned(long seqId, List<CrossingChange> changes) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            end(queue, queue.open.get(seqId), End.RETURNED, List.of(), changes);
         }
         flush();
     }
