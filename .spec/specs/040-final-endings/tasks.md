@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-461.
+Next: T-462.
 
 ## Phase A: contracts and schema
 
@@ -63,10 +63,11 @@ Next: T-461.
   Prerequisites: T-459.
   Outcome: `Settling.atRecording` runs in `WriterCapture` before the transaction records its own items, also for the survivors of a rolled-back transaction; `DispatchStore.claim` refuses an update group held by an earlier end of another group, by `createdAt` and then group ID, in any state including dead letters, and leaves held groups out of the extras; `outstanding` skips parked groups and `earlierSingleUse` counts them; module verify 231 s.
 
-- [ ] **T-461 Handle returned batches at the source.**
+- [x] **T-461 Handle returned batches at the source.**
   `R-SPI-122`: settle the marked obligations, split the unnamed ones into groups of their own, send again with the backoff, park the rest, wake parked groups on an apply, one send per capture refresh interval otherwise, no dead letter and no retry time; `R-APL-43`: store the listed attempts under `Guard` when the item retires, on the direct answer and in `OutcomeResource` (`D-392`).
   Done when: `GroupDispatchTest` and `OutcomeResourceTest` cover each branch and the module verify passes.
   Prerequisites: T-457, T-460.
+  Outcome: `DispatchStore.returned` settles the marked obligations, splits the unnamed ones into a group due at once on the first return and after the backoff on a further one, backs off a refused update that was listed or whose refusing obligations all have receipts, and parks the rest until the capture refresh interval; `Settling` wakes the parked groups of the applied entities; a repeated outcome changes nothing; the direct route (`GroupDispatch`) and the proxy route (`ApplyResource.outcomes`) run it and store the lists with the retirement under `Guard`, and a lock not taken is a certain failure on the direct route and a `503` on the proxy route so the controller reports again; deviation from the plan: the new column `SWITCHYARD_DISPATCH.RETURNED_AT` replaces the counter of returns, the retry time starting at the latest of creation, readiness and return; owner keys hashed for federated users without import are not locked on the proxy route; module verify 227 s.
 
 - [ ] **T-462 Release retired obligations.**
   `R-SPI-125` and `R-APL-44`: release rows on every retirement, the claim with `SKIP LOCKED` and the moved due time, batches of 100 sent back to back while more are due, the direct route's endpoint, deletes on the target in one transaction and the acknowledgement after commit (`D-391`).

@@ -663,4 +663,11 @@
         <insert tableName="SWITCHYARD_KEY_STRIPE"><column name="STRIPE" valueNumeric="255"/></insert>
     </changeSet>
 
+    <!-- when the other cluster last returned a group, from which its retry time runs (R-SPI-122) -->
+    <changeSet author="switchyard" id="switchyard-1-returned-at">
+        <addColumn tableName="SWITCHYARD_DISPATCH">
+            <column name="RETURNED_AT" type="BIGINT"/>
+        </addColumn>
+    </changeSet>
+
 </databaseChangeLog>

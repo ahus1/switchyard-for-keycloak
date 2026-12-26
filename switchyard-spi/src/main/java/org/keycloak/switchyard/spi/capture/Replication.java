@@ -51,6 +51,7 @@ public final class Replication implements AutoCloseable {
                 RECOVERY_PAGE, reportNow, this::wake);
         GroupDispatch.Settings settings = new GroupDispatch.Settings(source, Version.VERSION, config.directApplyWindow().toMillis(),
                 Dispatcher.DIRECT_APPLY_FENCE_MARGIN.toMillis(), CLAIM_LIMIT, config.outboxMaxRetryTime().toMillis(),
+                config.captureRefreshInterval().toMillis(),
                 GroupDispatch.Budget.live(config.dispatchTimeout()), GroupDispatch.Budget.relay(config.outboxSendTimeout()));
         this.dispatch = new GroupDispatch(settings, dispatcher.cipher(), capture::view, queue, dispatcher::readySince, transactions,
                 (realmId, users, sessions, deadlineMillis, work) -> {

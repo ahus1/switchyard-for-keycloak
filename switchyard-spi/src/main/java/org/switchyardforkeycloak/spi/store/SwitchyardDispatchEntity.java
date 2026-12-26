@@ -59,6 +59,10 @@ public class SwitchyardDispatchEntity {
     @Column(name = "REASON", length = 64)
     private String reason;
 
+    /** When the other cluster last returned the group's attempt, from which its retry time runs; null if it never did (R-SPI-122). */
+    @Column(name = "RETURNED_AT")
+    private Long returnedAt;
+
     /** A single-use-only group whose outcome turned out unknown: its obligations get no release when they retire (D-387). */
     @Column(name = "NO_RELEASE", nullable = false)
     private boolean noRelease;
@@ -153,6 +157,14 @@ public class SwitchyardDispatchEntity {
 
     public void setFailedSince(Long failedSince) {
         this.failedSince = failedSince;
+    }
+
+    public Long getReturnedAt() {
+        return returnedAt;
+    }
+
+    public void setReturnedAt(Long returnedAt) {
+        this.returnedAt = returnedAt;
     }
 
     public String getReason() {

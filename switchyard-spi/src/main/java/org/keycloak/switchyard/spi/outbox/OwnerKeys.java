@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
+import java.util.Optional;
 
 /**
  * The owner keys of outbox entries, which name the entity in {@code OWNER_ID} and a session's user in {@code CONTAINER_ID}; both columns
@@ -50,6 +51,11 @@ public final class OwnerKeys {
 
     public static boolean isSingleUse(String owner) {
         return owner != null && owner.startsWith(SINGLE_USE);
+    }
+
+    /** The ID that an unhashed key of the prefix names, if {@code key} is one. */
+    public static Optional<String> id(String key, String prefix) {
+        return key != null && key.startsWith(prefix + ":") ? Optional.of(key.substring(prefix.length() + 1)) : Optional.empty();
     }
 
     static String key(String prefix, String id) {

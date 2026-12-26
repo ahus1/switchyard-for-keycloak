@@ -179,6 +179,25 @@ class SettleTest {
         assertTrue(releases().contains("t1"));
     }
 
+    // R-SPI-122: the apply of an entity's change wakes the parked groups of the entity, even those it does not replace
+    @Test
+    void anApplyWakesTheParkedGroupsOfItsEntity() {
+        String parked = own(update("t1", sync("s1", "u1", null)));
+        String elsewhere = own(update("t2", upsert("u9")));
+        for (String group : List.of(parked, elsewhere)) {
+            dispatch(group, row -> {
+                row.setState(DispatchState.PARKED);
+                row.setDueAt(NOW + 60_000);
+            });
+        }
+
+        apply(UUID.randomUUID(), item("a", upsert("u1")));
+
+        assertEquals(List.of("t1", "t2"), obligations(), "a user's upsert does not replace its sessions");
+        assertEquals(NOW, dispatchRow(parked).getDueAt());
+        assertEquals(NOW + 60_000, dispatchRow(elsewhere).getDueAt());
+    }
+
     private record Obligation(String id, SwitchyardPayload payload) {
     }
 

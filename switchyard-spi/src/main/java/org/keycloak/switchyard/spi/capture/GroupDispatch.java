@@ -24,11 +24,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -59,6 +61,7 @@ public final class GroupDispatch {
     static final String NO_ANSWER = "no answer";
     static final String PROXY_FAILED = "proxy failed";
     static final String EXHAUSTED = "ready time exhausted";
+    static final String GUARD_BUSY = "the race guard's lock was not taken in time";
 
     /** Who attempts: the live dispatch after the commit, or the relay. */
     public enum Origin {
@@ -81,9 +84,9 @@ public final class GroupDispatch {
         }
     }
 
-    /** The fixed settings of a node. */
+    /** The fixed settings of a node; a parked group is sent again once per {@code refreshMillis} (R-SPI-122). */
     public record Settings(ClusterName source, String sourceVersion, long windowMillis, long skewMillis, int claimLimit, long maxRetryMillis,
-            Budget live, Budget relay) {
+            long refreshMillis, Budget live, Budget relay) {
     }
 
     /** Runs work in a transaction of its own, committed before it returns, also from within the guard's transaction. */
@@ -141,16 +144,28 @@ public final class GroupDispatch {
 
     /**
      * The destination's answer: its status and, from the proxy, the outcome and queue; {@code status} is {@code -1} without an answer, and
-     * {@code sent} is {@code false} if no byte left this node, as without a destination.
+     * {@code sent} is {@code false} if no byte left this node, as without a destination. A direct {@code 409 CROSSING_CHANGE} carries the
+     * refused updates (R-SPI-122), and a direct confirmation the target's lists per applied item (R-APL-43).
      */
-    public record Answer(int status, DeliveryOutcome outcome, String queueId, String reason, boolean sent) {
+    public record Answer(int status, DeliveryOutcome outcome, String queueId, String reason, boolean sent, List<CrossingChange> crossing,
+            List<ApplyAnswer.Listing> listed) {
+
+        public Answer {
+            crossing = crossing == null ? List.of() : List.copyOf(crossing);
+            listed = listed == null ? List.of() : List.copyOf(listed);
+        }
 
         public static Answer none(String reason) {
-            return new Answer(-1, null, null, reason, true);
+            return new Answer(-1, null, null, reason, true, null, null);
         }
 
         public static Answer unsent(String reason) {
-            return new Answer(-1, null, null, reason, false);
+            return new Answer(-1, null, null, reason, false, null, null);
+        }
+
+        /** Whether the other cluster returned the batch, as some of its updates cross its own changes (R-SPI-122). */
+        boolean returned() {
+            return status == 409 && !crossing.isEmpty();
         }
 
         boolean acknowledged() {
@@ -199,6 +214,8 @@ public final class GroupDispatch {
         DELIVERED,
         /** Accepted into the controller's queue. */
         QUEUED,
+        /** Returned by the other cluster: settled, sent again or parked (R-SPI-122). */
+        RETURNED,
         /** Failed, due again later. */
         FAILED,
         /** Dead letters. */
@@ -477,6 +494,7 @@ public final class GroupDispatch {
             String attemptId = claim.attemptId();
             Answer notReached = Answer.unsent("an earlier realm's batch of the attempt was not delivered");
             List<String> applied = new ArrayList<>();
+            List<String> returned = new ArrayList<>();
             Map<String, List<String>> queued = new LinkedHashMap<>();
             Map<Answer, List<String>> failed = new LinkedHashMap<>();
             for (String group : claim.groupIds()) {
@@ -493,8 +511,46 @@ public final class GroupDispatch {
                 } else if (rank(worst) == 2) {
                     // R-SPI-77: accepted is not confirmed; the outcome callback settles it
                     queued.computeIfAbsent(worst.queueId(), k -> new ArrayList<>()).add(group);
+                } else if (rank(worst) == 3) {
+                    returned.add(group);
                 } else {
                     failed.computeIfAbsent(worst, k -> new ArrayList<>()).add(group);
+                }
+            }
+            DispatchStore.Settled listedRetiring = DispatchStore.Settled.NONE;
+            List<String> listing = answers.entrySet().stream()
+                    .filter(answer -> answer.getValue() != null && rank(answer.getValue()) == 1 && !answer.getValue().listed().isEmpty())
+                    .map(Map.Entry::getKey)
+                    .toList();
+            for (int i = 0; i < listing.size(); i++) {
+                String realm = listing.get(i);
+                List<String> later = listing.subList(i + 1, listing.size());
+                List<String> groups = applied.stream().filter(group -> realmsOf.getOrDefault(group, Set.of()).contains(realm)).toList();
+                // a group spanning realms retires with the list of its last realm, so the earlier realms' lists find their items
+                List<String> retiring = groups.stream().filter(group -> later.stream().noneMatch(realmsOf.getOrDefault(group, Set.of())::contains)).toList();
+                DispatchStore.Settled retired = retireListed(realm, answers.get(realm).listed(), retiring, now);
+                if (retired == null) {
+                    // the copy sent again gets the list that the target stored with its receipts
+                    applied.removeAll(groups);
+                    failed.computeIfAbsent(Answer.unsent(GUARD_BUSY), k -> new ArrayList<>()).addAll(groups);
+                } else {
+                    applied.removeAll(retiring);
+                    listedRetiring = listedRetiring.plus(retired);
+                }
+            }
+            DispatchStore.Settled listedRetired = listedRetiring;
+            for (Map.Entry<String, Answer> answer : answers.entrySet()) {
+                if (answer.getValue() == null || rank(answer.getValue()) != 3) {
+                    continue;
+                }
+                List<String> groups = returned.stream().filter(group -> realmsOf.getOrDefault(group, Set.of()).contains(answer.getKey())).toList();
+                if (groups.isEmpty()) {
+                    continue;
+                }
+                if (!settleReturned(answer.getKey(), answer.getValue().crossing(), groups, now)) {
+                    // a certain failure, so the copy sent again with the backoff gets the refusal again
+                    failed.computeIfAbsent(Answer.unsent(GUARD_BUSY), k -> new ArrayList<>()).addAll(groups);
+                    returned.removeAll(groups);
                 }
             }
             List<String> rejected = new ArrayList<>();
@@ -522,7 +578,7 @@ public final class GroupDispatch {
                         if (p == null) {
                             continue;
                         }
-                        if (now - Math.max(p.createdAt(), readySince) >= settings.maxRetryMillis()) {
+                        if (now - Math.max(p.retryStart(), readySince) >= settings.maxRetryMillis()) {
                             expired.add(group);
                         } else {
                             retry.computeIfAbsent(failure, k -> new ArrayList<>()).add(group);
@@ -554,7 +610,7 @@ public final class GroupDispatch {
                     deadLettered += DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
                 }
                 DispatchStore.noRelease(em, unknown);
-                return retired.plus(new DispatchStore.Settled(0, 0, deadLettered));
+                return retired.plus(listedRetired).plus(new DispatchStore.Settled(0, 0, deadLettered));
             });
             // R-STA-45, R-MET-27: counted once its transaction committed
             counter.confirmed(epoch, settled.confirmed());
@@ -567,7 +623,7 @@ public final class GroupDispatch {
                 }
             }
             if (failed.isEmpty()) {
-                return result(queued.isEmpty() ? Kind.DELIVERED : Kind.QUEUED, null);
+                return result(!returned.isEmpty() ? Kind.RETURNED : queued.isEmpty() ? Kind.DELIVERED : Kind.QUEUED, null);
             }
             Answer failure = failed.keySet().iterator().next();
             String reason = reason(failure);
@@ -579,7 +635,7 @@ public final class GroupDispatch {
             return result(retry.isEmpty() ? Kind.DEAD_LETTERED : Kind.FAILED, reason);
         }
 
-        // nothing to send or applied, accepted into the queue, failed, rejected for good
+        // nothing to send or applied, accepted into the queue, returned by the other cluster, failed, rejected for good
         private int rank(Answer answer) {
             if (answer == null) {
                 return 0;
@@ -587,7 +643,37 @@ public final class GroupDispatch {
             if (delivered(answer)) {
                 return route == CaptureRoute.PROXY && answer.outcome() == DeliveryOutcome.QUEUED ? 2 : 1;
             }
-            return answer.status() == 422 ? 4 : 3;
+            if (answer.returned()) {
+                return 3;
+            }
+            return answer.status() == 422 ? 5 : 4;
+        }
+
+        // R-APL-43: stores the lists and retires the groups under the guard's locks of the realm's entities; null if the locks were not taken
+        private DispatchStore.Settled retireListed(String realmId, List<ApplyAnswer.Listing> listed, List<String> groups, long now) {
+            List<Parsed> parts = partsOf(realmId);
+            DispatchStore.Settled[] retired = {DispatchStore.Settled.NONE};
+            boolean locked = guarded.run(realmId, users(parts), sessions(parts), now + budget.lockMillis(), snapshots -> retired[0] = transactions.call(em -> {
+                DispatchStore.storeListings(em, settings.source(), epoch, realmId, listed);
+                return DispatchStore.retired(em, claim.attemptId(), groups);
+            }));
+            return locked ? retired[0] : null;
+        }
+
+        // R-SPI-122: settles the returned groups under the guard's locks of the realm's entities; false if the locks were not taken
+        private boolean settleReturned(String realmId, List<CrossingChange> crossing, List<String> groups, long now) {
+            List<Parsed> parts = partsOf(realmId);
+            boolean locked = guarded.run(realmId, users(parts), sessions(parts), now + budget.lockMillis(), snapshots -> transactions.call(em -> {
+                DispatchStore.Returned result = DispatchStore.returned(em, settings.source(), epoch, realmId, claim.attemptId(), crossing, groups, now,
+                        settings.refreshMillis(), GroupDispatch::backoff);
+                LOG.debugf("The other cluster returned attempt %s for groups %s: %s", claim.attemptId(), groups, result);
+                return result;
+            }));
+            return locked;
+        }
+
+        private List<Parsed> partsOf(String realmId) {
+            return parsed.stream().filter(part -> realmId.equals(part.member().realmId())).toList();
         }
 
         private Result result(Kind kind, String reason) {
@@ -748,7 +834,7 @@ public final class GroupDispatch {
     }
 
     /** The wait before a retry, doubling with the time the group has been failing, from 100 ms up to a minute. */
-    static long backoff(long failingMillis) {
+    public static long backoff(long failingMillis) {
         return Math.min(MAX_BACKOFF_MILLIS, Math.max(FIRST_BACKOFF_MILLIS, failingMillis));
     }
 

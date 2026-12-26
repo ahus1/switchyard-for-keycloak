@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -24,7 +25,9 @@ import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -200,11 +203,27 @@ public final class Dispatcher {
                     // D-387: only a code the source knows makes the failure certain
                     return GroupDispatch.Answer.none(destinationName(direct) + " responded " + response.statusCode() + " without a known code" + refusal);
                 }
+                List<CrossingChange> crossing = List.of();
+                if (direct && CrossingChange.Refusal.ERROR.equals(code)) {
+                    try {
+                        crossing = MAPPER.readValue(response.body(), CrossingChange.Refusal.class).changes();
+                    } catch (IOException e) {
+                        return GroupDispatch.Answer.none("the other cluster's refusal cannot be read: " + e.getMessage());
+                    }
+                }
                 return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
-                        destinationName(direct) + " responded " + response.statusCode() + refusal, true);
+                        destinationName(direct) + " responded " + response.statusCode() + refusal, true, crossing, null);
             }
             if (direct) {
-                return new GroupDispatch.Answer(response.statusCode(), DeliveryOutcome.APPLIED, null, null, true);
+                ApplyAnswer applied;
+                try {
+                    // R-APL-43: the lists of the applied items, which the confirmation stores; an empty body lists nothing
+                    applied = response.body() == null || response.body().isBlank() ? null : MAPPER.readValue(response.body(), ApplyAnswer.class);
+                } catch (IOException e) {
+                    return GroupDispatch.Answer.none("the other cluster's answer cannot be read: " + e.getMessage());
+                }
+                return new GroupDispatch.Answer(response.statusCode(), DeliveryOutcome.APPLIED, null, null, true, null,
+                        applied == null ? null : applied.items());
             }
             IngestResponse ingested;
             try {
@@ -216,7 +235,7 @@ public final class Dispatcher {
                 return GroupDispatch.Answer.none("the proxy's answer names no outcome");
             }
             return new GroupDispatch.Answer(response.statusCode(), ingested.outcome(), ingested.queueId(),
-                    ingested.outcome() == DeliveryOutcome.FAILED ? "the proxy could not deliver the batch" : null, true);
+                    ingested.outcome() == DeliveryOutcome.FAILED ? "the proxy could not deliver the batch" : null, true, null, null);
         } catch (TimeoutException e) {
             exchange.cancel(true);
             reached(direct, false);

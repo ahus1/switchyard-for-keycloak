@@ -1575,6 +1575,7 @@ As every change has an entry until it is applied, a busy cluster always shows so
 The verdict is `ATTENTION` with `OUTBOX_PENDING` only when the entries stall while the peer is ready: the oldest pending entry is older than the observation interval of the progress in the [replication route](#the-route-of-replication), the longer of one minute and four refresh intervals, or no entry was confirmed in that interval.
 The [metrics](#metrics) and the [alerts](#the-alerts) show the same, with the counts capped at one more than `switchyard.drain.max-backlog`.
 A pending entry is only delayed: it is sent once its destination is ready.
+An entry that the other cluster refused because it crosses a newer change there shows the reason `CROSSING_CHANGE` and waits, at most for the extension's `capture-refresh-interval`, `60s` by default, until that change reached this cluster; it is then sent again with what this cluster holds by then, and never becomes a dead letter.
 A switch waits only until the controller has accepted the entries, and refuses with `OUTBOX_NOT_ACCEPTED` if one remains after 10 seconds, or at once with `BACKLOG_TOO_LARGE` when a cluster has more than `switchyard.drain.max-backlog` entries, see [Cutover](#cutover).
 The outbox only grows while the other cluster does not take its entries; plan the database's space as [Size the outbox](#size-the-outbox) shows.
 

@@ -41,10 +41,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -322,6 +324,26 @@ class DispatcherTest {
             peerResponseBody = "{\"error\":\"apply_retry\"}";
             assertEquals(409, send(dispatcher(route, Duration.ofSeconds(2))).status(), route + ": a known code is a certain refusal");
         }
+    }
+
+    // R-SPI-122, R-APL-43: the other cluster's refusals of crossing updates and the lists of its confirmation reach the outcome
+    @Test
+    void theDirectRouteReadsTheRefusalsOfCrossingUpdatesAndTheListsOfAConfirmation() {
+        peerStatus.set(409);
+        peerResponseBody = "{\"error\":\"CROSSING_CHANGE\",\"changes\":[{\"refusedObligationId\":\"o1\",\"refusingObligationIds\":[\"p1\"],"
+                + "\"reason\":\"serving\"}]}";
+        GroupDispatch.Answer returned = send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2)));
+        assertTrue(returned.returned());
+        assertEquals(List.of(new CrossingChange("o1", List.of("p1"), null, CrossingChange.Reason.SERVING)), returned.crossing());
+
+        peerResponseBody = "{\"error\":\"CROSSING_CHANGE\",\"changes\":\"broken\"}";
+        assertEquals(-1, send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2))).status(), "an unreadable refusal leaves the outcome unknown");
+
+        UUID attempt = UUID.randomUUID();
+        peerStatus.set(200);
+        peerResponseBody = "{\"items\":[{\"obligationId\":\"o2\",\"attempts\":[{\"attemptId\":\"" + attempt + "\",\"obligationIds\":[\"p2\"]}]}]}";
+        GroupDispatch.Answer applied = send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2)));
+        assertEquals(List.of(new ApplyAnswer.Listing("o2", List.of(new ApplyAnswer.ListedAttempt(attempt, List.of("p2"))))), applied.listed());
     }
 
     @Test
