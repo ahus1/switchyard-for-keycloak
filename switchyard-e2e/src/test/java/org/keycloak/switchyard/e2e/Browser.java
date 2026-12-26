@@ -300,7 +300,8 @@ final class Browser {
                 recoveryCodeEntered = true;
                 extra.put("recoveryCodeInput", recoveryCode);
             } else if (page != null && (form = page.selectFirst("form#kc-update-profile-form")) == null) {
-                form = page.selectFirst("form:has(input[name=code]):has([name=accept])");
+                // the consent form carries "code" up to 26.8 and "session_code" on the Keycloak nightly
+                form = page.selectFirst("form:has(input[name=code]):has([name=accept]), form:has(input[name=session_code]):has([name=accept])");
                 extra.put("accept", "Yes");
             }
             if (form == null && untilPage && page != null && page.selectFirst("form") == null) {
