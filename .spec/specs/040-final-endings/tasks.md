@@ -1,0 +1,112 @@
+# 040 Final endings: tasks
+
+Status: approved.
+
+Tasks implement the accepted [plan](plan.md) for the [specification](spec.md), one at a time, in this order.
+Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping); prefer unit tests for error paths and keep end-to-end time for the scenarios of `R-TST-50` to `R-TST-52`.
+Tasks that touch the apply, the capture or the outbox (T-455 to T-462) run in the main loop; the controller tasks (T-463 to T-466) may go to Sonnet sub-agents, and the coordinator reviews and commits.
+Keep every commit buildable and the existing tests green; a test of a withdrawn rule goes in the task that removes the rule.
+Do not allow mixed wire versions; the schema version rises once, in T-454.
+Update the guides, the reference and the release notes in the task whose change users or operators notice; T-468 reviews them as a whole.
+Markdown-only tasks require `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java`.
+Before completing the last task of each phase run `./mvnw -B verify` from the root, report its runtime and raise any [budget overrun](../../../docs/development/testing.md#runtime-budget).
+After the checks pass, the coordinator ticks the box, updates the handover and commits with `040 T-n: what now holds`.
+Push the branch only when the implementation is complete (user decision).
+
+## Handover
+
+Next: T-454.
+
+## Phase A: contracts and schema
+
+- [ ] **T-454 Define the version 5 wire contracts.**
+  Add `CrossingChange`, `ApplyAnswer` with the listed attempts per item, `Release`, `ObligationOutcomes.Attempt.listed` and the refusal's names in `ObligationOutcomes.Failure`; raise `SwitchyardBatch.SCHEMA_VERSION` to 5 and update every caller, without compatibility for version 4 (`R-WIRE-19`).
+  Done when: `WireFormatTest` round-trips the new records and `./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs` passes.
+  Prerequisites: none.
+
+- [ ] **T-455 Install the schema of 040.**
+  New change sets in `switchyard-changelog-1.xml`: `SWITCHYARD_OUTBOX.SETTLE_ON_OUTCOME`, `SWITCHYARD_DISPATCH.NO_RELEASE`, the state `PARKED`, `SWITCHYARD_RECEIPT_LIST`, `SWITCHYARD_LISTED_ATTEMPT`, `SWITCHYARD_RELEASE` and `SWITCHYARD_KEY_STRIPE` with its 256 rows, with `NCLOB` and no `oid` columns; their entities; the purge of an ended epoch covers the new tables (`R-SPI-85`).
+  Done when: the schema test on each supported minor and on PostgreSQL passes, `EpochCleanupTest` covers the new tables, and the module verify passes.
+  Prerequisites: none.
+
+## Phase B: the extension decides
+
+- [ ] **T-456 Read the serving cluster and gate direct sends on the peer check.**
+  The serving cluster from the stored decision's `destination` (`D-386`); `PeerReadiness` takes over `Dispatcher`'s readiness and gates every direct send of a batch or a release (`R-SPI-126`, `D-393`); `Dispatcher`'s `BEHIND_SPILL` handling goes (`R-SPI-120` withdrawn).
+  Done when: `ServingTest` covers each kind of decision, `PeerReadinessTest` covers no send while the check fails, the backoff and the resume, and the module verify passes.
+  Prerequisites: none.
+
+- [ ] **T-457 Tell unknown outcomes from answers of the extension.**
+  An answer counts as the target extension's only with `Switchyard-Version` and a known code; the controller sets the header on its own answers; `QueueRecovery` fences the groups of an old incarnation until the new one was seen plus the request timeout; a single-use-only group with an unknown outcome gets `NO_RELEASE` (`D-387`, `A-103`).
+  Done when: `GroupDispatchTest` covers a `502`, an HTML page, a timeout and a known code on both routes, `QueueRecoveryTest` covers the fence, and the module verify passes.
+  Prerequisites: T-455.
+
+- [ ] **T-458 Refuse crossing updates in the apply.**
+  The refusals of `R-APL-40`, `R-APL-41` and `R-APL-43` in `BatchApplier` after `Guard`'s locks and before the receipt, with one owner-key join per batch (`D-388`), answered `409 CROSSING_CHANGE` with the names; the single-use stripe lock in the apply and in the writer (`D-390`); `loggingOut()` goes (`R-APL-39` withdrawn).
+  Done when: `CrossingRefusalTest` covers each reason, dead letters, the serving rule on and off, an end never refused and no receipt on a refusal; `CrossingRefusalIT` on PostgreSQL and H2 covers the join, the lock against a local end in progress and the stripe, and measures the join with a large outbox (plan's risks); the module verify passes.
+  Prerequisites: T-454, T-455, T-456.
+
+- [ ] **T-459 Settle and list in the apply.**
+  `R-APL-42`: settle or mark the target's replaced obligations, make parked groups due, store the list with the receipt, answer `200` with the list and repeat it for a copy (`D-389`); each settled obligation gets its release row.
+  Done when: `SettleTest` covers settled without an open send, marked with one, ends kept, lists stored and repeated; the module verify passes.
+  Prerequisites: T-458.
+
+- [ ] **T-460 Settle at recording and hold back after an end.**
+  `R-SPI-123` in `WriterCapture`; `R-SPI-124` and the restated `R-SPI-76`, `R-SPI-83` and `R-SPI-74` in `DispatchStore.blockedOwners` and `outstanding`, parked groups not blocking except a later group with the same single-use key.
+  Done when: `WriterCaptureTest` and `DispatchStoreTest` cover these cases and the module verify passes.
+  Prerequisites: T-459.
+
+- [ ] **T-461 Handle returned batches at the source.**
+  `R-SPI-122`: settle the marked obligations, split the unnamed ones into groups of their own, send again with the backoff, park the rest, wake parked groups on an apply, one send per capture refresh interval otherwise, no dead letter and no retry time; `R-APL-43`: store the listed attempts under `Guard` when the item retires, on the direct answer and in `OutcomeResource` (`D-392`).
+  Done when: `GroupDispatchTest` and `OutcomeResourceTest` cover each branch and the module verify passes.
+  Prerequisites: T-457, T-460.
+
+- [ ] **T-462 Release retired obligations.**
+  `R-SPI-125` and `R-APL-44`: release rows on every retirement, the claim with `SKIP LOCKED` and the moved due time, batches of 100 sent back to back while more are due, the direct route's endpoint, deletes on the target in one transaction and the acknowledgement after commit (`D-391`).
+  Done when: `ReleaseTest` and `ReleaseIT` on PostgreSQL pass, and the root `./mvnw -B verify` passes with its runtime reported.
+  Prerequisites: T-461.
+
+## Phase C: the controller only delivers
+
+- [ ] **T-463 Return refused batches and pass releases through.**
+  `Deliverer` and `OutcomeLedger`: `409 CROSSING_CHANGE` becomes the outcome `returned` and the lane goes on (`R-DLV-34`, restated `R-DLV-5`); a `200` carries the list into the outcome `confirmed`; `POST /q/switchyard/releases` passes a release to the other cluster without storing it (`R-PRX-165`).
+  Done when: `DelivererTest`, `OutcomeLedgerTest` and `ManagementRoutesTest` cover them and the proxy verify passes.
+  Prerequisites: T-454.
+
+- [ ] **T-464 Remove the controller's item rules and the state behind the spill.**
+  Remove superseding, dropping, echoes, the logout index, the refusal behind the spill, `behindSpill`, the answer `applied` with `seqId` 0, `ItemKind`, the forwarded-delete log line and their counters, codes and status fields (withdrawn `R-PRX-24`, `R-PRX-25`, `R-PRX-26`, `R-PRX-27`, `R-PRX-83`, `R-PRX-84`, `R-PRX-93`, `R-PRX-94`, `R-PRX-164`, `R-LOG-9`, `R-MET-24`; restated `R-PRX-41`, `R-DLV-26`, `R-DLV-30`, `R-STA-13`, `R-STA-23`, `R-MET-10`; `D-394`).
+  Done when: `InMemoryEventStoreTest` and `IngestionTest` show no drop, no echo, no `503` and only `queued`, the tests of the removed rules are gone, and the proxy verify passes.
+  Prerequisites: T-458, T-463.
+
+- [ ] **T-465 Wait at the entry for the updates of the cluster that is not serving.**
+  `SwitchEntry` reads that cluster's cut without its incarnation and without matching in-flight attempts (restated `R-PRX-156`).
+  Done when: `SwitchEntryTest` and `SourceCutIT` cover both clusters and the proxy verify passes.
+  Prerequisites: T-456.
+
+- [ ] **T-466 Show parked groups, receipts and refusals.**
+  `R-STA-49` in the status and its page from the node reports; `R-MET-36` in the extension; the rules file and dashboard (`R-MET-25`, `R-MET-26`) without the items behind the spill and with the new gauges and the warning on `reason="serving"`.
+  Done when: `StatusResponseTest`, `StatusPageTest`, `ExtensionMetricsTest`, `QueueMetricsTest` and the dashboard and rules test of `R-TST-5` pass, and the root `./mvnw -B verify` passes with its runtime reported.
+  Prerequisites: T-462, T-464.
+
+## Phase D: proof and documents
+
+- [ ] **T-467 Prove final endings end to end.**
+  `FinalEndingsIT` on both routes for `R-TST-50`, `R-TST-51` and `R-TST-52`, with a controller restart, the spill, a drain and dead letters; the restated `R-TST-32` in the existing tests.
+  Done when: the new tests pass in the default or extended profile as `docs/development/testing.md` decides, and the root `./mvnw -B verify` passes with its runtime reported.
+  Prerequisites: T-465, T-466.
+
+- [ ] **T-468 Update the user documents.**
+  The operations guide (`R-DOC-69`, `R-DOC-53`, `R-DOC-55`, the section on a cluster behind its spill folded in), the architecture guide, the reference, the release notes of 0.6.0, the threat model and the examples.
+  Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
+  Prerequisites: T-467.
+
+- [ ] **T-469 The maintainer accepts the feature.**
+  Present the evidence to the maintainer: the end-to-end results of `R-TST-50` to `R-TST-52`, the cost of the apply's join (`T-458`), and the receipts shrinking by releases during a long recording.
+  Turn requested changes into tasks before this one.
+  Done when: the maintainer explicitly approves the feature.
+  Prerequisites: T-468.
+
+- [ ] **T-470 Fold into the capability files.**
+  Move every new, restated and withdrawn requirement into its capability file, fold the decisions that shaped one requirement into it, close `L-56` and `L-37`, restate `L-41`, revise `D-37` and `D-366`, supersede `D-55`, `D-381`, `D-226` and the echo of `D-46` and `D-221`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
+  Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
+  Prerequisites: T-469 and all other tasks.

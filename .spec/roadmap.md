@@ -38,6 +38,8 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 
 In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
 
+- Final endings: a sign-out, a deleted user and a used single-use record stay final on both clusters, as the cluster where they happened refuses a crossing update while they are unconfirmed, the serving cluster, and during a drain the drain target, wins over a crossing change in the extension instead of the controller, and releases from each source bound the receipts (`L-56`, [040](specs/040-final-endings/spec.md)).
+  A sign-out that waits for a crossing update was rejected for it, as it holds the target's queue and deadlocks while the target is behind its spill (user input).
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - Hold by requests in flight: prevent conflicting writes across clusters and explore reconciliation where a hold cannot prevent them (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 
@@ -45,31 +47,6 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
-- A sign-out that waits for a crossing update, before release 1.0 (`L-56`, user input).
-  When a cluster applies another cluster's `SESSION_LOGOUT` while its own outbox still holds an update of that session, it removes its copy of the session, but answers the controller's delivery with a retryable refusal, so the controller sends the sign-out again after its backoff.
-  The other cluster keeps its sign-out in its outbox meanwhile, so it ignores the crossing update when that arrives (`R-APL-39`), and the confirmation follows once the update has its outcome there.
-  The user's sign-out still completes at once on both clusters; only the confirmation between the clusters waits.
-  The queue toward the refusing cluster waits behind the sign-out, typically for one round trip of the update, so the refusal is bounded: after a timeout the cluster accepts the sign-out, and the controller's echo of `R-PRX-27` stays as the fallback.
-  A sign-out of all of a user's sessions and a revoked grant need a lookup of the outbox by user, not only by session.
-  An outcome that stays pending in the controller and that the cluster reports later was rejected: it avoids the waiting queue, but needs a new state in the controller's outcome records and a second report, for a rare case (user input).
-- Logout tombstones and bounded receipts, both cleared by a watermark that the source sends, before release 1.0 (`L-56`, user input).
-  Tombstones in the extension's own tables make a logout final by state rather than by the order of delivery.
-  A local logout writes a tombstone with the session's ID, form and start time in the transaction that deletes the session's row, and an applied logout writes one even when the session is absent; an apply of a `SESSION_SYNC` reads it with a locking read under the guard's row locks and does not re-create the session, unless the session started after the tombstone, as an offline session reuses the ID of the online one it comes from.
-  A sign-out of all of a user's sessions and a revoked grant become a tombstone per user, or per user and client, for the sessions that started before it.
-  The echo of `R-PRX-27` and `D-55` then has nothing left to do, so a controller restart or a dead letter can no longer leave a signed-out session alive.
-  Removing the echo needs a guard for every kind the controller echoes and a confirmation that the source holds back until no earlier batch of the other cluster names the key; until then, an echo that a controller restart discards is lost (`L-56`).
-  It revises `D-37`, which rejected tombstones in Keycloak's single-use store for their writes on both clusters and a lifespan tied to the idle timeouts.
-  Receipts: [031](specs/031-recoverable-recording-and-replication/spec.md) keeps every receipt until sleep, and a week at 50 protected items per second fills about 30 million rows, 7–8 GB on PostgreSQL (user input).
-  The leading candidate is a time watermark that the source sends (user input).
-  Each protected item carries its recording time in its authenticated data, and the receipt's primary key gets the recording hour after source and epoch.
-  The source computes the watermark as the oldest creation time of its outbox entries for the epoch, dead letters included, minus the longest time a transaction can stay open and the allowed clock difference between its nodes, as a row can commit after a younger one.
-  An item that waits in the controller's queue or spill keeps its outbox entry until confirmed, so it holds the watermark back for as long as an outage lasts.
-  The source sends the watermark in the authenticated batch envelope or its capture report; the target keeps the highest value per source and epoch, persists it before removing any receipt, and deletes the hours wholly below it in bounded passes on a prefix of the receipt key, without another index.
-  The target acknowledges an item recorded before the persisted watermark without applying it, as the source holds nothing older outstanding; this also stops a queued copy of an entry that an administrator removed.
-  A dead letter holds the watermark back until it is resolved, and both the watermark and the item's time come from the source's clocks, so the target's clock does not matter.
-  Rejected: a time horizon set by the target, which refuses items recorded before it; an entry can wait in the controller's spill for as long as a target is unavailable, which has no bound, so a horizon short enough to save storage refuses changes that are still valid once the target returns, and one long enough to cover every outage saves nothing (user input).
-  Rejected: a watermark derived from obligation IDs, as random IDs give no order.
-  The same watermark clears tombstones: a tombstone can go once the other cluster's watermark has passed the time that cluster applied the logout, as it then holds no snapshot read before the logout; the spec works out which time the other cluster reports; the end of the recording epoch removes the rest.
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
   Clients are a good first kind: a new application, a changed redirect URI and a rotated client secret are edits that cannot wait for a window, and Keycloak writes a client's secret expiry itself at a login, which the freeze cannot refuse (`L-44`).
