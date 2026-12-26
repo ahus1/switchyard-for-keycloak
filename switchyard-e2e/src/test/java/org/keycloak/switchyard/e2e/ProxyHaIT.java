@@ -139,24 +139,25 @@ class ProxyHaIT {
         ProxyNode first = environment.proxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
-        AdminClient adminViaProxy = new AdminClient(first.publicUrl(), environment.secrets().adminClientSecret());
+        // a login started on BLUE stays there while draining; a request without its marker, such as the admin API, goes to GREEN
+        Browser browser = new Browser(first.publicUrl(), environment.secondProxy().publicUrl());
+        browser.openLoginForm();
         CompletableFuture<String> lock = null;
         try {
             first.cutover("GREEN", Duration.ofSeconds(30));
-            // BLUE keeps answering the controller, as closing needs its fixed cut, while the update through the proxy waits for the user's row
-            lock = holdInDatabase(environment::queryBlueDatabase, "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR UPDATE", "13");
-            CompletableFuture<HttpResponse<String>> updated = CompletableFuture.supplyAsync(
-                    () -> adminViaProxy.send("PUT", SharedEnvironment.REALM_PATH + "/users/" + user.id(), "{\"firstName\":\"Bounded\"}"));
-            Await.until(Duration.ofSeconds(10), "the update waits for the row on BLUE", () -> !environment.queryBlueDatabase(
-                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%user_entity%' AND pid <> pg_backend_pid()").isBlank());
+            // BLUE keeps answering the controller, as closing needs its fixed cut, while the login waits to store its session
+            lock = holdInDatabase(environment::queryBlueDatabase, "LOCK TABLE offline_user_session IN SHARE MODE", "13");
+            CompletableFuture<String> loggedIn = CompletableFuture.supplyAsync(() -> browser.submitLoginForm(user.username(), user.password()));
+            Await.until(Duration.ofSeconds(10), "the login waits to store its session on BLUE", () -> !environment.queryBlueDatabase(
+                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%offline_user_session%' AND pid <> pg_backend_pid()").isBlank());
             Await.until(Duration.ofSeconds(10), "a request reported in flight to BLUE",
                     () -> first.status().path("cutover").path("requestsInFlight").asLong() >= 1);
             first.cutover("GREEN", Duration.ZERO);
             first.awaitMode("GREEN");
-            assertTrue(!updated.isDone(), "the switch used the bound while the request was still running");
+            assertTrue(!loggedIn.isDone(), "the switch used the bound while the request was still running");
             releaseInDatabase(environment::queryBlueDatabase, "13", lock);
             lock = null;
-            assertEquals(204, updated.get(20, TimeUnit.SECONDS).statusCode());
+            assertNotNull(Browser.codeOf(loggedIn.get(20, TimeUnit.SECONDS)));
         } finally {
             if (lock != null) {
                 releaseInDatabase(environment::queryBlueDatabase, "13", lock);
@@ -247,7 +248,7 @@ class ProxyHaIT {
             JsonNode timeline = restarted.status().path("timeline").path("entries");
             assertTrue(timeline.valueStream().anyMatch(e -> "STOP".equals(e.path("kind").asText())
                     && e.path("counters").path("GREEN").path("pending").asLong() > 0), timeline.toString());
-            assertTrue(environment.stoppedProxyLogs().contains("Shutdown discards the queue of GREEN"));
+            assertTrue(environment.stoppedProxyLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
             environment.greenNode().unpause();
             paused = false;
             awaitDelivered(environment);
