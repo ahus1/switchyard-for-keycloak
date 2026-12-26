@@ -10,7 +10,6 @@ fonts:
   sans: Barlow
   serif: Barlow Condensed
   mono: JetBrains Mono
-mdc: true
 addons:
   - "@/brand"
 layout: cover
