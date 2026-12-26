@@ -778,6 +778,7 @@ Before you choose the direct route:
   On the direct route, the [preflight check](#the-preflight-check) refuses a wake and a cutover when the clocks of two live nodes differ by more than half the smallest `direct-apply-window`.
 
 When the other cluster goes down on the direct route, the nodes' sends to it fail, and each change waits in the outbox until the other cluster is ready again; the status shows the outbox's pending entries growing, and the route stays `direct`.
+A node whose send gets no answer stops sending to the other cluster and checks it again, first after 100 milliseconds and then less often, up to once a minute; it sends again once a check finds the other cluster reachable, recording the same cycle and cloned after the mark.
 
 To see whether an outbox catches up, read the outstanding work in the Replication diagnostics of the status page, or `capture.progress` in the status JSON.
 It compares the changes that the cluster's nodes recorded with those the other cluster confirmed per second, over the last minute or less:

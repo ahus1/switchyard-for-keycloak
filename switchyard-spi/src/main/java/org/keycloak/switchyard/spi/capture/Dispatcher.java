@@ -18,15 +18,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
-import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
-import org.keycloak.switchyard.common.CloneEvidence;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -60,16 +57,9 @@ public final class Dispatcher {
     private volatile GroupDispatch.QueueView queue = () -> null;
     private volatile boolean proxyReachable = true;
     private final AtomicLong outages = new AtomicLong();
-    private volatile boolean peerReachable;
-    /** The controller's refusal code for a batch of a cluster behind its spill (R-PRX-164). */
-    static final String BEHIND_SPILL = "BEHIND_SPILL";
-    // R-SPI-81: since when each destination has answered without a break, or -1 while it does not
+    // R-SPI-81: since when the controller has answered without a break, or -1 while it does not
     private volatile long proxyReadySince = -1;
-    /** The controller refused the last batch because this cluster is behind its spill (R-SPI-120). */
-    private volatile boolean behindSpill;
-    private volatile long peerReadySince = -1;
-    private volatile boolean peerEligible = true;
-    private final AtomicLong peerOutages = new AtomicLong();
+    private final PeerReadiness peer;
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -81,6 +71,12 @@ public final class Dispatcher {
         this.capture = new CaptureSwitch(config, Time::currentTimeMillis);
         this.cipher = new ItemCipher(config.encryptionKey());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
+        this.peer = new PeerReadiness(config, capture::view);
+    }
+
+    /** Whether this node may send to the other cluster on the direct route (R-SPI-126). */
+    public PeerReadiness peer() {
+        return peer;
     }
 
     public SwitchyardConfig config() {
@@ -148,6 +144,11 @@ public final class Dispatcher {
     public GroupDispatch.Answer attempt(GroupDispatch.Origin origin, CaptureRoute route, SwitchyardBatch batch, long deadline, long timeoutMillis, String expectedQueue) {
         SwitchyardMetrics metrics = this.metrics;
         boolean direct = route == CaptureRoute.DIRECT;
+        if (direct && !peer.ready()) {
+            // R-SPI-126: nothing goes to the other cluster until a check of it succeeds
+            LOG.debugf("Batch %s waits: cluster %s is not ready", batch.batchId(), config.cluster().peer());
+            return GroupDispatch.Answer.unsent("the other cluster is not ready");
+        }
         // R-TRC-4: the live dispatch's span or the relay's is current
         Span span = Span.current();
         Tracing.describe(span, batch.batchId(), batch.realm(), batch.sourceCluster(), config.cluster().peer(), batch.sourceVersion(), batch.items(),
@@ -185,14 +186,6 @@ public final class Dispatcher {
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
             reached(direct, true);
-            if (!direct) {
-                boolean refused = response.statusCode() == 503 && BEHIND_SPILL.equals(refusalCode(response.body()));
-                if (behindSpill && !refused) {
-                    // the time behind the spill does not count towards a group's retry time
-                    proxyReadySince = Time.currentTimeMillis();
-                }
-                behindSpill = refused;
-            }
             if (response.statusCode() / 100 != 2) {
                 String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
                 return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
@@ -258,62 +251,23 @@ public final class Dispatcher {
         proxyReachable = reachable;
     }
 
-    /** Whether the other cluster's capture report answered the last probe (R-SPI-90, R-SPI-92). */
-    boolean peerReachable() {
-        return peerReachable;
-    }
-
-    /** How often the other cluster's capture report did not answer. */
-    long peerOutages() {
-        return peerOutages.get();
-    }
-
-    synchronized void peerReached(boolean reachable) {
-        if (reachable != peerReachable) {
-            if (reachable) {
-                LOG.infof("Cluster %s answers the extension on %s", config.cluster().peer(), config.cluster());
-            } else {
-                LOG.warnf("Cluster %s does not answer the extension on %s; readiness checks will retry, and recorded changes wait for it", config.cluster().peer(), config.cluster());
-            }
-        }
-        if (!reachable) {
-            peerOutages.incrementAndGet();
-            peerReadySince = -1;
-        } else if (peerReadySince < 0) {
-            peerReadySince = Time.currentTimeMillis();
-        }
-        peerReachable = reachable;
-    }
-
-    /**
-     * Records whether the other cluster's stored decision lets the clusters replicate directly: the same recording epoch and clone-ready marker as
-     * this cluster's (R-CAP-27). The other cluster counts as ready on the direct route only while it does, so the time before it proved the clone is
-     * not charged to a dispatch's retry time; what {@link #peerReachable()} reports does not change.
-     */
-    synchronized void peerProbed(boolean reachable, CaptureRecord peer) {
-        boolean eligible = CloneEvidence.peerEligible(capture.view(), peer);
-        if (eligible != peerEligible) {
-            peerReadySince = -1;
-        }
-        peerEligible = eligible;
-        peerReached(reachable);
-    }
-
-    /**
-     * Since when the route's destination has answered without a break, or now if it does not (R-SPI-81); the controller counts as not ready
-     * while it refuses batches because this cluster is behind its spill, until it answers a batch without that code (R-SPI-120).
-     */
+    /** Since when the route's destination has been ready without a break, or now if it is not (R-SPI-81, R-SPI-126). */
     public long readySince(CaptureRoute route) {
-        long since = route == CaptureRoute.DIRECT ? (peerEligible ? peerReadySince : -1) : (behindSpill ? -1 : proxyReadySince);
+        long since = route == CaptureRoute.DIRECT ? peer.readySince() : proxyReadySince;
         return since < 0 ? Time.currentTimeMillis() : since;
     }
 
     private void reached(boolean direct, boolean reachable) {
-        if (direct) {
-            peerReached(reachable);
-        } else {
+        if (!direct) {
             reached(reachable);
+        } else if (!reachable) {
+            peer.unanswered();
         }
+    }
+
+    /** Stops the checks of the other cluster. */
+    public void close() {
+        peer.close();
     }
 
     // R-TRC-1: the context of the current span, which is the dispatch span
@@ -333,19 +287,6 @@ public final class Dispatcher {
         }
         Tracing.inject(request);
         return request.build();
-    }
-
-    /** The code of a refusal of the controller, or {@code null}. */
-    private static String refusalCode(String body) {
-        if (body == null || body.isBlank()) {
-            return null;
-        }
-        try {
-            JsonNode code = MAPPER.readTree(body).get("code");
-            return code == null || !code.isTextual() ? null : code.asText();
-        } catch (IOException e) {
-            return null;
-        }
     }
 
     /** The queue that a refusal of the controller names as current, as a hint to refresh, or {@code null} (R-SPI-115). */

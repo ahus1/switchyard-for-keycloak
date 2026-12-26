@@ -152,7 +152,7 @@ A release in a node report was rejected (`D-391`).
 
 A class `PeerReadiness` takes over the readiness that `Dispatcher` still gives `GroupDispatch` (`peerReached`, `peerProbed`, `readySince`) and gates every send of a batch or a release on the direct route: a node sends only while its last check of the other cluster succeeded and found it eligible.
 A send that gets no answer of the other cluster's extension marks it not ready and schedules a check with the backoff of `R-SPI-80`.
-`Dispatcher` and its `BEHIND_SPILL` handling go, with `R-SPI-120`.
+`Dispatcher` stays the node's sender on both routes; its peer readiness and its `BEHIND_SPILL` handling go, with `R-SPI-120`.
 
 ### Controller
 
@@ -204,7 +204,7 @@ The rules file warns on `switchyard_crossing_refused_total{reason="serving"}` (`
   Alternatives rejected: a table of parked groups; retrying in the controller's lane (rejected by the spec).
   Revisit: none.
 - **D-393** `Dispatcher`'s readiness moves to `PeerReadiness`, which gates every direct send on the last successful check.
-  Why: `R-SPI-126`, and `Dispatcher` keeps only legacy paths otherwise.
+  Why: `R-SPI-126`; one place decides whether a direct send of a batch or a release may go.
   Revisit: none.
 - **D-394** The state "behind its spill" goes with its refusal, echoes, counter, alerts, log line and status flag.
   Why: no rule acts on it after 040; the spilled batches show what a switch waits for.

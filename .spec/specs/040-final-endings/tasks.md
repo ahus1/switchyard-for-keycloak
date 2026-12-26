@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-456.
+Next: T-457.
 
 ## Phase A: contracts and schema
 
@@ -33,10 +33,11 @@ Next: T-456.
 
 ## Phase B: the extension decides
 
-- [ ] **T-456 Read the serving cluster and gate direct sends on the peer check.**
+- [x] **T-456 Read the serving cluster and gate direct sends on the peer check.**
   The serving cluster from the stored decision's `destination` (`D-386`); `PeerReadiness` takes over `Dispatcher`'s readiness and gates every direct send of a batch or a release (`R-SPI-126`, `D-393`); `Dispatcher`'s `BEHIND_SPILL` handling goes (`R-SPI-120` withdrawn).
   Done when: `ServingTest` covers each kind of decision, `PeerReadinessTest` covers no send while the check fails, the backoff and the resume, and the module verify passes.
   Prerequisites: none.
+  Outcome: `Serving` reads the destination of the stored decision; `PeerReadiness` checks the other cluster after an unanswered direct send, from 100 ms up to once a minute, and wakes the replication when it is ready again; `Dispatcher` stays the node's sender (plan corrected); direct sends wait until both clusters store the same epoch and marker; `DirectRouteIT` and `DirectDeliveryIT` pass; module verify 227 s; phase A root verify 760 s.
 
 - [ ] **T-457 Tell unknown outcomes from answers of the extension.**
   An answer counts as the target extension's only with `Switchyard-Version` and a known code; the controller sets the header on its own answers; `QueueRecovery` fences the groups of an old incarnation until the new one was seen plus the request timeout; a single-use-only group with an unknown outcome gets `NO_RELEASE` (`D-387`, `A-103`).

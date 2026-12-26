@@ -92,6 +92,8 @@ public final class Replication implements AutoCloseable {
             });
         }, group -> replication.dispatch.attempt(group, GroupDispatch.Origin.RELAY), "switchyard-delivery");
         writer.onCommitted(replication::wake);
+        // R-SPI-126: what waited for the other cluster goes once a check finds it ready
+        dispatcher.peer().onReady(replication::wake);
         writer.onProxyRecording(replication::bind);
         return replication;
     }

@@ -169,7 +169,10 @@ class DispatcherTest {
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
                 SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
                 URI.create("http://127.0.0.1:" + peerPort), applyWindow));
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, route, null, null, null, null));
+        CaptureRecord self = new CaptureRecord(CaptureState.RECORDING, 0L, route, null, null, "epoch-1", "marker-1");
+        dispatcher.capture().update(self);
+        // R-SPI-126: a check found the other cluster ready
+        dispatcher.peer().probed(true, self);
         return dispatcher;
     }
 
@@ -224,48 +227,17 @@ class DispatcherTest {
     }
 
     @Test
-    void theOtherClusterIsReadyOnTheDirectRouteOnlyAsACloneOfTheSameEpochAndMarker() throws Exception {
-        Dispatcher dispatcher = dispatcher();
-        var self = new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, 1L, ClusterName.BLUE, "epoch-1", "marker-1", true, ClusterName.BLUE, null, null, null);
-        dispatcher.capture().update(self);
-        var copyBeforeTheMarker = new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, 1L, ClusterName.BLUE, "epoch-1", null, null, ClusterName.BLUE, null, null,
-                null);
-
-        dispatcher.peerProbed(true, copyBeforeTheMarker);
-        long reachedAt = System.currentTimeMillis();
-        Thread.sleep(20);
-
-        assertTrue(dispatcher.peerReachable(), "the probe still reports what it reached");
-        assertTrue(dispatcher.readySince(CaptureRoute.DIRECT) >= reachedAt + 20, "an ineligible peer is not ready, so no retry time is charged");
-
-        dispatcher.peerProbed(true, self);
-        long eligibleSince = dispatcher.readySince(CaptureRoute.DIRECT);
-        Thread.sleep(20);
-
-        assertEquals(eligibleSince, dispatcher.readySince(CaptureRoute.DIRECT), "ready since the probe that found the clone");
-        assertTrue(eligibleSince >= reachedAt + 20, "not since the earlier probe of the copy");
-    }
-
-    @Test
     void contactLossAndRecoveryLogOncePerTransition() {
         Dispatcher dispatcher = dispatcher();
-        dispatcher.peerReached(true);
         messages.clear();
         dispatcher.reached(false);
         dispatcher.reached(false);
         dispatcher.reached(true);
         dispatcher.reached(true);
-        dispatcher.peerReached(false);
-        dispatcher.peerReached(false);
-        dispatcher.peerReached(true);
-        dispatcher.peerReached(true);
 
         assertEquals(1, messages.stream().filter(m -> m.startsWith("WARN The controller does not answer")).count());
         assertEquals(1, messages.stream().filter(m -> m.startsWith("INFO The controller answers")).count());
-        assertEquals(1, messages.stream().filter(m -> m.startsWith("WARN Cluster GREEN does not answer")).count());
-        assertEquals(1, messages.stream().filter(m -> m.startsWith("INFO Cluster GREEN answers")).count());
         assertEquals(2, dispatcher.outages());
-        assertEquals(2, dispatcher.peerOutages());
     }
 
     // R-SPI-89, R-SPI-111: the deadline goes into Apply-By on the direct route and Accept-By on the proxy route
@@ -335,36 +307,6 @@ class DispatcherTest {
         assertEquals(409, answer.status());
         assertEquals("queue-2", answer.queueId());
         assertEquals(List.of("queue-1"), proxyRequests.stream().map(Seen::queueId).toList());
-    }
-
-    /** R-SPI-120: while the controller refuses batches because the cluster is behind its spill, no retry time is charged. */
-    @Test
-    void aRefusalBehindTheSpillKeepsTheControllerNotReadyUntilABatchIsAnsweredOtherwise() throws Exception {
-        Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "key",
-                "realm", 1L, List.of(), null, null, List.of(), null, null, null);
-        proxyStatus.set(503);
-        proxyResponseBody = "{\"code\":\"QUEUE_FULL\"}";
-        dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
-        long readySince = dispatcher.readySince(CaptureRoute.PROXY);
-        Thread.sleep(20);
-        assertEquals(readySince, dispatcher.readySince(CaptureRoute.PROXY), "a full queue charges the retry time");
-
-        proxyResponseBody = "{\"code\":\"BEHIND_SPILL\"}";
-        GroupDispatch.Answer refused = dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
-        Thread.sleep(20);
-        long before = System.currentTimeMillis();
-        assertEquals(503, refused.status());
-        assertTrue(dispatcher.readySince(CaptureRoute.PROXY) >= before, "a cluster behind its spill is not charged");
-
-        proxyStatus.set(202);
-        proxyResponseBody = "{\"seqId\":1,\"outcome\":\"queued\",\"queueId\":\"q\"}";
-        long answered = System.currentTimeMillis();
-        dispatcher.attempt(GroupDispatch.Origin.LIVE, CaptureRoute.PROXY, batch, System.currentTimeMillis() + 5_000, 2_000, null);
-        long accepted = dispatcher.readySince(CaptureRoute.PROXY);
-        assertTrue(accepted >= answered, "the time behind the spill is not charged afterwards either");
-        Thread.sleep(20);
-        assertEquals(accepted, dispatcher.readySince(CaptureRoute.PROXY), "ready again once a batch is answered without the code");
     }
 
     // R-CAP-15
