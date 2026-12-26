@@ -163,7 +163,7 @@ class IngestionTest {
                 last = body.seqId();
                 assertEquals(DeliveryOutcome.QUEUED, body.outcome());
                 assertEquals(pendingBefore + 1, pending(source.peer()));
-                assertEquals(othersBefore + (mode.draining() ? 1 : 0), pending(source), "the echo of the logout while draining (R-PRX-27)");
+                assertEquals(othersBefore, pending(source), "the controller sends nothing back to the source, also while draining");
             }
         }
         modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
@@ -498,24 +498,23 @@ class IngestionTest {
         }
     }
 
-    // R-PRX-164
     @Test
-    void refusesWithoutASeqIdAndCountsRefusedForABatchWithASnapshotFromAClusterBehindItsSpill(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+    void queuesASnapshotFromAClusterBehindItsSpillAsAnyOther(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
         try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
             harness.gate = Promise.promise();
             for (int i = 0; i < 3; i++) {
                 assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome());
             }
-            assertTrue(harness.own.behindSpill(ClusterName.GREEN));
             SwitchyardBatch snapshots = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef",
                     "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null, null);
 
-            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class, () -> harness.ingest(snapshots));
+            IngestResponse answer = harness.ingest(snapshots);
 
-            assertInstanceOf(Ingestion.BehindSpillException.class, e.getCause());
-            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "refused").counter().count());
-            assertEquals(0, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "accepted").counter().count());
-            assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
+            assertEquals(DeliveryOutcome.QUEUED, answer.outcome());
+            assertTrue(answer.seqId() > 0);
+            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "accepted").counter().count());
+            assertEquals(1, harness.own.stats(ClusterName.BLUE).pending() + harness.own.stats(ClusterName.BLUE).inFlight());
+            assertEquals(0, harness.registry.find("switchyard.queue.received").tags("outcome", "refused").counters().size());
             harness.gate.complete();
         }
     }
@@ -528,9 +527,9 @@ class IngestionTest {
                 List.of("u1"), List.of(), null, items, null, "epoch-1", UUID.randomUUID());
     }
 
-    /** R-PRX-25, R-DLV-30: a protected batch that a queued deletion superseded as a whole is done, and the answer says so. */
+    /** A deletion in the queue drops nothing of a later protected batch of the user: the controller only delivers (D-394). */
     @Test
-    void answersAppliedForAProtectedBatchThatAQueuedDeletionSuperseded() throws Exception {
+    void queuesAProtectedBatchBehindAQueuedDeletionOfItsUserWithoutDroppingAnything() throws Exception {
         try (Harness harness = new Harness(Mode.BLUE, "10s")) {
             harness.gate = Promise.promise();
             harness.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
@@ -538,10 +537,11 @@ class IngestionTest {
 
             IngestResponse answer = harness.ingest(protectedBatch(InMemoryEventStoreTest.upsert("u1")));
 
-            assertEquals(DeliveryOutcome.APPLIED, answer.outcome());
-            assertEquals(0, answer.seqId(), "R-PRX-84: no seqId was taken");
-            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "superseded").counter().count());
-            assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
+            assertEquals(DeliveryOutcome.QUEUED, answer.outcome());
+            assertTrue(answer.seqId() > 0);
+            assertEquals(1, harness.own.stats(ClusterName.BLUE).pending() + harness.own.stats(ClusterName.BLUE).inFlight());
+            assertEquals(1, harness.own.stats(ClusterName.GREEN).pending() + harness.own.stats(ClusterName.GREEN).inFlight());
+            assertEquals(0, harness.registry.find("switchyard.queue.received").tags("outcome", "superseded").counters().size());
             harness.gate.complete();
         }
     }

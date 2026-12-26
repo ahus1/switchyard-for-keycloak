@@ -6,8 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBatch;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.sync;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -38,17 +36,12 @@ import org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.TestClock;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 
 /**
- * R-TST-9, D-261: the same seeded random sequence of ingests, logouts, claims, completions, failed attempts, expiries and purges runs on
+ * R-TST-9, D-261: the same seeded random sequence of ingests, claims, completions, failed attempts, expiries and purges runs on
  * {@link InMemoryEventStoreReference}, the store before 019, and on {@link InMemoryEventStore}; after each step both return the same values
  * and show the same open queues, stats and failed batches.
  * <p>
- * The places where a difference is accepted, and the only ones:
+ * The place where a difference is accepted, and the only one:
  * <ol>
- * <li>The {@code batchId} of an echo is drawn at random by each store, so {@link #withoutId} blanks it in what is compared.
- * <li>R-PRX-90 and R-PRX-94: a batch that loses its last item to a logout stays queued and empty in the reference and is delivered, and the store ends it
- * at once; {@link #endEmptied} ends exactly those batches in the reference too,
- * right after the ingest that emptied them and without counting them as delivered, so nothing else is left out of the comparison.
- * A batch that arrives empty after the drops of R-PRX-25 is not queued by either (R-PRX-84), and neither takes a seqId for it.
  * <li>D-263: {@code fresh} (R-MET-11) is true when the ready set holds a batch or a batch is in backoff, and the reference also counts a batch that
  * waits behind one in delivery through another key, so it marks fewer batches fresh; {@link #fresh} accepts exactly a reference's {@code false}
  * against the store's {@code true}, and nothing else.
@@ -69,7 +62,7 @@ class EventStoreEquivalenceTest {
 
     /** The queued batches as they are compared; the one place that leaves out what the accepted differences of the list above allow. */
     static List<Claimed> acceptedDifferences(List<QueuedBatch> batches) {
-        return batches.stream().map(q -> new Claimed(q.seqId(), withoutId(q.batch()), q.acceptedAt(), q.fresh(), q.draining())).toList();
+        return batches.stream().map(q -> new Claimed(q.seqId(), q.batch(), q.acceptedAt(), q.fresh(), q.draining())).toList();
     }
 
     /** The store's batches as they are compared with the reference's: the same, with {@code fresh} lowered where D-263 accepts the difference. */
@@ -85,15 +78,6 @@ class EventStoreEquivalenceTest {
             result.add(new Claimed(c.seqId(), c.batch(), c.acceptedAt(), fresh, c.draining()));
         }
         return result;
-    }
-
-    static SwitchyardBatch withoutId(SwitchyardBatch b) {
-        return new SwitchyardBatch(b.schemaVersion(), null, b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(), b.sessionIds(),
-                b.singleUseKeys(), b.items(), b.unguarded(), b.recordingEpoch(), b.attemptId());
-    }
-
-    static List<FailedBatch> withoutId(List<FailedBatch> failed) {
-        return failed.stream().map(f -> new FailedBatch(f.seqId(), null, f.realm(), f.sourceCluster(), f.reason(), f.entries(), null)).toList();
     }
 
     static boolean fresh(QueuedBatch reference, boolean store) {
@@ -207,7 +191,7 @@ class EventStoreEquivalenceTest {
         } else if (op < 90) {
             boolean ready = random.nextInt(3) != 0;
             Duration max = Duration.ofSeconds(5 + random.nextInt(60));
-            assertEquals(withoutId(reference.expire(target, ready, max)), withoutId(store.expire(target, ready, max)), what + " expire");
+            assertEquals(reference.expire(target, ready, max), store.expire(target, ready, max), what + " expire");
         } else if (op < 92) {
             assertEquals(reference.purge(target), store.purge(target), what + " purge");
         } else if (op < 94) {
@@ -226,40 +210,6 @@ class EventStoreEquivalenceTest {
         Limits limits = Limits.inMemory(random.nextInt(10) == 0 ? 200 : Long.MAX_VALUE);
         boolean draining = random.nextBoolean();
         assertEquals(reference.store(batch, size, limits, draining), store.store(batch, size, limits, draining), what + " store");
-        endEmptied();
-    }
-
-    /** The accepted difference of R-PRX-94: removes from the reference the queued batches that the logout emptied, which the store no longer holds. */
-    @SuppressWarnings("unchecked")
-    void endEmptied() {
-        try {
-            Field queuesField = InMemoryEventStoreReference.class.getDeclaredField("queues");
-            queuesField.setAccessible(true);
-            Field lockField = InMemoryEventStoreReference.class.getDeclaredField("lock");
-            lockField.setAccessible(true);
-            for (ClusterName target : ClusterName.values()) {
-                Set<Long> kept = new TreeSet<>();
-                store.open(target).forEach(q -> kept.add(q.seqId()));
-                for (QueuedBatch queued : reference.open(target)) {
-                    if (!queued.batch().items().isEmpty() || kept.contains(queued.seqId())) {
-                        continue;
-                    }
-                    Object queue = queuesField.get(reference) instanceof Map<?, ?> m ? m.get(target) : null;
-                    Field openField = queue.getClass().getDeclaredField("open");
-                    openField.setAccessible(true);
-                    Object entry = ((Map<Long, Object>) openField.get(queue)).remove(queued.seqId());
-                    Field sizeField = entry.getClass().getDeclaredField("size");
-                    sizeField.setAccessible(true);
-                    Method freed = InMemoryEventStoreReference.class.getDeclaredMethod("freed", queue.getClass(), long.class);
-                    freed.setAccessible(true);
-                    synchronized (lockField.get(reference)) {
-                        freed.invoke(reference, queue, sizeField.getLong(entry));
-                    }
-                }
-            }
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
     }
 
     SwitchyardBatch randomBatch(ClusterName source) {
@@ -304,7 +254,7 @@ class EventStoreEquivalenceTest {
         for (ClusterName target : ClusterName.values()) {
             List<QueuedBatch> expected = reference.open(target);
             assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.open(target)), what + " open " + target);
-            assertEquals(withoutId(reference.failed(target)), withoutId(store.failed(target)), what + " failed " + target);
+            assertEquals(reference.failed(target), store.failed(target), what + " failed " + target);
             assertEquals(reference.stats(target), store.stats(target), what + " stats " + target);
             Set<String> keys = new TreeSet<>();
             for (int i = 0; i < 3; i++) {

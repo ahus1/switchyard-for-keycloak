@@ -129,7 +129,7 @@ class StatusTest {
             assertEquals(100, spill.get("spilledBytes").asLong());
             assertTrue(spill.get("diskBytes").asLong() > 0, spill.toString());
             assertEquals(300, spill.get("memoryBytes").asLong());
-            assertTrue(spill.get("behindSpill").asBoolean());
+            assertFalse(spill.has("behindSpill"));
             assertFalse(spill.has("fault"), spill.toString());
             assertEquals(4, status().get("targets").get("GREEN").get("pending").asLong(), "a spilled batch counts as pending");
             JsonNode blue = status().get("targets").get("BLUE").get("spill");
@@ -140,7 +140,6 @@ class StatusTest {
         }
         JsonNode after = status().get("targets").get("GREEN").get("spill");
         assertFalse(after.get("spilling").asBoolean());
-        assertFalse(after.get("behindSpill").asBoolean());
     }
 
     @Test

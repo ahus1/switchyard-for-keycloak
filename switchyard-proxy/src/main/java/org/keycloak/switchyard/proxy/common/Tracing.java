@@ -93,7 +93,7 @@ public class Tracing {
         end(Span.fromContext(ingest), outcome, false);
     }
 
-    /** Starts {@code switchyard deliver} under the context the batch was queued with; an echo batch goes back to its source. */
+    /** Starts {@code switchyard deliver} under the context the batch was queued with. */
     public Span startDeliver(ClusterName target, QueuedBatch queued) {
         if (!enabled) {
             return Span.getInvalid();

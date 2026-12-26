@@ -180,7 +180,7 @@ class SpillIT {
         environment.relayToGreen(true);
         Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> {
             JsonNode spill = spill(proxy);
-            return !spill.get("spilling").asBoolean() && !spill.get("behindSpill").asBoolean();
+            return !spill.get("spilling").asBoolean();
         });
         Await.until(TIMEOUT, "GREEN's outbox has sent the refused batches", () -> Integer.parseInt(environment.queryGreenDatabase(
                 "SELECT count(*) FROM switchyard_dispatch WHERE source_cluster = 'GREEN' AND reason = 'rejected 503'").strip()) == 0);

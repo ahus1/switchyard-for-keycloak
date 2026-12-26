@@ -374,9 +374,6 @@ public class ManagementRoutes {
         }).onFailure(e -> {
             if (e instanceof Ingestion.AdmissionRefusedException refused) {
                 refuseAdmission(ctx, source, refused);
-            } else if (e instanceof Ingestion.BehindSpillException) {
-                refuse(ctx, 503, StatusCode.BEHIND_SPILL, e.getMessage(),
-                        "nothing; the source's outbox keeps the batch and sends it again with the backoff of any failure, and the controller accepts it once the cluster has caught up");
             } else if (e instanceof Ingestion.QueueFullException) {
                 refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue; the source's outbox keeps the batch and sends it again");
             } else {
@@ -398,7 +395,7 @@ public class ManagementRoutes {
             var holds = ControllerStatus.holds(controller, cluster.name());
             targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster),
                     verdict.verdictName(), verdict.codes(), stats.pending(), stats.delivered(),
-                    stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
+                    stats.failed(), stats.rejected(),
                     holds == null ? null : holds.held(), holds == null ? null : holds.holdTimeouts(), holds == null ? null : holds.holdOverflows(),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
@@ -409,7 +406,7 @@ public class ManagementRoutes {
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
                             .toList(),
                     nodeReports.summary(cluster),
-                    new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
+                    new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(),
                             stats.spillFault())));
         }
         var advice = advice(state, Instant.now());

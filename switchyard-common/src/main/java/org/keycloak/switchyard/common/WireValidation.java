@@ -13,7 +13,7 @@ public final class WireValidation {
     }
 
     /**
-     * The violations of the strict contract, empty for a valid batch. An echo carries no attempt ID.
+     * The violations of the strict contract, empty for a valid batch.
      */
     public static List<String> strict(SwitchyardBatch batch) {
         List<String> violations = new ArrayList<>();
@@ -26,7 +26,6 @@ public final class WireValidation {
             violations.add("recordingEpoch is not a UUID");
         }
         List<SwitchyardItem> items = batch.items() == null ? List.of() : batch.items();
-        // an echo the controller queues back to the source carries no attempt ID, as its delivery resolves no obligation; its items keep theirs
         if (batch.attemptId() == null && items.isEmpty()) {
             violations.add("missing attemptId");
         }

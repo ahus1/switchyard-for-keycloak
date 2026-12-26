@@ -33,9 +33,9 @@ class StatusPageViewTest {
     private static final Instant NOW = Instant.parse("2026-03-01T12:00:00Z");
 
     private static TargetStats stats(long pending, long failedOpen, boolean spillFault) {
-        return new TargetStats(pending, 0, 5, 9, 0, failedOpen, 7, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, false,
+        return new TargetStats(pending, 0, 5, 9, 0, failedOpen, 7, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false,
                 spillFault ? new TargetStats.SpillFault("java.io.IOException: bad", NOW, 2) : null,
-                Map.of(), null);
+                null);
     }
 
     private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict) {

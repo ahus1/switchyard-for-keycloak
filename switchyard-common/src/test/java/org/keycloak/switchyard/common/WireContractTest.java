@@ -400,7 +400,7 @@ class WireContractTest {
     void strictValidationAcceptsProtectedBatches() {
         UUID attempt = UUID.randomUUID();
         assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, attempt, protectedItem("o1", UUID.randomUUID()))));
-        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, null, protectedItem("o1", UUID.randomUUID()))), "an echo");
+        assertEquals(List.of(), WireValidation.strict(protectedBatch(EPOCH, null, protectedItem("o1", UUID.randomUUID()))), "a batch with items needs no attempt ID");
     }
 
     @Test
