@@ -14,6 +14,7 @@ import java.util.UUID;
 import jakarta.persistence.EntityManager;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
@@ -27,7 +28,7 @@ import org.switchyardforkeycloak.spi.store.SwitchyardReceiptListEntity;
  * Settles the target's own obligations that the applied items of a batch replace, marks those with an open send, and lists their attempts
  * under each item's receipt, in the apply's transaction after the batch's effects (R-APL-42). The target's ends are never settled.
  */
-final class Settling {
+public final class Settling {
 
     private Settling() {
     }
@@ -97,6 +98,30 @@ final class Settling {
         }
         em.flush();
         return listings;
+    }
+
+    /**
+     * Settles or marks, in a recording transaction, the cluster's own obligations recorded before it that its ends and its {@code SINGLE_USE_PUT}
+     * items of the realm replace (R-SPI-123); call it before the transaction records its own obligations. Nothing is listed: the other cluster
+     * has nothing to refuse.
+     */
+    public static void atRecording(EntityManager em, ClusterName local, String epoch, String realmId, List<SwitchyardPayload> items, long now) {
+        List<SwitchyardPayload> replacing = items.stream()
+                .filter(item -> item instanceof SingleUsePut || CrossingRefusals.ENDS.contains(SwitchyardItem.typeOf(item)))
+                .toList();
+        Set<String> keys = new TreeSet<>();
+        replacing.forEach(item -> keys.addAll(CrossingRefusals.replacedKeys(item)));
+        List<Replaceable> found = DispatchStore.replaceable(em, local, epoch, realmId, keys, CrossingRefusals.UPDATES);
+        Map<String, Set<String>> byGroup = new TreeMap<>();
+        for (Replaceable obligation : found) {
+            OwnObligation own = new OwnObligation(obligation.ownerKey(), obligation.obligationId(), obligation.kind(), obligation.sealedItem(), false);
+            if (replacing.stream().anyMatch(item -> CrossingRefusals.replaces(item, own))) {
+                byGroup.computeIfAbsent(obligation.groupId(), k -> new TreeSet<>()).add(obligation.obligationId());
+            }
+        }
+        if (!byGroup.isEmpty()) {
+            DispatchStore.settleReplaced(em, byGroup, now);
+        }
     }
 
     /** The lists stored with the receipts of {@code obligationIds}, for the answer to a copy (R-APL-42). */

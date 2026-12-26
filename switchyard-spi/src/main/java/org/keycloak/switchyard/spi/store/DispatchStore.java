@@ -15,7 +15,15 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.switchyardforkeycloak.spi.store.Buckets;
 import org.switchyardforkeycloak.spi.store.DispatchState;
@@ -31,6 +39,9 @@ import org.switchyardforkeycloak.spi.store.SwitchyardReleaseEntity;
  * transaction and its receipts make a repeated send of already applied items harmless (R-APL-38).
  */
 public final class DispatchStore {
+
+    private static final Set<String> UPDATE_KINDS = Set.of(UserUpsert.TYPE, FederatedUserUpsert.TYPE, SessionSync.TYPE, SingleUsePut.TYPE);
+    private static final Set<String> END_KINDS = Set.of(SessionLogout.TYPE, UserDelete.TYPE, SingleUseRemove.TYPE);
 
     private static final String LOCK_TIMEOUT = "jakarta.persistence.lock.timeout";
 
@@ -209,7 +220,8 @@ public final class DispatchStore {
         }
         Map<String, Set<String>> owners = new TreeMap<>(ownersOf(em, List.of(candidate)));
         Set<String> blocked = blockedOwners(em, source, epoch, union(owners.values()), Set.of(candidate), now, route, incarnation);
-        if (!blocked.isEmpty() || !earlierSingleUse(em, source, epoch, candidate, union(owners.values())).isEmpty()) {
+        if (!blocked.isEmpty() || !earlierSingleUse(em, source, epoch, candidate, union(owners.values())).isEmpty()
+                || !heldByEnds(em, source, epoch, List.of(candidate)).isEmpty()) {
             return ClaimResult.refused(Refusal.BLOCKED);
         }
         List<SwitchyardDispatchEntity> claimed = new ArrayList<>(locked);
@@ -223,10 +235,12 @@ public final class DispatchStore {
                 Set<String> claimedIds = new TreeSet<>(extraOwners.keySet());
                 claimedIds.add(candidate);
                 Set<String> extraBlocked = blockedOwners(em, source, epoch, union(extraOwners.values()), claimedIds, now, route, incarnation);
+                Set<String> held = heldByEnds(em, source, epoch, extraOwners.keySet());
                 for (SwitchyardDispatchEntity extra : extras) {
                     Set<String> touched = extraOwners.getOrDefault(extra.getGroupId(), Set.of());
                     // R-SPI-121: a claim orders its groups by ID, so a single-use key's group goes in a claim of its own
-                    if (touched.stream().noneMatch(owner -> extraBlocked.contains(owner) || OwnerKeys.isSingleUse(owner))) {
+                    if (!held.contains(extra.getGroupId())
+                            && touched.stream().noneMatch(owner -> extraBlocked.contains(owner) || OwnerKeys.isSingleUse(owner))) {
                         claimed.add(extra);
                         owners.put(extra.getGroupId(), touched);
                     }
@@ -252,7 +266,8 @@ public final class DispatchStore {
 
     /**
      * The owners among {@code owners} that own an obligation of a group outside {@code claimed} that is not retired yet, sent or not: a send
-     * that depends on such an owner carries its current state, as that group may not have reached the destination (T-408).
+     * that depends on such an owner carries its current state, as that group may not have reached the destination (T-408). A parked group does
+     * not count, as the other cluster refuses what it would carry (R-SPI-74, R-SPI-122).
      */
     public static Set<String> outstanding(EntityManager em, ClusterName source, String epoch, Set<String> owners, Collection<String> claimed) {
         if (owners.isEmpty()) {
@@ -260,11 +275,12 @@ public final class DispatchStore {
         }
         return new TreeSet<>(em.createQuery("SELECT DISTINCT b.ownerKey FROM SwitchyardObligationEntity b, SwitchyardDispatchEntity d"
                 + " WHERE b.ownerKey IN :owners AND b.sourceCluster = :source AND b.epoch = :epoch AND d.groupId = b.groupId"
-                + " AND d.groupId NOT IN :claimed", String.class)
+                + " AND d.groupId NOT IN :claimed AND d.state <> :parked", String.class)
                 .setParameter("owners", owners)
                 .setParameter("source", source)
                 .setParameter("epoch", epoch)
                 .setParameter("claimed", claimed)
+                .setParameter("parked", DispatchState.PARKED)
                 .getResultList());
     }
 
@@ -1087,7 +1103,7 @@ public final class DispatchStore {
 
     /**
      * The single-use owners among {@code owners} for which a group recorded before {@code candidate}'s obligation of that owner, by creation time
-     * and then group ID, is still pending, reserved or in flight: a put and its removal are sealed, so the later one must not pass the earlier one
+     * and then group ID, is still pending, reserved, in flight or parked: a put and its removal are sealed, so the later one must not pass the earlier one
      * (R-SPI-121). An earlier group accepted into a queue blocks under {@link #blockedOwners}, and a dead letter does not block.
      */
     private static Set<String> earlierSingleUse(EntityManager em, ClusterName source, String epoch, String candidate, Set<String> owners) {
@@ -1105,8 +1121,55 @@ public final class DispatchStore {
                 .setParameter("owners", singleUse)
                 .setParameter("source", source)
                 .setParameter("epoch", epoch)
-                .setParameter("open", List.of(DispatchState.PENDING, DispatchState.RESERVED, DispatchState.IN_FLIGHT))
+                .setParameter("open", List.of(DispatchState.PENDING, DispatchState.RESERVED, DispatchState.IN_FLIGHT, DispatchState.PARKED))
                 .getResultList());
+    }
+
+    /**
+     * The groups among {@code groupIds} with an update that an end recorded before it in another group covers while the end is not confirmed, in
+     * any state, a dead letter included: a user or session created again under the ID of one that ended must reach the other cluster after the
+     * end (R-SPI-124). A deletion covers the user and its sessions, a sign-out its session in its form, a removal its single-use key.
+     */
+    private static Set<String> heldByEnds(EntityManager em, ClusterName source, String epoch, Collection<String> groupIds) {
+        if (groupIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> held = new TreeSet<>();
+        em.createQuery("SELECT b.groupId, b.kind, b.sealedItem, e.kind, e.sealedItem FROM SwitchyardObligationEntity b, SwitchyardOwnerEntity o,"
+                        + " SwitchyardOwnerEntity oe, SwitchyardObligationEntity e WHERE b.groupId IN :groups AND b.kind IN :updates"
+                        + " AND o.obligationId = b.obligationId AND oe.ownerKey = o.ownerKey AND e.obligationId = oe.obligationId"
+                        + " AND e.ownerKey = oe.ownerKey AND e.kind IN :ends AND e.sourceCluster = :source AND e.epoch = :epoch"
+                        + " AND e.groupId <> b.groupId AND (e.createdAt < b.createdAt OR (e.createdAt = b.createdAt AND e.groupId < b.groupId))",
+                Object[].class)
+                .setParameter("groups", new TreeSet<>(groupIds))
+                .setParameter("updates", UPDATE_KINDS)
+                .setParameter("ends", END_KINDS)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .getResultList()
+                .forEach(row -> {
+                    if (endCovers((String) row[3], (String) row[4], (String) row[1], (String) row[2])) {
+                        held.add((String) row[0]);
+                    }
+                });
+        return held;
+    }
+
+    // the owner keys already matched; a sign-out covers only a sync of its form, and an unreadable form counts as the same
+    private static boolean endCovers(String endKind, String endSealed, String updateKind, String updateSealed) {
+        return switch (endKind) {
+            case UserDelete.TYPE -> !SingleUsePut.TYPE.equals(updateKind);
+            case SessionLogout.TYPE -> {
+                if (!SessionSync.TYPE.equals(updateKind)) {
+                    yield false;
+                }
+                Boolean end = OutboxEntries.offline(endKind, endSealed);
+                Boolean update = OutboxEntries.offline(updateKind, updateSealed);
+                yield end == null || update == null || end.equals(update);
+            }
+            case SingleUseRemove.TYPE -> SingleUsePut.TYPE.equals(updateKind);
+            default -> false;
+        };
     }
 
     static Set<String> owners(String ownerKey, String containerKey) {

@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-460.
+Next: T-461.
 
 ## Phase A: contracts and schema
 
@@ -57,10 +57,11 @@ Next: T-460.
   Prerequisites: T-458.
   Outcome: `Settling` settles, in the apply's transaction, the target's own updates that an applied item replaces and that have no open send (release row with `DUE_AT` now, owner rows and empty groups removed, a parked group made due), marks those with an open send `SETTLE_ON_OUTCOME` and lists their attempts in `SWITCHYARD_RECEIPT_LIST`; a reserved group counts as an open send, as its sender may have read its members; the apply answers `200` with `ApplyAnswer` and a copy repeats the stored list through `ReceiptGate.admit`; module verify 311 s.
 
-- [ ] **T-460 Settle at recording and hold back after an end.**
+- [x] **T-460 Settle at recording and hold back after an end.**
   `R-SPI-123` in `WriterCapture`; `R-SPI-124` and the restated `R-SPI-76`, `R-SPI-83` and `R-SPI-74` in `DispatchStore.blockedOwners` and `outstanding`, parked groups not blocking except a later group with the same single-use key.
   Done when: `WriterCaptureTest` and `DispatchStoreTest` cover these cases and the module verify passes.
   Prerequisites: T-459.
+  Outcome: `Settling.atRecording` runs in `WriterCapture` before the transaction records its own items, also for the survivors of a rolled-back transaction; `DispatchStore.claim` refuses an update group held by an earlier end of another group, by `createdAt` and then group ID, in any state including dead letters, and leaves held groups out of the extras; `outstanding` skips parked groups and `earlierSingleUse` counts them; module verify 231 s.
 
 - [ ] **T-461 Handle returned batches at the source.**
   `R-SPI-122`: settle the marked obligations, split the unnamed ones into groups of their own, send again with the backoff, park the rest, wake parked groups on an apply, one send per capture refresh interval otherwise, no dead letter and no retry time; `R-APL-43`: store the listed attempts under `Guard` when the item retires, on the direct answer and in `OutcomeResource` (`D-392`).

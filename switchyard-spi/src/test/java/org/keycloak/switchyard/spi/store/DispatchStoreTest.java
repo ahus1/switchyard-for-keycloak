@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.OptimisticLockException;
 import liquibase.Liquibase;
@@ -32,6 +34,13 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.switchyard.spi.store.DispatchStore.Claim;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
@@ -239,6 +248,69 @@ class DispatchStoreTest {
 
         test(em -> DispatchStore.deadLettered(em, first.attemptId(), List.of(put), "rejected", NOW) >= 0);
         assertEquals(List.of(removal), claim(removal, NOW + 20).claim().groupIds(), "a dead letter holds nothing back");
+    }
+
+    /** R-SPI-124: an end that is not confirmed, also as a dead letter, holds back the later updates of what it covers, in its form. */
+    @Test
+    void anUnconfirmedEndHoldsBackTheLaterUpdatesOfWhatItCovers() {
+        String delete = groupAt(List.of(new NewObligation(UUID.randomUUID().toString(), "realm", UserDelete.TYPE, "user:u1", null, "sealed", null)),
+                NOW);
+        String logout = groupAt(List.of(new NewObligation(UUID.randomUUID().toString(), "realm", SessionLogout.TYPE, OwnerKeys.session("s2"),
+                OwnerKeys.user("u9"), json(SwitchyardItem.of(new SessionLogout("s2", "u9", true), null, null, "l", UUID.randomUUID())), null)), NOW);
+        String user = groupAt(List.of(obligation("user:u1", null)), NOW + 1);
+        String session = groupAt(List.of(sync("s1", "u1", false)), NOW + 1);
+        String offline = groupAt(List.of(sync("s2", "u9", true)), NOW + 1);
+        String online = groupAt(List.of(sync("s2", "u9", false)), NOW + 1);
+        String other = groupAt(List.of(obligation("user:u2", null)), NOW + 1);
+
+        assertEquals(Refusal.BLOCKED, claim(user).refusal(), "the user created again waits for the deletion");
+        assertEquals(Refusal.BLOCKED, claim(session).refusal(), "a deletion covers the user's sessions");
+        assertEquals(Refusal.BLOCKED, claim(offline).refusal(), "a sign-out covers its session in its form");
+        assertEquals(List.of(other), claim(other).claim().groupIds());
+        assertEquals(List.of(delete), claim(delete).claim().groupIds(), "the later updates do not join the end's claim");
+        assertEquals(sorted(logout, online), claim(logout).claim().groupIds(), "the sync of the other form joins, the covered one does not");
+
+        inTransaction(em -> {
+            em.find(SwitchyardDispatchEntity.class, delete).setState(DispatchState.DEAD_LETTER);
+            return null;
+        });
+        assertEquals(Refusal.BLOCKED, claim(user, FENCE + 1).refusal(), "a dead letter of an end still holds them back");
+    }
+
+    /** R-SPI-76, R-SPI-74, R-SPI-121: a parked group blocks no later send and is not outstanding, except for a later group of its single-use key. */
+    @Test
+    void aParkedGroupHoldsBackOnlyALaterGroupOfItsSingleUseKey() {
+        String key = OwnerKeys.singleUse("code");
+        String put = groupAt(List.of(singleUse(SingleUsePut.TYPE, key)), NOW);
+        String parked = groupAt(List.of(obligation("user:u1", null)), NOW);
+        inTransaction(em -> {
+            for (String id : List.of(put, parked)) {
+                SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, id);
+                row.setState(DispatchState.PARKED);
+                row.setDueAt(NOW + 60_000);
+            }
+            return null;
+        });
+        String removal = groupAt(List.of(singleUse(SingleUseRemove.TYPE, key)), NOW + 1);
+        String later = groupAt(List.of(obligation("user:u1", null)), NOW + 1);
+
+        assertEquals(Refusal.BLOCKED, claim(removal).refusal(), "a parked put holds its key's later removal back");
+        assertEquals(List.of(later), claim(later).claim().groupIds());
+        assertEquals(Set.of(), inTransaction(em -> DispatchStore.outstanding(em, SOURCE, EPOCH, Set.of("user:u1"), List.of(later))),
+                "a parked group is not outstanding");
+    }
+
+    private static NewObligation sync(String sessionId, String userId, boolean offline) {
+        return new NewObligation(UUID.randomUUID().toString(), "realm", SessionSync.TYPE, OwnerKeys.session(sessionId), OwnerKeys.user(userId),
+                json(new OutboxEntries.Snapshot(userId, sessionId, offline, null)), null);
+    }
+
+    private static String json(Object value) {
+        try {
+            return new ObjectMapper().writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

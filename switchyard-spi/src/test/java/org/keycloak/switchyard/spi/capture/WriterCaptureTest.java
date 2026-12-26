@@ -38,11 +38,14 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
+import org.switchyardforkeycloak.spi.store.DispatchState;
+import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
 
 /** Collects a writer's obligations only while recording and outside an inbound apply, and holds the drain until it completes (R-CAP-31, R-SPI-119). */
 class WriterCaptureTest {
@@ -216,6 +219,88 @@ class WriterCaptureTest {
                 try (EntityManager em = schema.createEntityManager()) {
                     assertEquals(List.of(SessionLogout.TYPE), em.createQuery("SELECT o.kind FROM SwitchyardObligationEntity o", String.class)
                             .getResultList(), "the logout replaces the snapshot of its session");
+                }
+            }
+        }
+    }
+
+    /**
+     * R-SPI-123: a recorded sign-out settles the cluster's earlier syncs of its session in its form that have no open send, and marks those
+     * with one; a sync of the other form stays.
+     */
+    @Test
+    void aRecordedLogoutSettlesOrMarksTheEarlierSyncsOfItsSession() throws Exception {
+        String url = "jdbc:h2:mem:writer-settle-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (Connection keepAlive = DriverManager.getConnection(url)) {
+            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(keepAlive));
+            database.setDatabaseChangeLogTableName("DATABASECHANGELOG_SWITCHYARD");
+            database.setDatabaseChangeLogLockTableName("DATABASECHANGELOGLOCK_SWITCHYARD");
+            new Liquibase(SwitchyardJpaEntityProviderFactory.CHANGELOG, new ClassLoaderResourceAccessor(), database).update("");
+            try (Statement statement = keepAlive.createStatement()) {
+                statement.execute("CREATE TABLE TEST_REALM (ID VARCHAR(36) PRIMARY KEY, NAME VARCHAR(255))");
+                statement.execute("INSERT INTO TEST_REALM VALUES ('realm-a', 'a')");
+            }
+            keepAlive.commit();
+            WriterCapture sealing = new WriterCapture(ClusterName.BLUE, "key",
+                    (realmName, epoch, obligationId, groupId, payload) -> SwitchyardItem.of(payload, null, null, obligationId, groupId), view::get, drain,
+                    counter, () -> 1_000, 0);
+            Configuration configuration = new Configuration().setProperty("hibernate.connection.url", url)
+                    .setProperty("hibernate.hbm2ddl.auto", "update")
+                    .setProperty("hibernate.query.startup_check", "false");
+            SwitchyardJpaEntityProviderFactory.ENTITIES.forEach(configuration::addAnnotatedClass);
+            configuration.addAnnotatedClass(PersistentUserSessionEntity.class).addAnnotatedClass(TestRealm.class);
+            try (SessionFactory schema = configuration.buildSessionFactory()) {
+                WriterRowListener.register(schema, sealing);
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    PersistentUserSessionEntity row = new PersistentUserSessionEntity();
+                    row.setUserSessionId("s1");
+                    row.setRealmId("realm-a");
+                    row.setUserId("u1");
+                    row.setOffline("1");
+                    row.setData("{}");
+                    em.persist(row);
+                    em.getTransaction().commit();
+                }
+                view.set(RECORDING);
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    sealing.sessionRow(source(em), "realm-a", "u1", "s1", true);
+                    sealing.sessionRow(source(em), "realm-a", "u1", "s1", false);
+                    em.getTransaction().commit();
+                }
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    sealing.sessionRow(source(em), "realm-a", "u1", "s1", true);
+                    em.getTransaction().commit();
+                }
+                String inFlight;
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    inFlight = em.createQuery("SELECT o.groupId FROM SwitchyardObligationEntity o GROUP BY o.groupId HAVING COUNT(o) = 1", String.class)
+                            .getSingleResult();
+                    SwitchyardDispatchEntity group = em.find(SwitchyardDispatchEntity.class, inFlight);
+                    group.setState(DispatchState.IN_FLIGHT);
+                    group.setAttemptId(UUID.randomUUID().toString());
+                    em.getTransaction().commit();
+                }
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    em.remove(em.find(PersistentUserSessionEntity.class, new PersistentUserSessionEntity.Key("s1", "1")));
+                    em.getTransaction().commit();
+                }
+                try (EntityManager em = schema.createEntityManager()) {
+                    List<Object[]> left = em.createQuery("SELECT o.kind, o.groupId, o.settleOnOutcome FROM SwitchyardObligationEntity o"
+                            + " ORDER BY o.kind, o.groupId", Object[].class).getResultList();
+                    assertEquals(3, left.size(), "the earlier offline sync without an open send is settled");
+                    assertEquals(SessionLogout.TYPE, left.get(0)[0]);
+                    assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.kind = :sync AND o.groupId = :group"
+                            + " AND o.settleOnOutcome = true", Long.class).setParameter("sync", SessionSync.TYPE).setParameter("group", inFlight)
+                            .getSingleResult(), "the sync in flight is marked");
+                    assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.kind = :sync AND o.groupId <> :group"
+                            + " AND o.settleOnOutcome = false", Long.class).setParameter("sync", SessionSync.TYPE).setParameter("group", inFlight)
+                            .getSingleResult(), "the online sync stays");
+                    assertEquals(1L, em.createQuery("SELECT COUNT(r) FROM SwitchyardReleaseEntity r", Long.class).getSingleResult());
                 }
             }
         }
