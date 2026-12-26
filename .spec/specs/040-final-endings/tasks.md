@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-463.
+Next: T-464.
 
 ## Phase A: contracts and schema
 
@@ -77,10 +77,11 @@ Next: T-463.
 
 ## Phase C: the controller only delivers
 
-- [ ] **T-463 Return refused batches and pass releases through.**
+- [x] **T-463 Return refused batches and pass releases through.**
   `Deliverer` and `OutcomeLedger`: `409 CROSSING_CHANGE` becomes the outcome `returned` and the lane goes on (`R-DLV-34`, restated `R-DLV-5`); a `200` carries the list into the outcome `confirmed`; `POST /q/switchyard/releases` passes a release to the other cluster without storing it (`R-PRX-165`).
   Done when: `DelivererTest`, `OutcomeLedgerTest` and `ManagementRoutesTest` cover them and the proxy verify passes.
   Prerequisites: T-454.
+  Outcome: `Deliverer` ends a batch refused with `409 CROSSING_CHANGE` as returned, outside the attempt metrics, and the ledger reports each refused obligation with the reason `CROSSING_CHANGE` and its refusal; any other `409` retries; a `200` hands the answer's lists to the confirmed outcome, and a synchronous answer that has lists or a refusal says `queued`, as only the callback carries them; `ReleaseRelay` passes `POST /q/switchyard/releases` to the other cluster with the shared secret and answers `204` after its `2xx`, `400` for a malformed release and `502` otherwise; deviation: the cases are in `DeliveryTest`, `OutcomeLedgerTest` and a new `ReleaseRouteTest`, as `DelivererTest` and `ManagementRoutesTest` do not exist; proxy verify 3m17s.
 
 - [ ] **T-464 Remove the controller's item rules and the state behind the spill.**
   Remove superseding, dropping, echoes, the logout index, the refusal behind the spill, `behindSpill`, the answer `applied` with `seqId` 0, `ItemKind`, the forwarded-delete log line and their counters, codes and status fields (withdrawn `R-PRX-24`, `R-PRX-25`, `R-PRX-26`, `R-PRX-27`, `R-PRX-83`, `R-PRX-84`, `R-PRX-93`, `R-PRX-94`, `R-PRX-164`, `R-LOG-9`, `R-MET-24`; restated `R-PRX-41`, `R-DLV-26`, `R-DLV-30`, `R-STA-13`, `R-STA-23`, `R-MET-10`; `D-394`).

@@ -26,7 +26,9 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
@@ -159,19 +161,30 @@ public class Deliverer {
     private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, Span span, long started, HttpResponse<Buffer> response, Throwable cause) {
         long seqId = queued.seqId();
         DeliveryOutcome outcome;
+        DeliveryOutcome answer = null;
         String spanOutcome = "retry";
         try {
             if (response != null && (response.statusCode() == 200 || response.statusCode() == 422)) {
                 versions.record(target, response::getHeader);
             }
+            CrossingChange.Refusal refusal = response != null && response.statusCode() == 409 ? crossingRefusal(response) : null;
             if (response != null && response.statusCode() == 200) {
-                store.complete(seqId, DeliveryOutcome.APPLIED, null);
+                List<ApplyAnswer.Listing> listed = listings(response, seqId);
+                store.applied(seqId, listed);
                 // the deliver span is current while the lag is recorded, so the lag's histogram carries its trace as an exemplar (D-230)
                 try (Scope ignored = span.makeCurrent()) {
                     metrics.replicated(target, queued);
                 }
                 outcome = DeliveryOutcome.APPLIED;
+                // the lists reach the source only with the outcome's callback, as the answer to its dispatch has no room for them
+                answer = listed.isEmpty() ? null : DeliveryOutcome.QUEUED;
                 spanOutcome = "applied";
+            } else if (refusal != null) {
+                LOG.debugf("Cluster %s returned batch %s (seqId %d): %d updates cross its changes; the source decides what to send again", target,
+                        queued.batch().batchId(), seqId, refusal.changes().size());
+                store.returned(seqId, refusal.changes());
+                outcome = DeliveryOutcome.QUEUED;
+                spanOutcome = "returned";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
                 LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s; the source's outbox keeps its entries as dead letters (%s)", target, queued.batch().batchId(), seqId, reason,
@@ -198,9 +211,34 @@ public class Deliverer {
             metrics.slotUsed(target, System.nanoTime() - started);
             releaseSlots(target, 1);
         }
-        metrics.attempt(target, outcome);
+        if (!"returned".equals(spanOutcome)) {
+            metrics.attempt(target, outcome);
+        }
         notifyFinished(target);
-        return outcome;
+        return answer != null ? answer : outcome;
+    }
+
+    /** The refused updates of a {@code 409 CROSSING_CHANGE}; null for any other {@code 409}, which the proxy retries as before (R-DLV-5, R-DLV-34). */
+    private CrossingChange.Refusal crossingRefusal(HttpResponse<Buffer> response) {
+        try {
+            CrossingChange.Refusal refusal = mapper.readValue(response.bodyAsBuffer().getBytes(), CrossingChange.Refusal.class);
+            return CrossingChange.Refusal.ERROR.equals(refusal.error()) ? refusal : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private List<ApplyAnswer.Listing> listings(HttpResponse<Buffer> response, long seqId) {
+        Buffer body = response.bodyAsBuffer();
+        if (body == null || body.length() == 0) {
+            return List.of();
+        }
+        try {
+            return mapper.readValue(body.getBytes(), ApplyAnswer.class).items();
+        } catch (Exception e) {
+            LOG.warnf("Cannot read the lists in the answer to seqId %d, so its outcome carries none: %s", seqId, e.toString());
+            return List.of();
+        }
     }
 
     /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each without its content (R-DLV-5, R-LOG-13). */

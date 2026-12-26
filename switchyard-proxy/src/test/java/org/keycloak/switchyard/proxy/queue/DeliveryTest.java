@@ -47,7 +47,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -92,6 +94,8 @@ class DeliveryTest {
         final List<String> resyncBodies = new CopyOnWriteArrayList<>();
         final Map<String, Promise<Integer>> gates = new ConcurrentHashMap<>();
         volatile Function<String, Integer> auto = label -> 200;
+        volatile String body409 = "";
+        volatile String body200 = "";
         volatile String body422 = "{\"error\":\"not_applicable\",\"item\":1,\"reason\":\"nope\"}";
 
         Stub() throws Exception {
@@ -132,7 +136,7 @@ class DeliveryTest {
                     arrivals.add(label);
                     Integer status = auto == null ? null : auto.apply(label);
                     Future<Integer> answer = status != null ? Future.succeededFuture(status) : gate(label).future();
-                    answer.onSuccess(code -> request.response().setStatusCode(code).end(code == 422 ? body422 : ""));
+                    answer.onSuccess(code -> request.response().setStatusCode(code).end(code == 422 ? body422 : code == 409 ? body409 : code == 200 ? body200 : ""));
                 });
             }).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         }
@@ -179,6 +183,7 @@ class DeliveryTest {
     java.nio.file.Path spillDirectory;
 
     private InMemoryEventStore store;
+    private OutcomeLedger ledger;
     private final List<Long> releaseBackoffs = new CopyOnWriteArrayList<>();
     private ReadinessMonitor readiness;
     private CaptureMonitor captureMonitor;
@@ -234,6 +239,8 @@ class DeliveryTest {
         SwitchyardConfig config = ConfigTest.map(properties);
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), spillDirectory, MAPPER);
+        ledger = new OutcomeLedger();
+        store.trackOutcomes(ledger);
         readiness = new ReadinessMonitor();
         captureMonitor = new CaptureMonitor(vertx, config, readiness, MAPPER, new ClusterVersions());
         spans = InMemorySpanExporter.create();
@@ -584,6 +591,61 @@ class DeliveryTest {
         assertEquals(1, failed.size());
         assertEquals("item 1: nope", failed.get(0).reason());
         assertEquals(1, store.stats(ClusterName.GREEN).delivered());
+    }
+
+    private Future<IngestResponse> attemptToGreen(String user, String label, String obligation) {
+        return ingestion.ingest(OutcomeLedgerTest.attempt(batch(ClusterName.BLUE, user, label), UUID.randomUUID(), obligation), 100);
+    }
+
+    @Test
+    void returnsABatchRefusedWithCrossingChangeWithoutARetryAndGoesOnWithTheLane() throws Exception {
+        greenStub.ready = true;
+        greenStub.auto = label -> label.equals("r1") ? 409 : 200;
+        CrossingChange change = new CrossingChange("o1", List.of("end-1"), null, CrossingChange.Reason.END);
+        greenStub.body409 = MAPPER.writeValueAsString(CrossingChange.Refusal.of(List.of(change)));
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        assertEquals(DeliveryOutcome.QUEUED, get(attemptToGreen("u", "r1", "o1")).outcome(), "the outcome travels with the callback");
+        assertEquals(DeliveryOutcome.APPLIED, get(toGreen("u", "r2")).outcome(), "the next batch of the lane is delivered");
+
+        assertEquals(1, greenStub.arrivalsOf("r1"), "a returned batch is not retried");
+        assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        assertTrue(store.failed(ClusterName.GREEN).isEmpty());
+        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
+        List<OutcomeLedger.AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        assertEquals("CROSSING_CHANGE", outcomes.getFirst().failures().getFirst().reason());
+        assertEquals(change, outcomes.getFirst().failures().getFirst().crossing());
+    }
+
+    @Test
+    void retriesAnotherConflictAsBefore() throws Exception {
+        greenStub.ready = true;
+        AtomicInteger attempts = new AtomicInteger();
+        greenStub.auto = label -> attempts.incrementAndGet() <= 2 ? 409 : 200;
+        greenStub.body409 = "{\"error\":\"EPOCH_NOT_ACTIVE\"}";
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        assertEquals(DeliveryOutcome.QUEUED, get(attemptToGreen("u", "c1", "o1")).outcome());
+
+        await("delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+        assertEquals(3, greenStub.arrivalsOf("c1"));
+    }
+
+    @Test
+    void carriesTheListsOfTheAnswerIntoTheConfirmedOutcome() throws Exception {
+        greenStub.ready = true;
+        ApplyAnswer.Listing listing = new ApplyAnswer.Listing("o1", List.of(new ApplyAnswer.ListedAttempt(UUID.randomUUID(), List.of("g1"))));
+        greenStub.body200 = MAPPER.writeValueAsString(new ApplyAnswer(List.of(listing)));
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        assertEquals(DeliveryOutcome.QUEUED, get(attemptToGreen("u", "l1", "o1")).outcome(), "the lists reach the source with the callback");
+        await("delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+
+        List<OutcomeLedger.AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        assertTrue(outcomes.getFirst().confirmed());
+        assertEquals(List.of(listing), outcomes.getFirst().listed());
     }
 
     @Test
