@@ -45,6 +45,7 @@ import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.WireCodes;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.TestIngest;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
@@ -156,6 +157,7 @@ class IngestionTest {
                 var response = post(SECRET, envelope(source));
 
                 assertEquals(202, response.statusCode(), mode + " " + source);
+                assertTrue(response.headers().firstValue(WireHeaders.SWITCHYARD_VERSION).isPresent(), "D-387: the extension counts it as the controller's");
                 IngestResponse body = mapper.readValue(response.body(), IngestResponse.class);
                 assertTrue(body.seqId() > last, "seqId must strictly increase");
                 last = body.seqId();
@@ -202,9 +204,12 @@ class IngestionTest {
             assertEquals(409, response.statusCode(), refusal.getKey() + " " + response.body());
             var body = mapper.readTree(response.body());
             assertEquals(refusal.getKey().name(), body.path("code").asText());
+            assertTrue(response.headers().firstValue(WireHeaders.SWITCHYARD_VERSION).isPresent(), "D-387: a refusal of the controller");
+            assertTrue(WireCodes.INGEST.contains(body.path("code").asText()), "D-387: a code the extension knows");
             assertEquals(queueId, body.path("queueId").asText(), "the extension refreshes its expected queue from the answer (R-ING-10)");
         }
         assertEquals(before, pending(ClusterName.GREEN), "a refused batch is not queued");
+        WireCodes.INGEST.forEach(StatusCode::valueOf);
     }
 
     @Test

@@ -38,7 +38,7 @@ class NodeRepliesTest {
     @BeforeEach
     void open() {
         store = new InMemoryEventStore(new InMemorySequencer(), new InMemoryEventStoreTest.TestClock(), dir, new ObjectMapper().findAndRegisterModules());
-        replies = new NodeReplies(store, gate);
+        replies = new NodeReplies(store, gate, 30_000);
         readiness.update(ClusterName.GREEN, true);
         gate.joined(ClusterName.GREEN, "e1");
     }
@@ -56,7 +56,7 @@ class NodeRepliesTest {
 
     @Test
     void answersWithThePeersQueueAndReadinessForTheReportersEpochOnly() {
-        assertEquals(new NodeReply(store.queueId(ClusterName.GREEN), true, true), replies.reply(report(ClusterName.BLUE, "e1")),
+        assertEquals(new NodeReply(store.queueId(ClusterName.GREEN), true, true, 30_000), replies.reply(report(ClusterName.BLUE, "e1")),
                 "R-ING-8, R-ING-11: GREEN's current queue, ready for e1 and idle");
         assertFalse(replies.reply(report(ClusterName.BLUE, "e0")).targetReady(), "not for an ended epoch");
         assertFalse(replies.reply(report(ClusterName.BLUE, null)).targetReady(), "not for a node without an epoch");

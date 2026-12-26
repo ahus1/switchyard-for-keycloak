@@ -58,6 +58,7 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.WireCodes;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.RateLimit;
@@ -246,7 +247,7 @@ final class ApplyResource implements RealmResourceProvider {
             fenced = 0;
         }
         if (fenced < 1) {
-            return versioned(error(400, "invalid_request", null, "the generation must be a positive number"));
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, "the generation must be a positive number"));
         }
         long at = fenced;
         Optional<CaptureRecord> stored = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(),
@@ -269,7 +270,7 @@ final class ApplyResource implements RealmResourceProvider {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         if (epoch == null || epoch.isBlank()) {
-            return versioned(error(400, "invalid_request", null, "the epoch is missing"));
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, "the epoch is missing"));
         }
         ClusterName local = config.orElseThrow().cluster();
         CloneBarrierAnswer sampled = inOwnTransaction(em -> CloneBarrier.sample(em, CloneBarrier.database(em), epoch, local, Time.currentTimeMillis()));
@@ -293,14 +294,14 @@ final class ApplyResource implements RealmResourceProvider {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         if (epoch == null || epoch.isBlank()) {
-            return versioned(error(400, "invalid_request", null, "the epoch is missing"));
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, "the epoch is missing"));
         }
         ClusterName local = config.orElseThrow().cluster();
         CloneBarrierAnswer answer;
         try {
             answer = inOwnTransaction(em -> CloneBarrier.mark(em, CloneBarrier.database(em), epoch, marker, local, Time.currentTimeMillis()));
         } catch (IllegalArgumentException e) {
-            return versioned(error(400, "invalid_request", null, e.getMessage()));
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, e.getMessage()));
         }
         return versioned(json(answer.phase() == CloneBarrierAnswer.Phase.REFUSED ? 409 : 200, answer));
     }
@@ -417,7 +418,7 @@ final class ApplyResource implements RealmResourceProvider {
         try {
             applyBy = applyByHeader == null ? null : Long.valueOf(applyByHeader.trim());
         } catch (NumberFormatException e) {
-            return error(400, "invalid_request", null, "the header " + WireHeaders.APPLY_BY + " must be a time in epoch milliseconds");
+            return error(400, WireCodes.INVALID_REQUEST, null, "the header " + WireHeaders.APPLY_BY + " must be a time in epoch milliseconds");
         }
         SwitchyardBatch batch;
         try {
@@ -425,12 +426,12 @@ final class ApplyResource implements RealmResourceProvider {
         } catch (InvalidTypeIdException e) {
             return notApplicable(null, "unknown item type " + e.getTypeId());
         } catch (JsonProcessingException e) {
-            return error(400, "invalid_batch", null, "the batch is not valid JSON for the wire contract");
+            return error(400, WireCodes.INVALID_BATCH, null, "the batch is not valid JSON for the wire contract");
         } catch (IOException e) {
-            return error(400, "invalid_batch", null, "the batch cannot be read");
+            return error(400, WireCodes.INVALID_BATCH, null, "the batch cannot be read");
         }
         if (batch.sourceVersion() == null || batch.sourceVersion().isBlank()) {
-            return error(400, "invalid_batch", null, "the batch has no sourceVersion");
+            return error(400, WireCodes.INVALID_BATCH, null, "the batch has no sourceVersion");
         }
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
@@ -439,7 +440,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!violations.isEmpty()) {
             LOG.warnf("Refused batch %s from %s for realm %s, as it is not valid: %s", batch.batchId(), batch.sourceCluster(), realm.getName(),
                     String.join("; ", violations));
-            return error(400, "invalid_batch", null, String.join("; ", violations));
+            return error(400, WireCodes.INVALID_BATCH, null, String.join("; ", violations));
         }
         List<SwitchyardItem> sealed = batch.items() == null ? List.of() : batch.items();
         Tracing.describe(Span.current(), batch.batchId(), realm.getName(), batch.sourceCluster(), config.map(SwitchyardConfig::cluster).orElse(null),
@@ -494,7 +495,7 @@ final class ApplyResource implements RealmResourceProvider {
         } catch (ReceiptGate.NotActive e) {
             LOG.warnf("Refused, for a retry, batch %s from %s for realm %s in epoch %s: %s",
                     batch.batchId(), batch.sourceCluster(), realm.getName(), batch.recordingEpoch(), e.getMessage());
-            return error(409, "epoch_not_active", null, e.getMessage());
+            return error(409, WireCodes.EPOCH_NOT_ACTIVE, null, e.getMessage());
         } catch (Rejected e) {
             Refusal refusal = Refusal.of(e.cause);
             if (refusal.status() == 409) {
@@ -507,7 +508,7 @@ final class ApplyResource implements RealmResourceProvider {
             return error(refusal.status(), refusal.error(), e.item, e.cause.getMessage());
         }
         if (!ran[0]) {
-            return error(422, "not_applicable", null, "the realm " + realm.getName() + " no longer exists");
+            return error(422, WireCodes.NOT_APPLICABLE, null, "the realm " + realm.getName() + " no longer exists");
         }
         return Response.noContent().build();
     }
@@ -540,7 +541,7 @@ final class ApplyResource implements RealmResourceProvider {
                             + " if this repeats, check that the clocks of the proxy and of this cluster agree; further refusals are not logged for a minute",
                     batch.batchId(), batch.sourceCluster(), realm.getName(), WireHeaders.APPLY_BY, Math.max(0, late));
         }
-        return error(503, "apply_too_late", null, "the batch could not apply before " + WireHeaders.APPLY_BY);
+        return error(503, WireCodes.APPLY_TOO_LATE, null, "the batch could not apply before " + WireHeaders.APPLY_BY);
     }
 
     /** The apply passed the time of {@link WireHeaders#APPLY_BY} after it locked the rows; it rolls the attempt back. */
@@ -570,9 +571,9 @@ final class ApplyResource implements RealmResourceProvider {
 
         static Refusal of(RuntimeException cause) {
             if (cause instanceof ModelException && !(cause instanceof ModelDuplicateException)) {
-                return new Refusal(409, "apply_retry");
+                return new Refusal(409, WireCodes.APPLY_RETRY);
             }
-            return new Refusal(422, "not_applicable");
+            return new Refusal(422, WireCodes.NOT_APPLICABLE);
         }
     }
 
@@ -582,7 +583,7 @@ final class ApplyResource implements RealmResourceProvider {
 
     private Response notApplicable(Integer item, String reason) {
         session.getTransactionManager().setRollbackOnly();
-        return error(422, "not_applicable", item, reason);
+        return error(422, WireCodes.NOT_APPLICABLE, item, reason);
     }
 
     // R-WIRE-6, R-STA-6

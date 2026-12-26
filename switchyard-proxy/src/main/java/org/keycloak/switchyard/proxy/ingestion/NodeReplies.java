@@ -17,16 +17,19 @@ public final class NodeReplies {
 
     private final SwitchyardEventStore store;
     private final EpochGate gate;
+    private final long requestTimeoutMillis;
 
-    public NodeReplies(SwitchyardEventStore store, EpochGate gate) {
+    /** @param requestTimeoutMillis how long one delivery may take, after which a replaced queue delivers nothing more (D-387) */
+    public NodeReplies(SwitchyardEventStore store, EpochGate gate, long requestTimeoutMillis) {
         this.store = Objects.requireNonNull(store);
         this.gate = Objects.requireNonNull(gate);
+        this.requestTimeoutMillis = requestTimeoutMillis;
     }
 
     public NodeReply reply(NodeReport report) {
         ClusterName source = report.cluster();
         String epoch = report.recording() == null ? null : report.recording().epoch();
         SwitchyardEventStore.Direction direction = store.direction(source);
-        return new NodeReply(direction.queueId(), gate.ready(source.peer(), epoch), direction.idle());
+        return new NodeReply(direction.queueId(), gate.ready(source.peer(), epoch), direction.idle(), requestTimeoutMillis);
     }
 }

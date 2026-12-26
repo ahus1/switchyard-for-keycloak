@@ -27,6 +27,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
 /** A node sends to the other cluster on the direct route only while its last check of it succeeded (R-SPI-126, R-CAP-27, D-393). */
@@ -65,6 +66,7 @@ class PeerReadinessTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            exchange.getResponseHeaders().add(WireHeaders.SWITCHYARD_VERSION, "test");
             exchange.sendResponseHeaders(204, -1);
             exchange.close();
         });

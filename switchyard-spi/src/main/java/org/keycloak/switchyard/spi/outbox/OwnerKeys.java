@@ -43,6 +43,11 @@ public final class OwnerKeys {
     }
 
     /** Whether {@code owner} is a single-use key's, whose groups keep their order (R-SPI-121). */
+    /** A pattern for {@code LIKE} that matches every single-use owner key. */
+    public static String singleUsePattern() {
+        return SINGLE_USE + "%";
+    }
+
     public static boolean isSingleUse(String owner) {
         return owner != null && owner.startsWith(SINGLE_USE);
     }
