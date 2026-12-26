@@ -61,6 +61,10 @@ public class SwitchyardObligationEntity {
     @Column(name = "CREATED_AT", nullable = false)
     private long createdAt;
 
+    /** Settle on the outcome of the open send instead of sending it again, unless the outcome is a confirmation (R-APL-42, R-SPI-123). */
+    @Column(name = "SETTLE_ON_OUTCOME", nullable = false)
+    private boolean settleOnOutcome;
+
     public String getObligationId() {
         return obligationId;
     }
@@ -163,5 +167,13 @@ public class SwitchyardObligationEntity {
 
     public void setCreatedAt(long createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public boolean isSettleOnOutcome() {
+        return settleOnOutcome;
+    }
+
+    public void setSettleOnOutcome(boolean settleOnOutcome) {
+        this.settleOnOutcome = settleOnOutcome;
     }
 }

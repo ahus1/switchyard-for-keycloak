@@ -12,5 +12,7 @@ public enum DispatchState {
     /** Accepted into a controller queue incarnation, waiting for its outcome. */
     QUEUED,
     /** Failed permanently, until the operator requeues or removes it. */
-    DEAD_LETTER
+    DEAD_LETTER,
+    /** Refused as crossing a change of the target, sent again at {@code DUE_AT} or when this cluster applies an item of its entity (R-SPI-122, D-392). */
+    PARKED
 }

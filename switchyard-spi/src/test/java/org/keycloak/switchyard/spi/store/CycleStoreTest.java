@@ -36,7 +36,10 @@ import org.switchyardforkeycloak.spi.store.DispatchState;
 import org.switchyardforkeycloak.spi.store.SwitchyardCutEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardCutMemberEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardDispatchEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardListedAttemptEntity;
 import org.switchyardforkeycloak.spi.store.SwitchyardReceiptEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReceiptListEntity;
+import org.switchyardforkeycloak.spi.store.SwitchyardReleaseEntity;
 
 /** Isolates a clone from the other source's work and cleans ended cycles on the changelog's schema in H2 (R-SPI-85, R-SPI-105, R-SPI-116). */
 class CycleStoreTest {
@@ -81,6 +84,8 @@ class CycleStoreTest {
         });
         cut(BLUE, EPOCH, "b1");
         String own = group(GREEN, EPOCH, "g1", "user:u1");
+        release(BLUE, EPOCH, "b0");
+        listed(BLUE, EPOCH, "g-attempt", "g0", "b0");
         CaptureRecord cloned = inTransaction(em -> StateStore.read(em).orElseThrow());
 
         int copied = inTransaction(em -> CycleStore.isolateClone(em, GREEN));
@@ -91,6 +96,7 @@ class CycleStoreTest {
         assertEquals(Set.of(own), dispatches(), "neither " + pending + " nor " + dead + " can be claimed");
         assertEquals(Set.of("user:u1 g1"), owners());
         assertEquals(0, count("SwitchyardCutEntity") + count("SwitchyardCutMemberEntity"));
+        assertEquals(0, count("SwitchyardReleaseEntity") + count("SwitchyardListedAttemptEntity"), "the original's releases and lists");
         assertEquals(cloned, inTransaction(em -> StateStore.read(em).orElseThrow()), "the inherited state and marker stay");
         assertEquals(List.of(own), inTransaction(em -> DispatchStore.due(em, GREEN, EPOCH, 0, NOW, 10)));
         assertEquals(0, (int) inTransaction(em -> CycleStore.isolateClone(em, GREEN)), "a restart finds nothing more to isolate");
@@ -114,14 +120,20 @@ class CycleStoreTest {
         group(BLUE, EPOCH, "old-2", "user:u2");
         cut(BLUE, EPOCH, "old-1");
         receipt(EPOCH, GREEN, "r-old");
+        receiptList(EPOCH, GREEN, "r-old", "b-attempt", "old-1");
+        listed(BLUE, EPOCH, "g-attempt", "g-old", "old-2");
+        release(BLUE, EPOCH, "old-0");
         String running = group(BLUE, NEXT_EPOCH, "new-1", "user:u1");
         cut(BLUE, NEXT_EPOCH, "new-1");
         receipt(NEXT_EPOCH, GREEN, "r-new");
+        receiptList(NEXT_EPOCH, GREEN, "r-new", "b-attempt", "new-1");
+        listed(BLUE, NEXT_EPOCH, "g-attempt", "g-new", "new-1");
+        release(BLUE, NEXT_EPOCH, "new-0");
 
         Pass first = inTransaction(em -> CycleStore.cleanEnded(em, 1));
         Pass last = CycleStore.clean(this::inTransaction, 1, 10);
 
-        assertEquals(new Pass(1, 1, 1, true), first);
+        assertEquals(new Pass(1, 1, 1, 2, 1, true), first);
         assertFalse(last.more());
         assertEquals(Set.of("new-1"), obligations());
         assertEquals(Set.of(running), dispatches());
@@ -129,6 +141,9 @@ class CycleStoreTest {
         assertEquals(Set.of(NEXT_EPOCH + " GREEN realm r-new"), receipts());
         assertEquals(1, count("SwitchyardCutEntity"));
         assertEquals(1, count("SwitchyardCutMemberEntity"));
+        assertEquals(Set.of(NEXT_EPOCH), strings("SELECT l.epoch FROM SwitchyardReceiptListEntity l"));
+        assertEquals(Set.of("g-new"), strings("SELECT l.obligationId FROM SwitchyardListedAttemptEntity l"));
+        assertEquals(Set.of("new-0"), strings("SELECT r.obligationId FROM SwitchyardReleaseEntity r"));
         assertEquals(2L, (long) inTransaction(em -> StateStore.read(em).orElseThrow().generation()), "the routing decision stays");
     }
 
@@ -145,7 +160,7 @@ class CycleStoreTest {
         group(BLUE, EPOCH, "late", "user:u1");
         Pass late = CycleStore.clean(this::inTransaction, 100, 10);
 
-        assertEquals(new Pass(1, 0, 0, false), late);
+        assertEquals(new Pass(1, 0, 0, 0, 0, false), late);
         assertEquals(0, count("SwitchyardObligationEntity") + count("SwitchyardDispatchEntity") + count("SwitchyardOwnerEntity"));
         CaptureRecord stored = inTransaction(em -> StateStore.read(em).orElseThrow());
         assertEquals(3L, stored.generation());
@@ -157,7 +172,7 @@ class CycleStoreTest {
         group(BLUE, EPOCH, "o1", null);
         receipt(EPOCH, GREEN, "r1");
 
-        assertEquals(new Pass(0, 0, 0, false), CycleStore.clean(this::inTransaction, 100, 10));
+        assertEquals(new Pass(0, 0, 0, 0, 0, false), CycleStore.clean(this::inTransaction, 100, 10));
 
         assertEquals(1, count("SwitchyardObligationEntity"));
         assertEquals(1, count("SwitchyardReceiptEntity"));
@@ -202,6 +217,49 @@ class CycleStoreTest {
             receipt.setRealmId(REALM);
             receipt.setObligationId(obligationId);
             em.persist(receipt);
+            return null;
+        });
+    }
+
+    private void receiptList(String epoch, ClusterName source, String obligationId, String attemptId, String listedObligationId) {
+        inTransaction(em -> {
+            SwitchyardReceiptListEntity list = new SwitchyardReceiptListEntity();
+            list.setEpoch(epoch);
+            list.setSourceCluster(source);
+            list.setRealmId(REALM);
+            list.setObligationId(obligationId);
+            list.setAttemptId(attemptId);
+            list.setListedObligationId(listedObligationId);
+            em.persist(list);
+            return null;
+        });
+    }
+
+    private void listed(ClusterName holder, String epoch, String attemptId, String obligationId, String confirmedObligationId) {
+        inTransaction(em -> {
+            SwitchyardListedAttemptEntity listed = new SwitchyardListedAttemptEntity();
+            listed.setEpoch(epoch);
+            listed.setRealmId(REALM);
+            listed.setAttemptId(attemptId);
+            listed.setObligationId(obligationId);
+            listed.setSourceCluster(holder);
+            listed.setConfirmedObligationId(confirmedObligationId);
+            listed.setOwnerKey("user:u1");
+            em.persist(listed);
+            return null;
+        });
+    }
+
+    private void release(ClusterName source, String epoch, String obligationId) {
+        inTransaction(em -> {
+            SwitchyardReleaseEntity release = new SwitchyardReleaseEntity();
+            release.setObligationId(obligationId);
+            release.setSourceCluster(source);
+            release.setEpoch(epoch);
+            release.setRealmId(REALM);
+            release.setRetiredAt(NOW);
+            release.setDueAt(NOW);
+            em.persist(release);
             return null;
         });
     }

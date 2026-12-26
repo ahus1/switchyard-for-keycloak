@@ -64,8 +64,11 @@ class SchemaIT {
     private static final String CUT = "6f1c1a8e-0000-4000-8000-000000000004";
     private static final String EXPORT = "/tmp/switchyard-update.sql";
     private static final List<String> ENTITIES = List.of("SwitchyardCutEntity", "SwitchyardCutMemberEntity", "SwitchyardDecisionFenceEntity", "SwitchyardDispatchEntity",
-            "SwitchyardEpochGuardEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity", "SwitchyardReceiptEntity",
-            "SwitchyardStateEntity");
+            "SwitchyardEpochGuardEntity", "SwitchyardKeyStripeEntity", "SwitchyardListedAttemptEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity",
+            "SwitchyardReceiptEntity", "SwitchyardReceiptListEntity", "SwitchyardReleaseEntity", "SwitchyardStateEntity");
+    private static final int TABLES = 13;
+    private static final int CHANGESETS = 15;
+    private static final Map<String, Integer> FIXED_ROWS = Map.of("SwitchyardEpochGuardEntity", 64, "SwitchyardKeyStripeEntity", 256);
 
     private static final Network NETWORK = Network.newNetwork();
     private static final List<GenericContainer<?>> CONTAINERS = new ArrayList<>();
@@ -185,6 +188,12 @@ class SchemaIT {
             statement.execute("INSERT INTO switchyard_cut (cut_id, source_cluster, epoch, state, created_at) VALUES ('" + CUT + "', 'BLUE', '" + EPOCH + "', 'OPEN', 1700000000000)");
             statement.execute("INSERT INTO switchyard_cut_member (cut_id, obligation_id) VALUES ('" + CUT + "', '" + OBLIGATION + "')");
             statement.execute("INSERT INTO switchyard_owner (owner_key, obligation_id) VALUES ('u:user', '" + OBLIGATION + "')");
+            statement.execute("INSERT INTO switchyard_receipt_list (epoch, source_cluster, realm_id, obligation_id, attempt_id, listed_obligation_id)"
+                    + " VALUES ('" + EPOCH + "', 'GREEN', 'realm', '" + GROUP + "', '" + CUT + "', '" + OBLIGATION + "')");
+            statement.execute("INSERT INTO switchyard_listed_attempt (epoch, realm_id, attempt_id, obligation_id, source_cluster, confirmed_obligation_id, owner_key)"
+                    + " VALUES ('" + EPOCH + "', 'realm', '" + CUT + "', '" + GROUP + "', 'BLUE', '" + OBLIGATION + "', 'u:user')");
+            statement.execute("INSERT INTO switchyard_release (obligation_id, source_cluster, epoch, realm_id, retired_at, due_at)"
+                    + " VALUES ('" + OBLIGATION + "', 'BLUE', '" + EPOCH + "', 'realm', 1700000000000, 1700000000000)");
         }
     }
 
@@ -244,9 +253,14 @@ class SchemaIT {
             String first = Files.readString(zip.getPath("META-INF/switchyard-changelog-1.xml"));
             Matcher outbox = Pattern.compile("(?s)<changeSet author=\"switchyard\" id=\"switchyard-1-outbox\">(.*?)</changeSet>").matcher(first);
             assertTrue(outbox.find(), "the outbox changeset");
+            Matcher added = Pattern.compile("(?s)<addColumn tableName=\"SWITCHYARD_OUTBOX\">.*?</addColumn>").matcher(first);
+            StringBuilder columns = new StringBuilder();
+            while (added.find()) {
+                columns.append(added.group()).append('\n');
+            }
             Files.writeString(zip.getPath("META-INF/switchyard-changelog-upgrade.xml"), first.substring(0, first.indexOf("<changeSet"))
                     + "<changeSet author=\"switchyard\" id=\"switchyard-test-recreate-outbox\">\n<dropTable tableName=\"SWITCHYARD_OUTBOX\"/>"
-                    + outbox.group(1) + "</changeSet>\n</databaseChangeLog>\n");
+                    + outbox.group(1) + columns + "</changeSet>\n</databaseChangeLog>\n");
             Path master = zip.getPath("META-INF/switchyard-changelog-master.xml");
             String include = "<include file=\"META-INF/switchyard-changelog-1.xml\"/>";
             Files.writeString(master, Files.readString(master).replace(include, include + "\n    <include file=\"META-INF/switchyard-changelog-upgrade.xml\"/>"));
@@ -286,7 +300,7 @@ class SchemaIT {
 
         JsonNode rows = fresh.admin().get("/master/switchyard-test/schema");
         assertEquals(ENTITIES, iterable(rows.fieldNames()));
-        assertEquals(64, rows.get("SwitchyardEpochGuardEntity").asLong());
+        FIXED_ROWS.forEach((entity, count) -> assertEquals((long) count, rows.get(entity).asLong(), entity));
         assertEquals(0, rows.get("SwitchyardStateEntity").asLong(), "no generation is committed before the first publication");
 
         // larger than MySQL's 64 KB TEXT and BLOB, with characters outside the Basic Multilingual Plane
@@ -306,7 +320,7 @@ class SchemaIT {
         assertEquals(createsChangelogTable() ? "tables=0 changelog=true" : "tables=0 changelog=false", afterValidate);
         if (minor == 6) {
             // 26.6 applies the extension's changesets instead of exporting them, then still refuses (KF-19, L-53)
-            assertEquals("tables=9 changelog=true", afterManual);
+            assertEquals("tables=" + TABLES + " changelog=true", afterManual);
         } else {
             assertEquals("tables=0 changelog=true", afterManual);
             String export = manualExport.toLowerCase(Locale.ROOT);
@@ -320,13 +334,13 @@ class SchemaIT {
     void durableStateSurvivesRestartsAndUpgrades() throws Exception {
         Map<String, Step> steps = upgrades.get();
         Step seeded = steps.get("seeded");
-        assertEquals(10, seeded.changesets().size(), seeded.changesets().toString());
+        assertEquals(CHANGESETS, seeded.changesets().size(), seeded.changesets().toString());
         assertTrue(seeded.rows().values().stream().allMatch(rows -> !rows.isEmpty()), seeded.rows().toString());
         for (String name : List.of("restart", "keycloak-upgrade")) {
             Step step = steps.get(name);
             assertEquals(seeded.changesets(), step.changesets(), name + ": no changeset repeats");
             assertEquals(seeded.rows(), step.rows(), name + ": every seeded row survives");
-            step.entities().properties().forEach(entity -> assertEquals(entity.getKey().equals("SwitchyardEpochGuardEntity") ? 64 : 1,
+            step.entities().properties().forEach(entity -> assertEquals((long) FIXED_ROWS.getOrDefault(entity.getKey(), 1),
                     entity.getValue().asLong(), name + ": " + entity.getKey()));
         }
         List<String> upgraded = new ArrayList<>(seeded.changesets());
@@ -336,6 +350,7 @@ class SchemaIT {
         seeded.rows().forEach((table, rows) -> recreated.put(table, List.of()));
         recreated.put("switchyard_decision_fence", seeded.rows().get("switchyard_decision_fence"));
         recreated.put("switchyard_epoch_guard", seeded.rows().get("switchyard_epoch_guard"));
+        recreated.put("switchyard_key_stripe", seeded.rows().get("switchyard_key_stripe"));
         recreated.put("switchyard_state", seeded.rows().get("switchyard_state").stream()
                 .map(row -> row.replace("capture_mode=RECORDING", "capture_mode=SLEEPING").replace("version=3", "version=4")).toList());
         Step slept = steps.get("sleep");
@@ -382,8 +397,8 @@ class SchemaIT {
 
     private static void assertSwitchyardSchema(String name) throws SQLException {
         try (Connection connection = connect(name); Statement statement = connection.createStatement()) {
-            assertEquals(9, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
-            assertEquals(10, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
+            assertEquals(TABLES, count(statement, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'switchyard\\_%'"));
+            assertEquals(CHANGESETS, count(statement, "SELECT COUNT(*) FROM databasechangelog_switchyard WHERE author = 'switchyard'"));
             // a large object outlives its deleted row and is not supported by every PostgreSQL-compatible database (keycloak/keycloak#55605)
             assertEquals(0, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'oid' AND table_name LIKE '%switchyard%'"));
             assertEquals(2, count(statement, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'switchyard_outbox' AND data_type = 'text'"));

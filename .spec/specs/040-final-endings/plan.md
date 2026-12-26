@@ -75,8 +75,9 @@ New change sets in `switchyard-changelog-1.xml`, with `NCLOB` and no `BLOB` or `
 - `SWITCHYARD_OUTBOX.SETTLE_ON_OUTCOME` (boolean, default false): `R-APL-42` and `R-SPI-123` mark an obligation with an open send that its outcome settles instead of retrying, unless it is a confirmation.
 - `SWITCHYARD_DISPATCH.STATE` gains `PARKED`, with `DUE_AT` at the next send of `R-SPI-122`, and `SWITCHYARD_DISPATCH.NO_RELEASE` (boolean) for the single-use-only group with an unknown outcome.
 - `SWITCHYARD_RECEIPT_LIST` (target side, `R-APL-42`): `EPOCH`, `SOURCE_CLUSTER`, `REALM_ID`, `OBLIGATION_ID` of the applied item, `ATTEMPT_ID` and `LISTED_OBLIGATION_ID` of the target's own attempt; primary key on all six, deleted with the receipt.
-- `SWITCHYARD_LISTED_ATTEMPT` (source side, `R-APL-43`): `EPOCH`, `REALM_ID`, `ATTEMPT_ID`, `OBLIGATION_ID` of the other cluster's attempt, `CONFIRMED_OBLIGATION_ID` of the own item it names, `OWNER_KEY`; primary key on `EPOCH`, `REALM_ID`, `ATTEMPT_ID`, `OBLIGATION_ID`, an index on `OBLIGATION_ID` for the release.
-- `SWITCHYARD_RELEASE` (source side, `R-SPI-125`): `EPOCH`, `REALM_ID`, `OBLIGATION_ID` (primary key), `RETIRED_AT`, `DUE_AT`.
+- `SWITCHYARD_LISTED_ATTEMPT` (source side, `R-APL-43`): `EPOCH`, `REALM_ID`, `ATTEMPT_ID`, `OBLIGATION_ID` of the other cluster's attempt, `SOURCE_CLUSTER` of the cluster that holds the row, `CONFIRMED_OBLIGATION_ID` of the own item it names, `OWNER_KEY`; primary key on `EPOCH`, `REALM_ID`, `ATTEMPT_ID`, `OBLIGATION_ID`, an index on `OBLIGATION_ID` for the release.
+- `SWITCHYARD_RELEASE` (source side, `R-SPI-125`): `OBLIGATION_ID` (primary key), `SOURCE_CLUSTER` of the cluster that holds the row, `EPOCH`, `REALM_ID`, `RETIRED_AT`, `DUE_AT`, with an index on `SOURCE_CLUSTER`, `EPOCH`, `REALM_ID`, `DUE_AT` for the claim.
+  `SOURCE_CLUSTER` on both lets the isolation of a clone (`R-SPI-105`) drop the rows of the original.
 - `SWITCHYARD_KEY_STRIPE`: 256 rows that lock single-use keys (`D-390`).
 
 `R-SPI-85` purges the new tables with the others when an epoch ends; `R-PRX-156`'s cut reads no new table.

@@ -59,6 +59,10 @@ public class SwitchyardDispatchEntity {
     @Column(name = "REASON", length = 64)
     private String reason;
 
+    /** A single-use-only group whose outcome turned out unknown: its obligations get no release when they retire (D-387). */
+    @Column(name = "NO_RELEASE", nullable = false)
+    private boolean noRelease;
+
     @Version
     @Column(name = "VERSION", nullable = false)
     private long version;
@@ -161,5 +165,13 @@ public class SwitchyardDispatchEntity {
 
     public long getVersion() {
         return version;
+    }
+
+    public boolean isNoRelease() {
+        return noRelease;
+    }
+
+    public void setNoRelease(boolean noRelease) {
+        this.noRelease = noRelease;
     }
 }
