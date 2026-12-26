@@ -214,7 +214,7 @@ class ApplyIT {
                 new IdentityProviderLink(IDP, "idp-" + userId, "dora@idp", "token-1"), "MANAGED", List.of("profile", "email"));
 
         assertEquals(200, apply(node, secret, batch(created)).statusCode());
-        assertEquals(204, apply(node, secret, batch(created)).statusCode(), "applying twice");
+        assertEquals(200, apply(node, secret, batch(created)).statusCode(), "applying twice");
         assertUser(node, created);
         assertEquals(List.of(), ownEvents(node, userId), "no events of the target's own");
 
@@ -242,7 +242,7 @@ class ApplyIT {
         String userId = UUID.randomUUID().toString();
         UserUpsert filled = with(full(userId, "fay-" + userId, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null), null, null,
                 null, null, null, null, SwitchyardEnvironment.TEST_FEDERATION_ID, null);
-        assertEquals(204, apply(target, secret, batch(filled)).statusCode());
+        assertEquals(200, apply(target, secret, batch(filled)).statusCode());
         String path = "/" + SwitchyardEnvironment.REALM + "/users/" + userId;
         JsonNode user = target.admin().get(path);
         assertEquals(List.of("fay-" + userId + "@example.org", "Dora", "Explorer", SwitchyardEnvironment.TEST_FEDERATION_ID),
@@ -315,7 +315,7 @@ class ApplyIT {
         SessionSync noted = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN",
                 Map.of("kept", "1", "removed", "2"), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI,
                         "AUTHENTICATE", now, now, withExtra)), null);
-        assertEquals(204, apply(target, secret, batch(noted)).statusCode());
+        assertEquals(200, apply(target, secret, batch(noted)).statusCode());
         String query = "SELECT s.data::jsonb->'notes' ? 'kept', s.data::jsonb->'notes' ? 'removed', c.data::jsonb->'notes' ? 'removed', "
                 + "coalesce(c.data::jsonb->>'action', ''), coalesce(c.data::jsonb->>'redirectUri', '') FROM offline_user_session s "
                 + "JOIN offline_client_session c ON c.user_session_id = s.user_session_id AND c.offline_flag = s.offline_flag "
@@ -372,12 +372,12 @@ class ApplyIT {
         int now = (int) (System.currentTimeMillis() / 1000);
         SessionSync sync = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of());
-        assertEquals(204, apply(target, secret, batch(sync)).statusCode());
+        assertEquals(200, apply(target, secret, batch(sync)).statusCode());
         assertTrue(hasSession(userId, sid));
 
-        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
+        assertEquals(200, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid));
-        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode(), "absent session");
+        assertEquals(200, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode(), "absent session");
     }
 
     @Test
@@ -388,20 +388,20 @@ class ApplyIT {
         int now = (int) (System.currentTimeMillis() / 1000);
         SessionSync online = sessionForm(sid, userId, now, now, null);
         SessionSync offline = sessionForm(sid, userId, now, now + 30, true);
-        assertEquals(204, apply(target, secret, batch(online)).statusCode());
-        assertEquals(204, apply(target, secret, batch(offline)).statusCode());
+        assertEquals(200, apply(target, secret, batch(online)).statusCode());
+        assertEquals(200, apply(target, secret, batch(offline)).statusCode());
         assertEquals(now * 1000L, session(target, userId, sid).get("lastAccess").asLong(), "the online session keeps its refresh time");
         assertEquals((now + 30) * 1000L, offlineSession(target, userId, sid).get("lastAccess").asLong(), "the offline session");
 
-        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
+        assertEquals(200, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
         assertNull(offlineSession(target, userId, sid), "the offline session is gone");
         assertTrue(hasSession(userId, sid), "the online session remains");
 
-        assertEquals(204, apply(target, secret, batch(offline)).statusCode());
-        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
+        assertEquals(200, apply(target, secret, batch(offline)).statusCode());
+        assertEquals(200, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid), "the online session is gone");
         assertNotNull(offlineSession(target, userId, sid), "the offline session remains");
-        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
+        assertEquals(200, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
     }
 
     // R-APL-16: a captured batch lists all client sessions, as a resync batch does
@@ -416,10 +416,10 @@ class ApplyIT {
                 Map.of());
         SessionSync both = new SessionSync(sid, userId, one.loginUsername(), one.ipAddress(), one.authMethod(), one.rememberMe(), one.started(),
                 one.lastSessionRefresh(), one.state(), one.notes(), List.of(one.clientSessions().get(0), consent), null);
-        assertEquals(204, apply(target, secret, batch(both)).statusCode());
+        assertEquals(200, apply(target, secret, batch(both)).statusCode());
         assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID, "switchyard-consent"), clients(target, userId, sid));
 
-        assertEquals(204, apply(target, secret, batch(one)).statusCode());
+        assertEquals(200, apply(target, secret, batch(one)).statusCode());
         assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID), clients(target, userId, sid));
     }
 
@@ -442,25 +442,25 @@ class ApplyIT {
         long fromNodeBefore = accepted(cluster == ClusterName.BLUE ? "GREEN" : "BLUE");
 
         String put = UUID.randomUUID().toString();
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + put, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + put, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
 
         String expired = UUID.randomUUID().toString();
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + expired, now - 1_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + expired, now - 1_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
 
         String replaced = UUID.randomUUID().toString();
         // Two batches, as a batch carries one item per key, and 26.8.2 stores a put only at the commit
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + replaced, now + 60_000, parNotes("https://elsewhere.example/cb"))))
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + replaced, now + 60_000, parNotes("https://elsewhere.example/cb"))))
                 .statusCode());
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + replaced, null, parNotes(SwitchyardEnvironment.REDIRECT_URI))))
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + replaced, null, parNotes(SwitchyardEnvironment.REDIRECT_URI))))
                 .statusCode());
 
         String absent = UUID.randomUUID().toString();
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + absent, null, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + absent, null, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
 
         String removed = UUID.randomUUID().toString();
-        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + removed, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
-        assertEquals(204, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode());
-        assertEquals(204, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode(), "an absent record");
+        assertEquals(200, apply(node, secret, batch(new SingleUsePut(par + removed, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+        assertEquals(200, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode());
+        assertEquals(200, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode(), "an absent record");
 
         assertEquals(fromNodeBefore, accepted(cluster == ClusterName.BLUE ? "GREEN" : "BLUE"), "an applied batch produces no batch");
 
@@ -487,9 +487,9 @@ class ApplyIT {
         long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
 
         TokenRevoke revoke = new TokenRevoke(Browser.claims(revoked).get("jti").asText(), expiresAt);
-        assertEquals(204, apply(node, secret, batch(revoke)).statusCode());
-        assertEquals(204, apply(node, secret, batch(revoke)).statusCode(), "an existing entry");
-        assertEquals(204, apply(node, secret, batch(new TokenRevoke(Browser.claims(expired).get("jti").asText(), System.currentTimeMillis() - 1_000)))
+        assertEquals(200, apply(node, secret, batch(revoke)).statusCode());
+        assertEquals(200, apply(node, secret, batch(revoke)).statusCode(), "an existing entry");
+        assertEquals(200, apply(node, secret, batch(new TokenRevoke(Browser.claims(expired).get("jti").asText(), System.currentTimeMillis() - 1_000)))
                 .statusCode());
 
         assertFalse(browser.active(revoked, clientSecret), "the revoked token");
@@ -510,9 +510,9 @@ class ApplyIT {
         try {
             long expiresAt = System.currentTimeMillis() + 60_000;
             String fromBefore267 = UUID.randomUUID().toString();
-            assertEquals(204, apply(node, secret, singleUseFrom("26.6.4", new SingleUsePut(fromBefore267, expiresAt, null))).statusCode());
+            assertEquals(200, apply(node, secret, singleUseFrom("26.6.4", new SingleUsePut(fromBefore267, expiresAt, null))).statusCode());
             String from268 = UUID.randomUUID().toString();
-            assertEquals(204, apply(node, secret, singleUseFrom("26.8.2", new SingleUsePut("jwtclientsecretvalidator:" + from268, expiresAt, null)))
+            assertEquals(200, apply(node, secret, singleUseFrom("26.8.2", new SingleUsePut("jwtclientsecretvalidator:" + from268, expiresAt, null)))
                     .statusCode());
 
             String fresh = UUID.randomUUID().toString();
@@ -737,12 +737,12 @@ class ApplyIT {
         String sends = "switchyard_capture_send_seconds_count";
         double sendsBefore = scrape(target, sends);
 
-        assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(unknownType, known, unknownOperation)).statusCode());
+        assertEquals(200, apply(target, environment.secrets().switchyardSecret(), batch(unknownType, known, unknownOperation)).statusCode());
         // R-TST-17: the known event applies with the mixed batch, not only with the batch below
         JsonNode mixed = events(target, userId);
         assertEquals(1, mixed.size(), mixed.toString());
         assertEquals(known.event().id(), mixed.get(0).get("id").asText());
-        assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(known)).statusCode(), "applying twice");
+        assertEquals(200, apply(target, environment.secrets().switchyardSecret(), batch(known)).statusCode(), "applying twice");
 
         JsonNode events = events(target, userId);
         assertEquals(1, events.size(), events.toString());
@@ -869,7 +869,7 @@ class ApplyIT {
     }
 
     private static void assertApplied(HttpResponse<String> response) {
-        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, response.statusCode(), response.body());
     }
 
     // The admin API hides attributes outside the user profile unless the realm's policy shows them.

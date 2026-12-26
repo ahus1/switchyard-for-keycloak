@@ -696,10 +696,18 @@ class WriterBoundaryIT {
         await(() -> obligations(epoch).stream().anyMatch(o -> o.kind().equals(SessionLogout.TYPE) && o.owner().equals("session:" + sid)));
         LOG.info("EVIDENCE capture-sessions created={} refreshed={} final={}", created, afterRefresh, sessionObligations(epoch, sid));
 
-        // R-APL-39: the controller never confirms the logout here, so a sync of the other cluster that crossed it does not bring the session back
+        // R-APL-40: the controller never confirms the logout here, so a sync of the other cluster that crossed it is refused and does not bring the session back
         int now = now();
-        HttpResponse<String> crossed = apply(sync(sid, userId, "outbox-sessions", now, now, Map.of()));
-        assertEquals(204, crossed.statusCode(), crossed.body());
+        HttpResponse<String> crossed;
+        try {
+            // the refusal looks for the logout in the epoch of the batch, which is the probe's here
+            seedState("RECORDING", epoch, UUID.randomUUID().toString());
+            crossed = apply(node1, protectedBatch(epoch, null, List.of(sync(sid, userId, "outbox-sessions", now, now, Map.of()))));
+        } finally {
+            seedState("RECORDING", STATE_EPOCH, UUID.randomUUID().toString());
+        }
+        assertEquals(409, crossed.statusCode(), crossed.body());
+        assertTrue(crossed.body().contains("CROSSING_CHANGE"), crossed.body());
         assertEquals(0, count("SELECT count(*) FROM offline_user_session WHERE user_session_id = ?", sid));
         assertNull(observedSession(node1, userId, sid));
     }
@@ -711,7 +719,7 @@ class WriterBoundaryIT {
         String userId = UUID.randomUUID().toString();
         String sid = UUID.randomUUID().toString();
         int now = now();
-        assertEquals(204, apply(upsert(userId, "outbox-applied", "Applied", List.of()), sync(sid, userId, "outbox-applied", now, now, Map.of()))
+        assertEquals(200, apply(upsert(userId, "outbox-applied", "Applied", List.of()), sync(sid, userId, "outbox-applied", now, now, Map.of()))
                 .statusCode());
         await(() -> count("SELECT count(*) FROM offline_client_session WHERE user_session_id = ?", sid) == 1);
         assertTrue(obligations(epoch).stream().noneMatch(o -> o.owner().equals("user:" + userId) || o.owner().equals("session:" + sid)),
@@ -747,8 +755,8 @@ class WriterBoundaryIT {
         long user = xmin("SELECT xmin FROM user_entity WHERE id = ?", userId);
         LOG.info("EVIDENCE apply-concurrent node1={} node2={} receiptRows={} receiptTx={} userTx={}", one.statusCode(), other.statusCode(),
                 receiptRows(batch), receipts, user);
-        assertEquals(204, one.statusCode(), one.body());
-        assertEquals(204, other.statusCode(), other.body());
+        assertEquals(200, one.statusCode(), one.body());
+        assertEquals(200, other.statusCode(), other.body());
         assertEquals(2, receiptRows(batch), "one receipt per obligation");
         assertEquals(List.of(user), receipts, "the receipts commit with the batch's effects in one transaction");
         assertEquals("Concurrent2", value("SELECT first_name FROM user_entity WHERE id = ?", userId), "both items applied, in order");
@@ -786,7 +794,7 @@ class WriterBoundaryIT {
         assertEquals(0, receiptRows(stale) + receiptRows(current), "a refused batch commits no receipt");
         // a refusal leaves the obligation to its retry
         lastApplied = current;
-        assertEquals(204, apply(node1, current).statusCode());
+        assertEquals(200, apply(node1, current).statusCode());
         assertEquals(1, count("SELECT count(*) FROM user_entity WHERE id = ?", userId));
     }
 
@@ -810,7 +818,7 @@ class WriterBoundaryIT {
             LOG.info("EVIDENCE apply-before-sleep sleepWaited={} apply={} next={} receiptTx={} userTx={}", waited, response.statusCode(),
                     next.statusCode(), receipts(), xmin("SELECT xmin FROM user_entity WHERE id = ?", userId));
             assertTrue(waited, "the sleep waits for the stripes of the admitted apply");
-            assertEquals(204, response.statusCode(), response.body());
+            assertEquals(200, response.statusCode(), response.body());
             assertEquals(List.of(xmin("SELECT xmin FROM user_entity WHERE id = ?", userId)), receipts());
             assertEquals(409, next.statusCode(), next.body());
             assertEquals("Fenced", value("SELECT first_name FROM user_entity WHERE id = ?", userId));
@@ -882,11 +890,13 @@ class WriterBoundaryIT {
         LOG.info("EVIDENCE apply-replay replay={} firstName={} receiptRows={} distinct={} firstName={}", response.statusCode(), afterReplay,
                 receiptRows(replay), distinct.statusCode(), afterDistinct);
         assertNotEquals(replayable.batchId(), replay.batchId());
-        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, response.statusCode(), response.body());
         assertEquals("Target", afterReplay, "the replayed obligation does not overwrite the target's newer change");
         assertEquals(2, receiptRows(replay));
-        assertEquals(204, distinct.statusCode(), distinct.body());
-        assertEquals("Distinct", afterDistinct, "a distinct obligation for the same key still applies");
+        // R-APL-41: the serving target's own change of the user, which the other cluster has not confirmed, refuses a distinct obligation
+        assertEquals(409, distinct.statusCode(), distinct.body());
+        assertTrue(distinct.body().contains("serving"), distinct.body());
+        assertEquals("Target", afterDistinct, "the serving target's newer change stays");
     }
 
     // every committed version of the session's rows carries a marker of the same database transaction

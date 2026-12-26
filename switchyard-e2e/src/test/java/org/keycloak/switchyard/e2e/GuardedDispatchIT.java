@@ -88,7 +88,7 @@ class GuardedDispatchIT {
     /** The longest backoff of a failed group, which a drain without faults waits for at most once. */
     private static final long LONGEST_BACKOFF_MILLIS = 60_000;
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final GroupDispatch.Settings SETTINGS = new GroupDispatch.Settings(SOURCE, VERSION, WINDOW, SKEW, 16, Duration.ofHours(1).toMillis(),
+    private static final GroupDispatch.Settings SETTINGS = new GroupDispatch.Settings(SOURCE, VERSION, WINDOW, SKEW, 16, Duration.ofHours(1).toMillis(), 60_000,
             GroupDispatch.Budget.live(Duration.ofMillis(300)), GroupDispatch.Budget.relay(Duration.ofSeconds(2)));
     private static final CaptureRecord VIEW = new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, 1L, ClusterName.GREEN, EPOCH, null);
 
@@ -410,7 +410,7 @@ class GuardedDispatchIT {
             }
             if (roll < 6) {
                 inc("rejected");
-                return new GroupDispatch.Answer(503, null, null, "unavailable", true);
+                return new GroupDispatch.Answer(503, null, null, "unavailable", true, null, null);
             }
             if (roll < 10) {
                 inc("unsent");
@@ -423,9 +423,9 @@ class GuardedDispatchIT {
                 return GroupDispatch.Answer.none("timeout");
             }
             if (!apply(batch, deadline)) {
-                return new GroupDispatch.Answer(409, null, null, "past its deadline", true);
+                return new GroupDispatch.Answer(409, null, null, "past its deadline", true, null, null);
             }
-            return roll < 25 ? GroupDispatch.Answer.none("answer lost") : new GroupDispatch.Answer(200, null, null, null, true);
+            return roll < 25 ? GroupDispatch.Answer.none("answer lost") : new GroupDispatch.Answer(200, null, null, null, true, null, null);
         }
 
         synchronized boolean apply(SwitchyardBatch batch, long deadline) {
