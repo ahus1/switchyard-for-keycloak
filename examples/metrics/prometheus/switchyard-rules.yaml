@@ -121,21 +121,13 @@ groups:
           summary: "{{ $labels.cluster }} is not ready, and the mode needs it"
           description: "The mode serves traffic from {{ $labels.cluster }}, or drains with both clusters, but the controller sees it as not ready. Check its Keycloak nodes and the readiness probe."
 
-      - alert: SwitchyardItemsBehindSpill
-        expr: sum by (source) (increase(switchyard_behind_spill_items_total[5m])) > 0
+      - alert: SwitchyardServingChangeCrossed
+        expr: sum by (cluster) (increase(switchyard_crossing_refused_total{reason="serving"}[5m])) > 0
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.source }} wrote while it was behind its spill"
-          description: "{{ $labels.source }} sent {{ $value }} items in 5 minutes while the controller still held its changes in the spill. Look for a workflow or a client that calls {{ $labels.source }} directly while the other cluster is served."
-
-      - alert: SwitchyardUserDeleteBehindSpill
-        expr: sum by (source) (increase(switchyard_behind_spill_items_total{type="USER_DELETE", action="forwarded"}[5m])) > 0
-        labels:
-          severity: warning
-        annotations:
-          summary: "A user was deleted on {{ $labels.source }} while it was behind its spill"
-          description: "The controller forwarded the deletion, which cannot be undone, though {{ $labels.source }} may rest on stale state. Check the controller's log for the user and the workflow or client that deleted it."
+          summary: "{{ $labels.cluster }} refused changes of the cluster that is not served"
+          description: "{{ $labels.cluster }} refused batches in the last 5 minutes because their items would overwrite a change of its own that the other cluster has not confirmed. The other cluster made a change although it does not serve; look for a workflow or a client that calls it directly. The other cluster parks the refused changes until the change of {{ $labels.cluster }} reaches it."
 
       - alert: SwitchyardProxyIsolated
         expr: max by (instance) (switchyard_proxy_isolated) == 1

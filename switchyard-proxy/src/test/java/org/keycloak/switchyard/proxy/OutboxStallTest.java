@@ -21,7 +21,7 @@ class OutboxStallTest {
     private static final Progress SILENT = new Progress(Trend.GROWING, 2.0, 0.0, 60_000L, 120L, 0L, List.of());
 
     private static OutboxStatus pending(long ageMillis) {
-        return new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(5, 0, NOW - ageMillis, NOW - ageMillis, null));
+        return new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(5, 0, NOW - ageMillis, NOW - ageMillis, null, OutboxSummary.Crossings.NONE));
     }
 
     @Test
@@ -47,7 +47,7 @@ class OutboxStallTest {
         assertNull(OutboxStall.reason(pending(600_000), false, 15_000, SILENT, NOW));
         var stale = new OutboxStatus(OutboxStatus.State.STALE, pending(600_000).counts());
         assertNull(OutboxStall.reason(stale, true, 15_000, SILENT, NOW));
-        var deadLettersOnly = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 1, NOW - 600_000, null, null));
+        var deadLettersOnly = new OutboxStatus(OutboxStatus.State.REPORTED, new OutboxSummary(0, 1, NOW - 600_000, null, null, OutboxSummary.Crossings.NONE));
         assertNull(OutboxStall.reason(deadLettersOnly, true, 15_000, SILENT, NOW), "an old dead letter is a problem of its own");
     }
 }

@@ -308,7 +308,8 @@ class SettleTest {
                 }
             }
             List<Listing> listed = new ArrayList<>(admitted.stored());
-            listed.addAll(Settling.settle(em, TARGET, REALM, batch, sealed, payloads, applied, NOW));
+            listed.addAll(Settling.settle(em, TARGET, REALM, batch, sealed, payloads, applied, NOW, replaced -> {
+            }));
             return listed;
         });
     }

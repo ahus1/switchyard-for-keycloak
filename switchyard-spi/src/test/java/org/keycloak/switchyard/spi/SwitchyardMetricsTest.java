@@ -14,6 +14,7 @@ import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.util.Time;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.OutboxSummary;
 
 class SwitchyardMetricsTest {
@@ -87,13 +88,13 @@ class SwitchyardMetricsTest {
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).tag("scope", "cluster").timeGauge().value(TimeUnit.SECONDS));
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).tag("scope", "cluster").timeGauge().value(TimeUnit.SECONDS));
 
-        metrics.outboxSummary(new OutboxSummary(3, 1, Time.currentTimeMillis() - 60_000, Time.currentTimeMillis() - 30_000, null));
+        metrics.outboxSummary(new OutboxSummary(3, 1, Time.currentTimeMillis() - 60_000, Time.currentTimeMillis() - 30_000, null, OutboxSummary.Crossings.NONE));
         assertEquals(3, registry.get(SwitchyardMetrics.OUTBOX_ENTRIES).tag("status", "pending").tag("scope", "cluster").gauge().value());
         assertEquals(1, registry.get(SwitchyardMetrics.OUTBOX_ENTRIES).tag("status", "dead_letter").tag("scope", "cluster").gauge().value());
         double age = registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS);
         assertEquals(60, age, 5);
         assertEquals(30, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS), 5);
-        metrics.outboxSummary(new OutboxSummary(0, 1, Time.currentTimeMillis() - 60_000, null, null));
+        metrics.outboxSummary(new OutboxSummary(0, 1, Time.currentTimeMillis() - 60_000, null, null, OutboxSummary.Crossings.NONE));
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
         metrics.outboxSummary(OutboxSummary.EMPTY);
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS));
@@ -107,5 +108,36 @@ class SwitchyardMetricsTest {
         assertEquals(3, registry.get(SwitchyardMetrics.OUTBOX_CONFIRMED).counter().count());
         assertEquals(1, registry.get(SwitchyardMetrics.OUTBOX_DEAD_LETTERED).counter().count());
         assertEquals(2, registry.get(SwitchyardMetrics.OUTBOX_REMOVED).counter().count());
+    }
+
+    /** R-MET-36: the crossing gauges read the last summary, the counters count refusals by reason and type, settling by cause and releases. */
+    @Test
+    void crossingMeters() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        SwitchyardMetrics metrics = SwitchyardMetrics.of(registry);
+        for (String name : List.of(SwitchyardMetrics.PARKED_GROUPS, SwitchyardMetrics.RECEIPTS, SwitchyardMetrics.LISTED_ATTEMPTS)) {
+            assertEquals(0, registry.get(name).tag("scope", "cluster").gauge().value(), name);
+        }
+        assertEquals(0, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "apply").counter().count());
+        assertEquals(0, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "local").counter().count());
+        assertEquals(0, registry.get(SwitchyardMetrics.RELEASED).counter().count());
+        assertEquals(13 * 3, registry.find(SwitchyardMetrics.CROSSING_REFUSED).counters().size(), "every item type for each reason");
+
+        metrics.outboxSummary(new OutboxSummary(0, 0, null, null, null, new OutboxSummary.Crossings(2, Time.currentTimeMillis(), 5, 7)));
+        assertEquals(2, registry.get(SwitchyardMetrics.PARKED_GROUPS).gauge().value());
+        assertEquals(5, registry.get(SwitchyardMetrics.RECEIPTS).gauge().value());
+        assertEquals(7, registry.get(SwitchyardMetrics.LISTED_ATTEMPTS).gauge().value());
+
+        metrics.crossingRefused(CrossingChange.Reason.SERVING, "USER");
+        metrics.crossingRefused(CrossingChange.Reason.SERVING, "USER");
+        metrics.crossingRefused(CrossingChange.Reason.LISTED, "USER_SESSIONS");
+        metrics.settled(SwitchyardMetrics.Settled.APPLY, 3);
+        metrics.settled(SwitchyardMetrics.Settled.LOCAL, 1);
+        metrics.released(4);
+        assertEquals(2, registry.get(SwitchyardMetrics.CROSSING_REFUSED).tag("reason", "serving").tag("type", "USER").counter().count());
+        assertEquals(1, registry.get(SwitchyardMetrics.CROSSING_REFUSED).tag("reason", "listed").tag("type", "USER_SESSIONS").counter().count());
+        assertEquals(3, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "apply").counter().count());
+        assertEquals(1, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "local").counter().count());
+        assertEquals(4, registry.get(SwitchyardMetrics.RELEASED).counter().count());
     }
 }

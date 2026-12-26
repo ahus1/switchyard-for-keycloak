@@ -1145,14 +1145,22 @@ public class ManagementRoutes {
         return count != null && count > config.drain().maxBacklog();
     }
 
+    private StatusResponse.Outbox outbox(OutboxSummary outbox, long now) {
+        OutboxSummary.Crossings crossings = outbox.crossings();
+        boolean capped = outbox.outstandingCapped() || outbox.deadLettersCapped() || outbox.capped(crossings.parkedGroups()) || outbox.capped(crossings.receipts())
+                || outbox.capped(crossings.listedAttempts());
+        return new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(), outbox.oldestCreatedAt() == null ? null : Math.max(0, now - outbox.oldestCreatedAt()),
+                config.drain().maxBacklog(), capped ? Boolean.TRUE : null, crossings.parkedGroups(),
+                crossings.oldestParkedAt() == null ? null : Math.max(0, now - crossings.oldestParkedAt()), crossings.receipts(), crossings.listedAttempts());
+    }
+
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
         ObservedCapture observed = captures.observed(cluster);
         CaptureReport report = observed.report();
         OutboxStatus status = OutboxStatus.of(observed);
         OutboxSummary outbox = status.counts();
-        var counts = outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
-                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()), config.drain().maxBacklog(),
-                outbox.outstandingCapped() || outbox.deadLettersCapped() ? Boolean.TRUE : null);
+        long now = System.currentTimeMillis();
+        var counts = outbox == null ? null : outbox(outbox, now);
         if (report == null || !observed.reachable()) {
             return new StatusResponse.Capture(false, null, null, null, null, counts, status.state(), progress(cluster, outbox));
         }

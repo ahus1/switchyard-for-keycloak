@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.IntConsumer;
 
 import jakarta.persistence.EntityManager;
 import org.keycloak.switchyard.common.ApplyAnswer;
@@ -35,10 +36,10 @@ public final class Settling {
 
     /**
      * Settles or marks the obligations that the items at {@code applied} replace, makes their parked groups due, and stores and returns, per
-     * item, the attempts with an open send of what it replaced.
+     * item, the attempts with an open send of what it replaced; {@code replacing} learns how many obligations the items replaced.
      */
     static List<ApplyAnswer.Listing> settle(EntityManager em, ClusterName local, String realmId, SwitchyardBatch batch, List<SwitchyardItem> sealed,
-            List<SwitchyardPayload> items, Collection<Integer> applied, long now) {
+            List<SwitchyardPayload> items, Collection<Integer> applied, long now, IntConsumer replacing) {
         Set<String> keys = new TreeSet<>();
         for (int i : applied) {
             keys.addAll(CrossingRefusals.replacedKeys(items.get(i)));
@@ -63,6 +64,7 @@ public final class Settling {
         if (byGroup.isEmpty()) {
             return List.of();
         }
+        replacing.accept(byGroup.values().stream().mapToInt(Set::size).sum());
         Map<String, String> openAttempts = new HashMap<>();
         for (Replaced group : DispatchStore.settleReplaced(em, byGroup, now)) {
             if (group.openSend() && group.attemptId() != null) {
@@ -105,9 +107,9 @@ public final class Settling {
     /**
      * Settles or marks, in a recording transaction, the cluster's own obligations recorded before it that its ends and its {@code SINGLE_USE_PUT}
      * items of the realm replace (R-SPI-123); call it before the transaction records its own obligations. Nothing is listed: the other cluster
-     * has nothing to refuse.
+     * has nothing to refuse. Returns how many obligations they replaced.
      */
-    public static void atRecording(EntityManager em, ClusterName local, String epoch, String realmId, List<SwitchyardPayload> items, long now) {
+    public static int atRecording(EntityManager em, ClusterName local, String epoch, String realmId, List<SwitchyardPayload> items, long now) {
         List<SwitchyardPayload> replacing = items.stream()
                 .filter(item -> item instanceof SingleUsePut || CrossingRefusals.ENDS.contains(SwitchyardItem.typeOf(item)))
                 .toList();
@@ -121,9 +123,11 @@ public final class Settling {
                 byGroup.computeIfAbsent(obligation.groupId(), k -> new TreeSet<>()).add(obligation.obligationId());
             }
         }
-        if (!byGroup.isEmpty()) {
-            DispatchStore.settleReplaced(em, byGroup, now);
+        if (byGroup.isEmpty()) {
+            return 0;
         }
+        DispatchStore.settleReplaced(em, byGroup, now);
+        return byGroup.values().stream().mapToInt(Set::size).sum();
     }
 
     /** The lists stored with the receipts of {@code obligationIds}, for the answer to a copy (R-APL-42). */

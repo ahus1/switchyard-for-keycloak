@@ -96,9 +96,12 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
      * The counts of a cluster's outbox, up to 10 seconds old (R-STA-28); {@code oldestAgeMillis} is the age of the oldest entry by the proxy's clock, absent while there is none;
      * {@code maxBacklog} is the limit of {@code pending} and {@code deadLetters} together above which the cluster refuses a switch (R-STA-47);
      * {@code capped} is {@code true} when the cluster stopped counting above it, so that the counts are lower bounds (R-STA-43), absent otherwise.
+     * {@code parkedGroups}, {@code oldestParkedAgeMillis}, {@code receipts} and {@code listedAttempts} are what the cluster holds to end its changes
+     * without crossing the other cluster's, counted up to the same limit (R-STA-49); the age is absent without a parked group.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis, long maxBacklog, Boolean capped) {
+    public record Outbox(long pending, long deadLetters, Long oldestAgeMillis, long maxBacklog, Boolean capped, long parkedGroups, Long oldestParkedAgeMillis,
+            long receipts, long listedAttempts) {
     }
 
     /**

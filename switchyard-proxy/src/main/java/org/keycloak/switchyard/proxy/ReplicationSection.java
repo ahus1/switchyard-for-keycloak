@@ -37,16 +37,19 @@ final class ReplicationSection {
         var page = new StringBuilder();
         page.append("<section id=\"replication\">\n<h2>Replication</h2>\n<p>Chosen route: <strong>").append(escape(tag(chosen))).append("</strong></p>\n");
         page.append("<div class=\"scroll\"><table><caption>Route, peers and outbox of each cluster</caption><tr><th>Cluster</th><th>Route of its nodes</th><th>Its nodes reach the other cluster</th><th>Pending outbox entries</th>"
-                + "<th>Dead letters</th><th>Oldest outbox entry</th><th>Outstanding work</th></tr>\n");
+                + "<th>Dead letters</th><th>Oldest outbox entry</th><th>Parked groups</th><th>Receipts and listed attempts</th><th>Outstanding work</th></tr>\n");
         for (var entry : clusters.entrySet()) {
             Cluster cluster = entry.getValue();
             var outbox = outboxCells(cluster.outbox(), nowMillis);
+            var crossings = crossingCells(cluster.outbox(), nowMillis);
             page.append("<tr><td>").append(escape(entry.getKey().name()))
                     .append("</td><td>").append(routes(cluster))
                     .append("</td><td>").append(peers(cluster))
                     .append("</td><td>").append(outbox.get(0))
                     .append("</td><td>").append(outbox.get(1))
                     .append("</td><td>").append(outbox.get(2))
+                    .append("</td><td>").append(crossings.get(0))
+                    .append("</td><td>").append(crossings.get(1))
                     .append("</td><td>").append(progress(cluster))
                     .append("</td></tr>\n");
         }
@@ -54,7 +57,10 @@ final class ReplicationSection {
         page.append("<p>The outbox holds the changes that a node could not send; they are separate from the pending batches in the controller's queue."
                 + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty."
                 + " Outstanding work shrinks when the other cluster confirms more changes per second than the nodes record, and grows when they record more;"
-                + " it stays steady when both rates differ by no more than 5%. Retries and removed entries do not count.</p>\n");
+                + " it stays steady when both rates differ by no more than 5%. Retries and removed entries do not count."
+                + " A parked group waits until a change of the other cluster settles it; its age counts from when the other cluster refused it."
+                + " Receipts record the other cluster's changes that this cluster applied, and listed attempts the other cluster's sends that it must not apply;"
+                + " both stay until the other cluster releases them.</p>\n");
         page.append("</section>\n");
         return page.toString();
     }
@@ -131,6 +137,35 @@ final class ReplicationSection {
                     : List.of("unavailable, last reported " + pending(counts), "unavailable, last reported " + deadLetters(counts),
                             "unavailable, last reported " + oldest(counts, nowMillis));
         };
+    }
+
+    // R-STA-49: what the cluster holds to end its changes without crossing the other cluster's, counted as the outbox is
+    static List<String> crossingCells(OutboxStatus outbox, long nowMillis) {
+        OutboxSummary counts = outbox.counts();
+        return switch (outbox.state()) {
+            case UNAVAILABLE -> List.of("unavailable", "unavailable");
+            case REPORTED -> List.of(parked(counts, nowMillis), held(counts));
+            case STALE -> counts.isEmpty() && counts.crossings().equals(OutboxSummary.Crossings.NONE) ? List.of("unavailable", "unavailable")
+                    : List.of("unavailable, last reported " + parked(counts, nowMillis), "unavailable, last reported " + held(counts));
+        };
+    }
+
+    private static String parked(OutboxSummary counts, long nowMillis) {
+        OutboxSummary.Crossings crossings = counts.crossings();
+        String count = bounded(counts, crossings.parkedGroups());
+        if (crossings.parkedGroups() == 0 || crossings.oldestParkedAt() == null) {
+            return count;
+        }
+        return count + ", oldest " + Math.max(0, nowMillis - crossings.oldestParkedAt()) / 1000 + " s";
+    }
+
+    private static String held(OutboxSummary counts) {
+        OutboxSummary.Crossings crossings = counts.crossings();
+        return bounded(counts, crossings.receipts()) + " receipts, " + bounded(counts, crossings.listedAttempts()) + " listed attempts";
+    }
+
+    private static String bounded(OutboxSummary counts, long count) {
+        return (counts.capped(count) ? "at least " : "") + count;
     }
 
     // R-STA-43: the cluster counts only up to one more than the backlog limit, so a capped count is a lower bound

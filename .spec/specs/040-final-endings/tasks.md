@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-466.
+Next: T-467.
 
 ## Phase A: contracts and schema
 
@@ -95,10 +95,11 @@ Next: T-466.
   Prerequisites: T-456.
   Outcome: the switch's destination is the cluster that is not serving; its cut is read without an incarnation and with no admissions, and a replaced queue does not refuse it; the cut route accepts a page without an incarnation; a `PARKED` group now blocks every cut, which T-461 had missed; `SourceCutIT` times the page without an incarnation (3-5 ms at 10,000 and 100,000 members on PostgreSQL); proxy verify 209 s.
 
-- [ ] **T-466 Show parked groups, receipts and refusals.**
+- [x] **T-466 Show parked groups, receipts and refusals.**
   `R-STA-49` in the status and its page from the node reports; `R-MET-36` in the extension; the rules file and dashboard (`R-MET-25`, `R-MET-26`) without the items behind the spill and with the new gauges and the warning on `reason="serving"`.
   Done when: `StatusResponseTest`, `StatusPageTest`, `ExtensionMetricsTest`, `QueueMetricsTest` and the dashboard and rules test of `R-TST-5` pass, and the root `./mvnw -B verify` passes with its runtime reported.
   Prerequisites: T-462, T-464.
+  Outcome: the capture report's outbox summary carries the parked groups with the oldest return, the receipts and the listed attempts, each counted up to one more than the backlog limit; the status's `capture.outbox` adds `parkedGroups`, `oldestParkedAgeMillis`, `receipts` and `listedAttempts`, and the page two columns; the extension's gauges `switchyard_parked_groups`, `switchyard_receipts` and `switchyard_listed_attempts`, and counters `switchyard_crossing_refused_total` (a batch once per reason and item type, registered from the start), `switchyard_settled_total` and `switchyard_released_total`; the dashboard loses the dropped and behind-spill panels and gains a crossings row, the rules lose the behind-spill alerts and gain `SwitchyardServingChangeCrossed` with a promtool fixture; `ExtensionMetricsTest` is `SwitchyardMetricsTest`; root verify 774 s.
 
 ## Phase D: proof and documents
 

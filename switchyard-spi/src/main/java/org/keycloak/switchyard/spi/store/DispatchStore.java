@@ -1191,8 +1191,9 @@ public final class DispatchStore {
                 .setParameter("source", source)
                 .setParameter("epoch", epoch)
                 .getSingleResult();
+        OutboxSummary.Crossings crossings = crossings(em, source, epoch, bound);
         if (total == 0) {
-            return limit == null ? OutboxSummary.EMPTY : new OutboxSummary(0, 0, null, null, limit);
+            return new OutboxSummary(0, 0, null, null, limit, crossings);
         }
         // counted for each dead-lettered group on the group index, so that the cost follows the dead letters and not the backlog
         Long deadLetters = em.createQuery("SELECT SUM(x.entries) FROM (SELECT (SELECT COUNT(*) FROM SwitchyardObligationEntity b WHERE b.groupId = d.groupId)"
@@ -1205,7 +1206,35 @@ public final class DispatchStore {
         long dead = deadLetters == null ? 0 : deadLetters;
         Long oldest = oldest(em, source, epoch, false);
         Long oldestPending = dead == 0 ? oldest : oldest(em, source, epoch, true);
-        return new OutboxSummary(Math.max(0, total - dead), dead, oldest, oldestPending, limit);
+        return new OutboxSummary(Math.max(0, total - dead), dead, oldest, oldestPending, limit, crossings);
+    }
+
+    // R-STA-49: each count on the leading columns of its table's key or index, bounded as the entries are
+    private static OutboxSummary.Crossings crossings(EntityManager em, ClusterName source, String epoch, String bound) {
+        String limited = bound.isEmpty() ? "" : " ORDER BY d.state" + bound;
+        long parked = em.createQuery("SELECT COUNT(*) FROM (SELECT d.groupId AS id FROM SwitchyardDispatchEntity d WHERE d.sourceCluster = :source"
+                        + " AND d.epoch = :epoch AND d.state = :parked" + limited + ") x", Long.class)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("parked", DispatchState.PARKED)
+                .getSingleResult();
+        Long oldestParked = parked == 0 ? null : em.createQuery("SELECT MIN(d.returnedAt) FROM SwitchyardDispatchEntity d WHERE d.sourceCluster = :source"
+                        + " AND d.epoch = :epoch AND d.state = :parked", Long.class)
+                .setParameter("source", source)
+                .setParameter("epoch", epoch)
+                .setParameter("parked", DispatchState.PARKED)
+                .getSingleResult();
+        long receipts = em.createQuery("SELECT COUNT(*) FROM (SELECT r.obligationId AS id FROM SwitchyardReceiptEntity r WHERE r.epoch = :epoch"
+                        + " AND r.sourceCluster = :peer" + (bound.isEmpty() ? "" : " ORDER BY r.epoch" + bound) + ") x", Long.class)
+                .setParameter("epoch", epoch)
+                .setParameter("peer", source.peer())
+                .getSingleResult();
+        long listed = em.createQuery("SELECT COUNT(*) FROM (SELECT l.attemptId AS id FROM SwitchyardListedAttemptEntity l WHERE l.epoch = :epoch"
+                        + " AND l.sourceCluster = :holder" + (bound.isEmpty() ? "" : " ORDER BY l.epoch" + bound) + ") x", Long.class)
+                .setParameter("epoch", epoch)
+                .setParameter("holder", source)
+                .getSingleResult();
+        return new OutboxSummary.Crossings(parked, oldestParked, receipts, listed);
     }
 
     // the epoch guard has one stripe for each bucket (Buckets.of), so it lists the buckets for a probe of each on its index

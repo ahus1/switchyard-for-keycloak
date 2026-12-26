@@ -266,7 +266,7 @@ class SourceCutIT {
             long timing = System.nanoTime();
             OutboxSummary exact = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH));
             long exactMillis = millis(timing);
-            assertEquals(new OutboxSummary(count - dead, dead, 1L, dead + 1L, null), exact);
+            assertEquals(new OutboxSummary(count - dead, dead, 1L, dead + 1L, null, OutboxSummary.Crossings.NONE), exact);
 
             timing = System.nanoTime();
             OutboxSummary below = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 100_000L));
