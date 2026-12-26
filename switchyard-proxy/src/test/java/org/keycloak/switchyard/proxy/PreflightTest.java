@@ -132,8 +132,8 @@ class PreflightTest {
     // R-PRE-21, D-378: the exact counts that the preflight reads warn of a cluster above the limit, which the status counts only up to it
     @Test
     void aClusterAboveTheBacklogLimitIsAWarningWithItsExactCounts() {
-        var blue = with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(149_000, 1_000, 1L, 2L, null)));
-        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(100_000, 0, 1L, 1L, null)));
+        var blue = with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(149_000, 1_000, 1L, 2L, null, OutboxSummary.Crossings.NONE)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(), new OutboxSummary(100_000, 0, 1L, 1L, null, OutboxSummary.Crossings.NONE)));
         var check = only(Preflight.backlogs(Map.of(ClusterName.BLUE, blue, ClusterName.GREEN, green), 100_000), StatusCode.BACKLOG_TOO_LARGE, Status.WARN);
         assertEquals(ClusterName.BLUE, check.cluster());
         assertTrue(check.detail().contains("BLUE holds 150000 outstanding entries in its outbox, 149000 pending and 1000 dead letters,"

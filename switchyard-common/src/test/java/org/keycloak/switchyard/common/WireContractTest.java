@@ -192,9 +192,10 @@ class WireContractTest {
         assertEquals("{\"state\":\"SLEEPING\",\"route\":\"proxy\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
         assertFalse(json.contains("outbox"), "no outbox without its counts");
         CaptureReport counted = new CaptureReport(ClusterName.GREEN, report.record(), true, 5L, 60_000,
-                new OutboxSummary(2, 1, 1_700_000_000_000L, 1_700_000_001_000L, null));
+                new OutboxSummary(2, 1, 1_700_000_000_000L, 1_700_000_001_000L, null, new OutboxSummary.Crossings(3, 1_700_000_002_000L, 4, 5)));
         assertEquals(counted, mapper.readValue(mapper.writeValueAsString(counted), CaptureReport.class));
         assertNull(mapper.readValue("{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":5}", OutboxSummary.class).oldestPendingCreatedAt());
+        assertEquals(OutboxSummary.Crossings.NONE, mapper.readValue("{\"pending\":2}", OutboxSummary.class).crossings());
     }
 
     @Test

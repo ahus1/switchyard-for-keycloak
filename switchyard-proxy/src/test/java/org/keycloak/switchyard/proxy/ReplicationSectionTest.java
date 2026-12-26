@@ -99,6 +99,22 @@ class ReplicationSectionTest {
         assertTrue(staleEmpty.contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"), "a stale zero is not a current zero: " + staleEmpty);
     }
 
+    // R-STA-49
+    @Test
+    void theParkedGroupsReceiptsAndListedAttemptsShowTheirCountsAndTheOldestAge() {
+        String header = "<th>Parked groups</th>";
+        assertTrue(render(cluster(List.of(), UNAVAILABLE)).contains(header));
+        assertTrue(row(render(cluster(List.of(), new OutboxStatus(State.REPORTED, OutboxSummary.EMPTY))), header).contains("<td>0</td><td>0 receipts, 0 listed attempts</td>"));
+        var held = new OutboxSummary(2, 0, 95_000L, 95_000L, 3L, new OutboxSummary.Crossings(2, 90_000L, 4, 1));
+        String reported = row(render(cluster(List.of(), new OutboxStatus(State.REPORTED, held))), header);
+        assertTrue(reported.contains("<td>2, oldest 10 s</td><td>at least 4 receipts, 1 listed attempts</td>"), reported);
+        assertTrue(row(render(cluster(List.of(), UNAVAILABLE)), header).contains("<td>unavailable</td><td>unavailable</td><td>"));
+        String stale = row(render(cluster(List.of(), new OutboxStatus(State.STALE, held))), header);
+        assertTrue(stale.contains("<td>unavailable, last reported 2, oldest 10 s</td><td>unavailable, last reported at least 4 receipts, 1 listed attempts</td>"), stale);
+        String staleEmpty = row(render(cluster(List.of(), new OutboxStatus(State.STALE, OutboxSummary.EMPTY))), header);
+        assertTrue(staleEmpty.contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td><td>unavailable</td><td>unavailable</td>"), staleEmpty);
+    }
+
     // R-STA-45
     @Test
     void theOutstandingWorkShowsItsTrendRatesAndWhyItIsUnknown() {

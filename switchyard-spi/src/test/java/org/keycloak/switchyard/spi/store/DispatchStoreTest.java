@@ -443,8 +443,41 @@ class DispatchStoreTest {
         });
         assertEquals(1, count(settle(claim(dead).claim(), Map.of(dead, Disposition.deadLetter("not_applicable")), NOW + 10)));
 
-        assertEquals(new OutboxSummary(1, 2, NOW - 20, NOW - 10, null), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)));
+        assertEquals(new OutboxSummary(1, 2, NOW - 20, NOW - 10, null, OutboxSummary.Crossings.NONE), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)));
         assertEquals(OutboxSummary.EMPTY, inTransaction(em -> DispatchStore.summary(em, SOURCE, "epoch-2")));
+    }
+
+    // R-STA-49: the summary counts the parked groups with the oldest return, the other cluster's receipts and the listed attempts held here
+    @Test
+    void theSummaryCountsWhatTheClusterHoldsAgainstCrossings() {
+        List<String> parked = List.of(group(List.of(obligation("user:u1", null)), NOW), group(List.of(obligation("user:u2", null)), NOW));
+        group(List.of(obligation("user:u3", null)), NOW);
+        inTransaction(em -> {
+            for (int i = 0; i < parked.size(); i++) {
+                SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, parked.get(i));
+                row.setState(DispatchState.PARKED);
+                row.setReturnedAt(NOW + 10 * (i + 1));
+            }
+            for (ClusterName from : List.of(SOURCE.peer(), SOURCE.peer(), SOURCE.peer(), SOURCE)) {
+                SwitchyardReceiptEntity receipt = new SwitchyardReceiptEntity();
+                receipt.setEpoch(EPOCH);
+                receipt.setSourceCluster(from);
+                receipt.setRealmId("realm");
+                receipt.setObligationId(UUID.randomUUID().toString());
+                em.persist(receipt);
+            }
+            return null;
+        });
+        NewObligation confirmed = obligation("user:u4", null);
+        group(List.of(confirmed), NOW);
+        assertEquals(2, count(em -> DispatchStore.storeListings(em, SOURCE, EPOCH, "realm", List.of(new ApplyAnswer.Listing(confirmed.obligationId(),
+                List.of(new ApplyAnswer.ListedAttempt(UUID.randomUUID(), List.of("p1", "p2"))))))));
+
+        assertEquals(new OutboxSummary.Crossings(2, NOW + 10, 3, 2), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH)).crossings());
+        OutboxSummary capped = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 1L));
+        assertEquals(new OutboxSummary.Crossings(2, NOW + 10, 2, 2), capped.crossings(), "each count stops at one more than the limit");
+        assertTrue(capped.capped(capped.crossings().receipts()));
+        assertEquals(OutboxSummary.Crossings.NONE, inTransaction(em -> DispatchStore.summary(em, SOURCE, "epoch-2")).crossings());
     }
 
     // R-STA-43, D-378: a refresh counts up to one more than the limit, and the oldest pending obligation skips the dead letters before it
@@ -460,7 +493,7 @@ class DispatchStoreTest {
         });
         assertEquals(1, count(settle(claim(dead).claim(), Map.of(dead, Disposition.deadLetter("not_applicable")), NOW + 10)));
 
-        assertEquals(new OutboxSummary(4, 2, NOW - 30, NOW - 10, 10L), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 10L)));
+        assertEquals(new OutboxSummary(4, 2, NOW - 30, NOW - 10, 10L, OutboxSummary.Crossings.NONE), inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 10L)));
         OutboxSummary capped = inTransaction(em -> DispatchStore.summary(em, SOURCE, EPOCH, 3L));
         assertEquals(4, capped.outstanding());
         assertTrue(capped.outstandingCapped());

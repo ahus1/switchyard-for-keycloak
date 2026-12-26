@@ -1,0 +1,38 @@
+# Fixtures for the crossing alert and panels of the example rules and dashboard (R-MET-26, R-MET-36).
+# dev/promtool.sh runs them with the Prometheus image of the end-to-end environment.
+rule_files:
+  - ../../examples/metrics/prometheus/switchyard-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # BLUE serves and refuses a batch of GREEN with a serving refusal; GREEN refuses only ends, which are no reason to warn.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_crossing_refused_total{cluster="BLUE", instance="blue-1", reason="serving", type="USER"}'
+        values: "0x3 1x6"
+      - series: 'switchyard_crossing_refused_total{cluster="GREEN", instance="green-1", reason="end", type="USER_SESSIONS"}'
+        values: "0 2 4 6 8 10 12 14 16 18"
+      - series: 'switchyard_parked_groups{cluster="BLUE", instance="blue-1", scope="cluster"}'
+        values: "2x9"
+      - series: 'switchyard_parked_groups{cluster="BLUE", instance="blue-2", scope="cluster"}'
+        values: "3x9"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SwitchyardServingChangeCrossed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SwitchyardServingChangeCrossed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cluster: BLUE
+            exp_annotations:
+              summary: "BLUE refused changes of the cluster that is not served"
+              description: "BLUE refused batches in the last 5 minutes because their items would overwrite a change of its own that the other cluster has not confirmed. The other cluster made a change although it does not serve; look for a workflow or a client that calls it directly. The other cluster parks the refused changes until the change of BLUE reaches it."
+    promql_expr_test:
+      - expr: max by (cluster)(switchyard_parked_groups{scope="cluster"})
+        eval_time: 5m
+        exp_samples:
+          - labels: '{cluster="BLUE"}'
+            value: 3

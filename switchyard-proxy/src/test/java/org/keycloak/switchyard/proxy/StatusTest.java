@@ -206,7 +206,8 @@ class StatusTest {
     @Test
     void showsTheOutboxCountsAndTheAgeOfTheOldestEntry() {
         long created = System.currentTimeMillis() - 5_000;
-        blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":" + created + "}";
+        blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":" + created
+                + ",\"crossings\":{\"parkedGroups\":3,\"oldestParkedAt\":" + created + ",\"receipts\":4,\"listedAttempts\":5}}";
         try {
             JsonNode outbox = await("the outbox counts").pollInterval(Duration.ofMillis(20))
                     .until(() -> status(), r -> r != null && r.get("targets").get("BLUE").get("capture").has("outbox"))
@@ -214,6 +215,11 @@ class StatusTest {
             assertEquals(2, outbox.get("pending").asLong());
             assertEquals(1, outbox.get("deadLetters").asLong());
             assertTrue(outbox.get("oldestAgeMillis").asLong() >= 5_000);
+            // R-STA-49
+            assertEquals(3, outbox.get("parkedGroups").asLong());
+            assertTrue(outbox.get("oldestParkedAgeMillis").asLong() >= 5_000);
+            assertEquals(4, outbox.get("receipts").asLong());
+            assertEquals(5, outbox.get("listedAttempts").asLong());
         } finally {
             resetBlueOutbox();
         }

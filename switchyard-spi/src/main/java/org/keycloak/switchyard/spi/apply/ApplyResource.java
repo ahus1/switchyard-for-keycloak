@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -553,6 +554,7 @@ final class ApplyResource implements RealmResourceProvider {
             }
         }
         boolean[] ran = {false};
+        int[] replaced = {0};
         List<List<ApplyAnswer.Listing>> listings = new ArrayList<>(List.of(List.of()));
         Guard.Work work = (applying, applyingRealm, rows) -> {
             if (applyBy != null && Time.currentTimeMillis() > applyBy) {
@@ -581,7 +583,8 @@ final class ApplyResource implements RealmResourceProvider {
             }
             // R-APL-42: after the effects, so the lists name only attempts that read the state before them
             List<ApplyAnswer.Listing> listed = new ArrayList<>(admitted.stored());
-            listed.addAll(Settling.settle(em, local, applyingRealm.getId(), batch, sealed, items, applied, Time.currentTimeMillis()));
+            listed.addAll(Settling.settle(em, local, applyingRealm.getId(), batch, sealed, items, applied, Time.currentTimeMillis(),
+                    count -> replaced[0] = count));
             listings.set(0, listed);
         };
         try {
@@ -601,6 +604,7 @@ final class ApplyResource implements RealmResourceProvider {
                 LOG.infof("Refused batch %s from %s for realm %s, as %d of its updates cross changes of this cluster that are not confirmed yet;"
                         + " the source settles or sends them again", batch.batchId(), batch.sourceCluster(), realm.getName(), e.changes().size());
             }
+            countRefused(e.changes(), sealed, items);
             return json(409, CrossingChange.Refusal.of(e.changes()));
         } catch (ReceiptGate.NotActive e) {
             LOG.warnf("Refused, for a retry, batch %s from %s for realm %s in epoch %s: %s",
@@ -620,7 +624,24 @@ final class ApplyResource implements RealmResourceProvider {
         if (!ran[0]) {
             return error(422, WireCodes.NOT_APPLICABLE, null, "the realm " + realm.getName() + " no longer exists");
         }
+        if (replaced[0] > 0) {
+            metrics().settled(SwitchyardMetrics.Settled.APPLY, replaced[0]);
+        }
         return json(200, new ApplyAnswer(listings.get(0)));
+    }
+
+    // R-MET-36: a batch counts once for each reason and wire type among its refused items
+    private void countRefused(List<CrossingChange> changes, List<SwitchyardItem> sealed, List<SwitchyardPayload> items) {
+        SwitchyardMetrics current = metrics();
+        if (!current.enabled()) {
+            return;
+        }
+        Map<String, String> types = new HashMap<>();
+        for (int i = 0; i < sealed.size(); i++) {
+            types.put(sealed.get(i).obligationId(), SwitchyardItem.typeOf(items.get(i)));
+        }
+        changes.stream().map(change -> Map.entry(change.reason(), Objects.requireNonNullElse(types.get(change.refusedObligationId()), "unknown"))).distinct()
+                .forEach(pair -> current.crossingRefused(pair.getKey(), pair.getValue()));
     }
 
     // D-390: without waiting, as the guard holds rows, so a local writer that holds a stripe makes the guard retry

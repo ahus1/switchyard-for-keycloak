@@ -84,7 +84,7 @@ public final class Replication implements AutoCloseable {
                 }, Time::currentTimeMillis, point -> {
                 }, capture::initiating, dispatcher.obligations());
         long sendTimeout = config.outboxSendTimeout().toMillis();
-        Releases releases = new Releases(source, capture::view, releaseStore(factory, source), (route, release) -> dispatcher.release(route, release,
+        Releases releases = new Releases(source, capture::view, releaseStore(factory, source, dispatcher), (route, release) -> dispatcher.release(route, release,
                 sendTimeout), Time::currentTimeMillis, sendTimeout);
         long interval = Math.max(1, config.captureRefreshInterval().toMillis());
         this.releasing = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -101,7 +101,7 @@ public final class Replication implements AutoCloseable {
         }, interval, interval, TimeUnit.MILLISECONDS);
     }
 
-    private static Releases.Store releaseStore(KeycloakSessionFactory factory, ClusterName source) {
+    private static Releases.Store releaseStore(KeycloakSessionFactory factory, ClusterName source, Dispatcher dispatcher) {
         return new Releases.Store() {
             @Override
             public List<String> dueRealms(String epoch, long now) {
@@ -123,6 +123,7 @@ public final class Replication implements AutoCloseable {
             @Override
             public void acknowledged(List<String> obligationIds) {
                 KeycloakModelUtils.runJobInTransaction(factory, session -> ReleaseStore.acknowledged(em(session), obligationIds));
+                dispatcher.metrics().released(obligationIds.size());
             }
 
             @Override

@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -22,6 +23,7 @@ import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 
@@ -49,6 +51,12 @@ public class SwitchyardMetrics {
     static final String OUTBOX_CONFIRMED = "switchyard.outbox.confirmed";
     static final String OUTBOX_DEAD_LETTERED = "switchyard.outbox.dead.lettered";
     static final String OUTBOX_REMOVED = "switchyard.outbox.removed";
+    static final String PARKED_GROUPS = "switchyard.parked.groups";
+    static final String RECEIPTS = "switchyard.receipts";
+    static final String LISTED_ATTEMPTS = "switchyard.listed.attempts";
+    static final String CROSSING_REFUSED = "switchyard.crossing.refused";
+    static final String SETTLED = "switchyard.settled";
+    static final String RELEASED = "switchyard.released";
 
     /** The wire type of each item class, as the batch names it. */
     static final Map<Class<?>, String> TYPES = Arrays.stream(SwitchyardPayload.class.getAnnotation(JsonSubTypes.class).value())
@@ -57,6 +65,18 @@ public class SwitchyardMetrics {
     /** The outcome of a send that did not succeed (R-MET-6). */
     public enum Failure {
         TIMEOUT, FAILED, REJECTED;
+
+        String tag() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** Why an obligation of this cluster ended before the other cluster applied it (R-MET-36). */
+    public enum Settled {
+        /** An applied change of the other cluster replaced it. */
+        APPLY,
+        /** A later change of this cluster replaced it. */
+        LOCAL;
 
         String tag() {
             return name().toLowerCase(Locale.ROOT);
@@ -134,6 +154,18 @@ public class SwitchyardMetrics {
     public void outboxRemoved(int count) {
     }
 
+    /** A batch of the other cluster that the apply refused because its items of {@code type} would cross a change of this cluster, by the refusal's reason (R-MET-36). */
+    public void crossingRefused(CrossingChange.Reason reason, String type) {
+    }
+
+    /** Obligations of this cluster that ended before the other cluster applied them, once their transaction committed (R-MET-36). */
+    public void settled(Settled cause, int count) {
+    }
+
+    /** Obligations whose release the other cluster acknowledged (R-MET-36). */
+    public void released(int count) {
+    }
+
     private static final class Active extends SwitchyardMetrics {
 
         private final Counter applied;
@@ -149,8 +181,12 @@ public class SwitchyardMetrics {
         private final Counter outboxConfirmed;
         private final Counter outboxDeadLettered;
         private final Counter outboxRemoved;
+        private final MeterRegistry registry;
+        private final Map<Settled, Counter> settled = new EnumMap<>(Settled.class);
+        private final Counter released;
 
         Active(MeterRegistry registry) {
+            this.registry = registry;
             Gauge.builder(BUILD_INFO, () -> 1).tag("version", Switchyard.VERSION)
                     .description("The version of the Switchyard extension").register(registry);
             applied = applyBatches(registry, "applied");
@@ -192,6 +228,27 @@ public class SwitchyardMetrics {
                 Long oldest = current.get().oldestPendingCreatedAt();
                 return oldest == null ? 0 : Math.max(0, Time.currentTimeMillis() - oldest);
             }).tag("scope", "cluster").description("The age of the oldest pending entry of the cluster's outbox, 0 without one").register(registry);
+            // R-MET-36: as the outbox's gauges, counted by every node over the same tables
+            Gauge.builder(PARKED_GROUPS, outbox, current -> current.get().crossings().parkedGroups()).tag("scope", "cluster")
+                    .description("The cluster's groups that the other cluster refused, parked until its change settles them").register(registry);
+            Gauge.builder(RECEIPTS, outbox, current -> current.get().crossings().receipts()).tag("scope", "cluster")
+                    .description("Receipts of the other cluster's applied obligations that it has not released yet").register(registry);
+            Gauge.builder(LISTED_ATTEMPTS, outbox, current -> current.get().crossings().listedAttempts()).tag("scope", "cluster")
+                    .description("The other cluster's attempts that a confirmation listed, refused until released").register(registry);
+            for (Settled cause : Settled.values()) {
+                settled.put(cause, Counter.builder(SETTLED).tag("cause", cause.tag())
+                        .description("Obligations of this cluster that a later change replaced before the other cluster applied them").register(registry));
+            }
+            released = Counter.builder(RELEASED).description("Obligations whose release the other cluster acknowledged").register(registry);
+            for (CrossingChange.Reason reason : CrossingChange.Reason.values()) {
+                TYPES.values().forEach(type -> crossingCounter(reason, type));
+            }
+        }
+
+        private Counter crossingCounter(CrossingChange.Reason reason, String type) {
+            // registering again returns the counter registered from the start
+            return Counter.builder(CROSSING_REFUSED).tag("reason", reason.name().toLowerCase(Locale.ROOT)).tag("type", Objects.requireNonNullElse(type, "unknown"))
+                    .description("Batches of the other cluster that the apply refused, as their items of this type would cross a change of this cluster").register(registry);
         }
 
         private static Counter outboxCounter(MeterRegistry registry, String name, String description) {
@@ -277,6 +334,21 @@ public class SwitchyardMetrics {
         @Override
         public void outboxRemoved(int count) {
             outboxRemoved.increment(count);
+        }
+
+        @Override
+        public void crossingRefused(CrossingChange.Reason reason, String type) {
+            crossingCounter(reason, type).increment();
+        }
+
+        @Override
+        public void settled(Settled cause, int count) {
+            settled.get(cause).increment(count);
+        }
+
+        @Override
+        public void released(int count) {
+            released.increment(count);
         }
     }
 }

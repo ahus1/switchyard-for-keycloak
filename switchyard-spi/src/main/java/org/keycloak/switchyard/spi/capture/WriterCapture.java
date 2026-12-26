@@ -379,7 +379,7 @@ public final class WriterCapture {
     private void settle(EntityManager em, Collector collector, long now) {
         Map<String, List<SwitchyardPayload>> byRealm = new LinkedHashMap<>();
         collector.sealed.forEach(item -> byRealm.computeIfAbsent(item.realmId(), k -> new ArrayList<>()).add(item.payload()));
-        byRealm.forEach((realmId, items) -> Settling.atRecording(em, this.source, collector.epoch, realmId, items, now));
+        byRealm.forEach((realmId, items) -> collector.settled += Settling.atRecording(em, this.source, collector.epoch, realmId, items, now));
     }
 
     // D-376: one group per realm, as the target applies each realm's batch in a transaction of its own
@@ -399,6 +399,9 @@ public final class WriterCapture {
         collector.types.forEach((type, count) -> current.items(type, CaptureState.RECORDING, count));
         int recorded = collector.types.values().stream().mapToInt(Integer::intValue).sum();
         current.outboxWritten(recorded);
+        if (collector.settled > 0) {
+            current.settled(SwitchyardMetrics.Settled.LOCAL, collector.settled);
+        }
         counter.committed(collector.epoch, recorded);
     }
 
@@ -448,6 +451,7 @@ public final class WriterCapture {
         private volatile KeycloakSessionFactory factory;
         private KeycloakSession owner;
         private boolean recorded;
+        private int settled;
 
         private Collector(RecordingDrain.Ticket ticket, String epoch, CaptureRoute route) {
             this.ticket = ticket;
