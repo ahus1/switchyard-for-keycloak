@@ -426,7 +426,7 @@ class GroupDispatchTest {
         assertEquals(first, row(group).getAttemptId());
         assertEquals(fence, row(group).getRetryFence());
 
-        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, first, List.of(group))).groups());
+        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, first, List.of(group), NOW)).groups());
     }
 
     @Test
@@ -486,7 +486,7 @@ class GroupDispatchTest {
         assertEquals(DispatchState.QUEUED, row(group).getState());
         assertNull(row(group).getDueAt());
         assertEquals(0, counter.counts(EPOCH).confirmed(), "R-STA-45: the queue's acceptance confirms nothing");
-        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, queued.attemptId(), List.of(group))).groups(), "the delayed confirmation");
+        assertEquals(1, inTransaction(em -> DispatchStore.retired(em, queued.attemptId(), List.of(group), NOW)).groups(), "the delayed confirmation");
 
         String rejected = record(NOW, user("u1"));
         destination = batch -> new GroupDispatch.Answer(422, null, null, "unprocessable", true, null, null);
@@ -620,7 +620,7 @@ class GroupDispatchTest {
         QueueRecovery.Poll mine = first.beforeReport();
         QueueRecovery.Poll theirs = second.beforeReport();
         String settledBy = row(settled).getAttemptId();
-        inTransaction(em -> DispatchStore.retired(em, settledBy, List.of(settled)));
+        inTransaction(em -> DispatchStore.retired(em, settledBy, List.of(settled), NOW));
         first.answered(mine, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT));
         long version = row(stranded).getVersion();
         second.answered(theirs, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT));
@@ -649,7 +649,7 @@ class GroupDispatchTest {
         assertEquals(1, sent.size(), "only the queued send left");
         assertEquals(DispatchState.PENDING, row(later).getState());
 
-        inTransaction(em -> DispatchStore.retired(em, acceptedBy, List.of(queued)));
+        inTransaction(em -> DispatchStore.retired(em, acceptedBy, List.of(queued), NOW));
         assertEquals(GroupDispatch.Kind.DELIVERED, dispatch.attempt(later, GroupDispatch.Origin.LIVE).kind());
         assertEquals(CaptureRoute.DIRECT, sent.getLast().route());
     }

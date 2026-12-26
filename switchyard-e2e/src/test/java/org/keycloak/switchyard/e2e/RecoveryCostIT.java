@@ -235,7 +235,7 @@ class RecoveryCostIT {
                                 now, false));
                         continue;
                     }
-                    inTransaction(node, em -> DispatchStore.retired(em, claimed.claim().attemptId(), claimed.claim().groupIds()));
+                    inTransaction(node, em -> DispatchStore.retired(em, claimed.claim().attemptId(), claimed.claim().groupIds(), System.currentTimeMillis()));
                     claimed.claim().groupIds().forEach(group -> delivered.merge(group, 1, Integer::sum));
                 }
                 if (page.isEmpty()) {
@@ -427,7 +427,7 @@ class RecoveryCostIT {
             }
             inTransaction(node, em -> DispatchStore.markInFlight(em, claimed.claim()));
             Thread.sleep(SEND_MILLIS);
-            inTransaction(node, em -> DispatchStore.retired(em, claimed.claim().attemptId(), claimed.claim().groupIds()));
+            inTransaction(node, em -> DispatchStore.retired(em, claimed.claim().attemptId(), claimed.claim().groupIds(), System.currentTimeMillis()));
             delivered.addAndGet(claimed.claim().groupIds().size());
             first.compareAndSet(-1, millisSince(started));
         }

@@ -202,6 +202,7 @@
                         <exclude>**/WriterBoundaryIT.java</exclude>
                         <exclude>**/CloneBoundaryIT.java</exclude>
                         <exclude>**/DispatchClaimIT.java</exclude>
+                        <exclude>**/ReleaseIT.java</exclude>
                         <exclude>**/RecoveryCostIT.java</exclude>
                         <exclude>**/GuardedDispatchIT.java</exclude>
                         <exclude>**/DirectDeliveryIT.java</exclude>
@@ -253,6 +254,7 @@
                                 <include>**/WriterBoundaryIT.java</include>
                                 <include>**/CloneBoundaryIT.java</include>
                                 <include>**/DispatchClaimIT.java</include>
+                                <include>**/ReleaseIT.java</include>
                                 <include>**/RecoveryCostIT.java</include>
                                 <include>**/GuardedDispatchIT.java</include>
                                 <include>**/DirectDeliveryIT.java</include>

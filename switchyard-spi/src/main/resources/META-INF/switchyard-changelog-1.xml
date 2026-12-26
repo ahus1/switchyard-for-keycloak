@@ -670,4 +670,11 @@
         </addColumn>
     </changeSet>
 
+    <!-- R-SPI-125: the claim of releases skips the obligations that a stored list names -->
+    <changeSet author="switchyard" id="switchyard-1-receipt-list-listed">
+        <createIndex tableName="SWITCHYARD_RECEIPT_LIST" indexName="IDX_SWITCHYARD_RECEIPT_LISTED">
+            <column name="LISTED_OBLIGATION_ID" type="VARCHAR(36)"/>
+        </createIndex>
+    </changeSet>
+
 </databaseChangeLog>

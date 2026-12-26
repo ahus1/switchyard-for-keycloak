@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-462.
+Next: T-463.
 
 ## Phase A: contracts and schema
 
@@ -69,10 +69,11 @@ Next: T-462.
   Prerequisites: T-457, T-460.
   Outcome: `DispatchStore.returned` settles the marked obligations, splits the unnamed ones into a group due at once on the first return and after the backoff on a further one, backs off a refused update that was listed or whose refusing obligations all have receipts, and parks the rest until the capture refresh interval; `Settling` wakes the parked groups of the applied entities; a repeated outcome changes nothing; the direct route (`GroupDispatch`) and the proxy route (`ApplyResource.outcomes`) run it and store the lists with the retirement under `Guard`, and a lock not taken is a certain failure on the direct route and a `503` on the proxy route so the controller reports again; deviation from the plan: the new column `SWITCHYARD_DISPATCH.RETURNED_AT` replaces the counter of returns, the retry time starting at the latest of creation, readiness and return; owner keys hashed for federated users without import are not locked on the proxy route; module verify 227 s.
 
-- [ ] **T-462 Release retired obligations.**
+- [x] **T-462 Release retired obligations.**
   `R-SPI-125` and `R-APL-44`: release rows on every retirement, the claim with `SKIP LOCKED` and the moved due time, batches of 100 sent back to back while more are due, the direct route's endpoint, deletes on the target in one transaction and the acknowledgement after commit (`D-391`).
   Done when: `ReleaseTest` and `ReleaseIT` on PostgreSQL pass, and the root `./mvnw -B verify` passes with its runtime reported.
   Prerequisites: T-461.
+  Outcome: `ReleaseStore` claims due release rows with `SKIP LOCKED`, skips obligations that a local receipt list still names and moves the due time past the send timeout; `Releases` sends up to 100 per realm while recording and the next at once only after a full one, backing off from the group's retry fence on a failure; the target's `POST /realms/<realm>/switchyard/releases` deletes the receipt lists, receipts and listed attempts of the source in one transaction and answers `204`; `ReleaseTest` (8) and `ReleaseIT` (2, PostgreSQL, extended profile) pass; the proxy route's pass-through follows in T-463; fixed alongside: the e2e probe and `GuardedDispatchIT` compile against the new dispatch settings, and `ApplyIT` and `WriterBoundaryIT` expect the apply's list answers and crossing refusals; root verify 754 s.
 
 ## Phase C: the controller only delivers
 

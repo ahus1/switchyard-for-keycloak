@@ -171,7 +171,7 @@ class SourceCutTest {
         String a = group("o-a", SOURCE, EPOCH);
         take("cut-1");
         set(a, DispatchState.IN_FLIGHT, "a-1", null, null);
-        assertEquals(1, count(em -> DispatchStore.retired(em, "a-1", List.of(a)).groups()));
+        assertEquals(1, count(em -> DispatchStore.retired(em, "a-1", List.of(a), NOW).groups()));
 
         CutPage page = page("cut-1", null, 10);
 
@@ -223,10 +223,10 @@ class SourceCutTest {
         group("o-a", SOURCE, EPOCH);
         group("o-b", SOURCE, EPOCH);
         take("cut-1");
-        assertEquals(0, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-missing"))));
+        assertEquals(0, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-missing"), NOW)));
         assertTrue(page("cut-1", null, 10).open());
 
-        assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-a"))));
+        assertEquals(1, count(em -> DispatchStore.remove(em, SOURCE, EPOCH, "realm", List.of("o-a"), NOW)));
 
         CutPage page = page("cut-1", null, 10);
         assertFalse(page.open());

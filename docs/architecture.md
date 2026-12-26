@@ -209,7 +209,11 @@ The entities are in a package outside `org.keycloak`, because Keycloak 26.6 and 
 | `SWITCHYARD_OUTBOX` | The obligations: one row per user, session or other item of a change, with its source cluster, recording epoch, realm, group and position in the group. |
 | `SWITCHYARD_OWNER` | The users and sessions that each obligation concerns, which order the sends. |
 | `SWITCHYARD_DISPATCH` | One row per group: its state, its current attempt, when it is due and its fence. |
-| `SWITCHYARD_RECEIPT` | The obligations that the cluster applied, by recording epoch, source cluster, realm and obligation ID. |
+| `SWITCHYARD_RECEIPT` | The obligations that the cluster applied, by recording epoch, source cluster, realm and obligation ID, until their source releases them. |
+| `SWITCHYARD_RECEIPT_LIST` | The attempts of the cluster's own updates that an applied item replaced, stored with the item's receipt, so every answer to a copy repeats them. |
+| `SWITCHYARD_LISTED_ATTEMPT` | The other cluster's attempts that a confirmation listed; the apply refuses their copies until the other cluster releases the obligation. |
+| `SWITCHYARD_RELEASE` | The cluster's retired obligations whose receipts the other cluster may delete, each with the time it is due. |
+| `SWITCHYARD_KEY_STRIPE` | 256 stripes that serialize the apply and the local writer of a single-use record. |
 | `SWITCHYARD_CUT` and `SWITCHYARD_CUT_MEMBER` | The fixed [cuts](#the-cut-of-a-switch) that a switch takes of an outbox. |
 
 ### Obligations and groups
@@ -303,6 +307,16 @@ A group has an open send while it is reserved, in flight or accepted by a queue,
 A deletion replaces the user's upserts and sessions, a sign-out the syncs of its session in its form, and the removal of a single-use record its puts; the target's own ends are never settled, so an end wins on both clusters.
 The apply answers `200` with the list of attempts per item, and a copy of the batch that finds its receipts answers with the stored list, so a lost answer does not lose the list.
 Keycloak keeps single-use records in a cache, not in rows that `Guard` could lock, so the writer of a single-use record and the apply both lock one of 256 rows of `SWITCHYARD_KEY_STRIPE`, chosen by the hash of the key: the writer waits for it before it changes the cache, and the apply takes it without waiting and retries as for `Guard`'s rows. <!-- D-390 -->
+
+### Releases
+
+The target keeps a receipt only until the source releases its obligation, so receipts do not grow for the whole recording cycle. <!-- R-SPI-125, R-APL-44, D-391 -->
+Every retirement of an obligation, by a confirmation, by settling or by an administrator's removal, inserts a release row in the same transaction, due no earlier than the retry fence of the group's last attempt, so a copy still on its way finds its receipt; a group that must not be released inserts none.
+Each node, every capture refresh interval, claims up to 100 due release rows of a realm with `SKIP LOCKED` and moves their due time past the send's timeout before it commits, so the other nodes skip them, and the rows of a node that stops after its claim come due again.
+The claim holds back an obligation that a receipt list of the cluster names, until the other cluster has released the item whose receipt holds the list, so a copy of that item is still answered with the list.
+The node sends the claimed obligations in one release by the route of the batches: to `POST /realms/<realm>/switchyard/releases` of the other cluster on the direct route, or to the controller, which passes it on without storing it.
+It sends the next release at once while the last one was full and acknowledged; a failure ends the run, and the rows come due again after the backoff of a failed send.
+The target deletes, in one transaction, the receipts of the named obligations, their lists and the listed attempts that name them, and answers `204`, also for obligations without a receipt; the source then deletes the release rows.
 
 ### Dead letters
 

@@ -56,6 +56,7 @@ import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
 import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -80,6 +81,7 @@ import org.keycloak.switchyard.spi.store.CloneBarrier;
 import org.keycloak.switchyard.spi.store.Cycles;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.KeyStripes;
+import org.keycloak.switchyard.spi.store.ReleaseStore;
 import org.keycloak.switchyard.spi.store.SourceCut;
 import org.keycloak.switchyard.spi.store.StateStore;
 
@@ -87,7 +89,8 @@ import org.keycloak.switchyard.spi.store.StateStore;
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in a transaction of its own per attempt (R-APL-1, D-265);
  * {@code GET /realms/master/switchyard/capture}: reports the cluster's capture state (R-CAP-1, R-CAP-5, D-73);
  * {@code GET /realms/master/switchyard/preflight}: reports the facts that the cluster's database holds (R-PRE-8, D-172);
- * {@code POST /realms/{realm}/switchyard/outcomes}: the controller's outcomes of delivered batches (R-APL-37, R-SPI-113).
+ * {@code POST /realms/{realm}/switchyard/outcomes}: the controller's outcomes of delivered batches (R-APL-37, R-SPI-113);
+ * {@code POST /realms/{realm}/switchyard/releases}: the other cluster's releases of retired obligations (R-APL-44).
  */
 final class ApplyResource implements RealmResourceProvider {
 
@@ -222,6 +225,39 @@ final class ApplyResource implements RealmResourceProvider {
             throw new IllegalStateException("the race guard's lock for attempt " + settlement.attemptId() + " was not taken in time");
         }
         return settled[0];
+    }
+
+    /**
+     * Deletes the receipts of the obligations that the other cluster released, their lists and the stored lists that name them, in one
+     * transaction, and acknowledges after its commit; obligations without a receipt here are acknowledged all the same (R-APL-44, R-SPI-125).
+     */
+    @POST
+    @Path("releases")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response releases(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
+        if (!authorized("releases", authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        RealmModel realm = session.getContext().getRealm();
+        ClusterName local = config.orElseThrow().cluster();
+        Release release;
+        try {
+            release = MAPPER.readValue(body, Release.class);
+        } catch (IOException e) {
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, "the release cannot be read"));
+        }
+        if (release.source() != local.peer() || release.recordingEpoch() == null || !realm.getName().equals(release.realm())
+                || release.obligationIds().size() > Release.MAX_OBLIGATIONS) {
+            return versioned(error(400, WireCodes.INVALID_REQUEST, null, "the release must name the other cluster, its epoch, this realm and at most "
+                    + Release.MAX_OBLIGATIONS + " obligations"));
+        }
+        ReleaseStore.Released released = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), job -> ReleaseStore.release(
+                job.getProvider(JpaConnectionProvider.class).getEntityManager(), local, release.source(), release.recordingEpoch(), realm.getId(),
+                release.obligationIds()));
+        LOG.debugf("Released %d receipts, %d of their lists and %d listed attempts of %s in realm %s", released.receipts(), released.lists(),
+                released.listedAttempts(), release.source(), realm.getName());
+        return versioned(Response.noContent().build());
     }
 
     @GET

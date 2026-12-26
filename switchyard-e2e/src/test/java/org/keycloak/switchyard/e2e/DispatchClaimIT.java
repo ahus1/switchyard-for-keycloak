@@ -179,7 +179,7 @@ class DispatchClaimIT {
                         assertTrue(test(node, em -> DispatchStore.markInFlight(em, claim)));
                         SessionFactory callback = node == nodeA ? nodeB : nodeA;
                         for (String group : claim.groupIds()) {
-                            assertTrue(test(callback, em -> DispatchStore.retire(em, group, claim.attemptId())));
+                            assertTrue(test(callback, em -> DispatchStore.retire(em, group, claim.attemptId(), System.currentTimeMillis())));
                         }
                     }
                 }
@@ -241,7 +241,7 @@ class DispatchClaimIT {
             SwitchyardDispatchEntity seen = relay.find(SwitchyardDispatchEntity.class, group);
             long read = seen.getVersion();
 
-            assertTrue(test(nodeB, em -> DispatchStore.retire(em, group, claim.attemptId())), "the callback commits on the other node");
+            assertTrue(test(nodeB, em -> DispatchStore.retire(em, group, claim.attemptId(), System.currentTimeMillis())), "the callback commits on the other node");
 
             seen.setState(DispatchState.PENDING);
             seen.setDueAt(now);

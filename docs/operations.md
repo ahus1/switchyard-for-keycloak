@@ -254,7 +254,7 @@ Check the heap with the JVM's metrics while the queue is full in memory, for exa
 
 ### Size the outbox
 
-While Switchyard records, each cluster's database keeps an [outbox](#the-outbox) entry for each change until the other cluster has applied it, and the other cluster's database keeps a receipt of each change it applied until Switchyard sleeps. <!-- R-DOC-67 -->
+While Switchyard records, each cluster's database keeps an [outbox](#the-outbox) entry for each change until the other cluster has applied it, and the other cluster's database keeps a receipt of each change it applied until the cluster that recorded the change releases it. <!-- R-DOC-67 -->
 Plan the space for both in each cluster's database, as a full database fails the users' requests.
 
 The outbox grows for as long as the other cluster does not take its entries, so size it for the longest such time you expect:
@@ -263,13 +263,14 @@ The outbox grows for as long as the other cluster does not take its entries, so 
 - an outage of the other cluster or of the controller;
 - after a cutover, the time that the cluster you left stays stopped, for example for an upgrade, while you still want it as the target of a rollback.
 
-Receipts grow for the whole recording cycle, by one for each change that the cluster applied, however short the outbox stays.
+Each cluster releases the changes that the other cluster confirmed every capture refresh interval, `60s` by default, after the change's last send could still arrive, and the other cluster then deletes their receipts.
+Receipts therefore grow only while a cluster cannot send its releases, for example while the other cluster or, with the route `proxy`, the controller is unavailable; the receipts that are never released stay until Switchyard sleeps.
 
 Measure the growth on your own traffic: wake Switchyard while only `BLUE` runs, and read the size of the tables `SWITCHYARD_OUTBOX`, `SWITCHYARD_DISPATCH` and `SWITCHYARD_OWNER` twice, for example an hour apart, on PostgreSQL with `SELECT pg_size_pretty(sum(pg_total_relation_size(c.oid))) FROM pg_class c WHERE c.relname IN ('switchyard_outbox', 'switchyard_dispatch', 'switchyard_owner');`.
 Their growth per hour times the hours of the longest interruption, with a margin, for example twice that, is the space the outbox needs.
 Without a measurement, plan with about 2.2 KB per outbox entry and 300 bytes per receipt on PostgreSQL, indexes included, as measured with sessions in the sandbox, and read the changes per second from `switchyard_outbox_written_total`.
 Count changes, not requests: a login writes about one entry, while a token refresh writes one only when Keycloak writes the session to the database, which in the sandbox was rare for refreshes a few seconds apart.
-For example, at 100 changes per second, a day without delivery needs about 100 × 86,400 × 2.2 KB, about 19 GB of outbox, and a week of receipts about 100 × 604,800 × 300 bytes, about 18 GB.
+For example, at 100 changes per second, a day without delivery needs about 100 × 86,400 × 2.2 KB, about 19 GB of outbox, and a day without releases about 100 × 86,400 × 300 bytes, about 2.6 GB of receipts.
 
 Watch on both clusters while Switchyard records:
 
@@ -1196,7 +1197,7 @@ To remove Switchyard for good:
 A sleeping cluster sends nothing, so there is nothing left to deliver.
 
 Removing the extension leaves its tables in Keycloak's database, which Keycloak ignores; neither sleep nor removal drops them.
-To remove them, once no node runs the extension, drop the tables `SWITCHYARD_CUT_MEMBER`, `SWITCHYARD_CUT`, `SWITCHYARD_OWNER`, `SWITCHYARD_RECEIPT`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_OUTBOX`, `SWITCHYARD_EPOCH_GUARD`, `SWITCHYARD_DECISION_FENCE`, `SWITCHYARD_STATE` and `DATABASECHANGELOG_SWITCHYARD`, for example with `DROP TABLE` in your database's tool.
+To remove them, once no node runs the extension, drop the tables `SWITCHYARD_CUT_MEMBER`, `SWITCHYARD_CUT`, `SWITCHYARD_OWNER`, `SWITCHYARD_RECEIPT_LIST`, `SWITCHYARD_LISTED_ATTEMPT`, `SWITCHYARD_RELEASE`, `SWITCHYARD_KEY_STRIPE`, `SWITCHYARD_RECEIPT`, `SWITCHYARD_DISPATCH`, `SWITCHYARD_OUTBOX`, `SWITCHYARD_EPOCH_GUARD`, `SWITCHYARD_DECISION_FENCE`, `SWITCHYARD_STATE` and `DATABASECHANGELOG_SWITCHYARD`, for example with `DROP TABLE` in your database's tool.
 Installing the extension again later creates them again, empty.
 
 ## Between upgrades
