@@ -32,6 +32,17 @@ To be turned into EARS requirements once the open questions are settled.
 ## Open questions
 
 - Is it safe when the same user is active on both clusters at once, for example a canary session and a session on the serving cluster, given the race guard and that changes replicate in both directions?
+  Notes from a discussion on 2026-12-27, no decision taken:
+  - A canary is the one case in which both clusters write the same user at the same time, without the hold of a switch.
+    Two full user snapshots written at once cross each other, and each cluster keeps the other's state without its own change; as applying captures nothing, they stay apart until the user's next write.
+  - Rules by user ID keep each user on one cluster, so full snapshots suffice; rules by cookie, session or client IP address can put one user on both clusters.
+    Some writes reach a canary user on both clusters under any rule: brute-force counters (016), credential counters, and an administrator's edits on the serving cluster.
+  - Conflict detection: a cluster that receives a snapshot of a user for whom its outbox holds an unconfirmed change of its own sees a concurrent write, without new metadata, as the refusal of crossing changes does for ends.
+    A rule that the serving cluster wins would refuse the canary cluster's snapshot, send a fresh full snapshot back, and count and log the canary's lost change, so both clusters converge.
+  - Facet snapshots: a user change carries only the facets it touched, each as its full state (credentials, attributes, role mappings, and so on), with a full snapshot for an unmapped write, a user the target lacks, a resync, and the change after a dead letter.
+    Concurrent changes to different facets then both survive, and with the rule above the serving cluster wins per facet, a simple state-based CRDT without timestamps or tombstones in Keycloak's database.
+  - Replicating single edits, or CRDTs with tombstones, were set aside: a dead-lettered edit would hold back every later change of its user, and Keycloak's rules, such as credential priority and unique usernames, do not merge.
+  - A canary also sends state that the new version wrote, such as credentials in a newer format, back to the old version while it serves, as a rollback does, but for the whole canary.
 - How does the proxy know the user ID of a request before the login, and of a request that carries only a token?
 - Who sets the canary cookie: the operator by hand, a proxy endpoint that a test user opens, or the application?
 - What happens to the canary rules when the operator starts draining: are they cleared, or is draining refused until they are?
