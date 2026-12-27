@@ -67,7 +67,7 @@ class SchemaIT {
             "SwitchyardEpochGuardEntity", "SwitchyardKeyStripeEntity", "SwitchyardListedAttemptEntity", "SwitchyardObligationEntity", "SwitchyardOwnerEntity",
             "SwitchyardReceiptEntity", "SwitchyardReceiptListEntity", "SwitchyardReleaseEntity", "SwitchyardStateEntity");
     private static final int TABLES = 13;
-    private static final int CHANGESETS = 15;
+    private static final int CHANGESETS = 17;
     private static final Map<String, Integer> FIXED_ROWS = Map.of("SwitchyardEpochGuardEntity", 64, "SwitchyardKeyStripeEntity", 256);
 
     private static final Network NETWORK = Network.newNetwork();
