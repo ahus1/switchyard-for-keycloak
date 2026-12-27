@@ -83,10 +83,6 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Related: `AbstractUserSessionClusterListener` checks the default `UserSessionProvider` and `UserLoginFailureProvider` with `instanceof`, so with a wrapper as the default it silently ignores realm logout-all, realm removal and the login failure cluster events (26.6.4 and 26.8.2); it should fetch the provider by the factory's ID.
   - Status: the places where Keycloak reaches its own implementation (the cluster listener, the changelog transaction by a direct reference, and the event store, the realm provider and the session expiration by ID) are filed as keycloak/keycloak#55515, with the draft pull request keycloak/keycloak#55516 for Keycloak 27.0 and no backport; the `unwrap` proposal for the remaining casts of providers and factories is filed as keycloak/keycloak#55519, with the draft pull request keycloak/keycloak#55520, and models are not filed yet.
 
-- **KF-18** Keycloak 26.7 and later keep an outbox in the table `OUTBOX_ENTRY` for their shared signals, but offer it to extensions only through internal classes of the JPA model, `OutboxEntryEntity` and `OutboxStore`, whose drain claims rows without an owner lock and whose insert skips a row that exists for the same owner and correlation (26.8.2).
-  - Workaround: the extension writes its own JPQL on `OutboxEntryEntity`, compiled against a stub, with an entry kind of its own that Keycloak's drainer and purges leave alone (`D-301`, `A-86`); without the class, as on 26.6, it only logs a failed send.
-  - Proposal: an outbox SPI for extensions: insert, claim with a lock that skips rows other nodes hold, count by status and owner, and mark dead letters, for an entry kind that the extension owns, with the table's schema kept stable across minors.
-  - Status: open, not filed upstream.
 - **KF-19** Keycloak 26.6, 26.7 and 26.8 before 26.8.3 change the database for a provider's Liquibase changelog before they refuse to start under the migration strategies `manual` and `validate` (26.6.4, 26.7.5 and 26.8.0).
   Reading the changelog creates its changelog table without the database lock, whatever the strategy, so nodes that first start together can collide; and 26.6 applies an outdated changelog under `manual` instead of exporting it, when Keycloak's own changelog is current.
   - Workaround: none in the extension; the operations guide says to start one node first and to start again after the refusal (`L-53`), and `SchemaIT` asserts each minor's behaviour.
@@ -105,3 +101,7 @@ Since Milestone 2e, the wrapped user provider, its user models and the wrapped f
 - **KF-3** Removing a managed member from its organization deletes the user without a user `DELETE` admin event.
 - **KF-4** Changing a credential's label or position, and disabling a credential type, emit no admin event.
 - **KF-13** Validating a HOTP code, a recovery code or a WebAuthn assertion updates the credential without an event.
+
+Since 031, the extension keeps its obligations in an outbox table of its own on every supported version and no longer touches Keycloak's `OUTBOX_ENTRY` (`R-SPI-112`).
+
+- **KF-18** Keycloak 26.7 and later offer their outbox table `OUTBOX_ENTRY` to extensions only through internal classes of the JPA model, `OutboxEntryEntity` and `OutboxStore`.
