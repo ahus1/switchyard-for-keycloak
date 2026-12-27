@@ -41,6 +41,8 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
  */
 class SwitchRecoveryIT {
 
+    private static final String OUTBOX = REALM_PATH + "/switchyard/outbox";
+
     private static SwitchyardEnvironment environment;
 
     @RegisterExtension
@@ -68,6 +70,8 @@ class SwitchRecoveryIT {
     /**
      * R-TST-40 and the lost reply of R-TST-31: the confirmation of an applied change is lost, the clusters switch, the target changes the same user,
      * and the replay after a controller restart, a new attempt through the new queue, changes nothing on the target.
+     * The target's later change needs the row that holds the confirmation open (R-APL-42), so it becomes a dead letter, which the test then
+     * handles as the operations guide tells an operator: requeue it on the cluster that recorded it and clear the controller's failed batches.
      */
     @Test
     void aReplayAfterALostConfirmationDoesNotUndoALaterChange() throws Exception {
@@ -104,7 +108,9 @@ class SwitchRecoveryIT {
             ObjectNode later = (ObjectNode) green.admin().get(userPath);
             later.put("firstName", "Later");
             green.admin().put(userPath, later);
-            Await.until(TIMEOUT, "BLUE has GREEN's later change", () -> "Later".equals(blue.admin().get(userPath).path("firstName").asText()));
+            // BLUE's apply of the later change settles its own change of the user, which waits for the row (R-APL-42)
+            Await.until(TIMEOUT, "the controller gives up GREEN's later change", () -> !deadLetterIds(green, owner).isEmpty());
+            assertEquals("Applied", blue.admin().get(userPath).path("firstName").asText(), "BLUE does not have the later change yet");
 
             // read before the restart, so that the new queue's sweep, which also waits for the row, is not among them
             String settles = waitingSettles().strip().lines().map(String::strip).collect(Collectors.joining(","));
@@ -121,6 +127,15 @@ class SwitchRecoveryIT {
             assertEquals("Later", green.admin().get(userPath).path("firstName").asText(), "the replay did not undo GREEN's later change");
             assertEquals(String.valueOf(obligations.size()), environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id IN ('"
                     + String.join("','", obligations) + "')").strip(), "GREEN applied each obligation once");
+
+            // the operator, with the cause gone: requeue the dead letter where it was recorded, then clear the controller's failed batches
+            List<String> deadLetters = deadLetterIds(green, owner);
+            var requeued = green.admin().send("POST", OUTBOX + "/requeue?" + deadLetters.stream().map(id -> "id=" + id).collect(Collectors.joining("&")), "");
+            assertEquals(200, requeued.statusCode(), requeued.body());
+            var cleared = proxy.clearFailed("BLUE");
+            assertEquals(200, cleared.statusCode(), cleared.body());
+            Await.until(TIMEOUT, "BLUE has GREEN's later change", () -> "Later".equals(blue.admin().get(userPath).path("firstName").asText()));
+            Await.until(TIMEOUT, "GREEN's requeued change is confirmed", () -> deadLetterIds(green, owner).isEmpty());
         } finally {
             if (lock != null) {
                 releaseInDatabase(environment::queryBlueDatabase, "120.5", lock);
@@ -422,6 +437,12 @@ class SwitchRecoveryIT {
     private static String obligations(String owner) {
         return environment.queryBlueDatabase("SELECT obligation_id FROM switchyard_outbox WHERE source_cluster = 'BLUE' AND owner_key = '" + owner
                 + "' ORDER BY obligation_id").strip();
+    }
+
+    // the IDs of a cluster's dead letters of an entity, such as user:<id>
+    private static List<String> deadLetterIds(KeycloakNode node, String entity) {
+        return node.admin().get(OUTBOX).get("deadLetters").valueStream().filter(entry -> entity.equals(entry.path("entity").asText()))
+                .map(entry -> entry.get("id").asText()).toList();
     }
 
     // the BLUE database sessions that wait for a lock on a dispatch row, one ID per line
