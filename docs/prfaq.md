@@ -180,10 +180,9 @@ The queue remains the fallback when the peer is slow or down.
 <!-- R-DLV-8, D-67 -->
 
 **What happens while the new cluster is built for hours?**
-The controller queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
-Once the new cluster is ready, the controller delivers the queue in order, and a switch waits until it has caught up.
-A full queue only delays changes, which wait in the source cluster's database; plan that database's space for the hours the new cluster takes.
-The files only save memory: a restart of the controller empties the queue, and the clusters send its changes again from their outboxes.
+The source cluster keeps each change in an outbox in its own database until the new cluster has applied it, so plan that database's space for the hours the new cluster takes.
+Once the new cluster is ready, the changes go to it in order, and a switch waits until it has caught up.
+Neither a full queue nor a restart of the controller loses a change; they only delay it.
 <!-- R-PRX-68, D-206 -->
 
 **What could make this fail?**

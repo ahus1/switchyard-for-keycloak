@@ -119,11 +119,18 @@ Next: T-469.
   Outcome: the operations guide gains "Crossing changes" and "Changes on the cluster that is not serving", which replaces the section on a cluster behind its spill; the outbox sizing names releases and the receipts that stay; the alerts and the dashboard name `SwitchyardServingChangeCrossed` and the Crossings row.
   The architecture guide, the threat model, the reference, the code map, the new-item-type recipe (end, update, covers, replaces) and the release notes of 0.6.0 (final endings, parked changes, `L-41` instead of `L-56`) follow; the 0.3.0 notes link to the new section.
 
+- [x] **T-471 Cut the internals from the operations guide.**
+  With the outbox keeping every change until the other cluster applied it, operators no longer need the queue's sizing, the dispatch's internals, the race guard or the cut's mechanics; the guide keeps what operators set and observe, and the architecture guide keeps the internals.
+  Without code changes: one diagram in "How Switchyard works"; the queue's sizing reduced to its defaults and volume, and the outbox sized from the metrics instead; "Failed dispatches and resync" folded into dead letters and a short resync; the race guard's waits moved to the dispatch timeout; the outbox, the runbook, the cutover and the route without internal mechanics.
+  Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass, and no operator-facing step, option, status field or limitation is lost.
+  Prerequisites: T-468.
+  Outcome: the operations guide has one diagram, a short section on the controller's queue, the outbox sized from the metrics, failed dispatches as dead letters plus clearing the controller's list, no race guard section (its waits moved to the dispatch timeout and L-55), and a shorter outbox, runbook, cutover and route; the PRFAQ's long-build answer names the outbox; links in the reference, threat model, architecture guide and release notes follow the moved anchors; `dev/ci.sh lint docs` and CheckIds pass.
+
 - [ ] **T-469 The maintainer accepts the feature.**
   Present the evidence to the maintainer: the end-to-end results of `R-TST-50` to `R-TST-52`, the cost of the apply's join (`T-458`), and the receipts shrinking by releases during a long recording.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-468.
+  Prerequisites: T-471.
 
 - [ ] **T-470 Fold into the capability files.**
   Move every new, restated and withdrawn requirement into its capability file, fold the decisions that shaped one requirement into it, close `L-56` and `L-37`, restate `L-41`, revise `D-37` and `D-366`, supersede `D-55`, `D-381`, `D-226` and the echo of `D-46` and `D-221`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
