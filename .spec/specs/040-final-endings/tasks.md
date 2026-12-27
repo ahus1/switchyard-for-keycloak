@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-469.
+Next: T-470, the fold, which also withdraws what 031 and 040 made obsolete (maintainer request).
 
 ## Phase A: contracts and schema
 
@@ -126,11 +126,12 @@ Next: T-469.
   Prerequisites: T-468.
   Outcome: the operations guide has one diagram, a short section on the controller's queue, the outbox sized from the metrics, failed dispatches as dead letters plus clearing the controller's list, no race guard section (its waits moved to the dispatch timeout and L-55), and a shorter outbox, runbook, cutover and route; the PRFAQ's long-build answer names the outbox; links in the reference, threat model, architecture guide and release notes follow the moved anchors; `dev/ci.sh lint docs` and CheckIds pass.
 
-- [ ] **T-469 The maintainer accepts the feature.**
+- [x] **T-469 The maintainer accepts the feature.**
   Present the evidence to the maintainer: the end-to-end results of `R-TST-50` to `R-TST-52`, the cost of the apply's join (`T-458`), and the receipts shrinking by releases during a long recording.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
   Prerequisites: T-471.
+  Outcome: the maintainer accepted the feature on 2026-12-27, after FinalEndingsIT 16/16, the join at 2.3 ms on PostgreSQL and 2.2 ms on H2, and ReleaseTest and ReleaseIT.
 
 - [ ] **T-470 Fold into the capability files.**
   Move every new, restated and withdrawn requirement into its capability file, fold the decisions that shaped one requirement into it, close `L-56` and `L-37`, restate `L-41`, revise `D-37` and `D-366`, supersede `D-55`, `D-381`, `D-226` and the echo of `D-46` and `D-221`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
