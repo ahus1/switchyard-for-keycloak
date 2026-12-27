@@ -170,7 +170,7 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
 - **R-TST-29** THE Kubernetes rollout test SHALL send a distinct W3C trace ID on each public request, record its timing and connection details, and enable tracing and narrowly scoped access logs through a CI-only overlay.
   THE test SHALL check that a successful request's trace ID appears as a single `traceparent` in both proxy and Keycloak access logs, and retain connection and rollout evidence on failure without weakening the zero-failure check.
   The administrator example SHALL remain free of these CI-only diagnostic settings.
-  Why: a missing application log cannot by itself distinguish a failed connection from incomplete logging; client and socket evidence complement request correlation without requiring a trace collector.
+  Why: a missing application log cannot by itself distinguish a failed connection from incomplete logging; client evidence complements request correlation without requiring a trace collector.
   They SHALL cover controller requests over HTTP/1.1 and HTTP/2 during shutdown, the roles' distinct default shutdown timings and operator overrides.
 
 ### Recoverable recording and replication
