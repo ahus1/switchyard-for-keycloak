@@ -8,56 +8,11 @@ Each entry names the current behaviour, the workaround in Switchyard, the propos
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
 
-## Admin events
-
-- **KF-1** Removing a single user session (`RealmAdminResource.deleteSession`) emits a `USER_SESSION` `DELETE` admin event whose path and representation name only the session ID and the offline flag.
-  - Workaround: read the user ID from the session's stored row before the commit (`R-SPI-21`, `A-20`); with online sessions kept only in memory, the removal names no user and is ordered by the session ID alone (`CA-4`).
-  - Proposal: add the user ID to the event, for example as a detail or in the representation.
-  - Status: open, not filed upstream.
-- **KF-5** Signing a user out (`UserResource.logout`) removes the online sessions with `backchannelLogout` and emits one `ACTION` admin event, with no event per removed session.
-  - Workaround: since 031, the deletion of each session's row seals a `SESSION_LOGOUT` for that session (`R-SML-3`), so the target removes exactly the sessions the sign-out ended; until 031 it was one `USER_LOGOUT` item for the user (`R-SPI-20`, withdrawn).
-  - Proposal: name the removed session IDs in the event, so the target can remove exactly those.
-  - Status: open, not filed upstream.
-
-## User events
-
-- **KF-6** `REVOKE_GRANT` is emitted both for revoking a consent (account console, `UserConsentManager`) and for revoking a token (`TokenRevocationEndpoint`), with different effects.
-  - Workaround: tell them apart by the refresh token ID detail (`R-SPI-26`).
-  - Proposal: a separate event type for token revocation, or a detail that names the kind.
-  - Status: open, not filed upstream.
-- **KF-7** Revoking a consent also removes the client's client sessions from the user's online sessions (`backchannelLogoutUserFromClient`), but only when a consent existed, and the event does not say whether it did.
-  - Workaround: check at the end of the transaction whether an online client session of that client is left, and send the `online` flag (`R-SPI-22`, `R-APL-14`).
-  - Proposal: a detail on the event that online client sessions were removed.
-  - Status: open, not filed upstream.
-- **KF-10** A login made only to get an offline token loses its online session in the code exchange (`FIRST_OFFLINE_ACCESS` in `OAuth2GrantTypeBase`), and the `CODE_TO_TOKEN` event does not say so.
-  - Workaround: send the online session of an offline token event as a `SESSION_LOGOUT` when it no longer exists (`R-SPI-23`, `A-23`).
-  - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
-  - Status: open, not filed upstream.
-- **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per affected session, online or offline, although it detaches only that client and removes a session only when no client is left; the event names the session ID, which both forms share, and not the form.
-  - Workaround: the SPI sends both forms of the session in their current state (`R-SPI-27`), and the target removes the detached client sessions (`R-APL-16`).
-  - Proposal: two details on each of these events, so a listener can tell what changed without reading the session store:
-    - the form of the session, with the existing detail `refresh_token_type` set to `Offline` for an offline session, as the token endpoint already does;
-    - whether Keycloak removed the user session or only detached the client, for example a new detail `user_session_removed` with `true` or `false`.
-  - With both, the SPI would send a `SESSION_LOGOUT` of the right form for a removed session, and a targeted client removal instead of a whole-session `SESSION_SYNC` for a detached client.
-  - Status: open, not filed upstream.
-- **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
-  - Workaround: the SPI captures the error event's session and sends its current state, and the target removes the detached client session (`R-SPI-33`, `R-APL-16`).
-  - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
-  - Status: open, not filed upstream.
-
 ## Model events
 
 - **KF-8** Keycloak publishes model events for group, role, identity provider link and organization membership changes and for user removal, but none for user creation, profile and attribute changes, required actions, credentials and consents.
   - Workaround: the wrapped user provider, its user models and the wrapped federated storage capture every write through them (`D-98`, `D-100`); a precondition rules out writes that bypass them (`D-214`), and a user changed another way is resynced (`R-RSY-1`).
   - Proposal: model events for these changes, so a listener sees every change to a user regardless of the path that made it.
-  - Status: open, not filed upstream.
-- **KF-9** No model event is published when a user session is removed.
-  - Workaround: admin events and the logout user event, plus `KF-1`.
-  - Proposal: a session-removed model event with the session ID, the user ID and the offline flag.
-  - Status: open, not filed upstream.
-- **KF-17** No event is emitted when a user session's state changes, for example to `LOGGING_OUT` when a front-channel or brokered logout starts (`AuthenticationManager.browserLogout`, `backchannelLogout`) or to `LOGGED_OUT_UNCONFIRMED` at the end of a logout with the artifact binding (26.6.4 and 26.8.2); `SamlService` stores the notes that answer the application that started a logout in the same request, also without an event.
-  - Workaround: while draining, the proxy pins the logout to the cluster that started it (`D-182`); a Hibernate listener on the session rows sends the changed session (`R-SML-3`, `D-184`), which needs the sessions in the database; with sessions only in memory, a logout still open after draining fails on the other cluster (`L-34`).
-  - Proposal: a user event or a model event when a user session's state changes, with the session ID, the user ID, and the old and new state, so a listener can send the session with its notes.
   - Status: open, not filed upstream.
 
 ## Providers
@@ -105,3 +60,15 @@ Since Milestone 2e, the wrapped user provider, its user models and the wrapped f
 Since 031, the extension keeps its obligations in an outbox table of its own on every supported version and no longer touches Keycloak's `OUTBOX_ENTRY` (`R-SPI-112`).
 
 - **KF-18** Keycloak 26.7 and later offer their outbox table `OUTBOX_ENTRY` to extensions only through internal classes of the JPA model, `OutboxEntryEntity` and `OutboxStore`.
+
+Since 031, the extension records a session from the rows that Keycloak writes for it, in the same transaction (`R-SPI-1`, `R-SML-3`), and events add no obligations (`D-369`).
+
+- **KF-1** Removing a single user session emits an admin event that names only the session ID and the offline flag, not the user.
+- **KF-5** Signing a user out emits one admin event for the user, with no event per removed session.
+- **KF-6** `REVOKE_GRANT` is emitted both for revoking a consent and for revoking a token.
+- **KF-7** Revoking a consent also removes the client's online client sessions, and the event does not say whether it did.
+- **KF-9** No model event is published when a user session is removed.
+- **KF-10** A login made only to get an offline token loses its online session in the code exchange, and the `CODE_TO_TOKEN` event does not say so.
+- **KF-11** Ending a user's sessions of one application in the account console emits a `LOGOUT` event that names neither the session's form nor whether the session was removed.
+- **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event.
+- **KF-17** No event is emitted when a user session's state changes, for example when a front-channel or brokered logout starts.
