@@ -239,18 +239,6 @@ spec:
             - |
               set -u
               failed=0
-              watch_connections() {
-                while :; do
-                  sockets=$(awk '$4 == "02" && $3 ~ /:20FB$/ { print $2, $3, $6, $7 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)
-                  if [ -n "$sockets" ]; then
-                    printf '%s pending TCP sockets (local remote timer retransmits):\n%s\n' "$(date -u +%FT%T.%3NZ)" "$sockets"
-                  fi
-                  sleep 1
-                done
-              }
-              watch_connections &
-              watcher=$!
-              trap 'kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null' EXIT
               for attempt in $(seq 900); do
                 curl_exit=0
                 trace_id=$(tr -d '-' < /proc/sys/kernel/random/uuid)

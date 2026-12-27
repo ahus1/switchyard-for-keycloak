@@ -117,7 +117,8 @@ public class PublicRoutes {
             public Future<Void> handleProxyResponse(ProxyContext context) {
                 gate.responded(context, context.response().getStatusCode());
                 markResponse(context);
-                return context.sendResponse();
+                Future<Void> relayed = ResponseRelay.send(context);
+                return relayed != null ? relayed : context.sendResponse();
             }
         });
         router.route().handler(ctx -> {

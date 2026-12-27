@@ -98,6 +98,9 @@ Out of scope:
   Such a form comes over HTTP/2 or as chunked HTTP/1.1; the proxy reads what arrives up to `switchyard.token-body-limit`, and past it forwards what it read followed by the rest of the stream, and skips the marker and the hold as for a larger form with a length (`R-PRX-16`).
   Why (`D-274`): HTTP/2 and chunked requests need no length, so refusing them would break clients, and streaming them skipped the hold and left the code marker on the code of a token request; browsers send a length (`A-80`), so a form without one mostly comes from a scripted client.
   Rejected: refusing a form without a length; streaming it unread.
+- **R-PRX-166** WHEN an upstream response has a known length, THE proxy SHALL end the response to the client with its last piece of body, so that over HTTP/2 the last `DATA` frame carries `END_STREAM`, and a response without a body ends with its `HEADERS` frame; a response of unknown length SHALL be relayed as before.
+  Why: vertx-http-proxy ends every body with a separate empty `DATA` frame; curl 7.76 then often closes the connection with a reset, and since the netfilter change that keeps an established entry for 5 minutes after a reset with a mismatched sequence number, a later connection from the same local port reached a removed proxy Pod and hung ([#65](https://github.com/ahus1/switchyard-for-keycloak/issues/65)); Keycloak itself ends a response with its last frame.
+  Rejected: a fixed local port per request in the Kubernetes rollout test, which hides the effect only there; documenting it for operators, who cannot change their clients or kernels; waiting for an upstream fix, tracked in [#68](https://github.com/ahus1/switchyard-for-keycloak/issues/68).
 - **R-PRX-9** (restated, 027) THE proxy SHALL expose no Switchyard endpoint on its public listener; ingestion and control endpoints are on the controller's regular HTTP interface (`C-11`, `R-PRX-142`).
   Before 027, the proxy's own management interface served them.
 - **R-PRX-17** WHEN the peer of a public connection is a trusted proxy, THE proxy SHALL take the client from the received headers of the type that `switchyard.proxy-headers` sets (`R-CFG-15`), `forwarded` or `xforwarded`:
@@ -419,6 +422,7 @@ Those that do are under their requirement.
 | `R-PRX-1`, `R-PRX-17`, `R-PRX-18` | `RoutingTest`, `TrustedProxiesTest`, `ForwardedParserTest` |
 | `R-PRX-61`, `R-PRX-62` | `ForwardedHeadersTest`, `XForwardedIT` |
 | `R-PRX-63`, `A-71` | `ForwardedParserTest`, `XForwardedRoutingTest` |
+| `R-PRX-166` | `ResponseRelayTest` (HTTP/2 frames of a response with a length, without a body, of `HEAD` and of unknown length) |
 | `R-PRX-39`, `R-PRX-40` | `RoutingTest`, `KeycloakPathTest`, `PublicBlockIT` |
 | `R-PRX-47` | `MarkerTest` |
 | `R-PRX-48` | `RoutingTest`, `DeliveryTest` |
@@ -467,3 +471,4 @@ Those that do are under their requirement.
 - [029](../specs/029-node-departure/spec.md) restored the direct-route check for expected members without reports (`R-PRX-110`).
 - [031](../specs/031-recoverable-recording-and-replication/spec.md) committed each routing decision in a cluster's database before publishing it and recovered the route from it after a lost controller state (`R-CAP-30`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-PRX-163`), checked the sources' backlog of obligations at the entry and closing steps with a limit on its size (`R-PRX-153` to `R-PRX-156`, `R-PRX-159`, `R-PRX-162`), and kept capturing both sources through a drain; it restated `R-PRX-12`, `R-PRX-44` to `R-PRX-46`, `R-PRX-111` to `R-PRX-114`, `R-PRX-139` and `R-DLV-12`, withdrawing the direct-route handover, the refusal `QUEUE_NOT_EMPTY` and the resync bodies of a forced cutover, and added `A-98`; `D-377` and `D-384` are folded into `R-PRX-162` and `R-PRX-114`.
 - [040](../specs/040-final-endings/spec.md) restated `R-PRX-156`: an update of the cluster that is not serving counts at the entry only once applied or superseded, not once a queue accepted it, and a parked group counts as neither; at the fold, `R-PRX-12` lost the echo of logouts and `R-PRX-159` the words "as at entry", and the scope names the withdrawn logout rules; it folded no decision into this file.
+- The fix of [#65](https://github.com/ahus1/switchyard-for-keycloak/issues/65), outside a feature, ended a response of known length with its last data frame (`R-PRX-166`).
