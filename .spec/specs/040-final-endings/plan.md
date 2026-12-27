@@ -1,6 +1,6 @@
 # 040 Final endings: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements the [accepted specification](spec.md) within the rules of the [constitution](../../constitution.md).
 The extensions decide what is final from their own outboxes; the controller only stores, orders and delivers, and passes releases through.

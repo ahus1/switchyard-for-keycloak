@@ -26,7 +26,7 @@ When you hit a new one, add it here in the same change.
 
 - **Symptom:** with several nodes per cluster, `GREEN` ends with a different user or session than `BLUE`, rarely and only under concurrency.
 - **Cause:** two nodes commit changes to the same user or session, and their batches reach the proxy in a different order than the commits.
-- **Resolution:** a race guard after commit locks the user's and the sessions' rows, without waiting, before it sends the batch, so batches leave in commit order; a user without a stored row is locked through its federated row ([spike](../spike-multi-node-race.md), `D-37`, `D-38`, `D-99`).
+- **Resolution:** a race guard after commit locks the user's and the sessions' rows, without waiting, before it sends the batch, so batches leave in commit order; a user without a stored row is locked through its federated row ([spike](../spike-multi-node-race.md), `D-38`, `D-99`).
   The apply on the target locks the same rows first and refuses a batch past the time in its `Switchyard-Apply-By` header, so a retried batch cannot overwrite a later one (`D-265`).
   The extended profile's multi-node test repeats the race, and checks that `GREEN` ends with the value that `BLUE` committed last (`D-277`).
 

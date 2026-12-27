@@ -1,6 +1,6 @@
 # 040 Final endings
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 
@@ -165,7 +165,7 @@ Out of scope:
 - **R-DOC-55** (restated) as in 031, without the code `BEHIND_SPILL` and the counter of `R-MET-24`.
 - **R-TST-32** (restated) as in 031, with the refusals of 040 instead of the refusal behind a spill, the echo and the suppression.
 - **R-SPI-76** (restated) as in 031, with a parked group not in flight (`R-SPI-122`), and with an unconfirmed end holding back later sends of what it covers, as its key may be reused (`R-SPI-124`).
-- **R-PRX-156** (restated) as in 031, except that an update obligation of the cluster that is not serving counts only when applied or deliberately superseded, not when accepted by the current target queue, and a parked group counts as neither (`R-APL-41`).
+- **R-PRX-156** (restated, [Routing and cutover](../../capabilities/routing-and-cutover.md)) as in 031, except that an update obligation of the cluster that is not serving counts only when applied or deliberately superseded, not when accepted by the current target queue, and a parked group counts as neither (`R-APL-41`).
 - **R-SPI-83** (restated) as in 031, except that a dead letter of an end holds back later sends of what it covers (`R-SPI-124`), and a dead letter of an update is settled when an apply or a later transaction replaces it (`R-APL-42`, `R-SPI-123`).
 - **R-SPI-103** (restated) as in 031, except that settling retires an obligation, as the change that replaced it carries its state.
 - **R-APL-38** (restated) as in 031, except that the receipt also stores the list of `R-APL-42`, which names only attempt IDs, and is deleted on release (`R-APL-44`), not kept until the epoch ends.

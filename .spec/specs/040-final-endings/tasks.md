@@ -1,6 +1,6 @@
 # 040 Final endings: tasks
 
-Status: approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement the accepted [plan](plan.md) for the [specification](spec.md), one at a time, in this order.
 Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping); prefer unit tests for error paths and keep end-to-end time for the scenarios of `R-TST-50` to `R-TST-52`.
@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete (user decision).
 
 ## Handover
 
-Next: T-470, the fold, which also withdraws what 031 and 040 made obsolete (maintainer request).
+Done: 040 is folded into the capability files and frozen; next is 041, the follow-ups of final endings (roadmap).
 
 ## Phase A: contracts and schema
 
@@ -133,7 +133,8 @@ Next: T-470, the fold, which also withdraws what 031 and 040 made obsolete (main
   Prerequisites: T-471.
   Outcome: the maintainer accepted the feature on 2026-12-27, after FinalEndingsIT 16/16, the join at 2.3 ms on PostgreSQL and 2.2 ms on H2, and ReleaseTest and ReleaseIT.
 
-- [ ] **T-470 Fold into the capability files.**
+- [x] **T-470 Fold into the capability files.**
   Move every new, restated and withdrawn requirement into its capability file, fold the decisions that shaped one requirement into it, close `L-56` and `L-37`, restate `L-41`, revise `D-37` and `D-366`, supersede `D-55`, `D-381`, `D-226` and the echo of `D-46` and `D-221`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
   Prerequisites: T-469 and all other tasks.
+  Outcome: 040's requirements and their decisions are in their capability files; a hunt against the code also withdrew or restated what 031 and 040 had made obsolete there, such as the ingest's `BEHIND_SPILL` and echo answers, the lost-batch counter, the controller's drops and the logout-emptied batch, and superseded `D-37`, `D-301` and `D-304` in the log; `L-43` restated, as 040 already locks a single-use key's stripe and only a stall between the deadline check and that lock remains; the failed-batch list is left for 041.

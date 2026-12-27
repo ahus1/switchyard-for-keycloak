@@ -2,27 +2,27 @@
 
 Status: living; a capability file of the living specs (`D-278`).
 
-This is the current contract of how the Switchyard extension applies a batch that the proxy delivers to the target cluster, and how a resync brings the target level with the source again: the apply endpoint, the apply of each item type, the check of encrypted items, the guard against loops, the check of the recording epoch, the receipts of applied items, the source's endpoint for the controller's outcomes, the administrator's resync and the administrator's calls on the outbox.
-It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [030](../specs/030-event-type-compatibility/spec.md) and [031](../specs/031-recoverable-recording-and-replication/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
+This is the current contract of how the Switchyard extension applies a batch that the proxy delivers to the target cluster, and how a resync brings the target level with the source again: the apply endpoint, the apply of each item type, the check of encrypted items, the guard against loops, the check of the recording epoch, the receipts of applied items, the refusal of crossing updates, the settling of the target's own replaced obligations, the release of receipts, the source's endpoint for the controller's outcomes, the administrator's resync and the administrator's calls on the outbox.
+It collects the requirements `R-APL-*` and `R-RSY-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md), [030](../specs/030-event-type-compatibility/spec.md), [031](../specs/031-recoverable-recording-and-replication/spec.md) and [040](../specs/040-final-endings/spec.md), and the requirements `R-SPI-*` of those specs that concern applying, as they hold now.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-APL-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 Since [027](../specs/027-proxy-high-availability/spec.md), references below to the proxy's queue, delivery, status and resync mean the controller; public proxies route traffic separately.
 
-The code lives in `switchyard-spi`, in the packages `org.keycloak.switchyard.spi.apply` (the apply endpoint `ApplyResource`, `BatchApplier`, the receipts in `ReceiptGate`, the endpoint for the controller's outcomes `OutcomeResource`, and one writer per kind of data), `org.keycloak.switchyard.spi.resync` (the administrator's endpoints `ResyncResource` and `OutboxResource`), `org.keycloak.switchyard.spi.capture` (`Resync`, which reads the current state that an administrator's resync records in the outbox), and `org.keycloak.switchyard.spi.outbox` with `StoreOutboxAdministration` of `org.keycloak.switchyard.spi.store` (the administrator's calls on the outbox) ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-spi`, in the packages `org.keycloak.switchyard.spi.apply` (the apply endpoint `ApplyResource` with the endpoint for releases, `BatchApplier`, the receipts and their lists in `ReceiptGate`, the refusal of crossing updates `CrossingRefusals`, the settling of replaced obligations `Settling`, the endpoint for the controller's outcomes `OutcomeResource`, and one writer per kind of data), `org.keycloak.switchyard.spi.resync` (the administrator's endpoints `ResyncResource` and `OutboxResource`), `org.keycloak.switchyard.spi.capture` (`Resync`, which reads the current state that an administrator's resync records in the outbox), and `org.keycloak.switchyard.spi.outbox` with `StoreOutboxAdministration` of `org.keycloak.switchyard.spi.store` (the administrator's calls on the outbox), and `KeyStripes`, `ReleaseStore` and `Serving` of `org.keycloak.switchyard.spi.store` (the stripes of single-use keys, the releases and the serving cluster) ([code map](../../docs/development/code-map.md)).
 
 ## Goal
 
 The target cluster ends in the state of the source for every user, session, single-use record, revoked token and stored event that a batch carries, however often the batch arrives, without calling a user federation, sending back-channel logouts or sending the batch back (`C-6`, `C-7`).
 A batch that the target cannot apply as a whole changes nothing and names why.
-A batch is applied only within the recording epoch of both clusters and at most once per obligation, and the source retires an obligation only once the controller confirms it.
+A batch is applied only within the recording epoch of both clusters and at most once per obligation, and the source retires an obligation only once the other cluster confirms it or a change that replaces it settles it.
 The source's outbox keeps every change until it is confirmed, and an administrator's resync records the current state of the named users, sessions, revoked tokens and stored events in the outbox again, so both clusters converge without a new copy of the database.
 
 Personas: the [on-call SRE](../personas.md#on-call-sre), who runs a resync or requeues the outbox's dead letters, the [administrator](../personas.md#administrator-new-to-switchyard), who reads a rejected batch's reason in the status, and the [security reviewer](../personas.md#security-reviewer), who checks that the target applies only items sealed with the configured key.
 
 ## Scope
 
-In scope: the extension's apply endpoint and its answers, the apply of each item type, the decryption and check of items before the apply, the guard that keeps an apply from being captured again, the check of the recording epoch, the receipts of applied items and the endpoint for the controller's outcomes, the administrator's resync endpoint and the resync into the outbox; the answer to a model exception and the administrator's calls on the outbox.
+In scope: the extension's apply endpoint and its answers, the apply of each item type, the decryption and check of items before the apply, the guard that keeps an apply from being captured again, the check of the recording epoch, the receipts of applied items and the endpoint for the controller's outcomes, the refusal of crossing updates, the settling of replaced obligations, the lists of attempts in a confirmation and the releases of receipts, the administrator's resync endpoint and the resync into the outbox; the answer to a model exception and the administrator's calls on the outbox.
 
 Out of scope:
 
@@ -36,7 +36,8 @@ Out of scope:
 
 ### The apply endpoint
 
-- **R-APL-1** (restated, 031) WHEN the SPI receives `POST /realms/{realm}/switchyard/apply` with a valid secret, THE SPI SHALL require `R-APL-36` in addition to authentication before applying the batch, apply all items of the batch in order within one transaction, with `MIRROR_INBOUND_APPLY` set on the `KeycloakSession`, and respond `204`.
+- **R-APL-1** (restated, 040) WHEN the SPI receives `POST /realms/{realm}/switchyard/apply` with a valid secret, THE SPI SHALL require `R-APL-36` in addition to authentication before applying the batch, apply all items of the batch in order within one transaction, with `MIRROR_INBOUND_APPLY` set on the `KeycloakSession`, and respond `200` with the lists of `R-APL-42` (`D-389`).
+  (Restated in the 040 fold; the 031 text responded `204`.)
 - **R-APL-36** (031) WHEN receiving a batch on either route, THE target SPI SHALL independently check `recordingEpoch` against its own authorized recording cycle and reject the entire batch without applying any item or confirming success if the epoch is absent, mismatched or no longer active.
   A matching epoch does not replace the clone-ready check.
   Why: the apply admits a protected batch only with the strict wire contract, another source and `Switchyard-Apply-By`, and answers `400` with `invalid_batch` otherwise, and `409` with `epoch_not_active` for a batch outside the local epoch or before its clone-ready marker (`D-370`).
@@ -52,22 +53,70 @@ Out of scope:
   Why: the reason reaches the proxy's status JSON and logs, which name user IDs for a resync but no personal data (`TM-13`).
 - **R-APL-8** WHEN the same batch is applied twice, THE SPI SHALL end in the same state as after one application (`C-6`).
 - **R-APL-32** WHEN applying an item throws a `ModelException` other than a `ModelDuplicateException`, THE apply SHALL answer `409` with the reason, instead of `422`, and roll back the batch.
-  Why: a model exception may be a race that one more attempt fixes; the proxy already retries every status but `204` and `422`, and the outbox relay retries it until its own limit.
+  Why: a model exception may be a race that one more attempt fixes; the controller retries every answer but success, `422` and `409` with the code `CROSSING_CHANGE` (`R-DLV-5`, `R-DLV-34`), and the outbox relay retries it until its own limit.
+  (Why amended in the 040 fold; it named the proxy's `204`.)
   Rejected: `422` for every model exception, which dead-letters a race; `409` for a duplicate as well, which is permanent.
 
 ### Receipts and outcomes
 
-- **R-APL-38** (031) WHEN applying a protected item on any supported Keycloak version, THE target SPI SHALL commit a receipt for its epoch, source, realm and obligation ID in the same transaction as the change.
-  Store only those identifiers in the receipt, never the item or its payload.
+- **R-APL-38** (restated, 040) WHEN applying a protected item on any supported Keycloak version, THE target SPI SHALL commit a receipt for its epoch, source, realm and obligation ID in the same transaction as the change, with the list of `R-APL-42`.
+  Store only those identifiers and the list's attempt IDs in the receipt, never the item or its payload.
   A failed transaction leaves neither change nor receipt.
   A session write that Keycloak defers past the commit keeps Keycloak's semantics, as after a native write: the source sends it as a batch of its own, and if it fails on the target, the receipt stands and Switchyard does not reconcile the cache with the database.
-  After validating the request, acknowledge an already receipted item as applied without repeating its effects, including for concurrent retries on different nodes.
+  After validating the request, acknowledge an already receipted item as applied without repeating its effects, with its stored list, including for concurrent retries on different nodes.
   Apply all remaining items in order and commit their changes and new receipts together, or roll them all back.
   Return one outcome for the delivered batch, never a partial success.
-  Keep receipts across restarts and switches until sleep ends the cycle, then clear them.
+  Keep receipts across restarts and switches until the source releases their obligations (`R-APL-44`) or sleep ends the cycle, then delete them.
+  (The 031 text stored no list and kept every receipt until sleep ended the cycle.)
 - **R-APL-37** (031) WHEN any source node receives a delivery confirmation from the controller, THE SPI SHALL authenticate the call with the shared secret, retire only matching obligations for that source, realm, epoch and delivery attempt, and acknowledge success only after commit.
   A repeated confirmation of completed work succeeds without another change; a stale confirmation cannot retire newer work.
   The public proxy must not expose this endpoint.
+
+### Crossing changes, settling and releases
+
+- **R-APL-40** (040) WHEN applying a batch with an update of an entity that an end of the target covers, while that end's obligation is in the target's outbox and not confirmed, also as a dead letter, THE target SPI SHALL refuse the whole batch with `409` and the code `CROSSING_CHANGE`, naming the refused updates and the ends that refuse them, and change nothing.
+  THE SPI SHALL read the outbox under the same locks of `Guard` as the apply, so the apply waits for a local end in progress or sees it, and SHALL never refuse a batch because of its ends.
+  Why: the update was read on the other cluster before it applied the end, so applying it would bring back what ended; the end reaches the other cluster unhindered and settles the update there (`R-APL-42`, `R-SPI-122`), so nothing is lost and nothing waits in a queue.
+  Why a dead letter refuses: a sign-out that keeps failing stays final on the cluster where it happened, until an administrator sends it again or removes it.
+  Rejected: tombstones written where an end happens and where it is applied, cleared by a watermark (earlier draft): they needed the start time of a session to tell an offline session created again under the same ID, cover times compared across the clocks of the clusters, and slots claimed in each recording transaction with a database clock that never goes back; the unconfirmed end in the outbox already is that tombstone (user decision).
+  Rejected: a sign-out that waits for a crossing update, which refuses the end until the target's own update is confirmed: it holds the target's queue behind the end, and deadlocks while the target is behind its spill (user input).
+  Rejected: answering the update as applied without applying it, as `R-APL-39` did: it loses a user that the other cluster created again under the same ID after it applied the deletion.
+  Why in the apply (`D-388`): refusals, settling and lists live in `BatchApplier` and `ReceiptGate` under `Guard`'s locks; `CrossingRefusals` refuses inside `ReceiptGate`, after the epoch check and the receipt lookup and before any receipt, under `Guard`'s locks, so a copy with a receipt is never refused and a refusal rolls back everything; one join on `SWITCHYARD_OWNER`'s owner key per batch reads the target's own obligations of the batch's entities, as the locks already order the apply against local writers and `SWITCHYARD_OWNER` already indexes obligations by entity.
+  The join of 101 owner keys took a median of 2.3 ms on PostgreSQL and 2.2 ms on H2 with 1,000,000 obligations (T-458).
+  Rejected: a tombstone table of its own (above); a query per item, which multiplies round trips.
+  Revisit: if the join shows in the apply's latency on PostgreSQL with 10 million obligations.
+  Why single-use keys lock a stripe (`D-390`): `KeyStripes` locks one of 256 rows of `SWITCHYARD_KEY_STRIPE`, chosen by the hash of the key in its wire form, with a pessimistic write lock in stripe order; the local writer waits for it in Keycloak's transaction before Keycloak changes its cache, and the apply takes it without waiting and retries through `Guard` as for its other locks; without a lock an apply may miss a `SINGLE_USE_REMOVE` that commits meanwhile (`L-43`), and a stripe table bounds the rows.
+  Rejected: locking the single-use record itself, which Keycloak keeps in a cache, not a table; the epoch guard's stripes, which every recording transaction already contends on.
+  Revisit: if contention on the stripes shows under load.
+- **R-APL-41** (040) WHILE the target is the serving cluster, WHEN applying a batch with an update of an entity for which the target's outbox holds its own obligation of that entity that is not confirmed and not a dead letter, THE target SPI SHALL refuse the batch as `R-APL-40` does.
+  The cluster that is not serving never refuses because of its own updates.
+  Why the drain target wins during a drain: when both clusters change the same user or session at the same moment while draining, each applied the other's state over its own, so they ended with each other's and disagreed until the next change (`L-37`); with the drain target winning, both end with its state, which it serves after the switch, and the drained cluster's change is lost, as a change of the cluster that is not serving is outside a drain (`L-41`), so one rule holds at all times (user decision).
+  Rejected: neither cluster refusing during a drain (earlier draft), which keeps the silent disagreement of `L-37`.
+  A switch's entry waits until each update that the cluster that is not serving committed before the entry is applied or settled, not only accepted by a queue, and a group that this refusal parked counts as neither (`R-PRX-156`), so the entry waits until the serving cluster's change reached the other cluster and settled it there, and a switch whose entry times out is refused.
+  Why the refusal holds during the entry: a parked group sent again once the entry began would overwrite the serving cluster's newer change on both clusters, and the serving cluster's own update would then be refused as listed (`R-APL-43`); an update of the cluster that is not serving that a queue accepted before the entry but delivered only during the drain, when the drain target wins, would replace the newer change of the cluster that served before on both clusters, although both changes came before the drain (review).
+  Rejected: carrying the generation of the decision under which an item was recorded, so the cluster that served keeps refusing crossing updates recorded before the drain, which needs another field in every item for a backlog that is small, as the cluster that is not serving has no traffic (user decision).
+  Why: the other cluster read its change before it applied the serving cluster's newer one, for example while it is behind its spill, so applying it would overwrite the newer state on the serving cluster; as only one cluster refuses, its own updates always go through, so the refusals cannot deadlock, and the rule holds on both routes.
+  Why a dead letter does not refuse: it holds back nothing of its entity (`R-SPI-83`).
+  Rejected: the controller's refusal of a cluster behind its spill (`R-PRX-164`, withdrawn in 040), which covers only the proxy route and the time behind the spill, needs its own retry rule (`R-SPI-120`, withdrawn in 040), and leaves the controller a rule about what an item means; refusing on both clusters, which deadlocks when each holds an unconfirmed change that the other refuses.
+  Why the serving cluster is the stored decision's destination (`D-386`): `Serving` reads the `destination` of the decision that the extension stores, for every kind of decision, the drain's target during a drain and the return cluster after a cancel, as the controller already builds every decision with the cluster traffic goes to, so no new field is needed, and the entry stores no decision (`A-104`).
+  While a decision is copied to the second cluster after its commit at the first, both may consider themselves serving for that short time; their refusals then park updates on both sides, and the parked groups go again within a capture refresh interval once both store the decision (`R-SPI-122`); ends are never refused for that reason.
+  Rejected: a serving flag in the decision, which repeats the destination; asking the controller at apply time, which needs the controller on the direct route.
+  Revisit: if a decision kind appears whose destination is not the cluster traffic goes to.
+- **R-APL-42** (040) WHEN applying an item from the other cluster, THE target SPI SHALL, in the transaction of the apply and under its locks of `Guard`, settle its own obligations that the item replaces and that have no open send, and mark those that it replaces and that have an open send to be settled when their outcome arrives, unless it is a confirmation, or when it turns out unknown, instead of being sent again.
+  THE SPI SHALL list in the item's confirmation the attempts with an open send of its own obligations of updates of the item's entity and of what the item covers, store the list with the item's receipt, and repeat it in every answer to a copy of the item, on both routes.
+  Why: the applied item already overwrote on the target what those obligations would send, so sending them would send the other cluster's state back to it (user input); an attempt with an open send cannot be recalled, so the other cluster refuses it (`R-APL-43`); a confirmation can be lost, and the source then gets the list from the answer to the copy it sends again.
+  The target's own ends are never settled by an apply, so an end wins on both clusters.
+  `Settling` settles in the apply's transaction and makes a parked group of the applied entities due; a reserved group counts as an open send, as its sender may have read its members.
+  Why `200` with a body (`D-389`): the apply answers success with `200` and a body instead of `204`, as the list needs a body, and the source needs it in every answer to a copy.
+  Rejected: a header with the list, which is bounded in size.
+- **R-APL-43** (040) WHEN the confirmation of an item reaches its source with a list of the target's attempts, THE source SPI SHALL store the list under the locks of `Guard` of the item's entity, in the transaction that retires the item, keep it until the other cluster releases their obligations (`R-APL-44`), and refuse every copy of a listed attempt that arrives, as `R-APL-40` does, naming the confirmed item.
+  Why: a listed attempt was read before its cluster applied the item, so it carries the state that the item replaced, and once the confirmation arrived, the refusals of `R-APL-40` and `R-APL-41` no longer stop it; its cluster settles it or sends it again as a new attempt, read after the apply, which goes through (`R-SPI-122`).
+  It also covers a user deleted on one cluster and created again under the same ID on the other: the other cluster's change, read after it applied the deletion, waits for the deletion's confirmation (`R-APL-40`, `R-SPI-122`), and one read before is refused, so the user created again replicates and the deleted one does not come back.
+  Rejected: refusing a listed obligation once, by its ID, which lets a second copy of a stale attempt through after a fresh attempt used up the refusal; a fence on creating a user under the ID of a deleted one, which covers the realm and partial imports but not a federated user whose ID the provider builds from its external ID and that appears without a creation in Keycloak; blocking every change of a deleted user's ID while a tombstone stays, which loses a user created again under the same ID (user decision: no such limitation).
+- **R-APL-44** (040) WHEN the target receives a release from a source, THE target SPI SHALL delete the receipts of the released obligations, with the lists stored with them, and drop the attempts of these obligations from its lists of `R-APL-43`, in bounded passes, and acknowledge the release after commit.
+  `POST /realms/{realm}/switchyard/releases` deletes them in one transaction and answers `204`; the source sends releases as `R-SPI-125` says, and when a copy whose outcome is unknown can no longer apply follows `D-387`.
+  Why: the receipts of 031 grow with every protected item until Switchyard sleeps, about 30 million rows and 7–8 GB on PostgreSQL for a week at 50 items per second (user input).
+  Rejected: a watermark per source, before which the source holds nothing unconfirmed (earlier draft): it needed a recording time in every item, slots that each recording transaction claims so a commit held in the database holds the watermark back, and a database clock that never goes back (user decision); a horizon set by the target, which refuses items older than it, as an item can wait in the controller's spill for as long as a target is unavailable; a watermark from obligation IDs, which are random and give no order.
 
 ### Encrypted items
 
@@ -131,14 +180,7 @@ Out of scope:
   Why: the apply replaces a session's notes with the snapshot's (`D-268`), as the source's notes are the whole state, as `R-SML-3` sends them, and Keycloak sets no note on the target alone.
   Rejected: keeping a note `mirrored_from_peer` as the target's own mark, as no code sets it; the apply marks itself through the session's attribute `MIRROR_INBOUND_APPLY` instead.
 - **R-APL-6** WHEN applying a `SESSION_LOGOUT`, THE SPI SHALL remove the user session with that ID if it exists, and treat an absent session as success.
-- **R-APL-39** (031) WHILE the target's outbox holds its own `SESSION_LOGOUT` of a session that the other cluster has not confirmed yet, THE target SPI SHALL apply a `SESSION_SYNC` of the same session ID and form without re-creating the session, and answer it as applied.
-  Update a session that exists as before; read the outbox in the apply's transaction.
-  The other cluster confirms the logout only after it removed its own copy, so a sync that crossed the logout cannot bring the session back while the entry stays, not even after a restart of the controller or as a dead letter; a sync still queued when the confirmation arrives stays with the controller's echo (`R-PRX-27`, `L-56`).
-  Why: the echo of `R-PRX-27` lives only in the controller's memory, so a restart of the controller, a dead letter or a drain that ended loses it, and a session that a sync crossing the logout re-created stays alive where the user signed out; the outbox entry is durable and stays until the other cluster confirms the logout (`D-381`).
-  The apply reads the outbox after `Guard` locked the session row; the logout's delete takes a pessimistic lock on that row and commits the outbox entry with it, so an apply either waits for the logout or sees both the missing row and the entry, also under MySQL's repeatable read; the query joins through `SWITCHYARD_OWNER`'s primary key, so it reads only the session's few entries.
-  It covers no `USER_LOGOUT` or `GRANT_REVOKE`, which need start times and stay with the tombstones of the roadmap (`L-56`); a new offline session that the other cluster creates under a logged-out ID arrives with its next sync after the confirmation.
-  Rejected: waiting for tombstones, which leaves `L-56` as wide as it is until release 1.0; reading the controller's queue, which the extension does not see.
-  Revisit: with the tombstones, which replace the check.
+- **R-APL-39** (withdrawn, 040) `R-APL-40` refuses the update instead of answering it as applied, for every end and not only a session's sign-out, as long as the end is not confirmed, so the sync still queued when the confirmation arrived is settled by the end's apply (`R-APL-42`) or returned (`R-APL-43`); `D-381` is superseded.
 - **R-APL-12** WHEN applying a `USER_LOGOUT`, THE SPI SHALL remove all online user sessions of that user and leave offline sessions unchanged, as Keycloak does on the source.
   Why: the target never sends back-channel logout requests while applying (`D-23`), as the source cluster already notified the clients, and the clients' back-channel URLs are the same for both clusters.
 - **R-APL-13** WHEN applying a `SESSION_SYNC` or `SESSION_LOGOUT` with the offline flag, THE SPI SHALL apply `R-APL-4` … `R-APL-6` to the offline session with that ID and leave the online session with the same ID unchanged, and vice versa.
@@ -205,7 +247,7 @@ Out of scope:
 - **R-RSY-2** (restated, 031) WHEN the SPI records a resync, THE SPI SHALL take no guard; the send reads and sends its entries under the guard like every recorded change (`R-SPI-32`), and a failure leaves them for retry instead of failing the administrator's request.
   (031 replaced the read and send under the guard with the proxy's outcome; as restated by 003; the 002 text sent it under the user locks of the withdrawn `R-SPI-13`.)
 - **R-RSY-10** (withdrawn, 031) A resync no longer sends while the request runs, so it holds no row locks for the administrator's request (`D-383`).
-- **R-RSY-3** (withdrawn, 031) No batch carries the `resync` flag any more: an administrator's resync is an ordinary recorded change, accepted in any mode (`R-RSY-1`), and the controller asks no cluster to resync parked keys (`R-PRX-164`).
+- **R-RSY-3** (withdrawn, 031) No batch carries the `resync` flag any more: an administrator's resync is an ordinary recorded change, accepted in any mode (`R-RSY-1`), and the controller asks no cluster to resync parked keys (`R-PRX-164`, itself withdrawn in 040: the serving cluster refuses a crossing update and the source parks it, `R-APL-41`, `R-SPI-122`).
   The operations guide tells administrators to resync on the cluster that serves, as a resync on the other one sends its older state (user decision); the manual resync of a lost batch that `D-13` chose gave way to the outbox.
 - **R-RSY-4** (restated, 031) IF a resync request is not authorized, names no users, sessions, revoked tokens or stored events, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without recording anything; WHILE the cluster sleeps, THE SPI SHALL answer `409`.
   (031 recorded nothing instead of building no batch, and added the answer while sleeping; as restated by 005; the 002 text named only users and sessions, and 003 added revoked tokens.)
@@ -221,7 +263,7 @@ Out of scope:
 
 ### The resync of parked keys
 
-The controller parks no keys since 031, as it refuses the snapshots of a cluster behind its spill and the source's outbox keeps them (`R-PRX-164`).
+The controller parks no keys since 031; since 040 the serving cluster refuses a crossing update (`R-APL-41`) and the source's outbox parks it (`R-SPI-122`), where 031 had the controller refuse the snapshots of a cluster behind its spill (`R-PRX-164` and `R-SPI-120`, both withdrawn in 040).
 
 - **R-RSY-7** (withdrawn, 031) The controller parks no keys and asks no cluster to resync them; the source's outbox keeps the refused batch instead (`R-PRX-164`, `R-SPI-120`).
   Its decision `D-227`, the size of the controller's requests, went with it.
@@ -268,6 +310,13 @@ Those that do are under their requirement.
 - **A-45** Keycloak's event store can find a stored event by its realm and time but not by its ID (`EventQuery`, `AdminEventQuery`, verified in 26.6.4 and 26.8.2), so a resync names each event with its time, and the SPI filters the events of that realm and time by ID.
 - **A-48** The ID of a user without import names the same user on both clusters: it has the form `f:<component ID>:<external ID>`, the clone keeps component IDs (`A-15`), and both clusters reach the same user federation backend, for example the same LDAP directory, which the operator keeps so for the migration window.
 
+- **A-103** (040) An apply deadline bounds when a copy can still start to apply, not when it commits, and that is enough: the target checks the deadline after it locked the batch's users and sessions and before its first write, the receipt (`R-DLV-18`, `ReceiptGate`), so after the deadline a copy is either refused, or holds those locks until it commits or rolls back, and every later change of those users and sessions, a later attempt of its obligation included, waits for it and then finds its receipt.
+  A release that deletes the receipts while such a copy commits leaves at most an orphan receipt, which the end of the epoch removes, and no wrong state; a source that retires an item stores its list under the same locks, so a copy cannot pass the check of `R-APL-40` or `R-APL-41` and commit after the list that would refuse it.
+  The deadline set by one clock and checked by another has the clock-skew margin of the retry fence (`R-SPI-90`), which preflight's `CLOCK_DIFFERS` bounds; the direct route sends the deadline too; and the source counts an answer as the target extension's only with the header `Switchyard-Version` and a code it knows, so an intermediate proxy's error is an unknown outcome.
+  Exception: the target locks a single-use key's stripe only after the deadline check (`D-390`), so a group whose batch has only single-use items and an unknown outcome is never released, and its receipts stay until the epoch ends (`D-387`, `L-43`).
+  Why not keep every unknown outcome open until the epoch ends: each restart of the controller or purge of its queue would then keep the receipts and lists of every batch it held, up to the whole spill, until Switchyard sleeps (user decision).
+- **A-104** (040) Both clusters consider themselves the serving cluster only while a decision is copied after its commit, as each serves when its stored decision's `destination` is its own cluster in the current epoch (`D-386`); a refusal in that time parks the update, and the parked groups go again within a capture refresh interval once both clusters store the decision (`R-SPI-122`); ends are never refused for that reason.
+
 ## Verification
 
 | Requirements | Verified by |
@@ -291,9 +340,11 @@ Those that do are under their requirement.
 | `R-APL-32` | `ApplyResourceTest` |
 | `R-APL-33` | `OutboxResourceTest`, `OutboxIT` step 3 |
 | `R-APL-36`, `R-APL-1` | `ApplyResourceTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `DirectRouteIT`, `SwitchRecoveryIT` |
-| `R-APL-38` | `ReceiptGateTest`, `WriterBoundaryIT`, `RecoveryIT`, `SwitchRecoveryIT` |
+| `R-APL-38` | `ReceiptGateTest`, `ReleaseTest`, `WriterBoundaryIT`, `RecoveryIT`, `SwitchRecoveryIT` |
 | `R-APL-37` | `OutcomeResourceTest`, `DispatchStoreTest`, `OutboxIT`, `PublicBlockIT` |
-| `R-APL-39` | `DispatchStoreTest`, `WriterBoundaryIT` |
+| `R-APL-40`, `R-APL-41`, `R-APL-43` | `CrossingRefusalTest` (each reason, dead letters, the serving rule on and off, never an end refused, no receipt on refusal), `CrossingRefusalIT` on PostgreSQL and H2 (the owner join, the single-use stripe), `ServingTest`, `FinalEndingsIT` |
+| `R-APL-42` | `SettleTest` (settled without an open send, marked with one, ends kept, lists stored and repeated for a copy), `ApplyResourceTest`, `WriterBoundaryIT` |
+| `R-APL-44` | `ReleaseTest`, `ReleaseIT` on PostgreSQL, `ReleaseRouteTest` |
 
 ## History
 
@@ -308,5 +359,6 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the resync of parked keys (`R-RSY-7` to `R-RSY-9`) and restated `R-RSY-3`, with `D-227` and `D-228`.
 - [023](../specs/023-review-findings/spec.md) added the cleared user fields, the replaced session notes and the resync's lock time (`R-APL-30`, `R-APL-31`, `R-RSY-10`), with `D-265`, `D-266`, `D-268` and `D-269`.
 - [026](../specs/026-durable-replication/spec.md) answered a model exception with `409` and added the administrator's calls on the outbox and the resync into it (`R-APL-32`, `R-APL-33`, `R-RSY-11`).
-- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the check of the recording epoch, the receipts, the endpoint for the controller's outcomes and the apply of a sync after an unconfirmed logout (`R-APL-36` to `R-APL-39`), restated `R-APL-1` and `R-APL-33` for the epoch, the outbox's groups and the fields the list really reports and `R-RSY-1`, `R-RSY-2` and `R-RSY-4` to record the administrator's resync in the outbox, and withdrew the resync batch's flag, the resync of parked keys and the resync into the outbox for the controller (`R-RSY-3`, `R-RSY-7` to `R-RSY-11`); it folded in `D-370`, `D-381` and `D-383`; the fold also restated `R-SPI-5` for the capture of session rows.
+- [031](../specs/031-recoverable-recording-and-replication/spec.md) added the check of the recording epoch, the receipts, the endpoint for the controller's outcomes and the apply of a sync after an unconfirmed logout (`R-APL-36` to `R-APL-39`), restated `R-APL-1` and `R-APL-33` for the epoch, the outbox's groups and the fields the list really reports and `R-RSY-1`, `R-RSY-2` and `R-RSY-4` to record the administrator's resync in the outbox, and withdrew the resync batch's flag, the resync of parked keys and the resync into the outbox for the controller (`R-RSY-3`, `R-RSY-7` to `R-RSY-11`); it folded in `D-370`, `D-381` and `D-383`; 040 withdrew `R-APL-39`; the fold also restated `R-SPI-5` for the capture of session rows.
 - [030](../specs/030-event-type-compatibility/spec.md) added the apply of stored events with either shape of Keycloak's `EventType` (`R-APL-34`, `R-APL-35`) and noted the review of `A-43`; `D-332` stays in the decision log, as it shapes the capture too.
+- [040](../specs/040-final-endings/spec.md) added the refusal of crossing updates by an unconfirmed end and by the serving cluster, the settling of replaced obligations with the lists of open attempts, and the releases of receipts (`R-APL-40` to `R-APL-44`), restated `R-APL-38` and, in its fold, `R-APL-1` for the answer `200`, amended the Why of `R-APL-32`, and withdrew `R-APL-39`, superseding `D-381`; it folded `D-386` into `R-APL-41`, `D-388` and `D-390` into `R-APL-40` and `D-389` into `R-APL-42`; `D-387` stays in the decision log, as it spans the capture and the apply.
