@@ -17,7 +17,7 @@ Every locally built image gets a unique tag per build through `SwitchyardEnviron
 Containers in one environment reuse their image-build future; independent builds share Docker's layer cache, never a mutable image tag.
 Every other class and its methods stay sequential; do not opt a shared-environment test into concurrency, because its mode, clocks and containers are shared.
 The test nodes refresh their capture reports every second; the developer sandbox retains its 10-second interval.
-After resetting a test node's clock or unpausing the controller, use `ProxyNode.awaitClockAgreement()` before continuing: it waits for fresh node reports and a preflight without `CLOCK_DIFFERS`, rather than sleeping or restarting a node.
+After resetting a test node's clock or unpausing the controller, use `ControllerNode.awaitClockAgreement()` before continuing: it waits for fresh node reports and a preflight without `CLOCK_DIFFERS`, rather than sleeping or restarting a node.
 So each test:
 
 - creates its own users and sessions, and does not rely on what another test created;
@@ -78,7 +78,8 @@ Keep real HTTP timeout, worker shutdown and file-operation checks where those me
 
 Tests that need an environment of their own or many repeated runs, such as several nodes per cluster or the `stateless` feature, run only with `./mvnw -B verify -Pextended`.
 A new one goes into the profile's includes and the default build's excludes in `switchyard-e2e/pom.xml`.
-They run where a feature's plan says, at the end of each feature's implementation, and weekly in CI.
+They run where a feature's plan says, at the end of each feature's implementation, weekly and nightly in CI, and in the CI of a pull request that changes `switchyard-e2e/` or `switchyard-e2e-providers/` or has the label `full-ci` (`R-CI-53`).
+A change to the extension or the controller alone does not run them in a pull request: run them on your machine before you merge it.
 
 ## Dashboard queries and alert rules
 
