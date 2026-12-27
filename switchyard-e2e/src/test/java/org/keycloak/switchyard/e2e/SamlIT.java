@@ -49,33 +49,33 @@ class SamlIT {
 
     @Test
     void aSingleLogoutOpenAsTheRollbackStartsCompletesOnTheClusterThatRunsIt() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         try {
             OpenLogout logout = startLogoutOnGreen();
 
-            proxy.cutover("BLUE", Duration.ofMinutes(10));
-            assertEquals("DRAINING_TO_BLUE", proxy.status().get("mode").asText());
+            controller.cutover("BLUE", Duration.ofMinutes(10));
+            assertEquals("DRAINING_TO_BLUE", controller.status().get("mode").asText());
             HttpResponse<String> toA = logout.browser().samlPost("SAMLResponse", logoutResponse(CLIENT_B, id(logout.requestToB())));
             String locationA = toA.headers().firstValue("Location").orElse("");
             assertEquals(302, toA.statusCode(), "GREEN, which alone knows the logout's progress, answers: " + toA.body());
             assertTrue(locationA.startsWith("https://saml-a.example/logout?SAMLResponse="), "GREEN answers client a: " + locationA);
 
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             awaitDelivered();
             assertSessionGone(logout);
         } finally {
-            backToBlue(proxy);
+            backToBlue(controller);
         }
     }
 
     /** R-SML-3: the user session's logout state and notes reach BLUE, so BLUE continues the logout that GREEN started. */
     @Test
     void aSingleLogoutStillOpenAfterTheRollbackCompletesOnTheOtherCluster() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         try {
             OpenLogout logout = startLogoutOnGreen();
 
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             HttpResponse<String> toB = logout.browser().samlPost("SAMLResponse", logoutResponse(CLIENT_B, id(logout.requestToB())));
             String locationB = toB.headers().firstValue("Location").orElse("");
             assertEquals(302, toB.statusCode(), "BLUE continues the logout: " + toB.body());
@@ -92,7 +92,7 @@ class SamlIT {
             awaitDelivered();
             assertSessionGone(logout);
         } finally {
-            backToBlue(proxy);
+            backToBlue(controller);
         }
     }
 
@@ -105,6 +105,7 @@ class SamlIT {
      */
     private static OpenLogout startLogoutOnGreen() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         String sid = Browser.claims(browser.login(user.username(), user.password(), environment.secrets().clientSecret())
@@ -113,7 +114,7 @@ class SamlIT {
         assertTrue(sessionIndex(browser.samlIdpInitiated("saml-b")).startsWith(sid + "::"), "the SAML session of client b on BLUE");
         awaitDelivered();
 
-        proxy.cutover("GREEN");
+        controller.cutover("GREEN");
         assertTrue(sessionIndex(browser.samlIdpInitiated("saml-a")).startsWith(sid + "::"), "GREEN continues the SAML session without a login");
         awaitDelivered();
         assertTrue(clients(environment.greenNode(), user.id(), sid).containsAll(List.of(CLIENT_A, CLIENT_B)),
@@ -133,9 +134,9 @@ class SamlIT {
         assertNull(session(environment.blueNode(), logout.user().id(), logout.sid()), "the session is gone on BLUE");
     }
 
-    private static void backToBlue(ProxyNode proxy) {
-        if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-            proxy.cutover("BLUE");
+    private static void backToBlue(ControllerNode controller) {
+        if (!"BLUE".equals(controller.status().get("mode").asText())) {
+            controller.cutover("BLUE");
         }
     }
 

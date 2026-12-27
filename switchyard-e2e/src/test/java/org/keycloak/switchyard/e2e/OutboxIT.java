@@ -69,7 +69,7 @@ class OutboxIT {
 
         String greenSid;
         String blueSid;
-        environment.proxy().pause();
+        environment.controller().pause();
         try {
             greenSid = sid(new Browser(environment.publicUrl(), greenNode.baseUrl()).login(onGreen.username(), onGreen.password(), clientSecret));
             blueSid = sid(new Browser(environment.publicUrl(), blueNode.baseUrl()).login(onBlue.username(), onBlue.password(), clientSecret));
@@ -77,8 +77,8 @@ class OutboxIT {
             assertTrue(entities(greenNode.admin().get(OUTBOX).get("pending")).contains("session:" + greenSid), "the login's session waits on GREEN");
             assertTrue(entities(blueNode.admin().get(OUTBOX).get("pending")).contains("session:" + blueSid), "the login's session waits on BLUE");
         } finally {
-            environment.proxy().unpause();
-            environment.proxy().awaitClockAgreement();
+            environment.controller().unpause();
+            environment.controller().awaitClockAgreement();
         }
 
         awaitNoEntries(greenNode, "session:" + greenSid);
@@ -117,7 +117,7 @@ class OutboxIT {
 
         List<String> sids = new ArrayList<>();
         List<String> refreshTokens = new ArrayList<>();
-        environment.proxy().pause();
+        environment.controller().pause();
         try {
             for (TestUser user : users) {
                 JsonNode tokens = new Browser(environment.publicUrl(), greenNode.baseUrl()).login(user.username(), user.password(), clientSecret);
@@ -130,8 +130,8 @@ class OutboxIT {
                         + " AND owner_key = 'session:" + sid + "'");
             }
         } finally {
-            environment.proxy().unpause();
-            environment.proxy().awaitClockAgreement();
+            environment.controller().unpause();
+            environment.controller().awaitClockAgreement();
         }
 
         // the relay cannot read a group with a damaged entry, so the whole group becomes a dead letter (R-SPI-113)
@@ -143,7 +143,7 @@ class OutboxIT {
         });
         int deadLetters = deadLetters(greenNode).size();
         Await.until(TIMEOUT, "the dead letters in the proxy's status",
-                () -> environment.proxy().status().get("targets").get("GREEN").get("capture").path("outbox").path("deadLetters").asLong() == deadLetters);
+                () -> environment.controller().status().get("targets").get("GREEN").get("capture").path("outbox").path("deadLetters").asLong() == deadLetters);
 
         new Browser(environment.publicUrl(), greenNode.baseUrl()).refresh(refreshTokens.get(0), clientSecret);
         Await.until(TIMEOUT, "a later change of a dead-lettered session on BLUE", () -> session(blueNode, users.get(0).id(), sids.get(0)) != null);
@@ -165,7 +165,7 @@ class OutboxIT {
         assertTrue(removed.body().contains("\"removed\":" + removing.size()), removed.body());
         assertEquals(List.of(sessions.get(0)), entities(deadLetters(greenNode)).stream().distinct().toList(), "the first session's dead letters stay");
 
-        environment.proxy().capture("SLEEPING");
+        environment.controller().capture("SLEEPING");
         awaitCapture("SLEEPING");
         awaitOutboxEmpty(greenNode);
         // R-SPI-85: sleeping ends the cycle, whose entries, dead letters included, the extension removes
@@ -271,7 +271,7 @@ class OutboxIT {
 
     private static void awaitCapture(String state) {
         Await.until(TIMEOUT, "both clusters " + state, () -> {
-            JsonNode targets = environment.proxy().status().get("targets");
+            JsonNode targets = environment.controller().status().get("targets");
             return state.equals(targets.get("BLUE").get("capture").path("state").asText())
                     && state.equals(targets.get("GREEN").get("capture").path("state").asText());
         });

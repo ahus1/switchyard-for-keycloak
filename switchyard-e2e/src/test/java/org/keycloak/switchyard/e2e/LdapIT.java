@@ -48,7 +48,7 @@ class LdapIT {
      */
     @Test
     void userWithoutImportKeepsItsLocalDataAcrossASwitchAndARollback() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         String username = SwitchyardEnvironment.LDAP_WITHOUT_IMPORT_USERS.getFirst();
@@ -72,7 +72,7 @@ class LdapIT {
         String newPassword = "Changed-" + UUID.randomUUID();
         String sid;
         try {
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             JsonNode onGreen = browser().kcAction("UPDATE_PASSWORD").otpCode(Browser.unusedTotp(secret, usedPeriods)).newPassword(newPassword)
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
@@ -81,7 +81,7 @@ class LdapIT {
                 assertTrue(credentialIds(node, userId, "password").isEmpty(), "the new password is in the directory, not in federated storage of " + node.name());
             }
 
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             assertThrows(IllegalStateException.class, () -> browser().login(username, password, clientSecret), "the old password on BLUE");
             JsonNode onBlue = browser().otpCode(Browser.unusedTotp(secret, usedPeriods)).login(username, newPassword, clientSecret);
             sid = Browser.claims(onBlue.get("refresh_token").asText()).get("sid").asText();
@@ -105,12 +105,12 @@ class LdapIT {
      */
     @Test
     void firstLoginImportsTheUserBeforeItsSessionOnBothVersions() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         firstLogin(blue, green, SwitchyardEnvironment.LDAP_WITH_IMPORT_USERS.get(0));
         try {
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             firstLogin(green, blue, SwitchyardEnvironment.LDAP_WITH_IMPORT_USERS.get(1));
         } finally {
             restoreBlue();
@@ -175,11 +175,11 @@ class LdapIT {
     }
 
     private static void restoreBlue() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         awaitDelivered();
-        String mode = proxy.status().get("mode").asText();
+        String mode = controller.status().get("mode").asText();
         if (!mode.equals("BLUE")) {
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 }

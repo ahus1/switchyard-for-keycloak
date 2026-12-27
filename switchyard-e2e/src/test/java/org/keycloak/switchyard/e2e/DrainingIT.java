@@ -49,9 +49,10 @@ class DrainingIT {
     @Test
     void flowStartedOnBlueBeforeTheSwitchCompletesOnBlue() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
-        assertEquals("BLUE", proxy.status().get("mode").asText());
+        assertEquals("BLUE", controller.status().get("mode").asText());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         browser.openLoginForm();
         assertTrue(browser.cookie(AUTH_SESSION_ID).endsWith("~sy-blue"), "the flow cookie names BLUE: " + browser.cookie(AUTH_SESSION_ID));
@@ -59,10 +60,10 @@ class DrainingIT {
         stale.openLoginForm();
 
         awaitDelivered();
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         try {
-            proxy.awaitMode("DRAINING_TO_GREEN");
-            HttpResponse<String> drainingMode = proxy.requestCutover("DRAINING_TO_GREEN");
+            controller.awaitMode("DRAINING_TO_GREEN");
+            HttpResponse<String> drainingMode = controller.requestCutover("DRAINING_TO_GREEN");
             assertEquals(400, drainingMode.statusCode(), drainingMode.body());
             assertTrue(drainingMode.body().contains("request GREEN instead"), drainingMode.body());
 
@@ -85,7 +86,7 @@ class DrainingIT {
             assertTrue(stale.cookie(AUTH_SESSION_ID).endsWith("~sy-green"), "a new flow reaches GREEN: " + stale.cookie(AUTH_SESSION_ID));
         } finally {
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -93,6 +94,7 @@ class DrainingIT {
     @Test
     void aDrainClosesAndSwitchesWithoutAFurtherRequest() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
         Browser during = new Browser(proxy.publicUrl(), proxy.publicUrl());
@@ -102,36 +104,37 @@ class DrainingIT {
         awaitDelivered();
 
         try {
-            proxy.cutover("GREEN", Duration.ofSeconds(5));
-            assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText());
+            controller.cutover("GREEN", Duration.ofSeconds(5));
+            assertEquals("DRAINING_TO_GREEN", controller.status().get("mode").asText());
             String code = Browser.codeOf(during.submitLoginForm(user.username(), user.password()));
             assertTrue(code.endsWith("~sy-blue"), "BLUE completes the login that it started: " + code);
             JsonNode tokens = new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret);
             String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
 
-            proxy.awaitMode("GREEN");
+            controller.awaitMode("GREEN");
             awaitDelivered();
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the session on GREEN");
-            assertTrue(timelineKinds(proxy).contains("CLOSING"), "the timeline shows the closing step");
-            assertTrue(proxy.status().path("cutover").isMissingNode(), "no switch in progress");
+            assertTrue(timelineKinds(controller).contains("CLOSING"), "the timeline shows the closing step");
+            assertTrue(controller.status().path("cutover").isMissingNode(), "no switch in progress");
 
             late.openLoginForm();
             assertTrue(late.cookie(AUTH_SESSION_ID).endsWith("~sy-green"), "the login that was open restarts on GREEN: " + late.cookie(AUTH_SESSION_ID));
         } finally {
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
     @Test
     void aRequestInFlightToBlueDelaysTheSwitch() throws Exception {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         browser.openLoginForm();
         awaitDelivered();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         boolean paused = false;
         try {
             String code = Browser.codeOf(browser.submitLoginForm(user.username(), user.password()));
@@ -139,18 +142,18 @@ class DrainingIT {
             paused = true;
             CompletableFuture<JsonNode> redeemed = CompletableFuture.supplyAsync(
                     () -> new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret));
-            Await.until(Duration.ofSeconds(30), "the request in flight to BLUE", () -> proxy.status().path("cutover").path("requestsInFlight").asLong() >= 1);
+            Await.until(Duration.ofSeconds(30), "the request in flight to BLUE", () -> controller.status().path("cutover").path("requestsInFlight").asLong() >= 1);
 
-            proxy.cutover("GREEN", Duration.ZERO);
-            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
-            JsonNode closing = proxy.status();
+            controller.cutover("GREEN", Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
+            JsonNode closing = controller.status();
             assertEquals("DRAINING_TO_GREEN", closing.get("mode").asText(), "the switch waits for the request in flight");
             assertTrue(closing.get("cutover").get("codes").toString().contains("REQUESTS_IN_FLIGHT"), closing.get("cutover").toString());
 
             environment.blueNode().unpause();
             paused = false;
             String sid = Browser.claims(redeemed.get(20, TimeUnit.SECONDS).get("refresh_token").asText()).get("sid").asText();
-            proxy.awaitMode("GREEN");
+            controller.awaitMode("GREEN");
             awaitDelivered();
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the held request's session reached GREEN before the switch");
         } finally {
@@ -158,7 +161,7 @@ class DrainingIT {
                 environment.blueNode().unpause();
             }
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -166,13 +169,14 @@ class DrainingIT {
     @Test
     void aHeldApplyOfALateBatchDelaysTheSwitch() throws Exception {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         browser.openLoginForm();
         awaitDelivered();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         CompletableFuture<String> lock = null;
         try {
             lock = holdInDatabase(environment::queryGreenDatabase,
@@ -182,25 +186,25 @@ class DrainingIT {
             String sid = Browser.claims(new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret)
                     .get("refresh_token").asText()).get("sid").asText();
 
-            proxy.cutover("GREEN", Duration.ZERO);
-            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
+            controller.cutover("GREEN", Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
             long until = System.nanoTime() + Duration.ofSeconds(3).toNanos();
             while (System.nanoTime() < until) {
-                assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the held apply");
+                assertEquals("DRAINING_TO_GREEN", controller.status().get("mode").asText(), "the switch waits for the held apply");
                 Thread.sleep(100);
             }
             assertNull(session(environment.greenNode(), user.id(), sid), "the held apply has not reached GREEN yet");
 
             releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             lock = null;
-            proxy.awaitMode("GREEN");
+            controller.awaitMode("GREEN");
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the late batch applied on GREEN before the switch");
         } finally {
             if (lock != null) {
                 releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             }
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -208,6 +212,7 @@ class DrainingIT {
     @Test
     void aRequestUnderASteadyLoadEntersTheDrainWithoutARefusal() throws Exception {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
         AtomicBoolean running = new AtomicBoolean(true);
@@ -230,17 +235,17 @@ class DrainingIT {
         load.start();
         try {
             Await.until(Duration.ofSeconds(30), "the steady load of logins", () -> logins.get() >= 3);
-            assertEquals("BLUE", proxy.status().get("mode").asText());
-            proxy.cutover("GREEN", Duration.ZERO);
-            proxy.awaitMode("GREEN");
-            assertFalse(timelineKinds(proxy).contains("REFUSED"), "the entry step refused nothing: " + timelineKinds(proxy));
+            assertEquals("BLUE", controller.status().get("mode").asText());
+            controller.cutover("GREEN", Duration.ZERO);
+            controller.awaitMode("GREEN");
+            assertFalse(timelineKinds(controller).contains("REFUSED"), "the entry step refused nothing: " + timelineKinds(controller));
         } finally {
             running.set(false);
             load.interrupt();
             load.join(Duration.ofSeconds(30).toMillis());
             awaitDelivered();
-            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-                proxy.cutover("BLUE");
+            if (!"BLUE".equals(controller.status().get("mode").asText())) {
+                controller.cutover("BLUE");
             }
         }
     }
@@ -249,34 +254,34 @@ class DrainingIT {
     // keeps the closing step waiting (R-PRX-159, R-PRX-45) until an administrator requeues it by the entries that the failed batch names (R-LOG-13)
     @Test
     void aBatchThatKeepsFailingHoldsTheClosingStepUntilItsDeadLetterIsRequeued() throws Exception {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
-        long failedBefore = proxy.status().get("targets").get("GREEN").get("failed").asLong();
+        long failedBefore = controller.status().get("targets").get("GREEN").get("failed").asLong();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.5");
         try {
             environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Retried"));
-            Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> proxy.status().get("targets").get("GREEN").get("pending").asLong()
-                    + proxy.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
+            Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> controller.status().get("targets").get("GREEN").get("pending").asLong()
+                    + controller.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
 
-            proxy.cutover("GREEN", Duration.ZERO);
-            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
+            controller.cutover("GREEN", Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
 
             Await.until(Duration.ofSeconds(20), "the controller gives up on the batch",
-                    () -> proxy.status().get("targets").get("GREEN").get("failed").asLong() > failedBefore);
-            JsonNode green = proxy.status().get("targets").get("GREEN");
+                    () -> controller.status().get("targets").get("GREEN").get("failed").asLong() > failedBefore);
+            JsonNode green = controller.status().get("targets").get("GREEN");
             JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
             assertFalse(dropped.has("resync"), dropped.toString());
             List<String> named = dropped.get("entries").valueStream().map(JsonNode::asText).toList();
             assertFalse(named.isEmpty(), dropped.toString());
-            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())
+            assertTrue(controller.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())
                     && line.contains("outbox of BLUE, entries " + named.getFirst())), "the ERROR line with the source's outbox entries");
-            assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the failed change still holds the closing step");
-            assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the change");
+            assertEquals("CLOSING", controller.status().path("cutover").path("step").asText(), "the failed change still holds the closing step");
+            assertEquals("DRAINING_TO_GREEN", controller.status().get("mode").asText(), "the switch waits for the change");
 
             String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
             Await.until(Duration.ofSeconds(20), "the dead letter on BLUE", () -> environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
@@ -285,19 +290,19 @@ class DrainingIT {
                     .filter(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())).map(entry -> entry.get("id").asText()).toList();
             assertTrue(deadLetters.containsAll(named), "the failed batch names the dead letters: " + named + " in " + deadLetters);
             List<String> ids = named.stream().map(id -> "id=" + id).toList();
-            assertEquals("CLOSING", proxy.status().path("cutover").path("step").asText(), "the dead letter holds the closing step");
+            assertEquals("CLOSING", controller.status().path("cutover").path("step").asText(), "the dead letter holds the closing step");
 
             releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             HttpResponse<String> requeued = environment.blueNode().admin().send("POST", outbox + "/requeue?" + String.join("&", ids), "");
             assertEquals(200, requeued.statusCode(), requeued.body());
-            proxy.awaitMode("GREEN");
+            controller.awaitMode("GREEN");
             assertEquals("Retried", environment.greenNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).get("firstName").asText(),
                     "the requeued change");
         } finally {
             releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             awaitDelivered();
-            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-                proxy.cutover("BLUE");
+            if (!"BLUE".equals(controller.status().get("mode").asText())) {
+                controller.cutover("BLUE");
             }
         }
     }
@@ -306,30 +311,30 @@ class DrainingIT {
     // (R-PRX-46, R-LOG-14, L-32); the operator can remove exactly those entries from the source's outbox (R-APL-33)
     @Test
     void aForcedCutoverSwitchesWithABatchPendingAndNamesItsOutboxEntries() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
-        proxy.cutover("GREEN");
+        controller.cutover("GREEN");
         // The drain begins before the batch is queued, as the entry step would wait for that batch.
-        proxy.cutover("BLUE", Duration.ofMinutes(10));
+        controller.cutover("BLUE", Duration.ofMinutes(10));
         CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "12");
         try {
             environment.greenNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Forced"));
-            Await.until(Duration.ofSeconds(10), "the batch queued for BLUE", () -> proxy.status().get("targets").get("BLUE").get("pending").asLong()
-                    + proxy.status().get("targets").get("BLUE").get("inFlight").asLong() > 0);
+            Await.until(Duration.ofSeconds(10), "the batch queued for BLUE", () -> controller.status().get("targets").get("BLUE").get("pending").asLong()
+                    + controller.status().get("targets").get("BLUE").get("inFlight").asLong() > 0);
 
-            HttpResponse<String> forced = proxy.requestForcedCutover("BLUE");
+            HttpResponse<String> forced = controller.requestForcedCutover("BLUE");
             assertEquals(200, forced.statusCode(), forced.body());
-            proxy.awaitMode("BLUE");
-            JsonNode status = proxy.status();
+            controller.awaitMode("BLUE");
+            JsonNode status = controller.status();
             assertTrue(status.get("forcedCutover").get("pendingBatches").asLong() >= 1, status.get("forcedCutover").toString());
             JsonNode pending = status.get("forcedCutover").get("pending").get(0);
             assertEquals("GREEN", pending.get("source").asText(), pending.toString());
             assertTrue(pending.get("users").toString().contains(user.id()), pending.toString());
             List<String> entries = pending.get("entries").valueStream().map(JsonNode::asText).toList();
             assertFalse(entries.isEmpty(), pending.toString());
-            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Forced cutover by") && line.contains(user.id())
+            assertTrue(controller.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Forced cutover by") && line.contains(user.id())
                     && line.contains(entries.getFirst())), "the ERROR line with the users and the outbox entries");
 
             // the entries were handed to the controller, which still holds their batch; removing them keeps the outbox from sending them again
@@ -357,15 +362,15 @@ class DrainingIT {
         } finally {
             releaseInDatabase(environment::queryBlueDatabase, "12", lock);
             awaitDelivered();
-            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-                proxy.cutover("BLUE");
+            if (!"BLUE".equals(controller.status().get("mode").asText())) {
+                controller.cutover("BLUE");
             }
         }
     }
 
-    private static java.util.List<String> timelineKinds(ProxyNode proxy) {
+    private static java.util.List<String> timelineKinds(ControllerNode controller) {
         java.util.List<String> kinds = new java.util.ArrayList<>();
-        proxy.status().get("timeline").get("entries").forEach(entry -> kinds.add(entry.get("kind").asText()));
+        controller.status().get("timeline").get("entries").forEach(entry -> kinds.add(entry.get("kind").asText()));
         return kinds;
     }
 
@@ -373,6 +378,7 @@ class DrainingIT {
     @Test
     void aLogoutConfirmationShownByBlueIsConfirmedThereWhileDraining() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         String sid = Browser.claims(browser.login(user.username(), user.password(), environment.secrets().clientSecret())
@@ -381,14 +387,14 @@ class DrainingIT {
         assertTrue(browser.cookie(AUTH_SESSION_ID).endsWith("~sy-blue"), "the logout's cookie names BLUE: " + browser.cookie(AUTH_SESSION_ID));
         awaitDelivered();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         try {
             HttpResponse<String> confirmed = browser.confirmLogout(confirmation);
             assertTrue(confirmed.statusCode() == 200 || confirmed.statusCode() == 302, "BLUE completes the logout: " + confirmed.statusCode() + ": " + confirmed.body());
             assertNull(session(environment.blueNode(), user.id(), sid), "the session is gone on BLUE");
         } finally {
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
         assertNull(session(environment.greenNode(), user.id(), sid), "the session is gone on GREEN");
     }

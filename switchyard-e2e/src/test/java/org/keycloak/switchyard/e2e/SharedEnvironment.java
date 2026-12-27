@@ -164,7 +164,7 @@ final class SharedEnvironment {
 
     /** All batches the proxy accepted for a target so far, whatever their state. */
     static long accepted(String target) {
-        JsonNode stats = environment.proxy().status().get("targets").get(target);
+        JsonNode stats = environment.controller().status().get("targets").get(target);
         return stats.get("pending").asLong() + stats.get("inFlight").asLong() + stats.get("delivered").asLong() + stats.get("failed").asLong();
     }
 
@@ -182,7 +182,7 @@ final class SharedEnvironment {
      */
     static void awaitDelivered(SwitchyardEnvironment environment) {
         Await.until(TIMEOUT, "no pending or in-flight batches and no pending outbox entries", () -> {
-            JsonNode targets = environment.proxy().status().get("targets");
+            JsonNode targets = environment.controller().status().get("targets");
             for (String target : new String[] {"BLUE", "GREEN"}) {
                 JsonNode stats = targets.get(target);
                 if (!stats.get("ready").asBoolean() || stats.get("pending").asLong() != 0 || stats.get("inFlight").asLong() != 0) {

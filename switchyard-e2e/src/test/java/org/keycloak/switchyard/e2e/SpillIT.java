@@ -80,7 +80,7 @@ class SpillIT {
     void anUnreadableSpillStopsOnlyItsQueueUntilARestartAfterWhichTheSourcesSendTheirChangesAgain() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
-        ProxyNode faulted = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser signingIn = createUser(blue);
         TestUser deleted = createUser(blue);
@@ -88,42 +88,42 @@ class SpillIT {
 
         // 1. GREEN's queue spills while the relay is cut
         environment.relayToGreen(false);
-        Await.until(TIMEOUT, "the proxy counts GREEN as not ready", () -> !green(faulted).get("ready").asBoolean());
+        Await.until(TIMEOUT, "the proxy counts GREEN as not ready", () -> !green(controller).get("ready").asBoolean());
         List<String> spilledSids = new ArrayList<>();
-        while (!spill(faulted).get("spilling").asBoolean()) {
-            assertTrue(spilledSids.size() < MAX_SIGN_INS, "GREEN's queue spills after " + MAX_SIGN_INS + " sign-ins: " + spill(faulted));
+        while (!spill(controller).get("spilling").asBoolean()) {
+            assertTrue(spilledSids.size() < MAX_SIGN_INS, "GREEN's queue spills after " + MAX_SIGN_INS + " sign-ins: " + spill(controller));
             spilledSids.add(sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(signingIn.username(), signingIn.password(), clientSecret)));
         }
         String incarnations = outstandingIncarnations();
 
         // 2. the spill becomes unreadable, and GREEN reads it back once the relay returns
-        corruptOldestGreenSegment(faulted.controller());
+        corruptOldestGreenSegment(controller.container());
         environment.relayToGreen(true);
-        Await.until(TIMEOUT, "the proxy latches a fault on GREEN's spill", () -> spill(faulted).has("fault"));
-        JsonNode fault = spill(faulted).get("fault");
+        Await.until(TIMEOUT, "the proxy latches a fault on GREEN's spill", () -> spill(controller).has("fault"));
+        JsonNode fault = spill(controller).get("fault");
         assertTrue(fault.get("unreadBatches").asLong() > 0, fault.toString());
-        assertTrue(faulted.controllerLogs().contains("The spill of cluster GREEN cannot be read"), "the fault's log line");
-        assertTrue(faulted.controllerLogs().contains("then restart the controller"), "the log line names the remedy");
+        assertTrue(controller.logs().contains("The spill of cluster GREEN cannot be read"), "the fault's log line");
+        assertTrue(controller.logs().contains("then restart the controller"), "the log line names the remedy");
 
         // 3. a switch is refused, even a forced one, while the opposite queue still delivers and no ID changes on its own
-        HttpResponse<String> cutover = faulted.requestCutover("GREEN");
+        HttpResponse<String> cutover = controller.requestCutover("GREEN");
         assertEquals(409, cutover.statusCode(), cutover.body());
         assertTrue(cutover.body().contains("SPILL_FAULT"), cutover.body());
-        HttpResponse<String> forced = faulted.requestForcedCutover("GREEN");
+        HttpResponse<String> forced = controller.requestForcedCutover("GREEN");
         assertEquals(409, forced.statusCode(), forced.body());
         assertTrue(forced.body().contains("SPILL_FAULT"), forced.body());
         green.admin().delete(REALM_PATH + "/users/" + deleted.id());
         Await.until(TIMEOUT, "BLUE applies the delete that GREEN forwarded", () -> blue.admin().get(REALM_PATH + "/users/" + deleted.id()) == null);
-        assertEquals("BLUE", faulted.status().get("mode").asText());
-        assertTrue(spill(faulted).has("fault"), "the fault holds until a restart: " + spill(faulted));
+        assertEquals("BLUE", controller.status().get("mode").asText());
+        assertTrue(spill(controller).has("fault"), "the fault holds until a restart: " + spill(controller));
         assertEquals(incarnations, outstandingIncarnations(), "no queue ID changes without a restart");
 
         // 4. a controlled restart: BLUE's outbox sends the batches of the unreadable spill again
-        ProxyNode proxy = environment.restartProxy();
-        assertTrue(environment.stoppedProxyLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
+        ControllerNode restarted = environment.restartController();
+        assertTrue(environment.stoppedControllerLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
         Await.until(TIMEOUT, "BLUE's outbox has no outstanding entry left", () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
         awaitDelivered(environment);
-        assertFalse(spill(proxy).has("fault"), spill(proxy).toString());
+        assertFalse(spill(restarted).has("fault"), spill(restarted).toString());
         for (String sid : spilledSids) {
             assertNotNull(session(green, signingIn.id(), sid), "a session of the unreadable spill on GREEN: " + sid);
         }
@@ -134,7 +134,7 @@ class SpillIT {
     void writesOfAClusterBehindItsSpillConvergeOnceItCatchesUp() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser signingIn = createUser(blue);
         TestUser updated = createUser(blue);
@@ -151,10 +151,10 @@ class SpillIT {
 
         // 1. GREEN is unserved in mode BLUE; with the relay cut, its batches stay in the queue until it spills
         environment.relayToGreen(false);
-        Await.until(TIMEOUT, "the proxy counts GREEN as not ready", () -> !green(proxy).get("ready").asBoolean());
+        Await.until(TIMEOUT, "the proxy counts GREEN as not ready", () -> !green(controller).get("ready").asBoolean());
         List<String> spilledSids = new ArrayList<>();
-        while (!spill(proxy).get("spilling").asBoolean()) {
-            assertTrue(spilledSids.size() < MAX_SIGN_INS, "GREEN's queue spills after " + MAX_SIGN_INS + " sign-ins: " + spill(proxy));
+        while (!spill(controller).get("spilling").asBoolean()) {
+            assertTrue(spilledSids.size() < MAX_SIGN_INS, "GREEN's queue spills after " + MAX_SIGN_INS + " sign-ins: " + spill(controller));
             spilledSids.add(sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(signingIn.username(), signingIn.password(), clientSecret)));
         }
 
@@ -192,17 +192,17 @@ class SpillIT {
         assertEquals("Serving", blue.admin().get(crossedPath).get("firstName").asText(), "the serving cluster keeps its change");
 
         // 4. a cutover toward a cluster whose queue spills is refused
-        HttpResponse<String> cutover = proxy.requestCutover("GREEN");
+        HttpResponse<String> cutover = controller.requestCutover("GREEN");
         assertEquals(409, cutover.statusCode(), cutover.body());
         assertTrue(cutover.body().contains("BACKLOG_SPILLED"), cutover.body());
 
         // 5. GREEN reads its spill back and catches up, and the changes of BLUE settle GREEN's parked groups
         environment.relayToGreen(true);
-        Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> !spill(proxy).get("spilling").asBoolean());
+        Await.until(TIMEOUT, "GREEN has caught up with its spill", () -> !spill(controller).get("spilling").asBoolean());
         awaitDelivered(environment);
 
         // 6. both clusters agree
-        JsonNode spill = spill(proxy);
+        JsonNode spill = spill(controller);
         assertFalse(spill.has("fault"), spill.toString());
         for (String sid : spilledSids) {
             assertNotNull(session(green, signingIn.id(), sid), "a session of a spilled batch on GREEN: " + sid);
@@ -219,7 +219,7 @@ class SpillIT {
         // the approval of the device on GREEN reached BLUE
         JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).client(DEVICE_CLIENT).pollDevice(device.get("device_code").asText(), clientSecret);
         assertEquals(approving.id(), Browser.claims(tokens.get("access_token").asText()).get("sub").asText());
-        HttpResponse<String> retried = proxy.requestCutover("GREEN");
+        HttpResponse<String> retried = controller.requestCutover("GREEN");
         assertFalse(retried.body().contains("BACKLOG_SPILLED"), retried.body());
     }
 
@@ -255,11 +255,11 @@ class SpillIT {
         return Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
     }
 
-    private static JsonNode green(ProxyNode proxy) {
-        return proxy.status().get("targets").get("GREEN");
+    private static JsonNode green(ControllerNode controller) {
+        return controller.status().get("targets").get("GREEN");
     }
 
-    private static JsonNode spill(ProxyNode proxy) {
-        return green(proxy).get("spill");
+    private static JsonNode spill(ControllerNode controller) {
+        return green(controller).get("spill");
     }
 }

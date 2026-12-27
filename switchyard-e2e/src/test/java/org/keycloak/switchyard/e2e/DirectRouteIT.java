@@ -45,23 +45,23 @@ class DirectRouteIT {
         assumeTrue(E2eSettings.atLeast(E2eSettings.load().greenVersion(), "26.7.0"), "GREEN has an outbox from Keycloak 26.7 on");
         awaitDelivered();
         Await.until(TIMEOUT, "every node reaching the other cluster", () -> {
-            JsonNode targets = environment.proxy().status().path("targets");
+            JsonNode targets = environment.controller().status().path("targets");
             return nodes(targets, "BLUE").allMatch(node -> node.path("peerConfigured").asBoolean() && node.path("peerReachable").asBoolean())
                     && nodes(targets, "GREEN").allMatch(node -> node.path("peerConfigured").asBoolean() && node.path("peerReachable").asBoolean());
         });
-        environment.proxy().route("direct");
+        environment.controller().route("direct");
         awaitNodeRoute("direct");
     }
 
     @AfterEach
     void restore() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         environment.blueNode().unpause();
-        if (!"BLUE".equals(proxy.status().path("mode").asText())) {
-            proxy.cutover("BLUE");
+        if (!"BLUE".equals(controller.status().path("mode").asText())) {
+            controller.cutover("BLUE");
         }
         awaitDelivered();
-        proxy.route("proxy");
+        controller.route("proxy");
         awaitNodeRoute("proxy");
     }
 
@@ -72,7 +72,7 @@ class DirectRouteIT {
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blueNode);
         awaitDelivered();
-        assertEquals("direct", environment.proxy().status().path("route").asText());
+        assertEquals("direct", environment.controller().status().path("route").asText());
 
         long blueAccepted = accepted("BLUE");
         long greenAccepted = accepted("GREEN");
@@ -95,32 +95,32 @@ class DirectRouteIT {
         Await.until(TIMEOUT, "GREEN's session on BLUE", () -> session(blueNode, paused.id(), pausedSid) != null);
         assertEquals(blueAccepted, accepted("BLUE"), "nothing went to the proxy for BLUE");
         assertEquals(greenAccepted, accepted("GREEN"), "nothing went to the proxy for GREEN");
-        assertEquals("direct", environment.proxy().status().path("route").asText());
+        assertEquals("direct", environment.controller().status().path("route").asText());
     }
 
     @Test
     void drainAndRollbackUseTheProxyAndRestoreTheDirectRoute() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blueNode);
         awaitDelivered();
 
-        proxy.cutover("GREEN", Duration.ofSeconds(10));
+        controller.cutover("GREEN", Duration.ofSeconds(10));
         awaitNodeRoute("proxy");
-        assertEquals("direct", proxy.status().path("route").asText(), "the drain keeps the route the operator chose");
+        assertEquals("direct", controller.status().path("route").asText(), "the drain keeps the route the operator chose");
         long viaProxy = accepted("BLUE") + accepted("GREEN");
         String sid = sid(new Browser(environment.publicUrl(), environment.publicUrl()).login(user.username(), user.password(), clientSecret));
-        proxy.awaitMode("GREEN");
+        controller.awaitMode("GREEN");
         awaitDelivered();
         assertTrue(accepted("BLUE") + accepted("GREEN") > viaProxy, "the proxy carried the change of the drain");
         assertTrue(session(greenNode, user.id(), sid) != null, "the session on GREEN");
         awaitNodeRoute("direct");
 
-        proxy.cutover("BLUE");
+        controller.cutover("BLUE");
         awaitDelivered();
-        assertEquals("direct", proxy.status().path("route").asText());
+        assertEquals("direct", controller.status().path("route").asText());
         awaitNodeRoute("direct");
 
         TestUser after = createUser(blueNode);
@@ -135,7 +135,7 @@ class DirectRouteIT {
 
     private static void awaitNodeRoute(String route) {
         Await.until(TIMEOUT, "every node on the route " + route, () -> {
-            JsonNode targets = environment.proxy().status().path("targets");
+            JsonNode targets = environment.controller().status().path("targets");
             return nodes(targets, "BLUE").allMatch(node -> route.equals(node.path("route").asText()))
                     && nodes(targets, "GREEN").allMatch(node -> route.equals(node.path("route").asText()));
         });

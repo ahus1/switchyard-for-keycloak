@@ -70,7 +70,7 @@ class CompletenessIT {
     /** Step 3, R-SPI-51, D-68: a service-account session with a refresh token survives the cutover to GREEN and back. */
     @Test
     void serviceAccountSessionWithARefreshTokenWorksAfterACutover() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String secret = environment.secrets().clientSecret();
         Browser client = new Browser(environment.publicUrl(), environment.publicUrl()).client(REFRESH_SERVICE_CLIENT);
         JsonNode tokens = client.clientCredentials(secret);
@@ -79,16 +79,16 @@ class CompletenessIT {
         SharedEnvironment.awaitDelivered(environment);
         assertNotNull(SharedEnvironment.session(environment.greenNode(), userId, sid), "the session on GREEN");
         try {
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             JsonNode onGreen = client.refresh(tokens.get("refresh_token").asText(), secret);
             assertEquals(sid, Browser.claims(onGreen.get("refresh_token").asText()).get("sid").asText());
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             JsonNode onBlue = client.refresh(onGreen.get("refresh_token").asText(), secret);
             assertEquals(sid, Browser.claims(onBlue.get("refresh_token").asText()).get("sid").asText());
         } finally {
-            String mode = proxy.status().get("mode").asText();
+            String mode = controller.status().get("mode").asText();
             if (!mode.equals("BLUE")) {
-                proxy.cutover("BLUE");
+                controller.cutover("BLUE");
             }
         }
     }

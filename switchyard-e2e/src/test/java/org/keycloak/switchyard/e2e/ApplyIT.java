@@ -162,7 +162,7 @@ class ApplyIT {
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
         } finally {
             target.setTimeOffset(0);
-            environment.proxy().awaitClockAgreement();
+            environment.controller().awaitClockAgreement();
         }
     }
 

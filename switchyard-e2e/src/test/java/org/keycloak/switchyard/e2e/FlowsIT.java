@@ -99,7 +99,7 @@ class FlowsIT {
      */
     @Test
     void rotatedRefreshTokensSurviveASwitchAndARollback() throws InterruptedException {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
         Browser chain = new Browser(environment.publicUrl(), environment.publicUrl());
@@ -113,19 +113,19 @@ class FlowsIT {
             other.refresh(otherFirst, clientSecret);
             awaitDelivered();
 
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             String third = chain.refresh(second, clientSecret).get("refresh_token").asText();
             reuseRefused(other, otherFirst, clientSecret, environment.greenNode(), user, "the token used on BLUE, on GREEN");
             awaitDelivered();
 
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             nextSecond();
             assertNotNull(chain.refresh(third, clientSecret).get("refresh_token"), "the latest token on BLUE");
             reuseRefused(chain, second, clientSecret, environment.blueNode(), user, "the token used on GREEN, on BLUE");
         } finally {
             awaitDelivered();
-            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-                proxy.cutover("BLUE");
+            if (!"BLUE".equals(controller.status().get("mode").asText())) {
+                controller.cutover("BLUE");
             }
             rotateRefreshTokens(false);
         }
@@ -148,14 +148,14 @@ class FlowsIT {
     /** Step 2: a device authorization started on {@code BLUE} is approved and redeemed on {@code GREEN} while draining (R-SPI-34, R-APL-17). */
     @Test
     void deviceAuthorizedOnBlueIsApprovedAndPolledOnGreen() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blue);
         JsonNode device = browser(blue).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
         awaitDelivered();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         try {
             Browser browser = new Browser(environment.publicUrl(), environment.publicUrl()).client(DEVICE_CLIENT);
             browser.approveDevice(device.get("verification_uri_complete").asText(), user.username(), user.password());
@@ -165,7 +165,7 @@ class FlowsIT {
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the device's session on GREEN");
         } finally {
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -215,7 +215,7 @@ class FlowsIT {
     /** Step 5: the proxy holds a refresh while a queued batch names its session, because GREEN's apply waits on a row lock (R-PRX-19 … R-PRX-22). */
     @Test
     void refreshIsHeldWhileABatchForItsSessionIsQueued() throws InterruptedException {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blue);
@@ -224,11 +224,11 @@ class FlowsIT {
         awaitDelivered();
         Thread.sleep(1100); // the session's last refresh is in seconds, so the apply must change it
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         JsonNode before;
         try {
-            proxy.awaitMode("DRAINING_TO_GREEN");
-            before = proxy.status().get("targets").get("GREEN");
+            controller.awaitMode("DRAINING_TO_GREEN");
+            before = controller.status().get("targets").get("GREEN");
             CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                     "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
             try {
@@ -240,11 +240,11 @@ class FlowsIT {
                 awaitDelivered();
             }
         } finally {
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
         Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
-                () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
-        JsonNode after = proxy.status().get("targets").get("GREEN");
+                () -> controller.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
+        JsonNode after = controller.status().get("targets").get("GREEN");
         assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
         assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
         assertEquals(before.get("holdOverflows").asLong(), after.get("holdOverflows").asLong(), "overflowed holds");
@@ -254,7 +254,7 @@ class FlowsIT {
     /** Step 6: a logout on {@code BLUE} that races a refresh of the same session on {@code GREEN} while draining (R-PRX-24 … R-PRX-27). */
     @Test
     void sessionLoggedOutOnBlueWhileRefreshedOnGreenIsGoneEverywhere() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         String clientSecret = environment.secrets().clientSecret();
@@ -270,7 +270,7 @@ class FlowsIT {
 
         String syncs = "switchyard_capture_items_total{state=\"RECORDING\",type=\"SESSION_SYNC\"";
         double syncsBefore = scrape(green, syncs);
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         try {
             for (Login login : logins) {
                 CompletableFuture<Void> refresh = CompletableFuture.runAsync(() -> {
@@ -292,7 +292,7 @@ class FlowsIT {
             }
         } finally {
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -392,11 +392,11 @@ class FlowsIT {
      * through the proxy, and unpauses {@code GREEN} well within the hold's timeout; the proxy must hold the request until the batch is applied.
      */
     private static <T> T heldWhileGreenIsPaused(Runnable changeOnBlue, Supplier<T> throughProxy) {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode green = environment.greenNode();
         awaitDelivered();
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
-        JsonNode before = proxy.status().get("targets").get("GREEN");
+        controller.cutover("GREEN", Duration.ofMinutes(10));
+        JsonNode before = controller.status().get("targets").get("GREEN");
         T result;
         try {
             CompletableFuture<T> request;
@@ -415,11 +415,11 @@ class FlowsIT {
             result = request.join();
         } finally {
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
         Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
-                () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
-        JsonNode after = proxy.status().get("targets").get("GREEN");
+                () -> controller.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
+        JsonNode after = controller.status().get("targets").get("GREEN");
         assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
         assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
         assertEquals(before.get("failed").asLong(), after.get("failed").asLong(), "failed batches");

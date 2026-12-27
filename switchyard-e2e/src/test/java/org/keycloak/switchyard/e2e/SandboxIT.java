@@ -113,25 +113,25 @@ class SandboxIT {
             console.flush();
             Await.until(STARTUP, "GREEN to start", () -> output.toString(StandardCharsets.UTF_8).contains("GREEN is running."));
             Await.until(STARTUP, "every node to report peer reachability", () -> {
-                JsonNode status = environment.get().proxy().status();
+                JsonNode status = environment.get().controller().status();
                 return nodesReachPeer(status.path("targets").path("BLUE").path("nodes"))
                         && nodesReachPeer(status.path("targets").path("GREEN").path("nodes"));
             });
             Await.until(STARTUP, "both clusters to report the sandbox refresh interval", () -> {
-                JsonNode targets = environment.get().proxy().status().path("targets");
+                JsonNode targets = environment.get().controller().status().path("targets");
                 return targets.path("BLUE").path("capture").path("refreshIntervalMillis").asLong() == 10_000
                         && targets.path("GREEN").path("capture").path("refreshIntervalMillis").asLong() == 10_000;
             });
             String directRouteOutput = runScript("route.sh", envFile, "direct");
             assertTrue(directRouteOutput.contains("\"route\":\"direct\""), directRouteOutput);
-            assertEquals("direct", environment.get().proxy().status().path("route").asText());
+            assertEquals("direct", environment.get().controller().status().path("route").asText());
             String proxyRouteOutput = runScript("route.sh", envFile, "proxy");
             assertTrue(proxyRouteOutput.contains("\"route\":\"proxy\""), proxyRouteOutput);
-            assertEquals("proxy", environment.get().proxy().status().path("route").asText());
+            assertEquals("proxy", environment.get().controller().status().path("route").asText());
 
             // the example rules file, which the proxy reads from the mounted directory, also after an editor replaced it (R-SBX-22, R-SBX-23)
             assertEquals(SandboxMain.EXAMPLE_RULES, Files.readString(rulesFile));
-            assertEquals(0, environment.get().proxy().status().get("writes").get("rules").get("rules").size());
+            assertEquals(0, environment.get().controller().status().get("writes").get("rules").get("rules").size());
             replace(rulesFile, EDITED_RULES);
             String reloadOutput = runScript("reload-rules.sh", envFile);
             assertTrue(reloadOutput.contains("\"added\":[\"POST /realms/{realm}/sandbox-test/**\"]"), reloadOutput);
@@ -165,7 +165,7 @@ class SandboxIT {
             assertEquals(200, dashboards.statusCode(), dashboards.body());
             assertTrue(dashboards.body().contains("\"uid\":\"switchyard\""), dashboards.body());
             // GREEN does not run, so its host name does not resolve while the proxy probes its readiness (R-PRX-16)
-            String proxyLogs = environment.get().proxy().logs();
+            String proxyLogs = environment.get().proxy().logs() + environment.get().controller().logs();
             assertFalse(proxyLogs.contains("Thread blocked"), proxyLogs);
 
             // an empty line, help and an unknown command list the commands and leave the sandbox running

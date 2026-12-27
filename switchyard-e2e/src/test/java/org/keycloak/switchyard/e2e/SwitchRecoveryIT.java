@@ -75,7 +75,7 @@ class SwitchRecoveryIT {
      */
     @Test
     void aReplayAfterALostConfirmationDoesNotUndoALaterChange() throws Exception {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
@@ -104,7 +104,7 @@ class SwitchRecoveryIT {
             Await.until(TIMEOUT, "GREEN applies the change", () -> "Applied".equals(green.admin().get(userPath).path("firstName").asText()));
             Await.until(TIMEOUT, "BLUE's settle waits for the row", () -> !waitingSettles().isBlank());
 
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             ObjectNode later = (ObjectNode) green.admin().get(userPath);
             later.put("firstName", "Later");
             green.admin().put(userPath, later);
@@ -114,7 +114,7 @@ class SwitchRecoveryIT {
 
             // read before the restart, so that the new queue's sweep, which also waits for the row, is not among them
             String settles = waitingSettles().strip().lines().map(String::strip).collect(Collectors.joining(","));
-            proxy = environment.restartProxy();
+            controller = environment.restartController();
             // the settle that waited never commits: the reply of the first attempt is lost
             var unused = environment.queryBlueDatabase("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid IN (" + settles + ")");
             releaseInDatabase(environment::queryBlueDatabase, "120.5", lock);
@@ -123,7 +123,7 @@ class SwitchRecoveryIT {
             // only a new attempt can confirm the change now, as the settle of the first one was cancelled
             Await.until(TIMEOUT, "BLUE replays the change through the new queue and learns its outcome", () -> environment.queryBlueDatabase(
                     "SELECT count(*) FROM switchyard_dispatch WHERE group_id = '" + group + "'").strip().equals("0"));
-            assertTrue(proxy.status().path("targets").path("GREEN").path("delivered").asLong() >= 1, "the restarted controller delivered the replay to GREEN");
+            assertTrue(controller.status().path("targets").path("GREEN").path("delivered").asLong() >= 1, "the restarted controller delivered the replay to GREEN");
             assertEquals("Later", green.admin().get(userPath).path("firstName").asText(), "the replay did not undo GREEN's later change");
             assertEquals(String.valueOf(obligations.size()), environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id IN ('"
                     + String.join("','", obligations) + "')").strip(), "GREEN applied each obligation once");
@@ -132,7 +132,7 @@ class SwitchRecoveryIT {
             List<String> deadLetters = deadLetterIds(green, owner);
             var requeued = green.admin().send("POST", OUTBOX + "/requeue?" + deadLetters.stream().map(id -> "id=" + id).collect(Collectors.joining("&")), "");
             assertEquals(200, requeued.statusCode(), requeued.body());
-            var cleared = proxy.clearFailed("BLUE");
+            var cleared = controller.clearFailed("BLUE");
             assertEquals(200, cleared.statusCode(), cleared.body());
             Await.until(TIMEOUT, "BLUE has GREEN's later change", () -> "Later".equals(blue.admin().get(userPath).path("firstName").asText()));
             Await.until(TIMEOUT, "GREEN's requeued change is confirmed", () -> deadLetterIds(green, owner).isEmpty());
@@ -156,8 +156,8 @@ class SwitchRecoveryIT {
     void aControllerWithoutItsStateResumesAnExpiredDrainAndAdoptsARollback() throws Exception {
         try {
             closeAcrossARestart("BLUE", "GREEN", false);
-            environment.proxy().cutover("BLUE");
-            ProxyNode adopted = environment.restartControllerWithoutState();
+            environment.controller().cutover("BLUE");
+            ControllerNode adopted = environment.restartControllerWithoutState();
             Await.until(TIMEOUT, "the new controller adopts the rollback while recording", () -> {
                 JsonNode status = adopted.status();
                 return "BLUE".equals(status.path("mode").asText()) && "RECORDING".equals(status.path("capture").asText());
@@ -194,31 +194,31 @@ class SwitchRecoveryIT {
         String userPath = REALM_PATH + "/users/" + user.id();
         boolean greenPaused = false;
         try {
-            ProxyNode proxy = environment.proxy();
+            ControllerNode controller = environment.controller();
             green.pause();
             greenPaused = true;
             ObjectNode representation = (ObjectNode) blue.admin().get(userPath);
             representation.put("firstName", "Unsent");
             blue.admin().put(userPath, representation);
             Await.until(TIMEOUT, "the controller accepts the change", () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState("BLUE", owner)));
-            Await.until(TIMEOUT, "GREEN is not ready", () -> !proxy.status().path("targets").path("GREEN").path("ready").asBoolean(true));
+            Await.until(TIMEOUT, "GREEN is not ready", () -> !controller.status().path("targets").path("GREEN").path("ready").asBoolean(true));
 
             // the freeze stays until GREEN confirms the stop too, so this waits only for the sleep that BLUE committed
-            assertEquals(202, proxy.captureResponse("SLEEPING").statusCode());
-            Await.until(TIMEOUT, "BLUE sleeps", () -> "SLEEPING".equals(proxy.status().path("capture").asText()));
+            assertEquals(202, controller.captureResponse("SLEEPING").statusCode());
+            Await.until(TIMEOUT, "BLUE sleeps", () -> "SLEEPING".equals(controller.status().path("capture").asText()));
             Await.until(TIMEOUT, "the sleep clears BLUE's work of the ended epoch",
                     () -> "0".equals(environment.queryBlueDatabase("SELECT count(*) FROM switchyard_dispatch").strip()));
             // R-DLV-33: the controller discards the ended epoch's batches without a purge, also the one in delivery to the paused GREEN
             Await.until(TIMEOUT, "both queues drain to 0 without a purge", () -> {
-                JsonNode targets = proxy.status().path("targets");
+                JsonNode targets = controller.status().path("targets");
                 return targets.path("GREEN").path("pending").asLong(-1) == 0 && targets.path("GREEN").path("inFlight").asLong(-1) == 0
                         && targets.path("BLUE").path("pending").asLong(-1) == 0;
             });
             // the epoch's end discards a queued batch at once, and one still in delivery to the paused GREEN when its delivery fails
-            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains(" INFO ") && (line.contains("Discarded what cluster GREEN waited for of recording epoch")
+            assertTrue(controller.logs().lines().anyMatch(line -> line.contains(" INFO ") && (line.contains("Discarded what cluster GREEN waited for of recording epoch")
                     || line.matches(".*Discarded \\d+ batches for cluster GREEN of a recording epoch that ended.*"))), "the controller logs what it discarded");
 
-            ProxyNode asleep = environment.restartControllerWithoutState();
+            ControllerNode asleep = environment.restartControllerWithoutState();
             green.unpause();
             greenPaused = false;
             Await.until(TIMEOUT, "the new controller keeps both clusters asleep and puts GREEN to sleep", () -> {
@@ -231,7 +231,7 @@ class SwitchRecoveryIT {
 
             asleep.capture("RECORDING");
             Await.until(TIMEOUT, "BLUE records", () -> "RECORDING".equals(asleep.status().path("targets").path("BLUE").path("capture").path("state").asText()));
-            ProxyNode awake = environment.restartControllerWithoutState();
+            ControllerNode awake = environment.restartControllerWithoutState();
             Await.until(TIMEOUT, "the new controller adopts the wake before cloning", () -> "RECORDING".equals(awake.status().path("capture").asText()));
             environment.recordAgain();
             representation = (ObjectNode) blue.admin().get(userPath);
@@ -255,6 +255,7 @@ class SwitchRecoveryIT {
     @Test
     void repeatedSwitchesInOneEpochKeepEveryChangeTheSessionAndTheEpoch() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         String secret = environment.secrets().switchyardSecret();
         TestUser user = createUser(environment.blueNode());
@@ -275,7 +276,7 @@ class SwitchRecoveryIT {
                 ObjectNode representation = (ObjectNode) node(serving).admin().get(userPath);
                 representation.put("firstName", firstName);
                 node(serving).admin().put(userPath, representation);
-                proxy.cutover(target);
+                controller.cutover(target);
                 assertEquals(firstName, node(target).admin().get(userPath).path("firstName").asText(), "the change before switch " + i + " reached " + target);
                 tokens = new Browser(proxy.publicUrl(), proxy.publicUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret);
                 assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session on " + target);
@@ -294,7 +295,7 @@ class SwitchRecoveryIT {
      */
     @Test
     void anAcceptedPurgeRedeliversTheOutstandingChangeAndARefusedOneChangesNothing() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
@@ -309,16 +310,16 @@ class SwitchRecoveryIT {
             representation.put("firstName", "Purged");
             blue.admin().put(userPath, representation);
             Await.until(TIMEOUT, "the controller accepts the change", () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState("BLUE", owner)));
-            Await.until(TIMEOUT, "GREEN is not ready", () -> !proxy.status().path("targets").path("GREEN").path("ready").asBoolean(true));
+            Await.until(TIMEOUT, "GREEN is not ready", () -> !controller.status().path("targets").path("GREEN").path("ready").asBoolean(true));
             String queued = incarnation("BLUE", owner);
             assertFalse(queued.isEmpty(), "the change names the queue that accepted it");
 
-            var routed = proxy.purge("BLUE");
+            var routed = controller.purge("BLUE");
             assertEquals(409, routed.statusCode(), routed.body());
             assertTrue(routed.body().contains("PURGE_ROUTED_TARGET"), routed.body());
             assertEquals(queued, incarnation("BLUE", owner), "a refused purge changes neither ID");
 
-            var purged = proxy.purge("GREEN");
+            var purged = controller.purge("GREEN");
             assertEquals(200, purged.statusCode(), purged.body());
             Await.until(TIMEOUT, "BLUE sends the change again to GREEN's new queue", () -> {
                 String incarnation = incarnation("BLUE", owner);
@@ -355,7 +356,7 @@ class SwitchRecoveryIT {
         SwitchyardBatch delayed = Sealing.protectedBatch(key, ClusterName.BLUE, version, List.of(delayedUser), List.of(), endedEpoch, delayedObligations,
                 List.of(upsert(delayedUser, "delayed-" + delayedUser.substring(0, 8))));
         try {
-            environment.proxy().capture("SLEEPING");
+            environment.controller().capture("SLEEPING");
             environment.recordAgain();
             String epoch = SharedEnvironment.epoch();
             assertNotNull(epoch);
@@ -415,7 +416,7 @@ class SwitchRecoveryIT {
             assertFalse(obligations.isBlank(), "the change's obligations");
 
             environment.stopBlue();
-            environment.restartProxy();
+            environment.restartController();
             environment.startStoppedBlue();
             assertEquals(state, blueState(), "BLUE's recording state survives its restart");
             assertEquals(obligations, obligations(owner), "the change's obligations survive BLUE's restart");
@@ -453,9 +454,9 @@ class SwitchRecoveryIT {
 
     // the shared environment's state for the next test: mode BLUE, and every change delivered
     private static void backToBlue() {
-        ProxyNode proxy = environment.proxy();
-        if (!"BLUE".equals(proxy.status().path("mode").asText())) {
-            proxy.cutover("BLUE");
+        ControllerNode controller = environment.controller();
+        if (!"BLUE".equals(controller.status().path("mode").asText())) {
+            controller.cutover("BLUE");
         }
         awaitDelivered();
     }
@@ -463,6 +464,7 @@ class SwitchRecoveryIT {
     // keepState false: the controller restarts without its state file, finds the drain in the clusters' decisions once both answer (R-TST-39)
     private static void closeAcrossARestart(String source, String target, boolean keepState) throws Exception {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         KeycloakNode sourceNode = node(source);
         KeycloakNode targetNode = node(target);
@@ -472,7 +474,7 @@ class SwitchRecoveryIT {
         browser.openLoginForm();
         awaitDelivered();
 
-        proxy.cutover(target, Duration.ofMinutes(10));
+        controller.cutover(target, Duration.ofMinutes(10));
         boolean nodePaused = false;
         boolean controllerPaused = false;
         boolean targetPaused = false;
@@ -482,11 +484,11 @@ class SwitchRecoveryIT {
             nodePaused = true;
             CompletableFuture<String> submitted = CompletableFuture.supplyAsync(() -> browser.submitLoginForm(user.username(), user.password()));
             Await.until(Duration.ofSeconds(30), "the request in flight to " + source,
-                    () -> proxy.status().path("cutover").path("requestsInFlight").asLong() >= 1);
-            proxy.cutover(target, Duration.ZERO);
-            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
+                    () -> controller.status().path("cutover").path("requestsInFlight").asLong() >= 1);
+            controller.cutover(target, Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
 
-            proxy.pause();
+            controller.pause();
             controllerPaused = true;
             sourceNode.unpause();
             nodePaused = false;
@@ -499,15 +501,15 @@ class SwitchRecoveryIT {
             // the target is not ready, so the accepted batch is still in the controller's queue when it restarts
             targetNode.pause();
             targetPaused = true;
-            proxy.unpause();
+            controller.unpause();
             controllerPaused = false;
-            Await.until(TIMEOUT, target + " is not ready", () -> !proxy.status().path("targets").path(target).path("ready").asBoolean(true));
+            Await.until(TIMEOUT, target + " is not ready", () -> !controller.status().path("targets").path(target).path("ready").asBoolean(true));
             Await.until(TIMEOUT, "the controller accepts the change",
                     () -> Set.of("QUEUED", "IN_FLIGHT").contains(dispatchState(source, "session:" + sid)));
             String lost = incarnation(source, "session:" + sid);
-            assertEquals("DRAINING_TO_" + target, proxy.status().get("mode").asText(), "the switch waits for the accepted change");
+            assertEquals("DRAINING_TO_" + target, controller.status().get("mode").asText(), "the switch waits for the accepted change");
 
-            ProxyNode restarted = keepState ? environment.restartProxy() : environment.restartControllerWithoutState();
+            ControllerNode restarted = keepState ? environment.restartController() : environment.restartControllerWithoutState();
             if (!keepState) {
                 // without its file, the controller decides nothing and accepts no batch until both clusters answer
                 targetNode.unpause();
@@ -528,7 +530,7 @@ class SwitchRecoveryIT {
             Await.until(TIMEOUT, "the proxy polls the restarted controller", () -> restarted.status().path("controller").path("proxies").valueStream()
                     .allMatch(p -> "CURRENT".equals(p.path("counters").path("availability").asText())));
             assertNotNull(session(node(target), user.id(), sid), "the lost change reached " + target + " before the switch completed");
-            tokens = new Browser(restarted.publicUrl(), restarted.publicUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret);
+            tokens = new Browser(environment.proxy().publicUrl(), environment.proxy().publicUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret);
             assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session on " + target);
             awaitDelivered();
         } finally {
@@ -539,7 +541,7 @@ class SwitchRecoveryIT {
                 sourceNode.unpause();
             }
             if (controllerPaused) {
-                environment.proxy().unpause();
+                environment.controller().unpause();
             }
         }
     }

@@ -128,12 +128,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Future<String> greenImage;
     private long greenSpiJarModified;
     private int greenRebuilds;
-    private String stoppedProxyLogs;
+    private String stoppedControllerLogs;
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
     private GenericContainer<?> ldap;
     private GenericContainer<?> cibaStub;
+    private ControllerNode controller;
     private ProxyNode proxy;
     private ProxyNode secondProxy;
     private JsonNode capturedBeforeWaking;
@@ -287,7 +288,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         // no Jaeger runs here
         environment.proxyEnv = Map.of("SWITCHYARD_PROXY_HEADERS", "xforwarded", "SWITCHYARD_TRUSTED_PROXIES", "0.0.0.0/0,::/0", "QUARKUS_OTEL_SDK_DISABLED", "true");
         try {
-            environment.proxy = environment.startProxy();
+            Started started = environment.startProxy();
+            environment.controller = started.controller();
+            environment.proxy = started.proxy();
             environment.publicUrl = environment.proxy.publicUrl();
             GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(environment.settings.keycloakImage(environment.settings.blueVersion())))
                     .withNetwork(environment.network)
@@ -347,7 +350,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             CompletableFuture<GenericContainer<?>> grafana = environment.sandbox == null
                     ? CompletableFuture.completedFuture(null)
                     : CompletableFuture.supplyAsync(environment::startGrafana, executor);
-            CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
+            CompletableFuture<Started> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<GenericContainer<?>> cibaStub = environment.sandbox == null
                     ? CompletableFuture.supplyAsync(() -> environment.startCibaStub(blueImage), executor)
                     : CompletableFuture.completedFuture(null);
@@ -363,7 +366,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.cibaStub = cibaStub.join();
             environment.jaeger = jaeger.join();
             environment.ldap = ldap.join();
-            environment.proxy = proxy.join();
+            Started started = proxy.join();
+            environment.controller = started.controller();
+            environment.proxy = started.proxy();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.blueDatabase = blueDatabase.join();
             environment.greenDatabase = greenDatabase.join();
@@ -384,15 +389,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     private void wake() {
         Await.until(Duration.ofMinutes(1), "the controller has committed its first decision on BLUE, and BLUE reports it", () -> {
-            JsonNode status = proxy.status();
+            JsonNode status = controller.status();
             JsonNode capture = status.path("targets").path("BLUE").path("capture");
             return "SLEEPING".equals(status.path("capture").asText()) && "SLEEPING".equals(capture.path("state").asText())
                     && capture.path("stored").asBoolean();
         });
-        capturedBeforeWaking = proxy.status();
-        proxy.capture("RECORDING");
+        capturedBeforeWaking = controller.status();
+        controller.capture("RECORDING");
         Await.until(Duration.ofMinutes(1), "BLUE reports a stored RECORDING record to the proxy", () -> {
-            JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
+            JsonNode capture = controller.status().path("targets").path("BLUE").path("capture");
             return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean();
         });
         awaitCloneReady();
@@ -404,11 +409,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * clone taken after the mark, which inherits the epoch (R-CAP-27, R-CAP-28); returns once both clusters report {@code RECORDING} to the proxy.
      */
     public void recordAgain() {
-        if (!"RECORDING".equals(proxy.status().path("capture").asText())) {
-            proxy.capture("RECORDING");
+        if (!"RECORDING".equals(controller.status().path("capture").asText())) {
+            controller.capture("RECORDING");
         }
         Await.until(Duration.ofMinutes(1), "BLUE reports a stored RECORDING record to the proxy", () -> {
-            JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
+            JsonNode capture = controller.status().path("targets").path("BLUE").path("capture");
             return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean() && recordingEpoch(blueNode) != null;
         });
         if (greenNode == null || !recordingEpoch(blueNode).equals(recordingEpoch(greenNode))) {
@@ -418,7 +423,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             startGreen();
         }
         Await.until(Duration.ofMinutes(2), "both clusters RECORDING", () -> {
-            JsonNode targets = proxy.status().path("targets");
+            JsonNode targets = controller.status().path("targets");
             return "RECORDING".equals(targets.path("BLUE").path("capture").path("state").asText())
                     && "RECORDING".equals(targets.path("GREEN").path("capture").path("state").asText());
         });
@@ -447,9 +452,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public void awaitCloneReady() {
         try {
             Await.until(Duration.ofMinutes(2), "the controller marks the serving cluster ready to clone",
-                    () -> proxy.status().path("cloneReady").asBoolean());
+                    () -> controller.status().path("cloneReady").asBoolean());
         } catch (AssertionError e) {
-            throw new AssertionError(e.getMessage() + "; the clone readiness: " + proxy.status().path("cloneReadiness"), e);
+            throw new AssertionError(e.getMessage() + "; the clone readiness: " + controller.status().path("cloneReadiness"), e);
         }
     }
 
@@ -491,6 +496,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return proxy;
     }
 
+    public ControllerNode controller() {
+        return controller;
+    }
+
     /** Starts a second public proxy whose controller connection can be isolated independently. */
     public ProxyNode startSecondProxy() {
         if (secondProxy != null) {
@@ -507,7 +516,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         GenericContainer<?> container = publicProxy("test-proxy-2", "http://" + SECOND_PROXY_RELAY_ALIAS + ":8080");
         forwardLogs(container, "proxy-2");
         start(container);
-        return secondProxy = new ProxyNode(container, proxy.controller(), secrets.switchyardSecret());
+        return secondProxy = new ProxyNode(container);
     }
 
     /** Cuts or restores the second proxy's controller connection without interrupting its public listener. */
@@ -710,14 +719,14 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * The proxy status and the last log lines of every container that is running, for the report of a failed test.
+     * The controller status and the last log lines of every container that is running, for the report of a failed test.
      */
     public String diagnostics() {
         StringBuilder out = new StringBuilder();
         if (proxy != null) {
             out.append("--- proxy /q/switchyard/status\n");
             try {
-                out.append(proxy.status().toPrettyString());
+                out.append(controller.status().toPrettyString());
             } catch (RuntimeException e) {
                 out.append("unavailable: ").append(e);
             }
@@ -745,20 +754,20 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * Replaces the proxy as an operator would (D-81): copies its state file out, stops it, and starts a new proxy with the
+     * Replaces the controller as an operator would (D-81): copies its state file out, stops it, and starts a new controller with the
      * file and the same host ports, so the clusters' {@code --hostname} still matches. The queue in memory is lost.
      */
-    public ProxyNode restartProxy() {
-        return restartController(true);
+    public ControllerNode restartController() {
+        return replaceController(true);
     }
 
     /** Replaces the controller without its state file, as after the state volume was lost. */
-    public ProxyNode restartControllerWithoutState() {
-        return restartController(false);
+    public ControllerNode restartControllerWithoutState() {
+        return replaceController(false);
     }
 
-    private ProxyNode restartController(boolean keepState) {
-        GenericContainer<?> old = proxy.controller();
+    private ControllerNode replaceController(boolean keepState) {
+        GenericContainer<?> old = controller.container();
         logControllerNetwork("before restart", old);
         List<String> bindings = List.of(old.getMappedPort(8080) + ":8080", old.getMappedPort(9000) + ":9000");
         synchronized (containers) {
@@ -767,15 +776,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         // a graceful stop, which completes with its INFO line (R-LOG-11)
         DockerClientFactory.instance().client().stopContainerCmd(old.getContainerId()).withTimeout(30).exec();
         byte[] state = keepState ? old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes) : null;
-        stoppedProxyLogs = old.getLogs();
+        stoppedControllerLogs = old.getLogs();
         old.stop();
-        GenericContainer<?> controller = startController(state, bindings);
-        logControllerNetwork("after restart", controller);
-        proxy = new ProxyNode(proxy.container(), controller, secrets.switchyardSecret());
-        if (secondProxy != null) {
-            secondProxy = new ProxyNode(secondProxy.container(), controller, secrets.switchyardSecret());
-        }
-        return proxy;
+        GenericContainer<?> started = startController(state, bindings);
+        logControllerNetwork("after restart", started);
+        controller = new ControllerNode(started, secrets.switchyardSecret());
+        return controller;
     }
 
     private static void logControllerNetwork(String phase, GenericContainer<?> controller) {
@@ -785,9 +791,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                         .map(entry -> entry.getKey() + "=" + entry.getValue().getIpAddress()).toList());
     }
 
-    /** The log of the proxy that the last {@link #restartProxy()} stopped. */
-    public String stoppedProxyLogs() {
-        return stoppedProxyLogs;
+    /** The log of the controller that the last {@link #restartController()} stopped. */
+    public String stoppedControllerLogs() {
+        return stoppedControllerLogs;
     }
 
     static ImageFromDockerfile imageBuild(String name) {
@@ -803,14 +809,17 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         };
     }
 
-    private ProxyNode startProxy() {
+    private record Started(ControllerNode controller, ProxyNode proxy) {
+    }
+
+    private Started startProxy() {
         // The image that the release publishes, from the build context of switchyard-proxy (D-143)
         Path dockerfile = settings.proxyImage().resolve("Dockerfile");
         // Testcontainers pre-fetches the base image without the ARG's default, so it gets the default as a build argument
         proxyImage = imageBuild("switchyard-proxy-e2e")
                 .withDockerfile(dockerfile)
                 .withBuildArg("BASE_IMAGE", baseImage(dockerfile));
-        GenericContainer<?> controller = startController(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.managementPort(), 8080)));
+        GenericContainer<?> controllerContainer = startController(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.managementPort(), 8080)));
         GenericContainer<?> container = publicProxy("test-proxy", controllerUrl)
                 .withNetworkAliases(PROXY_ALIAS);
         if (sandbox != null) {
@@ -819,7 +828,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         forwardLogs(container, "proxy");
         start(container);
         progress.accept("Proxy ready");
-        return new ProxyNode(container, controller, secrets.switchyardSecret());
+        return new Started(new ControllerNode(controllerContainer, secrets.switchyardSecret()), new ProxyNode(container));
     }
 
     private GenericContainer<?> publicProxy(String instance, String controller) {
@@ -859,9 +868,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (sandbox == null) {
             // the tests give up a failing batch within seconds (R-DLV-5); the sandbox keeps the defaults
             container.withEnv("SWITCHYARD_DELIVERY_REQUEST_TIMEOUT", "3s").withEnv("SWITCHYARD_DELIVERY_MAX_RETRY_TIME", "5s");
-            // an empty rules file, which a test replaces and reloads (ProxyNode.replaceRules)
-            container.withEnv("SWITCHYARD_RULES_FILE", ProxyNode.RULES_FILE)
-                    .withCopyToContainer(Transferable.of(ProxyNode.EMPTY_RULES.getBytes(StandardCharsets.UTF_8), 0666), ProxyNode.RULES_FILE);
+            // an empty rules file, which a test replaces and reloads (ControllerNode.replaceRules)
+            container.withEnv("SWITCHYARD_RULES_FILE", ControllerNode.RULES_FILE)
+                    .withCopyToContainer(Transferable.of(ControllerNode.EMPTY_RULES.getBytes(StandardCharsets.UTF_8), 0666), ControllerNode.RULES_FILE);
         } else {
             container.withEnv("SWITCHYARD_QUEUE_MEMORY_SIZE", SandboxMain.QUEUE_MEMORY_SIZE);
             // the directory, not the file, so a reload reads a file that an editor replaced on saving; relabelled for SELinux
