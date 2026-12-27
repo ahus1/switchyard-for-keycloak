@@ -35,7 +35,7 @@ class NodeDepartureIT {
     }
 
     private static List<String> nodes(String cluster) {
-        return environment.proxy().status().path("targets").path(cluster).path("nodes").valueStream()
+        return environment.controller().status().path("targets").path(cluster).path("nodes").valueStream()
                 .map(node -> node.path("name").asText()).toList();
     }
 
@@ -53,7 +53,7 @@ class NodeDepartureIT {
                 }
                 stopped = true;
                 assertFalse(nodes(cluster).contains(name), cluster + " removed the departing node before its container exited");
-                assertTrue(environment.proxy().logs().contains("Node " + name + " of " + cluster + " departed"));
+                assertTrue(environment.controller().logs().contains("Node " + name + " of " + cluster + " departed"));
             } finally {
                 if (stopped) {
                     if ("BLUE".equals(cluster)) {
@@ -62,7 +62,7 @@ class NodeDepartureIT {
                         environment.startStoppedGreen();
                     }
                     Await.until(TIMEOUT, cluster + " serves and reports after restart",
-                            () -> environment.proxy().status().path("targets").path(cluster).path("ready").asBoolean() && !nodes(cluster).isEmpty());
+                            () -> environment.controller().status().path("targets").path(cluster).path("ready").asBoolean() && !nodes(cluster).isEmpty());
                 }
             }
         }
@@ -93,7 +93,7 @@ class NodeDepartureIT {
     void independentImportProcessesDepartWithoutHoldingTheDirectRouteBack() throws Exception {
         SharedEnvironment.awaitDelivered(environment);
         try {
-            environment.proxy().capture("SLEEPING");
+            environment.controller().capture("SLEEPING");
             awaitCapture("SLEEPING");
             long blueAccepted = SharedEnvironment.accepted("BLUE");
             long greenAccepted = SharedEnvironment.accepted("GREEN");
@@ -108,19 +108,19 @@ class NodeDepartureIT {
         }
         try {
             Await.until(TIMEOUT, "both clusters reach their peers", () -> {
-                JsonNode targets = environment.proxy().status().path("targets");
+                JsonNode targets = environment.controller().status().path("targets");
                 return List.of("BLUE", "GREEN").stream().allMatch(cluster -> targets.path(cluster).path("nodes").valueStream()
                         .allMatch(node -> node.path("peerConfigured").asBoolean() && node.path("peerReachable").asBoolean()));
             });
-            environment.proxy().route("direct");
+            environment.controller().route("direct");
         } finally {
-            environment.proxy().route("proxy");
+            environment.controller().route("proxy");
         }
     }
 
     private static void awaitCapture(String state) {
         Await.until(TIMEOUT, "both clusters report " + state, () -> {
-            JsonNode targets = environment.proxy().status().path("targets");
+            JsonNode targets = environment.controller().status().path("targets");
             return List.of("BLUE", "GREEN").stream().allMatch(cluster -> {
                 JsonNode target = targets.path(cluster);
                 return state.equals(target.path("capture").path("state").asText())
@@ -141,13 +141,13 @@ class NodeDepartureIT {
             for (int i = 0; i < 100; i++) {
                 users.addObject().put("username", "user-" + i).put("enabled", true);
             }
-            String before = environment.proxy().controllerLogs();
+            String before = environment.controller().logs();
             serving.container().copyFileToContainer(Transferable.of(JSON.writeValueAsBytes(representation)), path);
             try {
                 var result = serving.container().execInContainer("env", "KC_HTTP_MANAGEMENT_PORT=9001",
                         "/opt/keycloak/bin/kc.sh", "import", "--optimized", "--file", path, "--override=false");
                 assertEquals(0, result.getExitCode(), result.getStdout() + result.getStderr());
-                String logs = environment.proxy().controllerLogs().substring(before.length());
+                String logs = environment.controller().logs().substring(before.length());
                 var matcher = Pattern.compile("Node (\\S+) of " + cluster + " reports for the first time").matcher(logs);
                 var imports = new ArrayList<String>();
                 while (matcher.find()) {

@@ -39,7 +39,7 @@ class StatelessIT {
         environment.startStatelessGreen(Map.of("KC_CACHE_EMBEDDED_CLUSTER_NAME", "switchyard-green"));
         clientSecret = environment.secrets().clientSecret();
         awaitDelivered();
-        environment.proxy().cutover("GREEN");
+        environment.controller().cutover("GREEN");
     }
 
     @AfterAll
@@ -61,7 +61,7 @@ class StatelessIT {
     void nodesReportTheCacheClustersThatShareTheirDatabase() {
         environment.startSecondStatelessGreen(Map.of("KC_CACHE_EMBEDDED_CLUSTER_NAME", "switchyard-green-2"));
         Await.until(SharedEnvironment.TIMEOUT, "both GREEN nodes report both cache clusters", () -> {
-            JsonNode nodes = environment.proxy().status().path("targets").path("GREEN").path("nodes");
+            JsonNode nodes = environment.controller().status().path("targets").path("GREEN").path("nodes");
             if (nodes.size() != 2) {
                 return false;
             }
@@ -79,7 +79,7 @@ class StatelessIT {
             }
             return true;
         });
-        JsonNode nodes = environment.proxy().status().path("targets").path("GREEN").path("nodes");
+        JsonNode nodes = environment.controller().status().path("targets").path("GREEN").path("nodes");
         Map<String, String> clusterOf = new TreeMap<>();
         nodes.forEach(node -> clusterOf.put(node.get("cacheCluster").asText(), node.get("name").asText()));
         assertEquals(Set.of("switchyard-green", "switchyard-green-2"), clusterOf.keySet());

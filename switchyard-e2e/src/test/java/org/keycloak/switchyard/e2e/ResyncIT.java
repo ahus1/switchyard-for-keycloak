@@ -159,15 +159,15 @@ class ResyncIT {
                         null, null, null, null, null)), null));
         assertEquals("Stale", greenNode.admin().get(path).get("firstName").asText());
 
-        environment.proxy().pause();
+        environment.controller().pause();
         try {
             HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
             assertEquals(202, response.statusCode(), response.body());
             // the user and its USER_SESSIONS
             assertTrue(response.body().contains("\"recorded\":2"), response.body());
         } finally {
-            environment.proxy().unpause();
-            environment.proxy().awaitClockAgreement();
+            environment.controller().unpause();
+            environment.controller().awaitClockAgreement();
         }
         awaitDelivered();
 

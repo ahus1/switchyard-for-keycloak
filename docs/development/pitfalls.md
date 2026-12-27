@@ -68,7 +68,7 @@ When you hit a new one, add it here in the same change.
 - **Symptom:** after a test resets Keycloak's time offset, node reports succeed but a cutover or preflight says that the node does not report.
 - **Cause:** timestamp ordering retained the report sent with the advanced clock and ignored later reports until real time caught up.
 - **Resolution:** order reports within one process by their existing incarnation and sequence, retaining timestamp ordering across incarnations or without metadata.
-  After a clock reset or controller pause, tests wait for fresh clock reports with `ProxyNode.awaitClockAgreement()`; they no longer restart a node to discard a future-dated report.
+  After a clock reset or controller pause, tests wait for fresh clock reports with `ControllerNode.awaitClockAgreement()`; they no longer restart a node to discard a future-dated report.
 
 ## Independent environments share an image tag
 

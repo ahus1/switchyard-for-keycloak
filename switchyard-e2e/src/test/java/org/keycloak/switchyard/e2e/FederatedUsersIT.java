@@ -344,22 +344,22 @@ class FederatedUsersIT {
             // and the password change waits behind it in the queue, where the restart discards it unsent
             blue.admin().put(REALM_PATH + "/users/" + user.id(), Map.of("firstName", "Queued"));
             Await.until(SharedEnvironment.TIMEOUT, "the first change in flight to GREEN",
-                    () -> environment.proxy().status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
+                    () -> environment.controller().status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
             blue.admin().put(REALM_PATH + "/users/" + user.id() + "/reset-password", Map.of("type", "password", "value", password, "temporary", false));
             Await.until(SharedEnvironment.TIMEOUT, "the password change queued for GREEN",
-                    () -> environment.proxy().status().get("targets").get("GREEN").get("pending").asLong() > 0);
+                    () -> environment.controller().status().get("targets").get("GREEN").get("pending").asLong() > 0);
             assertEquals(202, blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + stale.id() + "\"]}").statusCode(),
                     "the administrator's resync, queued for the paused GREEN");
             String hash = JSON.readTree(environment.queryBlueDatabase("SELECT secret_data FROM credential WHERE user_id = '" + user.id()
                     + "' AND type = 'password'").trim()).get("value").asText();
 
-            assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
+            assertFalse((environment.controller().logs() + environment.proxy().logs()).contains(hash), "the password hash in the proxy's and the controller's log");
 
-            environment.restartProxy();
-            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Completed the graceful shutdown of the controller role")).findFirst()
-                    .orElseThrow(() -> new AssertionError("no completion line\n" + environment.stoppedProxyLogs()));
+            environment.restartController();
+            String line = environment.stoppedControllerLogs().lines().filter(l -> l.contains("Completed the graceful shutdown of the controller role")).findFirst()
+                    .orElseThrow(() -> new AssertionError("no completion line\n" + environment.stoppedControllerLogs()));
             assertTrue(line.matches(".* INFO .*"), line);
-            assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
+            assertFalse(environment.stoppedControllerLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
             Await.until(SharedEnvironment.TIMEOUT, "the discarded password change on GREEN", () -> {
                 try {

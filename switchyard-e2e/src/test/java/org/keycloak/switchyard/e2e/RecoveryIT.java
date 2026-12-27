@@ -36,6 +36,7 @@ class RecoveryIT {
     @Test
     void workCommittedOrAcceptedBeforeAFailureReachesTheCloneAndTheSessionContinues() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
@@ -47,14 +48,14 @@ class RecoveryIT {
         environment.stopGreen();
         try {
             // the source commits while the controller does not answer, so the change waits in its outbox unsent
-            proxy.pause();
+            controller.pause();
             try {
                 ObjectNode representation = (ObjectNode) environment.blueNode().admin().get(REALM_PATH + "/users/" + user.id());
                 representation.put("firstName", "Recovered");
                 environment.blueNode().admin().put(REALM_PATH + "/users/" + user.id(), representation);
                 assertEquals("PENDING", dispatchState(owner), "the change waits in BLUE's outbox");
             } finally {
-                proxy.unpause();
+                controller.unpause();
             }
             Await.until(TIMEOUT, "the controller accepts the change", () -> "QUEUED".equals(dispatchState(owner)));
             tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
@@ -62,7 +63,7 @@ class RecoveryIT {
             String lost = incarnation(owner);
 
             // the restart loses the queue; BLUE learns the new queue from its node report and sends again
-            proxy = environment.restartProxy();
+            controller = environment.restartController();
             Await.until(TIMEOUT, "BLUE sends the change to the new queue", () -> "QUEUED".equals(dispatchState(owner))
                     && !lost.equals(incarnation(owner)));
             assertNotEquals(lost, incarnation("session:" + sid), "the refresh went to the new queue too");
@@ -76,13 +77,13 @@ class RecoveryIT {
         Await.until(TIMEOUT, "GREEN has the session", () -> session(green, user.id(), sid) != null);
         awaitDelivered();
 
-        proxy.cutover("GREEN");
+        controller.cutover("GREEN");
         try {
             tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
             assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session on GREEN");
             awaitDelivered();
         } finally {
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText(), "the same session after the rollback");

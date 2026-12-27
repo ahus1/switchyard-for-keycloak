@@ -45,7 +45,8 @@ class TracingIT {
     @Test
     void loginIsTracedFromRequestToApply() {
         ProxyNode proxy = environment.proxy();
-        assertEquals("BLUE", proxy.status().get("mode").asText());
+        ControllerNode controller = environment.controller();
+        assertEquals("BLUE", controller.status().get("mode").asText());
         TestUser user = createUser(environment.blueNode());
         long startMicros = System.currentTimeMillis() * 1000;
         JsonNode tokens = new Browser(proxy.publicUrl(), proxy.publicUrl())
@@ -106,7 +107,7 @@ class TracingIT {
     /** A public proxy holds a refresh while a queued batch names its session, and records the hold as a child of the request's span (R-TRC-8). */
     @Test
     void heldRequestIsTracedAsAChildOfThePublicRequest() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blue = environment.blueNode();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blue);
@@ -116,7 +117,7 @@ class TracingIT {
         awaitDelivered();
         Await.until(TIMEOUT, "the second after login", () -> System.currentTimeMillis() / 1000 > loginSecond);
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        controller.cutover("GREEN", Duration.ofMinutes(10));
         long startMicros = System.currentTimeMillis() * 1000;
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
@@ -127,7 +128,7 @@ class TracingIT {
         } finally {
             lock.join();
             awaitDelivered();
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
         }
 
         Jaeger jaeger = new Jaeger(environment);

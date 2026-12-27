@@ -66,9 +66,10 @@ class OperatingIT {
 
         // Step 2: asleep, a login creates no batch.
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         awaitDelivered();
-        JsonNode slept = proxy.capture("SLEEPING");
+        JsonNode slept = controller.capture("SLEEPING");
         assertEquals("SLEEPING", slept.get("capture").asText());
         awaitState(environment.blueNode(), "SLEEPING");
         awaitState(environment.greenNode(), "SLEEPING");
@@ -84,20 +85,20 @@ class OperatingIT {
         assertEquals(toBlue, accepted("BLUE"), "no batch for BLUE while asleep");
 
         // R-CAP-25, R-CAP-27: a wake records only on the serving cluster; the running GREEN stays asleep until a clone replaces it
-        proxy.capture("RECORDING");
+        controller.capture("RECORDING");
         awaitState(environment.blueNode(), "RECORDING");
         assertEquals("SLEEPING", report(environment.greenNode()).get("record").get("state").asText(), "the wake does not reach GREEN");
 
         // Step 3: GREEN does not run, and its database is a fresh clone; awake, a login is queued for GREEN before it completes (R-E2E-1 steps 1 to 4).
         awaitDelivered();
         environment.stopGreen();
-        Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
+        Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !controller.status().get("targets").get("GREEN").get("ready").asBoolean());
         environment.awaitCloneReady();
         environment.cloneBlueDatabase();
         JsonNode tokens = browser.login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
         assertTrue(accepted("GREEN") > toGreen, "the login is queued for GREEN once awake");
-        assertTrue(proxy.status().get("targets").get("GREEN").get("pending").asLong() > 0, "the login's batches wait for GREEN");
+        assertTrue(controller.status().get("targets").get("GREEN").get("pending").asLong() > 0, "the login's batches wait for GREEN");
 
         // Step 4: GREEN boots late, catches up, and the clone inherits the record that BLUE stored when it woke.
         KeycloakNode greenNode = environment.startGreen();
@@ -112,9 +113,9 @@ class OperatingIT {
                 .get(0).get("id").asText();
         Await.until(TIMEOUT, "the session " + sid + " on GREEN", () -> session(greenNode, userId, sid) != null);
         Await.until(TIMEOUT, "the proxy sees GREEN recording",
-                () -> "RECORDING".equals(proxy.status().get("targets").get("GREEN").get("capture").path("state").asText()));
+                () -> "RECORDING".equals(controller.status().get("targets").get("GREEN").get("capture").path("state").asText()));
         awaitDelivered();
-        proxy.cutover("GREEN");
+        controller.cutover("GREEN");
         // GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
         long lastAccessBefore = session(environment.blueNode(), userId, sid).get("lastAccess").asLong();
         greenNode.setTimeOffset(10);
@@ -128,13 +129,13 @@ class OperatingIT {
             assertNotNull(Browser.codeOf(browser.authorizeWithSso()), "GREEN issues a code without a login form");
         } finally {
             greenNode.setTimeOffset(0);
-            proxy.awaitClockAgreement();
+            controller.awaitClockAgreement();
         }
 
         // Step 6: a new proxy with the state file keeps mode GREEN.
         awaitDelivered();
-        ProxyNode restarted = environment.restartProxy();
-        assertEquals(proxy.publicUrl(), restarted.publicUrl(), "the same host port, so the clusters' hostname still matches");
+        ControllerNode restarted = environment.restartController();
+        assertEquals(controller.managementUrl(), restarted.managementUrl(), "the same host port, so the clusters' hostname still matches");
         Await.until(TIMEOUT, "both clusters report to the restarted controller", () -> {
             JsonNode targets = restarted.status().path("targets");
             return java.util.stream.Stream.of("BLUE", "GREEN").allMatch(cluster -> {
@@ -192,17 +193,17 @@ class OperatingIT {
 
     // leaves the shared environment in mode BLUE with both clusters recording, also after a failure
     private static void restore() {
-        ProxyNode proxy = environment.proxy();
-        JsonNode status = proxy.status();
+        ControllerNode controller = environment.controller();
+        JsonNode status = controller.status();
         if (!"RECORDING".equals(status.path("capture").asText())) {
-            proxy.capture("RECORDING");
+            controller.capture("RECORDING");
             // a new epoch needs a new clone (R-CAP-28)
             if (environment.greenNode() != null) {
                 environment.stopGreen();
             }
         }
         switch (status.get("mode").asText()) {
-            case "GREEN", "DRAINING_TO_GREEN", "DRAINING_TO_BLUE" -> proxy.cutover("BLUE");
+            case "GREEN", "DRAINING_TO_GREEN", "DRAINING_TO_BLUE" -> controller.cutover("BLUE");
             default -> {
             }
         }

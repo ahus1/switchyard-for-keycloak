@@ -75,13 +75,13 @@ class MultiNodeIT {
     @Test
     void captureStateReachesEveryNodeOfTheCluster() throws IOException {
         try {
-            environment.proxy().capture("SLEEPING");
+            environment.controller().capture("SLEEPING");
             JsonNode report = capture(second);
             assertTrue(report.get("refreshIntervalMillis").asLong() >= 60_000, "the notification, not the refresh, must carry the record");
             Await.until(Duration.ofSeconds(10), "the second BLUE node sleeps", () -> "SLEEPING".equals(capture(second).get("record").get("state").asText()));
             assertTrue(capture(second).get("stored").asBoolean(), "the sleeping decision is stored in SWITCHYARD_STATE (R-CAP-1)");
         } finally {
-            environment.proxy().capture("RECORDING");
+            environment.controller().capture("RECORDING");
             Await.until(Duration.ofSeconds(10), "the second BLUE node records again", () -> "RECORDING".equals(capture(second).get("record").get("state").asText()));
             environment.recordAgain();
         }
@@ -91,11 +91,11 @@ class MultiNodeIT {
     @Test
     void eachNodeReportsTheSameView() {
         Await.until(Duration.ofSeconds(30), "both BLUE nodes report one view with both members", () -> {
-            JsonNode nodes = environment.proxy().status().path("targets").path("BLUE").path("nodes");
+            JsonNode nodes = environment.controller().status().path("targets").path("BLUE").path("nodes");
             return nodes.size() == 2 && nodes.get(0).path("view").equals(nodes.get(1).path("view"))
                     && nodes.get(0).path("view").path("members").size() == 2;
         });
-        JsonNode nodes = environment.proxy().status().path("targets").path("BLUE").path("nodes");
+        JsonNode nodes = environment.controller().status().path("targets").path("BLUE").path("nodes");
         List<String> names = List.of(nodes.get(0).get("name").asText(), nodes.get(1).get("name").asText());
         for (JsonNode node : nodes) {
             assertFalse(node.get("silent").asBoolean());
@@ -107,7 +107,7 @@ class MultiNodeIT {
             assertEquals(node.get("cacheCluster"), shared.get(0).get("name"));
             assertEquals(node.path("view").path("members"), shared.get(0).get("members"));
         }
-        assertEquals(1, environment.proxy().status().path("targets").path("GREEN").path("nodes").size());
+        assertEquals(1, environment.controller().status().path("targets").path("GREEN").path("nodes").size());
     }
 
     // R-CAP-11, R-CAP-16 (scenario step 2): the status counts every node of each cluster as recording; a GREEN node that stops
@@ -115,22 +115,22 @@ class MultiNodeIT {
     @Test
     void aNodeThatStopsReportingRefusesTheCutover() {
         Await.until(Duration.ofSeconds(30), "every node of both clusters records", () -> {
-            JsonNode targets = environment.proxy().status().path("targets");
+            JsonNode targets = environment.controller().status().path("targets");
             return allRecord(targets.path("BLUE"), 2) && allRecord(targets.path("GREEN"), 1);
         });
         KeycloakNode green = environment.greenNode();
-        String greenName = environment.proxy().status().path("targets").path("GREEN").path("nodes").get(0).get("name").asText();
+        String greenName = environment.controller().status().path("targets").path("GREEN").path("nodes").get(0).get("name").asText();
         try {
             green.pause();
             Await.until(Duration.ofSeconds(30), "the GREEN node counts as not reporting", () -> {
-                JsonNode cacheClusters = environment.proxy().status().path("targets").path("GREEN").path("cacheClusters");
+                JsonNode cacheClusters = environment.controller().status().path("targets").path("GREEN").path("cacheClusters");
                 return cacheClusters.size() == 1 && !cacheClusters.get(0).get("reporting").asBoolean()
                         && List.of(greenName).equals(new ObjectMapper().convertValue(cacheClusters.get(0).get("notReporting"), List.class));
             });
-            IllegalStateException refused = assertThrows(IllegalStateException.class, () -> environment.proxy().cutover("GREEN"));
+            IllegalStateException refused = assertThrows(IllegalStateException.class, () -> environment.controller().cutover("GREEN"));
             assertTrue(refused.getMessage().contains("returned 409"), refused.getMessage());
             JsonNode switchStep = null;
-            for (JsonNode step : environment.proxy().status().path("advice")) {
+            for (JsonNode step : environment.controller().status().path("advice")) {
                 if ("SWITCH".equals(step.get("code").asText())) {
                     switchStep = step;
                 }
@@ -140,10 +140,10 @@ class MultiNodeIT {
                     switchStep.toString());
         } finally {
             green.unpause();
-            Await.until(Duration.ofSeconds(60), "the GREEN node reports again", () -> allRecord(environment.proxy().status().path("targets").path("GREEN"), 1));
+            Await.until(Duration.ofSeconds(60), "the GREEN node reports again", () -> allRecord(environment.controller().status().path("targets").path("GREEN"), 1));
             awaitDelivered();
         }
-        assertEquals("BLUE", environment.proxy().status().get("mode").asText());
+        assertEquals("BLUE", environment.controller().status().get("mode").asText());
     }
 
     private static boolean allRecord(JsonNode target, int nodes) {
@@ -198,7 +198,7 @@ class MultiNodeIT {
         System.out.println(report);
         write(report.toString());
         assertEquals(List.of(), failures, report.toString());
-        assertEquals("BLUE", environment.proxy().status().get("mode").asText());
+        assertEquals("BLUE", environment.controller().status().get("mode").asText());
         assertFalse(SEVERAL_MEMBERS.matcher(environment.greenNode().logs()).find(), "GREEN joined BLUE's Infinispan cluster");
     }
 
@@ -358,7 +358,7 @@ class MultiNodeIT {
     }
 
     private static long failed() {
-        return environment.proxy().status().get("targets").get("GREEN").get("failed").asLong();
+        return environment.controller().status().get("targets").get("GREEN").get("failed").asLong();
     }
 
     private static void awaitDelivered() {

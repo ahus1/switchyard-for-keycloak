@@ -45,10 +45,11 @@ class FullFidelityIT {
     @Test
     void everyFeatureOfAUserIsTheSameOnBothClustersAfterEachStep() {
         ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode blueNode = environment.blueNode();
         String clientSecret = environment.secrets().clientSecret();
         AdminClient admin = new AdminClient(environment.publicUrl(), environment.secrets().adminClientSecret());
-        assertEquals("BLUE", proxy.status().get("mode").asText());
+        assertEquals("BLUE", controller.status().get("mode").asText());
 
         KeycloakNode greenNode = environment.greenNode();
         // The attribute is outside the user profile, so the admin API accepts it only with this policy, a realm setting that each cluster needs (C-14).
@@ -107,7 +108,7 @@ class FullFidelityIT {
             assertNull(credentialId(greenNode, userId, "otp"), "no OTP credential on GREEN");
 
             // Step 4: GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
-            proxy.cutover("GREEN");
+            controller.cutover("GREEN");
             long refreshedBefore = offlineSession(blueNode, userId, sid).get("lastAccess").asLong();
             greenNode.setTimeOffset(10);
             JsonNode refreshed;
@@ -115,7 +116,7 @@ class FullFidelityIT {
                 refreshed = browser.refresh(offline.get("refresh_token").asText(), clientSecret);
             } finally {
                 greenNode.setTimeOffset(0);
-                proxy.awaitClockAgreement();
+                controller.awaitClockAgreement();
             }
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
             awaitDelivered();
@@ -136,15 +137,15 @@ class FullFidelityIT {
             assertSameState(userId, "step 6");
 
             // Step 7
-            proxy.cutover("BLUE");
+            controller.cutover("BLUE");
             admin.delete(path);
             awaitDelivered();
             assertNull(greenNode.admin().get(path), "no user on GREEN");
         } finally {
             awaitDelivered();
-            String mode = proxy.status().get("mode").asText();
+            String mode = controller.status().get("mode").asText();
             if (!mode.equals("BLUE")) {
-                proxy.cutover("BLUE");
+                controller.cutover("BLUE");
             }
             for (KeycloakNode node : List.of(blueNode, greenNode)) {
                 node.admin().put(profilePath, originalProfile);

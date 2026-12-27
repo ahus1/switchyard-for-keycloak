@@ -93,7 +93,7 @@ class CaptureIT {
             refreshed = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         } finally {
             blueNode.setTimeOffset(0);
-            environment.proxy().awaitClockAgreement();
+            environment.controller().awaitClockAgreement();
         }
         assertEquals(1, accepted("GREEN") - before, "refresh");
 
@@ -129,7 +129,7 @@ class CaptureIT {
             browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         } finally {
             blueNode.setTimeOffset(0);
-            environment.proxy().awaitClockAgreement();
+            environment.controller().awaitClockAgreement();
         }
         awaitDelivered();
         JsonNode refreshed = offlineSession(blueNode, user.id(), sid);
@@ -157,14 +157,14 @@ class CaptureIT {
         Secrets secrets = environment.secrets();
         TestUser user = createUser(environment.blueNode());
         Duration elapsed;
-        environment.proxy().pause();
+        environment.controller().pause();
         try {
             long started = System.nanoTime();
             new Browser(environment.publicUrl(), environment.blueNode().baseUrl()).login(user.username(), user.password(), secrets.clientSecret());
             elapsed = Duration.ofNanos(System.nanoTime() - started);
         } finally {
-            environment.proxy().unpause();
-            environment.proxy().awaitClockAgreement();
+            environment.controller().unpause();
+            environment.controller().awaitClockAgreement();
         }
         assertTrue(elapsed.compareTo(Duration.ofSeconds(6)) < 0, "two dispatches of at most 2 s each, took " + elapsed);
         awaitDelivered();
@@ -199,7 +199,7 @@ class CaptureIT {
             }
         } finally {
             environment.blueNode().setTimeOffset(0);
-            environment.proxy().awaitClockAgreement();
+            environment.controller().awaitClockAgreement();
         }
 
         assertTrue(accepted("GREEN") - before >= 1, "the refreshes that wrote the session");

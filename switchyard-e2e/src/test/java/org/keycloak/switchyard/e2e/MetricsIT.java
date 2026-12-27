@@ -54,6 +54,7 @@ class MetricsIT {
     private static final Pattern VALUE_ID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
     private static SwitchyardEnvironment environment;
+    private static ControllerNode controller;
     private static ProxyNode proxy;
     private static KeycloakNode blue;
     private static AdminClient adminViaProxy;
@@ -64,6 +65,7 @@ class MetricsIT {
     @BeforeAll
     static void start() {
         environment = SharedEnvironment.get();
+        controller = environment.controller();
         proxy = environment.proxy();
         blue = environment.blueNode();
         adminViaProxy = new AdminClient(proxy.publicUrl(), environment.secrets().adminClientSecret());
@@ -81,7 +83,7 @@ class MetricsIT {
         String unknown = REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName";
         assertEquals(409, adminViaProxy.send("POST", REALM_PATH + "/roles", "{\"name\":\"metrics-refused\"}").statusCode());
         assertEquals(409, adminViaProxy.send("PUT", unknown, "Refused").statusCode());
-        proxy.capture("SLEEPING");
+        controller.capture("SLEEPING");
         try {
             awaitCapture("SLEEPING");
             assertEquals(204, adminViaProxy.send("PUT", unknown, "Forwarded").statusCode());
@@ -95,8 +97,8 @@ class MetricsIT {
         Map<String, String> extension = new TreeMap<>(types(scrape(blue.managementUrl() + "/metrics"), "switchyard_"));
         Map<String, String> greenExtension = types(scrape(environment.greenNode().managementUrl() + "/metrics"), "switchyard_");
         assertEquals(extension, greenExtension, "both clusters' nodes expose the same metrics");
-        Map<String, String> proxyMetrics = types(scrape(proxy.controllerMetricsUrl() + "/q/metrics"), "switchyard_");
-        proxyMetrics.putAll(types(scrape(proxy.proxyMetricsUrl() + "/q/metrics"), "switchyard_"));
+        Map<String, String> proxyMetrics = types(scrape(controller.metricsUrl() + "/q/metrics"), "switchyard_");
+        proxyMetrics.putAll(types(scrape(proxy.metricsUrl() + "/q/metrics"), "switchyard_"));
 
         List<String> lines = Files.readAllLines(REFERENCE);
         assertEquals(documented(lines, "### The extension"), extension, "the extension's metrics on the reference page and in a scrape");
@@ -107,7 +109,7 @@ class MetricsIT {
     void dashboardAndRulesUseOnlyNamesOfAScrape() throws IOException {
         Set<String> known = new TreeSet<>();
         for (String body : List.of(scrape(blue.managementUrl() + "/metrics"), scrape(environment.greenNode().managementUrl() + "/metrics"),
-                scrape(proxy.controllerMetricsUrl() + "/q/metrics"), scrape(proxy.proxyMetricsUrl() + "/q/metrics"))) {
+                scrape(controller.metricsUrl() + "/q/metrics"), scrape(proxy.metricsUrl() + "/q/metrics"))) {
             known.addAll(types(body, "").keySet());
         }
         known.addAll(LATER);
@@ -195,7 +197,7 @@ class MetricsIT {
     /** The replication lag carries the trace of a delivery as its exemplar, which OpenMetrics, the format of a scrape without an Accept header, shows (D-230). */
     @Test
     void replicationLagHasTheExemplarOfADelivery() {
-        assertTrue(scrape(proxy.controllerMetricsUrl() + "/q/metrics").lines()
+        assertTrue(scrape(controller.metricsUrl() + "/q/metrics").lines()
                         .anyMatch(line -> line.startsWith("switchyard_replication_lag_seconds_bucket{") && line.contains(" # {span_id=\"")),
                 "a bucket of the replication lag with an exemplar");
     }
@@ -206,7 +208,7 @@ class MetricsIT {
         List<String> secretValues = List.of(secrets.switchyardSecret(), secrets.adminPassword(), secrets.clientSecret(), secrets.adminClientSecret());
         List<String> problems = new ArrayList<>();
         Pattern tag = Pattern.compile("(\\w+)=\"((?:[^\"\\\\]|\\\\.)*)\"");
-        (scrape(proxy.controllerMetricsUrl() + "/q/metrics") + "\n" + scrape(proxy.proxyMetricsUrl() + "/q/metrics"))
+        (scrape(controller.metricsUrl() + "/q/metrics") + "\n" + scrape(proxy.metricsUrl() + "/q/metrics"))
                 .lines().filter(line -> line.startsWith("switchyard_")).forEach(line -> {
             Matcher matcher = tag.matcher(line);
             while (matcher.find()) {
@@ -338,7 +340,7 @@ class MetricsIT {
 
     private static void awaitCapture(String state) {
         Await.until(TIMEOUT, "both clusters " + state, () -> {
-            JsonNode targets = proxy.status().get("targets");
+            JsonNode targets = controller.status().get("targets");
             return state.equals(targets.get("BLUE").get("capture").path("state").asText())
                     && state.equals(targets.get("GREEN").get("capture").path("state").asText());
         });

@@ -91,15 +91,15 @@ class PreflightIT {
 
     @Test
     void aWorkflowThatCouldRunTwiceWarnsNamingRealmAndWorkflowAndTheCutoverProceeds() {
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
         KeycloakNode node = environment.blueNode();
         String realm = "preflight-" + UUID.randomUUID().toString().substring(0, 8);
         node.admin().post("", Map.of("realm", realm, "enabled", true));
         try {
             node.admin().post("/" + realm + "/workflows", Map.of("name", "disable-inactive-users", "schedule", Map.of("after", "1d"),
                     "steps", List.of(Map.of("uses", "disable-user", "after", "90d"))));
-            proxy.capture("RECORDING");
-            JsonNode result = proxy.preflight();
+            controller.capture("RECORDING");
+            JsonNode result = controller.preflight();
             JsonNode warning = null;
             for (JsonNode check : result.get("checks")) {
                 if (check.get("code").asText().equals("WORKFLOW_ACROSS_SWITCH") && check.get("detail").asText().contains(realm)) {
@@ -113,10 +113,10 @@ class PreflightIT {
             assertFalse(hasError(result, "VERSION_MISMATCH") || hasError(result, "NODE_NOT_RECORDING"), result.toString());
             assertFalse(has(result, "CUSTOM_PROVIDER", "WARN"),
                     "the shipped providers of the resource SPIs, which the nodes of both versions report (T-183), are no custom providers: " + result);
-            assertTrue(proxy.status().has("preflight"), "the status shows the result");
+            assertTrue(controller.status().has("preflight"), "the status shows the result");
 
-            proxy.cutover("GREEN");
-            proxy.cutover("BLUE");
+            controller.cutover("GREEN");
+            controller.cutover("BLUE");
         } finally {
             node.admin().delete("/" + realm);
         }

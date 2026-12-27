@@ -176,7 +176,7 @@ public final class SandboxMain {
     }
 
     private static void rebuildGreen(SwitchyardEnvironment environment, PrintStream out) {
-        String mode = environment.proxy().status().path("mode").asText();
+        String mode = environment.controller().status().path("mode").asText();
         if (!"BLUE".equals(mode)) {
             out.println("The proxy is in mode " + mode + "; switch back to BLUE before replacing GREEN.");
             return;
@@ -190,7 +190,7 @@ public final class SandboxMain {
             if (!environment.rebuildGreenImage()) {
                 out.println("The extension JAR is unchanged; GREEN keeps its image.");
             }
-            if ("RECORDING".equals(environment.proxy().status().path("capture").asText())) {
+            if ("RECORDING".equals(environment.controller().status().path("capture").asText())) {
                 out.println("Waiting until the status shows cloneReady, as a clone taken before receives no deliveries …");
                 environment.awaitCloneReady();
             }

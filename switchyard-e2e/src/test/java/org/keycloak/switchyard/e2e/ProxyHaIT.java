@@ -46,7 +46,7 @@ class ProxyHaIT {
         environment.startGreen();
         environment.startSecondProxy();
         awaitDelivered(environment);
-        Await.until(Duration.ofSeconds(30), "both proxies report their applied state", () -> environment.proxy().status().path("controller").path("proxies")
+        Await.until(Duration.ofSeconds(30), "both proxies report their applied state", () -> environment.controller().status().path("controller").path("proxies")
                 .valueStream().filter(p -> "ACTIVE".equals(p.path("state").asText()) && p.has("applied")).count() == 2);
     }
 
@@ -61,6 +61,7 @@ class ProxyHaIT {
     @Order(1)
     void bothProxiesRouteTheSameSessionThroughSwitchAndRollback() {
         ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         ProxyNode second = environment.secondProxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
@@ -70,17 +71,17 @@ class ProxyHaIT {
         awaitDelivered(environment);
         assertNotNull(session(environment.greenNode(), user.id(), sid));
         try {
-            first.cutover("GREEN");
+            controller.cutover("GREEN");
             tokens = browser.refresh(tokens.path("refresh_token").asText(), environment.secrets().clientSecret());
             assertEquals(sid, Browser.claims(tokens.path("refresh_token").asText()).path("sid").asText());
             awaitDelivered(environment);
-            first.cutover("BLUE");
+            controller.cutover("BLUE");
             tokens = browser.refresh(tokens.path("refresh_token").asText(), environment.secrets().clientSecret());
             assertEquals(sid, Browser.claims(tokens.path("refresh_token").asText()).path("sid").asText());
-            assertTrue(first.status().path("controller").path("proxies").size() >= 2);
+            assertTrue(controller.status().path("controller").path("proxies").size() >= 2);
         } finally {
-            if (!"BLUE".equals(first.status().path("mode").asText())) {
-                first.cutover("BLUE");
+            if (!"BLUE".equals(controller.status().path("mode").asText())) {
+                controller.cutover("BLUE");
             }
         }
     }
@@ -98,38 +99,38 @@ class ProxyHaIT {
                     message: Frozen by the test
                 """;
         try {
-            assertEquals(200, environment.proxy().replaceRules(rules).statusCode());
+            assertEquals(200, environment.controller().replaceRules(rules).statusCode());
             for (ProxyNode proxy : new ProxyNode[] {environment.proxy(), environment.secondProxy()}) {
                 assertEquals(403, publicPost(proxy, path).statusCode(), "the custom rule applies to " + proxy.publicUrl());
                 assertEquals(409, publicPost(proxy, "/admin/realms/switchyard/roles").statusCode(), "the built-in freeze applies");
             }
         } finally {
-            assertEquals(200, environment.proxy().replaceRules(ProxyNode.EMPTY_RULES).statusCode());
+            assertEquals(200, environment.controller().replaceRules(ControllerNode.EMPTY_RULES).statusCode());
         }
     }
 
     @Test
     @Order(3)
     void anIsolatedProxyKeepsServingAndBlocksStoppingAfterReturnUntilItReconnects() {
-        ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         ProxyNode second = environment.secondProxy();
         environment.relaySecondProxy(false);
         try {
             awaitIsolated(second);
             assertEquals(409, publicPost(second, "/admin/realms/switchyard/roles").statusCode(), "the isolated proxy retains the freeze");
-            first.cutover("GREEN", Duration.ofSeconds(30));
-            first.cutover("BLUE");
+            controller.cutover("GREEN", Duration.ofSeconds(30));
+            controller.cutover("BLUE");
             Await.until(Duration.ofSeconds(10), "the return barrier names the isolated proxy",
-                    () -> first.status().path("controller").path("returnBarrier").path("waitingFor").toString().contains(SECOND));
-            var refused = first.captureResponse("SLEEPING");
+                    () -> controller.status().path("controller").path("returnBarrier").path("waitingFor").toString().contains(SECOND));
+            var refused = controller.captureResponse("SLEEPING");
             assertEquals(409, refused.statusCode(), refused.body());
             assertTrue(refused.body().contains("PROXY_NOT_APPLIED"), refused.body());
         } finally {
             environment.relaySecondProxy(true);
         }
         Await.until(Duration.ofSeconds(30), "the returned proxy applies the return",
-                () -> !first.status().path("controller").path("returnBarrier").path("waitingFor").toString().contains(SECOND));
-        first.capture("SLEEPING");
+                () -> !controller.status().path("controller").path("returnBarrier").path("waitingFor").toString().contains(SECOND));
+        controller.capture("SLEEPING");
         environment.recordAgain();
     }
 
@@ -137,6 +138,7 @@ class ProxyHaIT {
     @Order(4)
     void closingUsesTheBoundForAReportedInFlightRequest() throws Exception {
         ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
         // a login started on BLUE stays there while draining; a request without its marker, such as the admin API, goes to GREEN
@@ -144,16 +146,16 @@ class ProxyHaIT {
         browser.openLoginForm();
         CompletableFuture<String> lock = null;
         try {
-            first.cutover("GREEN", Duration.ofSeconds(30));
+            controller.cutover("GREEN", Duration.ofSeconds(30));
             // BLUE keeps answering the controller, as closing needs its fixed cut, while the login waits to store its session
             lock = holdInDatabase(environment::queryBlueDatabase, "LOCK TABLE offline_user_session IN SHARE MODE", "13");
             CompletableFuture<String> loggedIn = CompletableFuture.supplyAsync(() -> browser.submitLoginForm(user.username(), user.password()));
             Await.until(Duration.ofSeconds(10), "the login waits to store its session on BLUE", () -> !environment.queryBlueDatabase(
                     "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%offline_user_session%' AND pid <> pg_backend_pid()").isBlank());
             Await.until(Duration.ofSeconds(10), "a request reported in flight to BLUE",
-                    () -> first.status().path("cutover").path("requestsInFlight").asLong() >= 1);
-            first.cutover("GREEN", Duration.ZERO);
-            first.awaitMode("GREEN");
+                    () -> controller.status().path("cutover").path("requestsInFlight").asLong() >= 1);
+            controller.cutover("GREEN", Duration.ZERO);
+            controller.awaitMode("GREEN");
             assertTrue(!loggedIn.isDone(), "the switch used the bound while the request was still running");
             releaseInDatabase(environment::queryBlueDatabase, "13", lock);
             lock = null;
@@ -163,7 +165,7 @@ class ProxyHaIT {
                 releaseInDatabase(environment::queryBlueDatabase, "13", lock);
             }
             awaitDelivered(environment);
-            first.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
@@ -171,16 +173,17 @@ class ProxyHaIT {
     @Order(5)
     void proxiesExpireTheDrainAndBypassHoldsWhileTheControllerIsDown() {
         ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         ProxyNode second = environment.secondProxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
         Browser browser = new Browser(first.publicUrl(), second.publicUrl());
         browser.openLoginForm();
-        first.cutover("GREEN", Duration.ofSeconds(5));
+        controller.cutover("GREEN", Duration.ofSeconds(5));
         long afterDeadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
         Await.until(Duration.ofSeconds(10), "the second proxy applies the drain",
-                () -> "DRAINING_TO_GREEN".equals(member(first, SECOND).path("applied").path("mode").asText()));
-        first.pause();
+                () -> "DRAINING_TO_GREEN".equals(member(controller, SECOND).path("applied").path("mode").asText()));
+        controller.pause();
         try {
             awaitIsolated(second);
             Await.until(Duration.ofSeconds(10), "the local drain deadline passes", () -> System.nanoTime() >= afterDeadline);
@@ -195,44 +198,44 @@ class ProxyHaIT {
             Await.until(Duration.ofSeconds(10), "GREEN rejects the expired BLUE flow",
                     () -> environment.greenNode().logs().substring(greenLogLength).contains("error=\"expired_code\""));
         } finally {
-            first.unpause();
+            controller.unpause();
         }
-        first.awaitMode("GREEN");
-        first.cutover("BLUE");
+        controller.awaitMode("GREEN");
+        controller.cutover("BLUE");
     }
 
     @Test
     @Order(6)
     void holdsResumeAfterTheControllerRecovers() {
-        ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         ProxyNode second = environment.secondProxy();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
         Await.until(Duration.ofSeconds(30), "the second proxy applies BLUE",
-                () -> "BLUE".equals(member(first, SECOND).path("applied").path("mode").asText()));
-        first.cutover("GREEN", Duration.ofSeconds(30));
+                () -> "BLUE".equals(member(controller, SECOND).path("applied").path("mode").asText()));
+        controller.cutover("GREEN", Duration.ofSeconds(30));
         Await.until(Duration.ofSeconds(10), "the second proxy applies the drain",
-                () -> "DRAINING_TO_GREEN".equals(member(first, SECOND).path("applied").path("mode").asText()));
+                () -> "DRAINING_TO_GREEN".equals(member(controller, SECOND).path("applied").path("mode").asText()));
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR UPDATE", "12");
         try {
             environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Held"));
             Await.until(Duration.ofSeconds(10), "the change in flight to GREEN",
-                    () -> first.status().path("targets").path("GREEN").path("inFlight").asLong() > 0);
+                    () -> controller.status().path("targets").path("GREEN").path("inFlight").asLong() > 0);
             double before = heldForGreen(second);
             assertEquals(401, publicGet(second, "/admin/realms/switchyard/users/" + user.id()).statusCode());
             assertTrue(heldForGreen(second) > before, "the recovered proxy held the request for the queued change");
         } finally {
             releaseInDatabase(environment::queryGreenDatabase, "12", lock);
             awaitDelivered(environment);
-            first.cutover("BLUE");
+            controller.cutover("BLUE");
         }
     }
 
     @Test
     @Order(7)
     void aRestartShowsTheLostQueueAndTheSourceResendsIt() {
-        ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         var user = createUser(environment.blueNode());
         awaitDelivered(environment);
         environment.greenNode().pause();
@@ -240,15 +243,15 @@ class ProxyHaIT {
         try {
             environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Queued"));
             Await.until(Duration.ofSeconds(20), "the first change in flight to GREEN",
-                    () -> first.status().path("targets").path("GREEN").path("inFlight").asLong() > 0);
+                    () -> controller.status().path("targets").path("GREEN").path("inFlight").asLong() > 0);
             environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("lastName", "Lost"));
             Await.until(Duration.ofSeconds(20), "the second change queued for GREEN",
-                    () -> first.status().path("targets").path("GREEN").path("pending").asLong() > 0);
-            ProxyNode restarted = environment.restartProxy();
+                    () -> controller.status().path("targets").path("GREEN").path("pending").asLong() > 0);
+            ControllerNode restarted = environment.restartController();
             JsonNode timeline = restarted.status().path("timeline").path("entries");
             assertTrue(timeline.valueStream().anyMatch(e -> "STOP".equals(e.path("kind").asText())
                     && e.path("counters").path("GREEN").path("pending").asLong() > 0), timeline.toString());
-            assertTrue(environment.stoppedProxyLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
+            assertTrue(environment.stoppedControllerLogs().contains("Completed the graceful shutdown of the controller role"), "the completion line");
             environment.greenNode().unpause();
             paused = false;
             awaitDelivered(environment);
@@ -264,7 +267,7 @@ class ProxyHaIT {
     @Test
     @Order(8)
     void aControllerWithoutItsStateReadoptsRecordingAndBothProxiesReconnect() {
-        ProxyNode restarted = environment.restartControllerWithoutState();
+        ControllerNode restarted = environment.restartControllerWithoutState();
         Await.until(Duration.ofSeconds(60), "the new controller adopts recording and both proxies rejoin",
                 () -> {
                     JsonNode status = restarted.status();
@@ -280,18 +283,18 @@ class ProxyHaIT {
     @Test
     @Order(9)
     void aMissingClosingAcknowledgementSurvivesRestartUntilAnOperatorFencesTheProxy() throws Exception {
-        ProxyNode first = environment.proxy();
+        ControllerNode controller = environment.controller();
         ProxyNode second = environment.secondProxy();
         environment.relaySecondProxy(false);
         awaitIsolated(second);
-        first.cutover("GREEN", Duration.ZERO);
+        controller.cutover("GREEN", Duration.ZERO);
         Await.until(Duration.ofSeconds(15), "the missing proxy holds closing",
-                () -> "CLOSING".equals(first.status().path("cutover").path("step").asText())
-                        && member(first, SECOND).path("delays").toString().contains("CLOSING"));
+                () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText())
+                        && member(controller, SECOND).path("delays").toString().contains("CLOSING"));
         long afterBound = System.nanoTime() + Duration.ofSeconds(3).toNanos();
         Await.until(Duration.ofSeconds(5), "the closing bound passes", () -> System.nanoTime() >= afterBound);
-        assertEquals("DRAINING_TO_GREEN", first.status().path("mode").asText());
-        ProxyNode restarted = environment.restartProxy();
+        assertEquals("DRAINING_TO_GREEN", controller.status().path("mode").asText());
+        ControllerNode restarted = environment.restartController();
         Await.until(Duration.ofSeconds(30), "the restarted controller still waits for the missing proxy",
                 () -> member(restarted, SECOND).path("delays").toString().contains("CLOSING"));
         assertEquals("DRAINING_TO_GREEN", restarted.status().path("mode").asText());
@@ -309,8 +312,8 @@ class ProxyHaIT {
         restarted.cutover("BLUE");
     }
 
-    private static JsonNode member(ProxyNode proxy, String id) {
-        return proxy.status().path("controller").path("proxies").valueStream()
+    private static JsonNode member(ControllerNode controller, String id) {
+        return controller.status().path("controller").path("proxies").valueStream()
                 .filter(p -> id.equals(p.path("instanceId").asText())).findFirst().orElseThrow();
     }
 
@@ -321,7 +324,7 @@ class ProxyHaIT {
 
     private static String metrics(ProxyNode proxy) {
         try {
-            String url = "http://" + proxy.container().getHost() + ":" + proxy.container().getMappedPort(9000) + "/q/metrics";
+            String url = proxy.metricsUrl() + "/q/metrics";
             return HTTP.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);

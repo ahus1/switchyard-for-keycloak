@@ -88,13 +88,13 @@ class FinalEndingsIT {
         // a failed case must not leave dead letters that hold the next one
         blue().admin().send("DELETE", OUTBOX + "?all=true", "");
         green().admin().send("DELETE", OUTBOX + "?all=true", "");
-        ProxyNode proxy = environment.proxy();
-        if (!"BLUE".equals(proxy.status().path("mode").asText())) {
-            proxy.cutover("BLUE");
+        ControllerNode controller = environment.controller();
+        if (!"BLUE".equals(controller.status().path("mode").asText())) {
+            controller.cutover("BLUE");
         }
         awaitDelivered(environment);
-        if (!"proxy".equals(proxy.status().path("route").asText())) {
-            proxy.route("proxy");
+        if (!"proxy".equals(controller.status().path("route").asText())) {
+            controller.route("proxy");
             awaitNodeRoute("proxy");
         }
     }
@@ -112,10 +112,10 @@ class FinalEndingsIT {
 
         cutLinks();
         blue().admin().delete(REALM_PATH + "/sessions/" + sid);
-        environment.restartProxy();
+        environment.restartController();
         refreshLater(green(), tokens);
         restoreLinks();
-        environment.proxy().awaitClockAgreement();
+        environment.controller().awaitClockAgreement();
 
         awaitDelivered(environment);
         assertNull(session(blue(), user.id(), sid), "the sign-out stays final on BLUE");
@@ -298,16 +298,16 @@ class FinalEndingsIT {
     void aChangeOfTheDrainedClusterCrossingAChangeOnTheDrainTargetEndsWithTheTargetsState() {
         TestUser user = createUser(blue());
         awaitDelivered(environment);
-        ProxyNode proxy = environment.proxy();
+        ControllerNode controller = environment.controller();
 
-        proxy.cutover("GREEN", Duration.ofMinutes(10));
-        proxy.awaitMode("DRAINING_TO_GREEN");
+        controller.cutover("GREEN", Duration.ofMinutes(10));
+        controller.awaitMode("DRAINING_TO_GREEN");
         cutLinks();
         blue().admin().put(userPath(user.id()), Map.of("firstName", "Drained"));
         green().admin().put(userPath(user.id()), Map.of("firstName", "Target"));
         restoreLinks();
 
-        proxy.cutover("GREEN");
+        controller.cutover("GREEN");
         awaitDelivered(environment);
         assertEquals("Target", firstName(blue(), user.id()));
         assertEquals("Target", firstName(green(), user.id()));
@@ -333,7 +333,7 @@ class FinalEndingsIT {
             refreshLater(green(), tokens);
         }
         restoreLinks();
-        environment.proxy().awaitClockAgreement();
+        environment.controller().awaitClockAgreement();
 
         Await.until(TIMEOUT, "both sign-outs dead letters on BLUE",
                 () -> !deadLetterIds(blue(), "session:" + requeued).isEmpty() && !deadLetterIds(blue(), "session:" + removed).isEmpty());
@@ -415,7 +415,7 @@ class FinalEndingsIT {
     }
 
     private static void useRoute(String route) {
-        environment.proxy().route(route);
+        environment.controller().route(route);
         awaitNodeRoute(route);
     }
 
@@ -426,11 +426,11 @@ class FinalEndingsIT {
     }
 
     private static java.util.stream.Stream<JsonNode> nodes(String cluster) {
-        return environment.proxy().status().path("targets").path(cluster).path("nodes").valueStream();
+        return environment.controller().status().path("targets").path(cluster).path("nodes").valueStream();
     }
 
     private static long parkedGroups(String cluster) {
-        return environment.proxy().status().path("targets").path(cluster).path("capture").path("outbox").path("parkedGroups").asLong();
+        return environment.controller().status().path("targets").path(cluster).path("capture").path("outbox").path("parkedGroups").asLong();
     }
 
     private static void assertNoParkedGroups() {

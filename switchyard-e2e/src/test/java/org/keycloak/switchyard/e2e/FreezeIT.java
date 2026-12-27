@@ -64,6 +64,7 @@ class FreezeIT {
             """.formatted(OPERATOR_MESSAGE);
 
     private static SwitchyardEnvironment environment;
+    private static ControllerNode controller;
     private static ProxyNode proxy;
     private static KeycloakNode blue;
     private static KeycloakNode green;
@@ -84,6 +85,7 @@ class FreezeIT {
     @BeforeAll
     static void start() {
         environment = SharedEnvironment.get();
+        controller = environment.controller();
         proxy = environment.proxy();
         blue = environment.blueNode();
         green = environment.greenNode();
@@ -202,9 +204,9 @@ class FreezeIT {
         TestUser user = createUser(blue);
         awaitDelivered();
         try {
-            HttpResponse<String> reload = proxy.replaceRules(OPERATOR_RULES);
+            HttpResponse<String> reload = controller.replaceRules(OPERATOR_RULES);
             assertEquals(200, reload.statusCode(), reload.body());
-            assertEquals(2, proxy.status().get("writes").get("rules").get("rules").size());
+            assertEquals(2, controller.status().get("writes").get("rules").get("rules").size());
 
             HttpResponse<String> frozen = adminViaProxy.send("POST", REALM_PATH + "/switchyard-test/users/" + user.id() + "/credentials",
                     json(otp("JBSWY3DPEHPK3PXP", "totp", "frozen")));
@@ -219,7 +221,7 @@ class FreezeIT {
             }
             assertEquals("Passed", green.admin().get(REALM_PATH + "/users/" + user.id()).get("lastName").asText(), "the open write replicates");
         } finally {
-            assertEquals(200, proxy.replaceRules(ProxyNode.EMPTY_RULES).statusCode());
+            assertEquals(200, controller.replaceRules(ControllerNode.EMPTY_RULES).statusCode());
         }
     }
 
@@ -231,7 +233,7 @@ class FreezeIT {
         String initialAccess = initialAccessToken();
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         List<Runnable> cleanup = new ArrayList<>();
-        proxy.capture("SLEEPING");
+        controller.capture("SLEEPING");
         try {
             awaitCapture("SLEEPING");
 
@@ -258,11 +260,11 @@ class FreezeIT {
                     json(Map.of("schemas", List.of(PATCH_OP), "Operations", List.of(Map.of("op", "add", "path", "members", "value", List.of(Map.of("value", user.id())))))));
             assertEquals(2, members.statusCode() / 100, members.body());
 
-            assertEquals(200, proxy.replaceRules(OPERATOR_RULES).statusCode());
+            assertEquals(200, controller.replaceRules(OPERATOR_RULES).statusCode());
             HttpResponse<String> credential = adminViaProxy.send("POST", REALM_PATH + "/switchyard-test/users/" + user.id() + "/credentials",
                     json(otp("JBSWY3DPEHPK3PXP", "totp", "asleep")));
             assertEquals(200, credential.statusCode(), credential.body());
-            assertEquals(200, proxy.replaceRules(ProxyNode.EMPTY_RULES).statusCode());
+            assertEquals(200, controller.replaceRules(ControllerNode.EMPTY_RULES).statusCode());
 
             long unknownBefore = unknown();
             HttpResponse<String> unknown = adminViaProxy.send("PUT", REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName", "Asleep");
@@ -271,7 +273,7 @@ class FreezeIT {
             Await.until(TIMEOUT, "the unknown write in the status", () -> unknown() == unknownBefore + 1);
 
             JsonNode warning = null;
-            for (JsonNode check : proxy.preflight().get("checks")) {
+            for (JsonNode check : controller.preflight().get("checks")) {
                 if (check.get("code").asText().equals("UNKNOWN_WRITES")) {
                     warning = check;
                 }
@@ -279,7 +281,7 @@ class FreezeIT {
             assertTrue(warning != null && warning.get("status").asText().equals("WARN") && warning.get("detail").asText().contains(UNKNOWN_KEY),
                     "the preflight warns of the unknown write: " + warning);
         } finally {
-            proxy.replaceRules(ProxyNode.EMPTY_RULES);
+            controller.replaceRules(ControllerNode.EMPTY_RULES);
             environment.recordAgain();
             green = environment.greenNode();
             cleanup.forEach(Runnable::run);
@@ -288,7 +290,7 @@ class FreezeIT {
 
     private static void awaitCapture(String state) {
         Await.until(TIMEOUT, "both clusters " + state, () -> {
-            JsonNode targets = proxy.status().get("targets");
+            JsonNode targets = controller.status().get("targets");
             return state.equals(targets.get("BLUE").get("capture").path("state").asText())
                     && state.equals(targets.get("GREEN").get("capture").path("state").asText());
         });
@@ -328,7 +330,7 @@ class FreezeIT {
     /** The refused writes per code, summed over the proxies' latest samples; they count from each proxy's wake, so the sum is only used as a difference. */
     private static Map<String, Long> refused() {
         Map<String, Long> sum = new java.util.HashMap<>();
-        for (JsonNode member : proxy.status().path("controller").path("proxies")) {
+        for (JsonNode member : controller.status().path("controller").path("proxies")) {
             member.path("counters").path("refused").fields().forEachRemaining(e -> sum.merge(e.getKey(), e.getValue().asLong(), Long::sum));
         }
         return sum;
@@ -339,7 +341,7 @@ class FreezeIT {
     }
 
     private static long unknown() {
-        return proxy.status().path("writes").path("unknown").path(UNKNOWN_KEY).asLong();
+        return controller.status().path("writes").path("unknown").path(UNKNOWN_KEY).asLong();
     }
 
     private static HttpResponse<String> updateFirstName(String userId, String firstName) {
