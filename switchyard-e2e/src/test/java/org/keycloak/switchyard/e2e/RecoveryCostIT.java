@@ -147,7 +147,7 @@ class RecoveryCostIT {
 
     @BeforeEach
     void reset() throws SQLException {
-        sql("TRUNCATE SWITCHYARD_OWNER, SWITCHYARD_OUTBOX, SWITCHYARD_DISPATCH, SWITCHYARD_RECEIPT");
+        sql("TRUNCATE SWITCHYARD_OWNER, SWITCHYARD_OUTBOX, SWITCHYARD_DISPATCH, SWITCHYARD_RECEIPT, SWITCHYARD_RELEASE");
         layout(Buckets.COUNT, true, true);
     }
 
