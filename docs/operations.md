@@ -1945,10 +1945,6 @@ Users:
   After a switch, a user locked out temporarily can try again with a new count, and a user whom an administrator unlocked on one cluster may still be locked out on the other, for example after a rollback; unlock the user again on the serving cluster.
   A permanent lockout disables the user, which Switchyard replicates.
 
-- A sign-out of all of a user's sessions that waits in the [outbox](#the-outbox) can reach the other cluster after newer changes of the user, and then also ends the sessions the user started since. <!-- L-46 -->
-  It happens on the other cluster when the race guard's lock was not taken in time, and on the cluster that made the sign-out while the controller drains.
-  Users are signed out of sessions they still use and sign in again; no session outlives the sign-out, so it does not weaken security.
-
 Changes that need a resync:
 
 - A resync sends the current state of a user and their sessions, so it would overwrite a newer change on the other cluster and remove sessions that the source does not have; so send a resync only on the cluster that serves your users, where the other cluster cannot have a newer change, see [Failed dispatches and resync](#failed-dispatches-and-resync). <!-- L-6 -->
