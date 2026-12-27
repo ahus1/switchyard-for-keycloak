@@ -15,7 +15,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: add the user ID to the event, for example as a detail or in the representation.
   - Status: open, not filed upstream.
 - **KF-5** Signing a user out (`UserResource.logout`) removes the online sessions with `backchannelLogout` and emits one `ACTION` admin event, with no event per removed session.
-  - Workaround: one `USER_LOGOUT` item for the user (`R-SPI-20`, `A-13`); a session started at the same moment is signed out as well, which nobody can tell from a sign-out a moment later (`D-56`).
+  - Workaround: since 031, the deletion of each session's row seals a `SESSION_LOGOUT` for that session (`R-SML-3`), so the target removes exactly the sessions the sign-out ended; until 031 it was one `USER_LOGOUT` item for the user (`R-SPI-20`, withdrawn).
   - Proposal: name the removed session IDs in the event, so the target can remove exactly those.
   - Status: open, not filed upstream.
 

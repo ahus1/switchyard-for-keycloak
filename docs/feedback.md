@@ -9,6 +9,15 @@ Each entry links to the [known limitation](../.spec/known-limitations.md) or the
 Tell us which Keycloak versions you upgraded from and to, on which database and platform, and whether you rolled back.
 Switchyard's CI tests the [supported upgrade paths](operations.md#supported-versions) every night, and the paths you use tell us which ones to add or keep.
 
+## How big are your upgrades?
+
+While Switchyard records, each cluster keeps every change in its database until the other cluster has it, and a switch refuses to start while a cluster has more pending changes than `switchyard.drain.max-backlog`, 100,000 by default (see [size the outbox](operations.md#size-the-outbox)).
+Tell us:
+
+- how many users and sessions your realms have, and how many changes per second Keycloak writes at peak, logins and token refreshes included;
+- how long Switchyard records before the switch and after it, while you keep the rollback;
+- how large the outbox and the receipts grew, and whether a switch was refused because of the backlog.
+
 ## Would you try a new version on part of the traffic first?
 
 Canary routing would send chosen traffic, by client IP address, a cookie, a user or a session, to the new cluster before the switch, while the rest stays on the old one (roadmap: [canary routing](../.spec/roadmap.md#not-scheduled), [012](../.spec/specs/012-canary/spec.md)).
@@ -24,17 +33,6 @@ Tell us:
 
 - whether you keep the rollback for hours or for days after a switch, and what makes you sure you won't need it;
 - which edits you could not postpone for that long, so we know which kind to capture first: clients, for example a new application, a changed redirect URI or a rotated client secret, or roles and groups, for example access granted to a new team, or another kind such as identity providers or authentication flows.
-
-## Do requests outlive the closing wait?
-
-The controller warns if the proxies' last reports still show requests on the old cluster after the bounded closing wait; a late write can overwrite a newer change on the new cluster ([known limitation](../.spec/known-limitations.md#users)). <!-- L-37 -->
-Tell us whether you see these warnings, whether the requests were still running, and whether you had to reconcile any changes.
-
-## Do the shutdown waits fit your rollout?
-
-A stopping proxy shares its shutdown timeout between finishing requests and reporting its departure; after the controller records the departure, a late request can still reach the proxy before it stops ([known limitation](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-52 -->
-That request can use stale routing or freeze rules, so wait until the proxy stops before switching or changing the freeze.
-Tell us whether the default waits leave enough time to report departure during your controller replacements, and whether waiting for the old proxy to stop before a switch or freeze change is practical.
 
 ## Does the clock check refuse on clocks you keep in sync?
 
