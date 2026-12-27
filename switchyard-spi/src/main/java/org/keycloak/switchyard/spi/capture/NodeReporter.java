@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -80,6 +80,8 @@ public final class NodeReporter implements AutoCloseable {
     static final long STALE_SECONDS = 60;
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     static final Duration SHUTDOWN_GRACE = Duration.ofSeconds(1);
+    /** A report that took longer than this to reach the controller may read there as a clock difference, so a fresh one follows at once (R-CAP-33). */
+    static final Duration LATE = Duration.ofSeconds(1);
     // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
     private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
             EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider",
@@ -96,7 +98,7 @@ public final class NodeReporter implements AutoCloseable {
     private final URI url;
     private final HttpClient http;
     private final Supplier<NodeReport> buildReport;
-    private final Consumer<NodeReport> sendReport;
+    private final Predicate<NodeReport> sendReport;
     private final Object lifecycle = new Object();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "switchyard-node-report");
@@ -110,6 +112,8 @@ public final class NodeReporter implements AutoCloseable {
     private volatile boolean failing;
     private boolean closing;
     private NodeReport lastReport;
+    // only the reporter's own thread reads and writes it
+    private boolean resent;
     private volatile QueueRecovery queue;
 
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
@@ -121,7 +125,8 @@ public final class NodeReporter implements AutoCloseable {
         this.sendReport = this::send;
     }
 
-    NodeReporter(Supplier<NodeReport> buildReport, Consumer<NodeReport> sendReport) {
+    /** For tests: {@code sendReport} answers whether the report reached the controller late. */
+    NodeReporter(Supplier<NodeReport> buildReport, Predicate<NodeReport> sendReport) {
         this.factory = null;
         this.dispatcher = null;
         this.url = null;
@@ -158,7 +163,14 @@ public final class NodeReporter implements AutoCloseable {
                 }
                 lastReport = report;
             }
-            sendReport.accept(report);
+            boolean late = sendReport.test(report);
+            // R-CAP-33: one fresh report after a late one, not another after a late resend
+            if (late && !resent) {
+                resent = true;
+                trigger();
+            } else {
+                resent = false;
+            }
         } catch (RuntimeException e) {
             if (dispatcher != null) {
                 failed(e.toString());
@@ -349,10 +361,12 @@ public final class NodeReporter implements AutoCloseable {
         this.queue = queue;
     }
 
-    private void send(NodeReport built) {
+    /** Sends the report and answers whether the controller accepted it more than {@link #LATE} after it was stamped. */
+    private boolean send(NodeReport built) {
         QueueRecovery recovery = Boolean.TRUE.equals(built.departing()) ? null : queue;
         QueueRecovery.Poll poll = recovery == null ? null : recovery.beforeReport();
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
+        long stamped = System.nanoTime();
         NodeReport report = built.withSentAt(Time.currentTimeMillis()).withProcess(dispatcher.incarnation(), dispatcher.nextReportSequence())
                 .withObligations(dispatcher.obligations().counts(built.recording() == null ? null : built.recording().epoch()));
         HttpRequest request = HttpRequest.newBuilder(url)
@@ -363,13 +377,15 @@ public final class NodeReporter implements AutoCloseable {
                 .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION)
                 .POST(HttpRequest.BodyPublishers.ofString(json(report)))
                 .build();
+        long tookMillis;
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stamped);
             // R-SPI-80: any answer shows the proxy reachable for the relay
             dispatcher.reached(true);
             if (response.statusCode() / 100 != 2) {
                 failed("the proxy responded " + response.statusCode());
-                return;
+                return false;
             }
             if (poll != null) {
                 recovery.answered(poll, reply(response.body()));
@@ -380,11 +396,11 @@ public final class NodeReporter implements AutoCloseable {
             if (LOG.isDebugEnabled()) {
                 LOG.debugf(e, "Node report connection to %s failed (timeout=%s)", url, TIMEOUT);
             }
-            return;
+            return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             failed("interrupted");
-            return;
+            return false;
         }
         if (failing) {
             failing = false;
@@ -392,9 +408,14 @@ public final class NodeReporter implements AutoCloseable {
         }
         if (Boolean.TRUE.equals(report.departing())) {
             LOG.infof("Sent the node report %s", report);
-        } else {
-            LOG.debugf("Sent the node report %s", report);
+            return false;
         }
+        LOG.debugf("Sent the node report %s", report);
+        if (tookMillis > LATE.toMillis()) {
+            LOG.infof("The node report of %s took %d ms to reach the controller, which may read it as a clock difference; sending a fresh one", report.nodeName(), tookMillis);
+            return true;
+        }
+        return false;
     }
 
     // a controller that names no queue leaves the recovery as it is
@@ -448,7 +469,8 @@ public final class NodeReporter implements AutoCloseable {
         }
         try {
             if (departure != null) {
-                sendReport.accept(departure.asDeparture());
+                // a departure is never sent again, late or not
+                var unused = sendReport.test(departure.asDeparture());
             }
         } catch (RuntimeException e) {
             LOG.warnf("Cannot send the node departure: %s", e.toString());

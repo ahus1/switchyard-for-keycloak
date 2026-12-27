@@ -658,6 +658,7 @@ The status JSON and the status page show the result of the last run with its tim
 Four findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, a node that writes user sessions in batches, see [Keep online sessions in the database](#keep-online-sessions-in-the-database), and, for a cutover, a node that does not record.
 The clock check uses the latest accepted node report.
 A report delayed by a controller pause can briefly cause `CLOCK_DIFFERS` even when the clocks agree; wait for the next fresh node report, run preflight again, and retry the operation once the finding clears.
+A node that sees its report take more than 1 second to reach the controller, such as its first report after a start, sends a fresh one at once and logs this at `INFO`, so such a finding clears within seconds.
 If it persists, synchronize the clocks before retrying.
 On the direct route, preflight also compares the clocks of all live nodes: it refuses when the largest difference exceeds half the smallest reported `direct-apply-window`, or when any live node does not report that window.
 Synchronize the nodes' clocks, update the extension so every node reports its window, or choose the proxy route.
