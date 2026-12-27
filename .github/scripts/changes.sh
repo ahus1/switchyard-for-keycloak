@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Sets the outputs code, markdown, workflows, compose, kubernetes, slides and matrix from the files that changed between two commits
-# (R-CI-3, D-146, D-169).
+# Sets the outputs code, markdown, workflows, compose, kubernetes, slides, matrix and extended from the files that changed between two commits
+# (R-CI-3, R-CI-53, D-146, D-169).
 # It names each file and the outputs it sets on stderr.
 # Usage: changes.sh <base> <head> <always> [<examples-and-matrix>]
 # With <always> true, as for a run by hand or the nightly run, every output is true (D-154); with <examples-and-matrix> true,
-# as for a pull request with the label full-ci, compose, kubernetes, slides and matrix are true.
+# as for a pull request with the label full-ci, compose, kubernetes, slides, matrix and extended are true.
 set -euo pipefail
 
 base=$1
@@ -27,6 +27,7 @@ compose=false
 kubernetes=false
 slides=false
 matrix=false
+extended=false
 # sets an output to true and remembers it for the line that names the file, which goes to stderr so the outputs stay clean
 on() {
   printf -v "$1" true
@@ -62,7 +63,7 @@ while IFS= read -r file; do
   esac
   case "$file" in
     # the jobs themselves and this filter
-    .github/workflows/ci.yml | .github/scripts/changes.sh) on compose; on kubernetes; on slides; on matrix ;;
+    .github/workflows/ci.yml | .github/scripts/changes.sh) on compose; on kubernetes; on slides; on matrix; on extended ;;
     # the Kubernetes example reuses the Compose example's setup and the smoke test
     examples/compose/* | examples/*.sh) on compose; on kubernetes ;;
     # the ZIP that the Compose job unpacks, and the helper scripts that its bin/ links to
@@ -70,6 +71,8 @@ while IFS= read -r file; do
     examples/kubernetes/* | examples/kubernetes-ci/*) on kubernetes ;;
     .github/tools.env) on compose; on kubernetes ;;
     .github/supported-versions.json) on matrix ;;
+    # the end-to-end tests and their test providers, among them the extended ones
+    switchyard-e2e/* | switchyard-e2e-providers/*) on extended ;;
   esac
   echo "changes.sh: $file -> ${hit[*]:-no output}" >&2
 done <<< "$files"
@@ -80,14 +83,15 @@ if [[ "$always" == "true" ]]; then
   workflows=true
   slides=true
   full=true
-  echo "changes.sh: always is true, so code, markdown, workflows, slides, compose, kubernetes and matrix are true" >&2
+  echo "changes.sh: always is true, so code, markdown, workflows, slides, compose, kubernetes, matrix and extended are true" >&2
 fi
 if [[ "$full" == "true" ]]; then
   compose=true
   kubernetes=true
   slides=true
   matrix=true
-  echo "changes.sh: full is true, so compose, kubernetes, slides and matrix are true" >&2
+  extended=true
+  echo "changes.sh: full is true, so compose, kubernetes, slides, matrix and extended are true" >&2
 fi
 
 {
@@ -98,4 +102,5 @@ fi
   echo "kubernetes=$kubernetes"
   echo "slides=$slides"
   echo "matrix=$matrix"
+  echo "extended=$extended"
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"

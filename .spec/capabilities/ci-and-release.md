@@ -22,7 +22,7 @@ Personas: the [security reviewer](../personas.md#security-reviewer), who checks 
 
 In scope:
 
-- GitHub Actions workflows: CI on `main` and on pull requests, nightly snapshots, weekly runs of the extended tests, a daily test against Keycloak's moving nightly build, a release workflow, a respin workflow and a daily security respin check.
+- GitHub Actions workflows: CI on `main` and on pull requests, with the extended tests when a pull request changes them, nightly snapshots, weekly runs of the extended tests, a daily test against Keycloak's moving nightly build, a release workflow, a respin workflow and a daily security respin check.
 - A public Scorecard assessment and verified repository-security controls, with a maintainer-reviewed baseline rather than a score gate ([037](../specs/037-openssf-scorecard/spec.md)).
 - Checks for pull requests that change only the docs and specifications, the sign-off check, the check of the reference page, and the hardening of the workflows.
 - The test matrix of supported Keycloak versions.
@@ -72,6 +72,10 @@ Out of scope:
   Why: the path filter is a script on `git diff`, because each third-party action is a supply-chain risk (`R-CI-16`, `D-146`).
   Rejected: `dorny/paths-filter`.
   Revisit: if the filter grows complex.
+- **R-CI-53** WHEN a pull request changes a file under `switchyard-e2e/` or `switchyard-e2e-providers/`, the CI workflow or its path filter, or has the label `full-ci`, or the nightly workflow runs (`R-CI-9`), or a maintainer starts the CI by hand, THE CI SHALL also run the extended tests (`-Pextended`, `C-15`) as a job that the summary of `R-CI-17` waits for.
+  Why: a change to an extended test was checked only by the weekly and the Keycloak nightly runs, after it merged; the repository is public, so the minutes no longer count, which was the reason for running them weekly (`D-153`).
+  Rejected: every code change, which adds about half an hour to each pull request; only the weekly run, which finds a broken extended test after the merge.
+  Revisit: if a change outside these paths breaks the extended tests unnoticed, as feature 040's change to the extension did.
 - **R-CI-4** THE CI SHALL run the end-to-end tests against PostgreSQL only.
 - **R-CI-5** THE build SHALL take each Keycloak version of the matrix from version properties, so a matrix job sets them on the command line, and the full verify on a developer's machine keeps testing from 26.6 to 26.8 only.
   Why: the Keycloak versions of the end-to-end clusters are the properties `keycloak.blue.version` and `keycloak.green.version`, defaulting to the baseline and the latest version, apart from the SPI's compile baseline, because a matrix job must not compile the SPI against a newer Keycloak than the oldest it supports (`D-140`).
@@ -365,6 +369,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-18` | `check-licenses.sh` in the full verify lists the ZIP and the JARs; `podman inspect` of the image's `/licenses` |
 | `R-REL-3`, `R-REL-6` | `./mvnw -B package` and a review of the ZIP and the SBOMs, with `switchyard-<version>.jar` as the one executable for both roles |
 | `R-CI-1` … `R-CI-4`, `R-CI-7`, `R-CI-8`, `R-CI-14` … `R-CI-17` | A pull request on the repository: one changing code, one changing only Markdown, one with an unsigned commit, one with a failing test (`A-57`) |
+| `R-CI-53` | The pull request that added it, which changes extended tests and ran the job `extended`; `changes.sh` names `extended` for each file under `switchyard-e2e/` and `switchyard-e2e-providers/` on stderr |
 | `R-CI-9` … `R-CI-13` | `test-nightly.sh` verifies stale-run refusal and consistent commit selection; `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
 | `R-CI-11`, `R-CI-12` | `test-keycloak-nightly.sh` in `ci-lint.sh`: the schedule and the dispatch, read-only jobs, both suites with `-U`, the digest in the summary and the report only on a schedule; a dispatched run of `keycloak-nightly.yml` on `main` |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-10`, `R-REL-15`, `R-REL-19` … `R-REL-26` | `test-release.sh`, `test-nightly.sh`, `test-respin.sh` and `test-image-oci.sh`; the isolated hosted release, nightly and respin scenarios and their limitations are recorded in the [034 plan](../specs/034-container-pipeline-hardening/plan.md#hosted-evidence). |
