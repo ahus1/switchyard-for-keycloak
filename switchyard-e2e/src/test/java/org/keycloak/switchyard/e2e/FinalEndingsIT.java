@@ -381,9 +381,12 @@ class FinalEndingsIT {
         assertNotNull(green().admin().get(userPath(second.id())), "BLUE sends again once a check succeeds");
     }
 
-    /** Refreshes a session on a node a minute later, as Keycloak writes a refresh time only once it moves on to a later second. */
+    /**
+     * Refreshes a session on a node a little later, as Keycloak writes a refresh time only once it moves on to a later second; the offset stays
+     * short, as the node's delivery takes its due times from the shifted clock and would hold a failed send for as long.
+     */
     private static void refreshLater(KeycloakNode node, JsonNode tokens) {
-        node.setTimeOffset(60);
+        node.setTimeOffset(2);
         try {
             new Browser(environment.publicUrl(), node.baseUrl()).refresh(tokens.get("refresh_token").asText(), clientSecret());
         } finally {
