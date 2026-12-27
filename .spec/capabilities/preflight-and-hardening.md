@@ -70,7 +70,8 @@ Out of scope:
   (Simplified by maintainer decision after 030; replaces the two-report confirmation of 026 and `D-307`.)
   Why: a report delayed by a stalled controller may briefly refuse an operation until the next fresh report; this is rare outside tests, and waiting for that report is simpler than maintaining confirmation state or a challenge protocol.
   Report ordering follows `R-CAP-15`, so a newer sequence after a clock reset replaces the earlier report even when its timestamp decreases.
-  Rejected: two consecutive reports at least five seconds apart, which cannot confirm with the tests' one-second report interval, and a challenge or quicker retry for a rare delay.
+  Rejected: two consecutive reports at least five seconds apart, which cannot confirm with the tests' one-second report interval, and a challenge for a rare delay.
+  A node sends a fresh report at once after a late one (`R-CAP-33`), so a delay at the sender, such as the first report after a start, clears within seconds.
   Revisit: if operators report repeated transient refusals after controller pauses.
   Why: the apply's deadline (`R-DLV-18`) needs the clocks to agree within its margin of 5 seconds; a gate at 2 seconds leaves room for drift between two reports (user input).
   Why it blocks, as a version mismatch does, while the other checks still block nothing (`D-276`, amending `DV-2`): the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below.
@@ -236,3 +237,4 @@ There is no end-to-end assertion of every startup or shutdown line, and the exis
 - [031](../specs/031-recoverable-recording-and-replication/spec.md) added the warnings about sessions kept only in memory and about an outbox above the backlog limit and the block of sessions written in batches (`R-PRE-19` to `R-PRE-21`), and the identifiers of a failed batch and a forced cutover in place of resync bodies (`R-LOG-13`, `R-LOG-14`); it restated `R-PRE-2` with the fourth block, `R-LOG-9` for the controller without the lines of dropped puts and resyncs, and `R-LOG-11` with the completed shutdown, citing `D-369` and `D-378`, which stay in the decision log.
   In the capability, `R-PRE-18` was amended, as every supported version writes outbox entries.
 - [040](../specs/040-final-endings/spec.md) withdrew the line about a `USER_DELETE` from a cluster behind its spill (`R-LOG-9`, `D-394`).
+- A fix outside a feature amended `R-PRE-17`: a node sends a fresh report at once after a late one (`R-CAP-33`), which replaces the rejected quicker retry.

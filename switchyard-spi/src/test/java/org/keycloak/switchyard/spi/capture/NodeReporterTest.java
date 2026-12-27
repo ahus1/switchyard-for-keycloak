@@ -63,6 +63,7 @@ class NodeReporterTest {
                 waitFor(release);
                 events.add("report");
             }
+            return false;
         });
         var pool = Executors.newSingleThreadExecutor();
         try {
@@ -92,6 +93,7 @@ class NodeReporterTest {
                 entered.countDown();
                 waitFor(release);
             }
+            return false;
         });
         var pool = Executors.newSingleThreadExecutor();
         try {
@@ -117,7 +119,10 @@ class NodeReporterTest {
             waitFor(release);
             built.countDown();
             return report();
-        }, report -> sends.incrementAndGet());
+        }, report -> {
+            sends.incrementAndGet();
+            return false;
+        });
         var pool = Executors.newSingleThreadExecutor();
         try {
             reporter.trigger();
@@ -132,6 +137,49 @@ class NodeReporterTest {
             release.countDown();
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void aLateReportIsFollowedByOneFreshReport() throws Exception {
+        var sends = new AtomicInteger();
+        var reporter = new NodeReporter(NodeReporterTest::report, report -> {
+            sends.incrementAndGet();
+            return !report.departing();
+        });
+        try {
+            reporter.trigger();
+            awaitSends(sends, 2);
+            // the resend was late too, which waits for the next trigger
+            reporter.trigger();
+            awaitSends(sends, 4);
+        } finally {
+            reporter.close();
+        }
+    }
+
+    @Test
+    void aReportOnTimeIsNotSentAgain() throws Exception {
+        var sends = new AtomicInteger();
+        var reporter = new NodeReporter(NodeReporterTest::report, report -> {
+            sends.incrementAndGet();
+            return false;
+        });
+        try {
+            reporter.trigger();
+            awaitSends(sends, 1);
+        } finally {
+            reporter.close();
+        }
+    }
+
+    // waits for the expected number of sends, then a little longer to see that no further send follows
+    private static void awaitSends(AtomicInteger sends, int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (sends.get() < expected && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        Thread.sleep(200);
+        assertEquals(expected, sends.get());
     }
 
     @Test
