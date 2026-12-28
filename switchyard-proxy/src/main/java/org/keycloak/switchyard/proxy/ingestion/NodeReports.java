@@ -35,16 +35,16 @@ public class NodeReports {
     private static final Logger LOG = Logger.getLogger(NodeReports.class);
 
     /**
-     * A stored report, when the proxy received it, how long it took the proxy to receive it and whether the node has stopped reporting.
-     * The clock check of the preflight reads the first two (R-PRE-3, D-178).
+     * A stored report, when the proxy received it and whether the node has stopped reporting.
+     * The clock check of the preflight reads the first two (R-PRE-17).
      */
-    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
+    public record Entry(NodeReport report, Instant receivedAt, boolean silent) {
     }
 
     private record Key(ClusterName cluster, String nodeName) {
     }
 
-    private record Stored(NodeReport report, Instant receivedAt, long tookMillis) {
+    private record Stored(NodeReport report, Instant receivedAt) {
     }
 
     /** The least time over which the proxy keeps the obligation counts of each node to compare them (R-STA-45). */
@@ -91,18 +91,12 @@ public class NodeReports {
 
     /** Orders reports by process sequence, falling back to timestamps across incarnations or without a sequence (R-CAP-15). */
     public void put(NodeReport report) {
-        put(report, 0);
-    }
-
-    /** As {@link #put(NodeReport)}, with how long it took the proxy to receive the report. */
-    public void put(NodeReport report, long tookMillis) {
         var key = new Key(report.cluster(), report.nodeName());
         Instant receivedAt = clock.instant();
-        long took = Math.max(0, tookMillis);
         latest.compute(key, (k, old) -> {
             if (old == null) {
                 LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
-                return new Stored(report, receivedAt, took);
+                return new Stored(report, receivedAt);
             }
             LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
             if (!newer(report, old.report())) {
@@ -111,7 +105,7 @@ public class NodeReports {
                         old.report().sequence(), report.sentAt(), old.report().sentAt(), receivedAt, old.receivedAt());
                 return old;
             }
-            return new Stored(report, receivedAt, took);
+            return new Stored(report, receivedAt);
         });
         Stored stored = latest.get(key);
         if (stored != null && stored.report() == report) {
@@ -273,7 +267,7 @@ public class NodeReports {
                     NodeReport report = e.getValue().report();
                     Instant received = e.getValue().receivedAt();
                     boolean silent = received.plusMillis(2 * report.refreshIntervalMillis()).isBefore(now);
-                    return new Entry(report, received, e.getValue().tookMillis(), silent);
+                    return new Entry(report, received, silent);
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();

@@ -168,7 +168,7 @@ ready BLUE
 
 # one node per cluster, which records once the capture state is stored
 echo "Waking Switchyard …"
-# a node's report that arrives late, such as the first after its start, refuses the wake until its next report (R-PRE-17);
+# a node's clock difference shows only with its next report after the controller's answer, which it sends at once (R-PRE-17, R-CAP-33);
 # the retries cover more than one report interval, 60 s by default
 attempts=30
 for attempt in $(seq 1 "$attempts"); do

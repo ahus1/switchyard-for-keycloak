@@ -923,8 +923,12 @@ class CutoverTest {
     }
 
     private void report(String node, long sentAt) {
-        nodeReports.put(new NodeReport(ClusterName.GREEN, node, CaptureState.RECORDING, 3_600_000L, "cutover-kc", new NodeReport.View("v1", List.of("cutover-a", "cutover-b")),
-                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), sentAt));
+        nodeReports.put(nodeReport(node, sentAt));
+    }
+
+    private NodeReport nodeReport(String node, long sentAt) {
+        return new NodeReport(ClusterName.GREEN, node, CaptureState.RECORDING, 3_600_000L, "cutover-kc", new NodeReport.View("v1", List.of("cutover-a", "cutover-b")),
+                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), sentAt);
     }
 
     // a cache cluster of its own, so the members of "cutover-kc" that other tests report stay as they leave them
@@ -953,11 +957,13 @@ class CutoverTest {
         setMode(Mode.BLUE);
         report("cutover-a", System.currentTimeMillis());
         report("cutover-b", System.currentTimeMillis());
-        report("cutover-skewed", System.currentTimeMillis() - 10_000);
+        // 10 s ahead; the fresh report replaces it by its sequence, not its earlier time
+        var skewed = UUID.randomUUID();
+        nodeReports.put(nodeReport("cutover-skewed", System.currentTimeMillis() + 10_000).withProcess(skewed, 1));
         Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLOCK_DIFFERS, "cutover-skewed", "synchronize the clocks");
         assertEquals(Mode.BLUE, modes.current().mode());
 
-        report("cutover-skewed", System.currentTimeMillis());
+        nodeReports.put(nodeReport("cutover-skewed", System.currentTimeMillis()).withProcess(skewed, 2));
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 

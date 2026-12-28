@@ -549,7 +549,7 @@ class GroupDispatchTest {
         QueueRecovery restarted = recovery(() -> wakes[0]++);
         clock.set(NOW + 1_000);
 
-        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT));
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT, 1L));
 
         assertEquals("queue-2", restarted.current());
         long fence = NOW + 1_000 + REQUEST_TIMEOUT;
@@ -564,7 +564,7 @@ class GroupDispatchTest {
         assertEquals(DispatchState.QUEUED, row(current.getFirst()).getState());
         assertEquals(1, wakes[0]);
 
-        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT));
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT, 1L));
         assertEquals(1, wakes[0], "the same queue again sweeps nothing");
     }
 
@@ -585,11 +585,11 @@ class GroupDispatchTest {
         }, clock::get, 2, () -> {
         }, () -> wakes[0]++);
 
-        assertThrows(IllegalStateException.class, () -> restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT)));
+        assertThrows(IllegalStateException.class, () -> restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT, 1L)));
         assertEquals(DispatchState.QUEUED, row(old).getState());
 
         failing[0] = false;
-        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT));
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT, 1L));
         assertEquals(DispatchState.PENDING, row(old).getState());
         assertEquals(1, wakes[0]);
     }
@@ -608,22 +608,22 @@ class GroupDispatchTest {
         int[] wakes = {0};
         QueueRecovery first = recovery(() -> wakes[0]++);
         QueueRecovery second = recovery(() -> wakes[0]++);
-        first.answered(first.beforeReport(), new NodeReply("queue-1", false, false, REQUEST_TIMEOUT));
-        second.answered(second.beforeReport(), new NodeReply("queue-1", false, false, REQUEST_TIMEOUT));
+        first.answered(first.beforeReport(), new NodeReply("queue-1", false, false, REQUEST_TIMEOUT, 1L));
+        second.answered(second.beforeReport(), new NodeReply("queue-1", false, false, REQUEST_TIMEOUT, 1L));
 
         QueueRecovery.Poll older = first.beforeReport();
         QueueRecovery.Poll newer = first.beforeReport();
-        first.answered(newer, new NodeReply("queue-1", true, false, REQUEST_TIMEOUT));
-        first.answered(older, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT));
+        first.answered(newer, new NodeReply("queue-1", true, false, REQUEST_TIMEOUT, 1L));
+        first.answered(older, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT, 1L));
         assertEquals(DispatchState.QUEUED, row(stranded).getState(), "a busy direction, and then an older reply, retry nothing");
 
         QueueRecovery.Poll mine = first.beforeReport();
         QueueRecovery.Poll theirs = second.beforeReport();
         String settledBy = row(settled).getAttemptId();
         inTransaction(em -> DispatchStore.retired(em, settledBy, List.of(settled), NOW));
-        first.answered(mine, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT));
+        first.answered(mine, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT, 1L));
         long version = row(stranded).getVersion();
-        second.answered(theirs, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT));
+        second.answered(theirs, new NodeReply("queue-1", true, true, REQUEST_TIMEOUT, 1L));
 
         assertEquals(DispatchState.PENDING, row(stranded).getState());
         assertEquals(NOW, row(stranded).getDueAt());
@@ -665,7 +665,7 @@ class GroupDispatchTest {
 
         QueueRecovery restarted = recovery(() -> {
         });
-        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT));
+        restarted.answered(restarted.beforeReport(), new NodeReply("queue-2", false, false, REQUEST_TIMEOUT, 1L));
         assertEquals(DispatchState.PENDING, row(queued).getState(), "the lost acceptance is due again");
         assertEquals(DispatchStore.Refusal.NOT_DUE, dispatch.attempt(queued, GroupDispatch.Origin.RELAY).refusal(),
                 "D-387: not before the replaced queue's request timed out");

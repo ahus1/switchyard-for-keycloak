@@ -656,11 +656,12 @@ The preflight check reads what both clusters report, and what the extension read
 The proxy runs it before every wake and before every request that starts a switch, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
 The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
 Four findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, a node that writes user sessions in batches, see [Keep online sessions in the database](#keep-online-sessions-in-the-database), and, for a cutover, a node that does not record.
-The clock check uses the latest accepted node report.
-A report delayed by a controller pause can briefly cause `CLOCK_DIFFERS` even when the clocks agree; wait for the next fresh node report, run preflight again, and retry the operation once the finding clears.
-A node that sees its report take more than 1 second to reach the controller, such as its first report after a start, sends a fresh one at once and logs this at `INFO`, so such a finding clears within seconds.
-If it persists, synchronize the clocks before retrying.
-On the direct route, preflight also compares the clocks of all live nodes: it refuses when the largest difference exceeds half the smallest reported `direct-apply-window`, or when any live node does not report that window.
+The clock check uses the latest accepted node report and flags only a difference that it proves, as NTP does: a node is ahead when the controller receives its report more than 2 seconds before the time the node stamped on it, and behind when the node receives the controller's answer more than 2 seconds before the time the controller stamped on that answer.
+A slow request or a paused controller therefore never causes `CLOCK_DIFFERS`; it can hide a difference until the next prompt report.
+A node logs at `WARN` when it sees the controller's clock ahead, and at `INFO` when that clears.
+It sends a fresh report at once when its report took more than 1 second to reach the controller, such as its first report after a start, or when the controller's answer changes the finding, so a finding appears and clears within seconds.
+When `CLOCK_DIFFERS` names a node, synchronize the clocks, wait for the node's next report, and retry.
+On the direct route, preflight also compares the clocks of all live nodes: it refuses when the difference that the reports prove exceeds half the smallest reported `direct-apply-window`, or when any live node does not report that window.
 Synchronize the nodes' clocks, update the extension so every node reports its window, or choose the proxy route.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
 The [reference](reference.md#preflight-checks) lists the checks.
@@ -699,7 +700,7 @@ Before you choose the direct route:
 - Set each node's `peer-url` to the other cluster's URL, see [Start Keycloak with the extension](#start-keycloak-with-the-extension).
 - Let the nodes trust the other cluster's certificate, see [TLS](#tls), and let your network allow the HTTPS calls between the clusters, while it still blocks their cluster traffic.
 - Keep the nodes' clocks in sync: a node gives each direct batch a deadline, the time of the send plus `direct-apply-window`, `5s` by default, after which the other cluster does not apply it.
-  On the direct route, the [preflight check](#the-preflight-check) refuses a wake and a cutover when the clocks of two live nodes differ by more than half the smallest `direct-apply-window`.
+  On the direct route, the [preflight check](#the-preflight-check) refuses a wake and a cutover when the reports prove that the clocks of two live nodes differ by more than half the smallest `direct-apply-window`.
 
 When the other cluster goes down on the direct route, the nodes' sends to it fail, and each change waits in the outbox until the other cluster is ready again; the status shows the outbox's pending entries growing, and the route stays `direct`.
 

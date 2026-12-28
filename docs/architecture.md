@@ -133,7 +133,7 @@ When a direct send gets no answer, it may still run in the other cluster until t
 An answer is the other cluster's, or the controller's, only with the header `Switchyard-Version` and a `2xx` or a code the sender knows; any other answer, such as a load balancer's `502`, leaves the outcome unknown, and the attempt keeps its fence as without an answer. <!-- D-387 -->
 A queue that the controller replaced, at a restart or a purge, may still deliver what it held until its request timed out, so a node makes the groups it accepted due again only when the controller's request timeout has passed since a report named the new queue, with that time as their fence.
 A group of only single-use records whose outcome is unknown is marked never to be released, as no row lock holds back its late apply.
-The time is the sender's clock, and the target compares it with its own, so the preflight check refuses a wake and a switch on the direct route while the clocks of two live nodes differ by more than half the smallest window.
+The time is the sender's clock, and the target compares it with its own, so the preflight check refuses a wake and a switch on the direct route while the node reports prove that the clocks of two live nodes differ by more than half the smallest window.
 The extension answers only after its transaction has committed.
 Users and sessions without stored rows, such as new users or users without import, are protected only by the time.
 
@@ -481,6 +481,7 @@ sequenceDiagram
   The report carries the node's name from Keycloak's node info, the view and cluster name of its Infinispan transport, and the cache clusters whose nodes announce themselves in the `JGROUPS_PING` table of the node's database within the last minute, the staleness timeout of `KEYCLOAK_JDBC_PING2`.
   Keycloak before 26.7 records no time in that table and a node without a transport has no view, so such a node reports only its own cache cluster or none.
   It also carries the facts a preflight checks: the versions, the encryption key's ID, the dispatch timeout, the providers of each SPI that Switchyard wraps and those whose default is not Switchyard's wrapper.
+  The controller stamps its answer with its clock; the node measures by how much that stamp is ahead of the time it received the answer and carries this in its next report, so with the time the controller received the report it bounds the node's clock from both sides, and a slow way only widens the bounds.
   Within one process incarnation, the controller orders reports by the sequence of the reports that process sent, so clock adjustments do not prevent fresh reports from replacing older state; duplicates and lower sequences do not refresh liveness.
   Across incarnations or without incarnation metadata, it retains timestamp ordering and never compares the sequences of different processes.
   At orderly shutdown the extension stops new reporter and relay work, waits up to one second for both workers together, and attempts a marked departure from its cached report, using the same five-second timeout as a report.

@@ -24,7 +24,7 @@ class ReplicationSectionTest {
     private static NodeReports.Entry node(String name, CaptureRoute route, boolean configured, Boolean reachable, boolean silent) {
         var report = new NodeReport(ClusterName.BLUE, name, CaptureState.RECORDING, route, configured, reachable, null, 10_000, null, null, List.of(),
                 new NodeReport.Facts("1.0.0", "26.7.0", "key", 300L, Map.of(), List.of()), 1);
-        return new NodeReports.Entry(report, Instant.now(), 5, silent);
+        return new NodeReports.Entry(report, Instant.now(), silent);
     }
 
     private static ReplicationSection.Cluster cluster(List<NodeReports.Entry> nodes, OutboxStatus outbox) {

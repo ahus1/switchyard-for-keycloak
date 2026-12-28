@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -23,6 +24,7 @@ import org.keycloak.provider.ServerInfoAwareProviderFactory;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReply;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.NodeReport.CacheCluster;
 import org.keycloak.switchyard.common.NodeReport.View;
@@ -48,6 +50,26 @@ class NodeReporterTest {
             Thread.currentThread().interrupt();
             throw new AssertionError(e);
         }
+    }
+
+    // R-PRE-17
+    @Test
+    void measuresHowFarTheControllersClockIsAheadFromItsAnswer() {
+        assertEquals(3_000L, NodeReporter.controllerAhead(new NodeReply("q", true, true, 30_000, 13_000), 10_000));
+        // a slow answer shows the controller behind, which proves nothing
+        assertEquals(-5_000L, NodeReporter.controllerAhead(new NodeReply("q", true, true, 30_000, 10_000), 15_000));
+        assertNull(NodeReporter.controllerAhead(null, 10_000));
+    }
+
+    // R-PRE-17
+    @Test
+    void aMeasurementThatChangesTheClockFindingSendsAFreshReport() {
+        assertTrue(NodeReporter.clockFindingChanged(null, 3_000), "the controller is now ahead");
+        assertTrue(NodeReporter.clockFindingChanged(500L, 2_001), "the controller is now ahead");
+        assertTrue(NodeReporter.clockFindingChanged(3_000L, 100), "the controller is no longer ahead");
+        assertFalse(NodeReporter.clockFindingChanged(null, 1_900), "within the tolerance");
+        assertFalse(NodeReporter.clockFindingChanged(3_000L, 3_500), "still ahead");
+        assertFalse(NodeReporter.clockFindingChanged(100L, -60_000), "a slow answer");
     }
 
     @Test

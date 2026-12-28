@@ -99,7 +99,6 @@ public class ManagementRoutes {
     private static final long MAX_FENCE_BODY_BYTES = 16L * 1024;
     private static final int MAX_NAME_CHARS = 256;
     private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
-    private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final String COMPACT_LOGO_PATH = "/switchyard-compact.svg";
     private static final String FAVICON_PATH = "/favicon.svg";
@@ -201,10 +200,6 @@ public class ManagementRoutes {
         router.post("/q/switchyard/releases")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
                 .handler(this::release);
-        router.post("/q/switchyard/nodes").order(-1).handler(ctx -> {
-            ctx.put(RECEIVE_STARTED, System.nanoTime());
-            ctx.next();
-        });
         router.post("/q/switchyard/nodes")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
                 .handler(this::nodeReport);
@@ -274,11 +269,10 @@ public class ManagementRoutes {
             ctx.response().setStatusCode(204).end();
             return;
         }
-        Long started = ctx.get(RECEIVE_STARTED);
-        nodeReports.put(report, started == null ? 0 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        nodeReports.put(report);
         try {
             ctx.response().setStatusCode(200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate(), config.delivery().requestTimeout().toMillis()).reply(report)));
+                    .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate(), config.delivery().requestTimeout().toMillis()).reply(report, clock.millis())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
