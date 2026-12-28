@@ -40,8 +40,8 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
  * The proxy refuses the frozen and unknown writes while Switchyard records, so they reach neither cluster, lets the open writes and a SCIM
- * {@code PATCH} of a group's members pass and replicate, applies an operator's rules, and forwards all of them while Switchyard sleeps
- * (T-185, R-TST-2, R-PRX-53 … R-PRX-57).
+ * {@code PATCH} of a group's members pass and replicate, and applies an operator's rules (T-185, R-TST-2, R-PRX-53 … R-PRX-57); that the proxy
+ * forwards all of them while Switchyard sleeps is {@code WriteGateTest}'s, as a sleep here would cost a new clone of GREEN (R-CAP-27).
  */
 class FreezeIT {
 
@@ -49,7 +49,6 @@ class FreezeIT {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private static final String DEFAULT_MESSAGE = "This change is paused while Keycloak is being upgraded; try again later or contact your administrator";
     private static final String PATCH_OP = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
-    private static final String UNKNOWN_KEY = "PUT /admin/realms/{realm}/switchyard-test/…";
     private static final String OPERATOR_MESSAGE = "The test's rule freezes this credential write";
     private static final String OPERATOR_RULES = """
             rules:
@@ -225,77 +224,6 @@ class FreezeIT {
         }
     }
 
-    @Test
-    void forwardsAllWritesWhileAsleepAndCountsTheUnknownOne() {
-        TestUser user = createUser(blue);
-        awaitDelivered();
-        String token = token();
-        String initialAccess = initialAccessToken();
-        String suffix = UUID.randomUUID().toString().substring(0, 8);
-        List<Runnable> cleanup = new ArrayList<>();
-        controller.capture("SLEEPING");
-        try {
-            awaitCapture("SLEEPING");
-
-            HttpResponse<String> role = adminViaProxy.send("POST", REALM_PATH + "/roles", json(Map.of("name", "freeze-role-" + suffix)));
-            assertEquals(201, role.statusCode(), role.body());
-            cleanup.add(() -> blue.admin().delete(REALM_PATH + "/roles/freeze-role-" + suffix));
-
-            HttpResponse<String> registration = viaProxy("POST", "/clients-registrations/default", initialAccess, "application/json",
-                    json(Map.of("clientId", "freeze-dcr-" + suffix)));
-            assertEquals(201, registration.statusCode(), registration.body());
-            cleanup.add(() -> blue.admin().delete(REALM_PATH + "/clients/" + read(registration.body()).get("id").asText()));
-
-            HttpResponse<String> resource = viaProxy("POST", "/authz/protection/resource_set", token, "application/json",
-                    json(Map.of("name", "freeze-uma-" + suffix, "resource_scopes", List.of("view"))));
-            assertEquals(201, resource.statusCode(), resource.body());
-
-            cleanup.add(() -> renameStaff("staff"));
-            assertEquals(200, renameStaffViaProxy(token, "staff-" + suffix).statusCode());
-            assertEquals("staff-" + suffix, blue.admin().get(REALM_PATH + "/groups/" + staffId).get("name").asText());
-            assertEquals(200, renameStaffViaProxy(token, "staff").statusCode());
-
-            assertEquals(204, updateFirstName(user.id(), "Asleep").statusCode());
-            HttpResponse<String> members = viaProxy("PATCH", "/scim/v2/Groups/" + staffId, token, "application/scim+json",
-                    json(Map.of("schemas", List.of(PATCH_OP), "Operations", List.of(Map.of("op", "add", "path", "members", "value", List.of(Map.of("value", user.id())))))));
-            assertEquals(2, members.statusCode() / 100, members.body());
-
-            assertEquals(200, controller.replaceRules(OPERATOR_RULES).statusCode());
-            HttpResponse<String> credential = adminViaProxy.send("POST", REALM_PATH + "/switchyard-test/users/" + user.id() + "/credentials",
-                    json(otp("JBSWY3DPEHPK3PXP", "totp", "asleep")));
-            assertEquals(200, credential.statusCode(), credential.body());
-            assertEquals(200, controller.replaceRules(ControllerNode.EMPTY_RULES).statusCode());
-
-            long unknownBefore = unknown();
-            HttpResponse<String> unknown = adminViaProxy.send("PUT", REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName", "Asleep");
-            assertEquals(204, unknown.statusCode(), unknown.body());
-            assertEquals("Asleep", blue.admin().get(REALM_PATH + "/users/" + user.id()).get("lastName").asText());
-            Await.until(TIMEOUT, "the unknown write in the status", () -> unknown() == unknownBefore + 1);
-
-            JsonNode warning = null;
-            for (JsonNode check : controller.preflight().get("checks")) {
-                if (check.get("code").asText().equals("UNKNOWN_WRITES")) {
-                    warning = check;
-                }
-            }
-            assertTrue(warning != null && warning.get("status").asText().equals("WARN") && warning.get("detail").asText().contains(UNKNOWN_KEY),
-                    "the preflight warns of the unknown write: " + warning);
-        } finally {
-            controller.replaceRules(ControllerNode.EMPTY_RULES);
-            environment.recordAgain();
-            green = environment.greenNode();
-            cleanup.forEach(Runnable::run);
-        }
-    }
-
-    private static void awaitCapture(String state) {
-        Await.until(TIMEOUT, "both clusters " + state, () -> {
-            JsonNode targets = controller.status().get("targets");
-            return state.equals(targets.get("BLUE").get("capture").path("state").asText())
-                    && state.equals(targets.get("GREEN").get("capture").path("state").asText());
-        });
-    }
-
     /** Asserts a refusal in the admin API's format that holds only the message and a reference, and returns the reference (R-PRX-59, R-LOG-8). */
     private static String assertRefused(HttpResponse<String> response, int status, String message) {
         assertEquals(status, response.statusCode(), response.body());
@@ -340,27 +268,10 @@ class FreezeIT {
         return refused.getOrDefault(code, 0L);
     }
 
-    private static long unknown() {
-        return controller.status().path("writes").path("unknown").path(UNKNOWN_KEY).asLong();
-    }
-
     private static HttpResponse<String> updateFirstName(String userId, String firstName) {
         JsonNode representation = adminViaProxy.get(REALM_PATH + "/users/" + userId);
         ((ObjectNode) representation).put("firstName", firstName);
         return adminViaProxy.send("PUT", REALM_PATH + "/users/" + userId, representation.toString());
-    }
-
-    private static HttpResponse<String> renameStaffViaProxy(String token, String name) {
-        return viaProxy("PATCH", "/scim/v2/Groups/" + staffId, token, "application/scim+json",
-                json(Map.of("schemas", List.of(PATCH_OP), "Operations", List.of(Map.of("op", "replace", "path", "displayName", "value", name)))));
-    }
-
-    private static void renameStaff(String name) {
-        JsonNode group = blue.admin().get(REALM_PATH + "/groups/" + staffId);
-        if (!name.equals(group.get("name").asText())) {
-            ((ObjectNode) group).put("name", name);
-            blue.admin().put(REALM_PATH + "/groups/" + staffId, group);
-        }
     }
 
     private static List<String> groupNames(KeycloakNode node, String userId) {

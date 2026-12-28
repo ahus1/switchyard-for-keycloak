@@ -151,11 +151,17 @@ class CycleStoreTest {
     void whileSleepingCleanupRemovesEveryCycleIncludingALateCommit() {
         decide(new RoutingDecision(2, BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, EPOCH, null, null, null), BLUE);
         group(BLUE, EPOCH, "o1", "user:u1");
+        String dead = group(BLUE, EPOCH, "o2", "user:u2");
+        inTransaction(em -> {
+            em.find(SwitchyardDispatchEntity.class, dead).setState(DispatchState.DEAD_LETTER);
+            return null;
+        });
         receipt(EPOCH, GREEN, "r1");
         decide(new RoutingDecision(3, GREEN, CaptureState.SLEEPING, CaptureRoute.PROXY, null, null, null, null, EPOCH), BLUE);
 
         CycleStore.clean(this::inTransaction, 100, 10);
         assertEquals(0, count("SwitchyardObligationEntity") + count("SwitchyardReceiptEntity"));
+        assertEquals(0, count("SwitchyardDispatchEntity"), "the dead letter too");
 
         group(BLUE, EPOCH, "late", "user:u1");
         Pass late = CycleStore.clean(this::inTransaction, 100, 10);

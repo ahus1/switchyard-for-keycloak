@@ -9,6 +9,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.io.IOException;
@@ -21,7 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 /**
- * Operating switchyard between upgrades (D-81): it sleeps until an operator wakes it, sleeping removes the capture record, a clone inherits it,
+ * Operating switchyard between upgrades (D-81): it sleeps until an operator wakes it, sleeping removes the capture record and the ended cycle's
+ * entries, a clone inherits it,
  * and a replaced proxy keeps its mode from the state file.
  * It carries the end-to-end scenario of the walking skeleton (R-E2E-1): a session from a login while {@code GREEN} is not running
  * survives the switch to {@code GREEN} and the rollback to {@code BLUE}.
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 class OperatingIT {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String RECEIPTS = "SELECT count(*) FROM switchyard_receipt";
     private static final String CAPTURE_RECORDS = "SELECT count(*) FROM server_config WHERE server_config_key = 'switchyard.capture'";
 
     private static SwitchyardEnvironment environment;
@@ -68,7 +71,9 @@ class OperatingIT {
         ProxyNode proxy = environment.proxy();
         ControllerNode controller = environment.controller();
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        createUser(environment.blueNode());
         awaitDelivered();
+        assertTrue(Long.parseLong(environment.queryGreenDatabase(RECEIPTS).strip()) > 0, "GREEN holds the receipt of the user");
         JsonNode slept = controller.capture("SLEEPING");
         assertEquals("SLEEPING", slept.get("capture").asText());
         awaitState(environment.blueNode(), "SLEEPING");
@@ -78,6 +83,8 @@ class OperatingIT {
         assertTrue(asleep.get("stored").asBoolean(), "the sleep is stored as a decision");
         assertFalse(asleep.get("record").hasNonNull("recordingEpoch"), () -> "the sleep ends the recording epoch: " + asleep);
         assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "no capture record in SERVER_CONFIG");
+        // R-SPI-85: the sleep ends the cycle, and the extension removes its entries; CycleStoreTest has the dead letters and a late commit
+        Await.until(TIMEOUT, "GREEN's receipts removed", () -> "0".equals(environment.queryGreenDatabase(RECEIPTS).strip()));
         long toGreen = accepted("GREEN");
         long toBlue = accepted("BLUE");
         new Browser(proxy.publicUrl(), proxy.publicUrl()).login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);

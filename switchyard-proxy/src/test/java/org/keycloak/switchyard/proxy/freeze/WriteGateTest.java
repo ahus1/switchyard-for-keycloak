@@ -118,6 +118,9 @@ class WriteGateTest {
 
     private final StubController.States modes = StubController.states();
 
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "switchyard.instance-id")
     String instanceId;
 
@@ -370,14 +373,17 @@ class WriteGateTest {
         assertForwarded(send("PUT", "/admin/realms/r/users/u1", "{}"), "PUT", "/admin/realms/r/users/u1");
     }
 
+    // the frozen, UMA, registration and unknown writes and the operator's rules of the recording tests above (R-TST-2)
     @Test
     void writesAreForwardedWhileAsleep() throws Exception {
         modes.setCapture(CaptureState.SLEEPING, "test");
-        assertForwarded(send("POST", "/admin/realms/r/clients", "{}"), "POST", "/admin/realms/r/clients");
-        seen.clear();
-        assertForwarded(send("POST", "/admin/realms/r/my-extension/a", "{}"), "POST", "/admin/realms/r/my-extension/a");
-        seen.clear();
-        assertForwarded(send("POST", "/admin/realms/r/users/u1/lock", "{}"), "POST", "/admin/realms/r/users/u1/lock");
+        for (String[] write : new String[][] {{"POST", "/admin/realms/r/clients"}, {"PUT", "/admin/realms/r/groups/g1"},
+                {"POST", "/realms/r/clients-registrations/default"}, {"PUT", "/realms/r/authz/protection/resource_set/abc"},
+                {"POST", "/admin/realms/r/my-extension/a"}, {"POST", "/admin/realms/r/users/u1/lock"}, {"POST", "/realms/r/custom/x"}}) {
+            seen.clear();
+            assertForwarded(send(write[0], write[1], "{}"), write[0], write[1]);
+        }
+        assertEquals(java.util.Map.of(), stats.refused(), "nothing is refused while asleep");
     }
 
     @Test
@@ -579,6 +585,11 @@ class WriteGateTest {
         assertTrue(registry.find("switchyard.writes.refused").counters().stream()
                 .allMatch(c -> c.getId().getTags().size() == 1), "only the rule or key is a tag");
         assertTrue(registry.find("switchyard.writes.unknown").counters().stream().allMatch(c -> c.getId().getTags().size() == 1));
+        // MetricsIT cannot scrape this one, as only a sleep forwards an unknown write
+        String scrape = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/metrics")).build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+        assertTrue(scrape.contains("# TYPE switchyard_writes_unknown counter"), scrape);
+        assertTrue(scrape.contains("switchyard_writes_unknown_total{key=\"POST /admin/realms/{realm}/metric-ext/…\"}"), scrape);
     }
 
     @Test
