@@ -32,8 +32,8 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
  * The outbox on every supported version: what a cluster cannot send waits in its database, the relay sends it once the proxy answers, an
- * administrator requeues and removes dead letters, sleeping removes the ended cycle's entries, and a clone turns the other cluster's entries
- * into receipts (R-SPI-85, R-SPI-103, R-SPI-105, R-SPI-113).
+ * administrator requeues and removes dead letters, and a clone turns the other cluster's entries into receipts (R-SPI-85, R-SPI-103, R-SPI-105,
+ * R-SPI-113); that sleeping removes the ended cycle's entries, dead letters included, is {@code CycleStoreTest}'s and {@code OperatingIT}'s.
  */
 class OutboxIT {
 
@@ -108,7 +108,7 @@ class OutboxIT {
     }
 
     @Test
-    void deadLettersAreRequeuedRemovedAndPurgedWhileLaterChangesGoThrough() {
+    void deadLettersAreRequeuedAndRemovedWhileLaterChangesGoThrough() {
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         String clientSecret = environment.secrets().clientSecret();
@@ -148,7 +148,7 @@ class OutboxIT {
         new Browser(environment.publicUrl(), greenNode.baseUrl()).refresh(refreshTokens.get(0), clientSecret);
         Await.until(TIMEOUT, "a later change of a dead-lettered session on BLUE", () -> session(blueNode, users.get(0).id(), sids.get(0)) != null);
 
-        // requeue the second after repairing it, remove the third, and leave the first for the sleep
+        // requeue the second after repairing it, remove the third, and leave the first
         List<String> repaired = deadLetterIds(greenNode, sids.get(1));
         for (String id : repaired) {
             environment.queryGreenDatabase("UPDATE switchyard_outbox SET sealed_item = substr(sealed_item, 2) WHERE obligation_id = '" + id
@@ -165,12 +165,6 @@ class OutboxIT {
         assertTrue(removed.body().contains("\"removed\":" + removing.size()), removed.body());
         assertEquals(List.of(sessions.get(0)), entities(deadLetters(greenNode)).stream().distinct().toList(), "the first session's dead letters stay");
 
-        environment.controller().capture("SLEEPING");
-        awaitCapture("SLEEPING");
-        awaitOutboxEmpty(greenNode);
-        // R-SPI-85: sleeping ends the cycle, whose entries, dead letters included, the extension removes
-        Await.until(TIMEOUT, "GREEN's entries removed",
-                () -> "0".equals(environment.queryGreenDatabase("SELECT count(*) FROM switchyard_outbox WHERE source_cluster = 'GREEN'").strip()));
     }
 
     // R-SPI-105: a node starting on a database that holds the other cluster's entries turns them into receipts before it accepts batches
@@ -259,13 +253,6 @@ class OutboxIT {
         Await.until(TIMEOUT, node.name() + " without entries of " + entity, () -> {
             JsonNode listed = node.admin().get(OUTBOX);
             return !entities(listed.get("pending")).contains(entity) && !entities(listed.get("deadLetters")).contains(entity);
-        });
-    }
-
-    private static void awaitOutboxEmpty(KeycloakNode node) {
-        Await.until(TIMEOUT, node.name() + "'s outbox empty", () -> {
-            JsonNode listed = node.admin().get(OUTBOX);
-            return listed.get("pending").isEmpty() && listed.get("deadLetters").isEmpty();
         });
     }
 

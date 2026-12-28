@@ -146,7 +146,7 @@ Those that do are under their requirement.
 | `R-PRX-53` (027: one snapshot, refused writes counted in flight) | `CutoverRunTest` (`concurrentSnapshotChangesNeverSplitARequestFromItsSnapshot`, `aRequestIsCountedUnderTheStateItWasRoutedUnderAndReleasedOnce`), `WriteGateTest` (`aRefusedWriteKeepsItsAdmissionSnapshotWhileTheGateReadsItsBody`, `theSplitGateUsesFreezeAndRulesFromTheSameSnapshot`) |
 | `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (the applied freeze enforced, rules installed from the controller, status, codes, both body styles with the configured or the rule's message and the reference, nothing else in the body, `Cache-Control: no-store`, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
 | `R-PRX-56`, `R-PRX-57` counts | `WriteGateTest` (`refusedWritesAreCountedPerCodeAndStartAgainWhenSwitchyardWakes`, `theProxyReportsItsOwnCountsToTheControllerInItsPoll`), `ProxyRulesTest` (rules from the controller's snapshot, kept while isolated), `StatusWritesTest` (each proxy's counts under their codes) |
-| `R-PRX-53` … `R-PRX-59` end to end | `ProxyHaIT` (`freezeAndOperatorRulesReachBothProxies`), `FreezeIT` (refused writes reach neither cluster, the body holds the message and the reference, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
+| `R-PRX-53` … `R-PRX-59` end to end | `ProxyHaIT` (`freezeAndOperatorRulesReachBothProxies`), `FreezeIT` (refused writes reach neither cluster, the body holds the message and the reference, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule), `WriteGateTest` (all forwarded while asleep) |
 
 ## History
 

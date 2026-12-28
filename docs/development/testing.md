@@ -25,6 +25,9 @@ So each test:
 - waits for observable conditions, such as delivery or readiness, with bounded timeouts, never with fixed sleeps;
 - releases what it holds, such as a database lock, in a `finally` block, so a failure does not slow the tests after it.
 
+A sleep ends the recording epoch, so the next test that records calls `SwitchyardEnvironment.recordAgain()`, which stops `GREEN`, clones `BLUE`'s database again and starts `GREEN`, about 30 seconds.
+Show what holds while Switchyard sleeps in the proxy's or the extension's tests, as `WriteGateTest` and `CycleStoreTest` do, and put an end-to-end test to sleep only when the sleep itself is the point, as in `OperatingIT`.
+
 ## Helpers
 
 The test package of `switchyard-e2e` has helpers for what most tests need: the shared environment and its diagnostics, creating a user with credentials, a browser that logs in through the proxy, waiting until the proxy delivered every batch, reading a user's sessions on a cluster, posting a batch to an apply endpoint, and holding a row lock in the database to provoke a race.
