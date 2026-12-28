@@ -54,7 +54,7 @@
         <awaitility.version>4.4.1</awaitility.version>
         <archunit.version>1.5.1</archunit.version>
         <!-- the database of JpaOutboxTest -->
-        <h2.version>2.5.252</h2.version>
+        <h2.version>2.6.260</h2.version>
         <!-- the independent connection of the transaction probes (031) -->
         <postgresql.version>42.7.15</postgresql.version>
         <!-- needs the exports in .mvn/jvm.config to run inside Maven's JVM -->
