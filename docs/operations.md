@@ -661,6 +661,13 @@ A slow request or a paused controller therefore never causes `CLOCK_DIFFERS`; it
 A node logs at `WARN` when it sees the controller's clock ahead, and at `INFO` when that clears.
 It sends a fresh report at once when its report took more than 1 second to reach the controller, such as its first report after a start, or when the controller's answer changes the finding, so a finding appears and clears within seconds.
 When `CLOCK_DIFFERS` names a node, synchronize the clocks, wait for the node's next report, and retry.
+When clocks drift apart anyway, you see this:
+
+- A cluster whose clock is ahead refuses changes from the other cluster as late, the more the further ahead it is: its Keycloak log shows `Refused batch … as it could not apply before Switchyard-Apply-By`, and the status shows the changes waiting for it grow instead of shrink.
+  No change is lost; replication catches up once the clocks agree.
+- A cluster whose clock is behind by more than 5 seconds shows nothing, but can apply an older change of a user or session after a newer one, so that after a switch a user finds an earlier state, such as a password change or a sign-out undone.
+
+The check refuses well below these limits to leave room for drift, but only catches a difference that a node's reports prove, so it can miss one for a few seconds after a slow report or a node's start; it does not replace NTP.
 On the direct route, preflight also compares the clocks of all live nodes: it refuses when the difference that the reports prove exceeds half the smallest reported `direct-apply-window`, or when any live node does not report that window.
 Synchronize the nodes' clocks, update the extension so every node reports its window, or choose the proxy route.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
