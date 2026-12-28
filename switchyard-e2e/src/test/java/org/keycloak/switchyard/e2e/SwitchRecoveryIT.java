@@ -466,7 +466,7 @@ class SwitchRecoveryIT {
         ProxyNode proxy = environment.proxy();
         ControllerNode controller = environment.controller();
         String clientSecret = environment.secrets().clientSecret();
-        KeycloakNode sourceNode = node(source);
+        UnaryOperator<String> sourceDatabase = database(source);
         KeycloakNode targetNode = node(target);
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
@@ -475,23 +475,22 @@ class SwitchRecoveryIT {
         awaitDelivered();
 
         controller.cutover(target, Duration.ofMinutes(10));
-        boolean nodePaused = false;
+        CompletableFuture<String> lock = null;
         boolean controllerPaused = false;
         boolean targetPaused = false;
         try {
-            // the login's submit creates the session, so it is the request in flight while the drain closes
-            sourceNode.pause();
-            nodePaused = true;
+            // the drain sends the login to the source, where its last step waits to store the session, so that step is in flight while the drain closes
+            lock = holdInDatabase(sourceDatabase, "LOCK TABLE offline_user_session IN SHARE MODE", "46");
             CompletableFuture<String> submitted = CompletableFuture.supplyAsync(() -> browser.submitLoginForm(user.username(), user.password()));
-            Await.until(Duration.ofSeconds(30), "the request in flight to " + source,
-                    () -> controller.status().path("cutover").path("requestsInFlight").asLong() >= 1);
+            Await.until(Duration.ofSeconds(30), "the login waits to store its session on " + source, () -> !sourceDatabase.apply(
+                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%offline_user_session%' AND pid <> pg_backend_pid()").isBlank());
             controller.cutover(target, Duration.ZERO);
             Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
 
             controller.pause();
             controllerPaused = true;
-            sourceNode.unpause();
-            nodePaused = false;
+            releaseInDatabase(sourceDatabase, "46", lock);
+            lock = null;
             String code = Browser.codeOf(submitted.get(60, TimeUnit.SECONDS));
             assertTrue(code.endsWith("~sy-" + source.toLowerCase(Locale.ROOT)), source + " completes the login that it started: " + code);
             String sid = code.split("\\.")[1];
@@ -537,8 +536,8 @@ class SwitchRecoveryIT {
             if (targetPaused) {
                 targetNode.unpause();
             }
-            if (nodePaused) {
-                sourceNode.unpause();
+            if (lock != null) {
+                releaseInDatabase(sourceDatabase, "46", lock);
             }
             if (controllerPaused) {
                 environment.controller().unpause();
