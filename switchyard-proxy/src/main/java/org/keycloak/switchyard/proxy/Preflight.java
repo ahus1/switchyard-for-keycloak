@@ -70,9 +70,6 @@ public class Preflight {
     private static final String SUPPORTED_VERSIONS = "/META-INF/switchyard/supported-versions.json";
     private static final Duration FACTS_TIMEOUT = Duration.ofSeconds(10);
 
-    /** The clock tolerance of R-PRE-17: a node's clock may differ by this much, plus half the time its report took. */
-    static final long CLOCK_TOLERANCE_MILLIS = 2_000;
-
     /** The provider IDs that Keycloak ships for the SPIs the extension wraps, and the extension's own; any other ID is a custom provider. */
     private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "disabled", "switchyard");
     /** Reported for the custom endpoints (R-PRE-13), not wrapped, so the check of custom providers leaves them out. */
@@ -467,14 +464,21 @@ public class Preflight {
                 "give the nodes of BLUE and GREEN different names and separate their cache clusters, so the clusters do not form one, then run the preflight check again"));
     }
 
+    /**
+     * R-PRE-17: only a difference that a delay cannot explain counts. A report that arrives before it was sent by the controller's clock shows the node
+     * ahead; an answer that arrived at the node before the controller sent it shows the controller ahead, which the node measures and reports.
+     */
     private static List<Check> clocks(Inputs in) {
         var problems = new ArrayList<Check>();
         for (ClusterName cluster : clusters()) {
             var off = new ArrayList<String>();
             for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
-                long skew = clockSkew(entry.report().sentAt(), entry.receivedAt());
-                if (clockOff(skew, entry.tookMillis())) {
-                    off.add(entry.report().nodeName() + " (" + Math.round(skew / 1000.0) + " s)");
+                NodeReport report = entry.report();
+                long receivedAt = entry.receivedAt().toEpochMilli();
+                if (report.nodeAhead(receivedAt)) {
+                    off.add(report.nodeName() + " (at least " + seconds(report.nodeAheadMillis(receivedAt)) + " s ahead)");
+                } else if (report.controllerAhead()) {
+                    off.add(report.nodeName() + " (at least " + seconds(report.controllerAheadMillis()) + " s behind)");
                 }
             }
             if (!off.isEmpty()) {
@@ -489,53 +493,56 @@ public class Preflight {
         return outcome(StatusCode.CLOCK_DIFFERS, problems);
     }
 
-    /** R-PRE-18: on the direct route, the largest difference between the clocks of the nodes of both clusters must stay within half of the smallest apply window reported. */
+    private static long seconds(long millis) {
+        return millis / 1000;
+    }
+
+    /**
+     * R-PRE-18: on the direct route, the difference between the clocks of the nodes of both clusters that the reports prove must stay within half of the
+     * smallest apply window reported. Each node's clock lies between the controller's less what its answer showed and the controller's plus what its report
+     * showed, so two nodes differ by at least the highest lower bound less the lowest upper bound.
+     */
     private static List<Check> directClockDifference(Inputs in, List<Check> problems) {
-        long min = Long.MAX_VALUE;
-        long max = Long.MIN_VALUE;
+        long highestLower = Long.MIN_VALUE;
+        Long lowestUpper = null;
         long window = Long.MAX_VALUE;
         int nodes = 0;
         var missingWindows = new ArrayList<String>();
         for (ClusterName cluster : clusters()) {
             for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
-                long offset = clockSkew(entry.report().sentAt(), entry.receivedAt()) - entry.tookMillis() / 2;
-                min = Math.min(min, offset);
-                max = Math.max(max, offset);
+                NodeReport report = entry.report();
+                highestLower = Math.max(highestLower, report.nodeAheadMillis(entry.receivedAt().toEpochMilli()));
+                if (report.controllerAheadMillis() != null) {
+                    long upper = -report.controllerAheadMillis();
+                    lowestUpper = lowestUpper == null ? upper : Math.min(lowestUpper, upper);
+                }
                 nodes++;
-                var facts = entry.report().facts();
+                var facts = report.facts();
                 if (facts != null && facts.directApplyWindowMillis() > 0) {
                     window = Math.min(window, facts.directApplyWindowMillis());
                 } else {
-                    missingWindows.add(entry.report().nodeName());
+                    missingWindows.add(report.nodeName());
                 }
             }
         }
         if (nodes < 2) {
             return outcome(StatusCode.CLOCK_DIFFERS, problems);
         }
-        long difference = max - min;
+        long difference = lowestUpper == null ? 0 : Math.max(0, highestLower - lowestUpper);
         var result = new ArrayList<>(problems);
         if (!missingWindows.isEmpty()) {
             result.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, null,
-                    "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms; these nodes do not report a positive direct apply window: "
+                    "the clocks of the nodes of BLUE and GREEN differ by at least " + difference + " ms; these nodes do not report a positive direct apply window: "
                             + String.join(", ", missingWindows),
                     "update the Switchyard extension so every live node reports its direct apply window, or choose the proxy route, then run the preflight check again"));
         } else if (difference > window / 2) {
             result.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, null,
-                    "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms, more than half of the direct apply window of " + window + " ms",
+                    "the clocks of the nodes of BLUE and GREEN differ by at least " + difference + " ms, more than half of the direct apply window of " + window + " ms",
                     "synchronize the clocks of the nodes of both clusters, for example with NTP, or choose the proxy route, then run the preflight check again"));
         } else {
-            result.add(new Check(StatusCode.CLOCK_DIFFERS, Status.OK, null, "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms", null));
+            result.add(new Check(StatusCode.CLOCK_DIFFERS, Status.OK, null, "the clocks of the nodes of BLUE and GREEN differ by at least " + difference + " ms", null));
         }
         return result;
-    }
-
-    private static long clockSkew(long sentAt, Instant receivedAt) {
-        return receivedAt.toEpochMilli() - sentAt;
-    }
-
-    private static boolean clockOff(long skew, long tookMillis) {
-        return Math.abs(skew) > CLOCK_TOLERANCE_MILLIS + tookMillis / 2;
     }
 
     private static List<Check> testedVersions(Inputs in) {

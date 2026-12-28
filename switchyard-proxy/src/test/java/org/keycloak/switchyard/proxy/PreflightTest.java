@@ -88,13 +88,19 @@ class PreflightTest {
         return facts("26.6.4", "key", 300, Map.of("user", List.of("jpa", "switchyard"), "singleUseObject", List.of("infinispan", "switchyard")), List.of());
     }
 
-    private static NodeReports.Entry node(ClusterName cluster, String name, CaptureState state, List<String> view, NodeReport.Facts facts, long sentAt, long tookMillis) {
-        var report = new NodeReport(cluster, name, state, 60_000, cluster + "-kc", new NodeReport.View("v1", view), List.of(), facts, sentAt);
-        return new NodeReports.Entry(report, NOW, tookMillis, false);
+    private static NodeReports.Entry node(ClusterName cluster, String name, CaptureState state, List<String> view, NodeReport.Facts facts, long sentAt) {
+        return node(cluster, name, state, view, facts, sentAt, null);
+    }
+
+    private static NodeReports.Entry node(ClusterName cluster, String name, CaptureState state, List<String> view, NodeReport.Facts facts, long sentAt,
+            Long controllerAheadMillis) {
+        var report = new NodeReport(cluster, name, state, 60_000, cluster + "-kc", new NodeReport.View("v1", view), List.of(), facts, sentAt)
+                .withControllerAhead(controllerAheadMillis);
+        return new NodeReports.Entry(report, NOW, false);
     }
 
     private static NodeReports.Entry node(ClusterName cluster, String name) {
-        return node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), NOW.toEpochMilli(), 0);
+        return node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), NOW.toEpochMilli());
     }
 
     private static ClusterFacts healthy(ClusterName cluster, String name) {
@@ -206,7 +212,7 @@ class PreflightTest {
     @Test
     void aNodeWithAnotherSwitchyardVersionIsAnErrorNamingBothVersions() {
         var old = new NodeReport.Facts("0.9.0", "26.6.4", "key", 300, Map.of(), List.of());
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), old, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), old, NOW.toEpochMilli())));
         Check check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.VERSION_MISMATCH, Status.ERROR);
         assertEquals(ClusterName.GREEN, check.cluster());
         assertTrue(check.detail().contains("green-1") && check.detail().contains("0.9.0") && check.detail().contains(PROXY), check.detail());
@@ -224,7 +230,7 @@ class PreflightTest {
 
     @Test
     void aNodeThatDoesNotRecordIsAnErrorOnlyWhileSwitchyardRecords() {
-        var nodes = List.of(node(ClusterName.GREEN, "green-1"), node(ClusterName.GREEN, "green-2", CaptureState.SLEEPING, List.of("green-1", "green-2"), facts(), NOW.toEpochMilli(), 0));
+        var nodes = List.of(node(ClusterName.GREEN, "green-1"), node(ClusterName.GREEN, "green-2", CaptureState.SLEEPING, List.of("green-1", "green-2"), facts(), NOW.toEpochMilli()));
         var green = with(healthy(ClusterName.GREEN, "green-1"), nodes);
         Check check = only(Preflight.evaluate(inputs(CaptureState.RECORDING, healthy(ClusterName.BLUE, "blue-1"), green)), StatusCode.NODE_NOT_RECORDING, Status.ERROR);
         assertEquals(ClusterName.GREEN, check.cluster());
@@ -244,7 +250,7 @@ class PreflightTest {
     @Test
     void encryptionKeyIdsThatDifferWarn() {
         var other = new NodeReport.Facts(PROXY, "26.6.4", "other-key", 300, Map.of(), List.of());
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), other, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), other, NOW.toEpochMilli())));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.KEY_ID_DIFFERS, Status.WARN);
         assertTrue(check.detail().contains("other-key") && check.detail().contains("GREEN/green-1") && check.detail().contains("BLUE/blue-1"), check.detail());
         assertFalse(check.next().isBlank());
@@ -253,30 +259,42 @@ class PreflightTest {
     @Test
     void clustersSharingAMemberWarnWhileSharedCacheClusterNamesDoNot() {
         // both clusters name their cache cluster "kc", which is no reason to warn; the same member in both views is
-        var blue = with(healthy(ClusterName.BLUE, "blue-1"), List.of(node(ClusterName.BLUE, "blue-1", CaptureState.RECORDING, List.of("blue-1", "shared-9"), facts(), NOW.toEpochMilli(), 0)));
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1", "shared-9"), facts(), NOW.toEpochMilli(), 0)));
+        var blue = with(healthy(ClusterName.BLUE, "blue-1"), List.of(node(ClusterName.BLUE, "blue-1", CaptureState.RECORDING, List.of("blue-1", "shared-9"), facts(), NOW.toEpochMilli())));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1", "shared-9"), facts(), NOW.toEpochMilli())));
         var check = only(evaluate(blue, green), StatusCode.CLUSTERS_SHARE_MEMBER, Status.WARN);
         assertTrue(check.detail().contains("shared-9"), check.detail());
         assertOk(evaluate(healthy(ClusterName.BLUE, "blue-1"), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLUSTERS_SHARE_MEMBER);
     }
 
     @Test
-    void aClockOffByMoreThanTheToleranceAndHalfTheReportTimeFails() {
+    void aNodeWhoseReportArrivesBeforeItWasSentIsAhead() {
         long now = NOW.toEpochMilli();
-        assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 1_900, 0))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
-        assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 1_000, 0))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
-        var behind = evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 3_000, 0))), healthy(ClusterName.GREEN, "green-1"));
-        var check = only(behind, StatusCode.CLOCK_DIFFERS, Status.ERROR);
-        assertEquals(ClusterName.BLUE, check.cluster());
-        assertTrue(check.detail().contains("blue-1"), check.detail());
+        assertOk(evaluate(healthy(ClusterName.BLUE, "blue-1"), with(healthy(ClusterName.GREEN, "green-1"), List.of(clock(ClusterName.GREEN, "green-1", now + 1_900, null)))),
+                StatusCode.CLOCK_DIFFERS);
+        var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), with(healthy(ClusterName.GREEN, "green-1"),
+                List.of(clock(ClusterName.GREEN, "green-1", now + 3_000, null)))), StatusCode.CLOCK_DIFFERS, Status.ERROR);
+        assertEquals(ClusterName.GREEN, check.cluster());
+        assertTrue(check.detail().contains("green-1 (at least 3 s ahead)"), check.detail());
         assertFalse(check.next().isBlank());
-        var ahead = evaluate(healthy(ClusterName.BLUE, "blue-1"), with(healthy(ClusterName.GREEN, "green-1"),
-                List.of(clock("green-1", now + 3_000, 0))));
-        assertEquals(ClusterName.GREEN, only(ahead, StatusCode.CLOCK_DIFFERS, Status.ERROR).cluster());
-        // a report that took 4 s to arrive raises the tolerance by 2 s, to 4 s
-        assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 3_900, 4_000))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
-        assertEquals(Status.ERROR, only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 4_100, 4_000))),
-                healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.ERROR).status());
+    }
+
+    @Test
+    void aNodeWhoseAnswerArrivedBeforeTheControllerSentItIsBehind() {
+        long now = NOW.toEpochMilli();
+        assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock(ClusterName.BLUE, "blue-1", now, 1_900L))), healthy(ClusterName.GREEN, "green-1")),
+                StatusCode.CLOCK_DIFFERS);
+        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock(ClusterName.BLUE, "blue-1", now - 3_000, 3_000L))),
+                healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.ERROR);
+        assertEquals(ClusterName.BLUE, check.cluster());
+        assertTrue(check.detail().contains("blue-1 (at least 3 s behind)"), check.detail());
+    }
+
+    @Test
+    void aSlowReportOrAnswerIsNoClockDifference() {
+        long now = NOW.toEpochMilli();
+        // a report that took a minute to arrive, and an answer that took a minute to reach the node
+        assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock(ClusterName.BLUE, "blue-1", now - 60_000, -60_000L))),
+                healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
     }
 
     private static List<Check> clocksOnRoute(CaptureRoute route, ClusterFacts blue, ClusterFacts green) {
@@ -284,20 +302,21 @@ class PreflightTest {
         return Preflight.evaluate(new Inputs(in.proxyVersion(), in.desired(), in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(), Map.of(), List.of(), null, route));
     }
 
+    /** A node whose clock is {@code offsetMillis} behind the controller's, with a report and an answer that took no time. */
     private static ClusterFacts windowed(ClusterName cluster, String name, long offsetMillis, long windowMillis) {
-        return windowed(cluster, name, offsetMillis, windowMillis, 0);
+        return windowed(cluster, name, -offsetMillis, offsetMillis, windowMillis);
     }
 
-    private static ClusterFacts windowed(ClusterName cluster, String name, long offsetMillis, long windowMillis, long tookMillis) {
+    private static ClusterFacts windowed(ClusterName cluster, String name, long nodeAheadMillis, Long controllerAheadMillis, long windowMillis) {
         var reported = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "switchyard"), "singleUseObject", List.of("infinispan", "switchyard")),
                 List.of(), windowMillis, null, null);
         return with(healthy(cluster, name),
-                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), reported, NOW.toEpochMilli() - offsetMillis, tookMillis)));
+                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), reported, NOW.toEpochMilli() + nodeAheadMillis, controllerAheadMillis)));
     }
 
     private static ClusterFacts withoutWindow(ClusterName cluster, String name, long offsetMillis) {
         return with(healthy(cluster, name),
-                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), NOW.toEpochMilli() - offsetMillis, 0)));
+                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), NOW.toEpochMilli() - offsetMillis, offsetMillis)));
     }
 
     @Test
@@ -324,10 +343,18 @@ class PreflightTest {
     }
 
     @Test
-    void theDirectRouteEstimatesNodeClocksAtTheMiddleOfEachReport() {
-        var check = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000, 1_000),
-                windowed(ClusterName.GREEN, "green-1", -1_000, 5_000)), StatusCode.CLOCK_DIFFERS, Status.OK);
-        assertTrue(check.detail().contains("1500 ms"), check.detail());
+    void theDirectRouteCountsOnlyTheDifferenceThatTheReportsProve() {
+        // BLUE is 1 s ahead and GREEN 1 s behind, but BLUE's report and GREEN's answer took 3 s, so only 0 s are proven
+        var slow = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000 - 3_000, -1_000L, 3_000),
+                windowed(ClusterName.GREEN, "green-1", -1_000, 1_000L - 3_000, 3_000)), StatusCode.CLOCK_DIFFERS, Status.OK);
+        assertTrue(slow.detail().contains("at least 0 ms"), slow.detail());
+        // without an answer yet, no node's clock has an upper bound
+        var unanswered = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, null, 3_000),
+                windowed(ClusterName.GREEN, "green-1", -1_000, null, 3_000)), StatusCode.CLOCK_DIFFERS, Status.OK);
+        assertTrue(unanswered.detail().contains("at least 0 ms"), unanswered.detail());
+        // a fast report of BLUE and a fast answer to GREEN prove the 2 s, more than half of the window
+        only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, null, 3_000),
+                windowed(ClusterName.GREEN, "green-1", -1_000 - 3_000, 1_000L, 3_000)), StatusCode.CLOCK_DIFFERS, Status.ERROR);
     }
 
     @Test
@@ -356,8 +383,8 @@ class PreflightTest {
         assertTrue(summary.detail().contains("2000 ms"));
     }
 
-    private static NodeReports.Entry clock(String name, long sentAt, long took) {
-        return node(ClusterName.BLUE, name, CaptureState.RECORDING, List.of(name), facts(), sentAt, took);
+    private static NodeReports.Entry clock(ClusterName cluster, String name, long sentAt, Long controllerAheadMillis) {
+        return node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), sentAt, controllerAheadMillis);
     }
 
     @Test
@@ -374,7 +401,7 @@ class PreflightTest {
 
     private static ClusterFacts withKeycloak(ClusterName cluster, String version) {
         var facts = new NodeReport.Facts(PROXY, version, "key", 300, Map.of(), List.of());
-        return with(healthy(cluster, "node-1"), List.of(node(cluster, "node-1", CaptureState.RECORDING, List.of("node-1"), facts, NOW.toEpochMilli(), 0)));
+        return with(healthy(cluster, "node-1"), List.of(node(cluster, "node-1", CaptureState.RECORDING, List.of("node-1"), facts, NOW.toEpochMilli())));
     }
 
     @Test
@@ -389,7 +416,7 @@ class PreflightTest {
     @Test
     void aDispatchTimeoutThatDoesNotExceedTheForwardTimeoutWarns() {
         var equal = new NodeReport.Facts(PROXY, "26.6.4", "key", 200, Map.of(), List.of());
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), equal, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), equal, NOW.toEpochMilli())));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.DISPATCH_TIMEOUT_TOO_SHORT, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
         assertTrue(check.next().contains("dispatch-timeout") && check.next().contains("forward-timeout"), check.next());
@@ -400,7 +427,7 @@ class PreflightTest {
     void customProvidersOfAWrappedSpiWarn() {
         var custom = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "ldap-sync", "switchyard"), "eventsStore", List.of("jpa"),
                 "userSessionPersister", List.of("jpa", "disabled")), List.of());
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), custom, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), custom, NOW.toEpochMilli())));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.CUSTOM_PROVIDER, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
         assertTrue(check.detail().contains("user: ldap-sync") && !check.detail().contains("jpa") && !check.detail().contains("disabled"), check.detail());
@@ -409,7 +436,7 @@ class PreflightTest {
     @Test
     void aWrapperThatAnOptionBypassesWarns() {
         var bypassed = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of(), List.of("singleUseObject"));
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), bypassed, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), bypassed, NOW.toEpochMilli())));
         var check = only(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.WRAPPER_BYPASSED, Status.WARN);
         assertWarnWithStep(check, ClusterName.GREEN);
         assertTrue(check.detail().contains("singleUseObject"), check.detail());
@@ -420,7 +447,7 @@ class PreflightTest {
     }
 
     private static NodeReports.Entry sessionNode(ClusterName cluster, String name, List<String> view, NodeReport.Facts facts) {
-        return node(cluster, name, CaptureState.RECORDING, view, facts, NOW.toEpochMilli(), 0);
+        return node(cluster, name, CaptureState.RECORDING, view, facts, NOW.toEpochMilli());
     }
 
     // R-PRE-19, R-PRE-20: a cluster of mixed nodes names only the nodes that keep sessions in memory or write them in batches; a node that reports neither raises nothing
@@ -552,7 +579,7 @@ class PreflightTest {
         var reported = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of(
                 "realm-restapi-extension", List.of("device", "scim", "switchyard", "my-ext", "named"),
                 "admin-realm-restapi-extension", List.of("ui-ext", "testLDAPConnection", "switchyard", "my-admin", "named-admin")), List.of());
-        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), reported, NOW.toEpochMilli(), 0)));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), reported, NOW.toEpochMilli())));
         var in = inputs(CaptureState.RECORDING, healthy(ClusterName.BLUE, "blue-1"), green);
         var rules = WriteRules.parse("""
                 rules:
@@ -586,7 +613,7 @@ class PreflightTest {
     @Test
     void onlyAVersionMismatchANodeThatDoesNotRecordAClockDifferenceAndBatchedSessionsAreErrors() {
         var old = new NodeReport.Facts("0.9.0", "27.1.0", "other", 100, Map.of("user", List.of("custom")), List.of("user"));
-        var sleeping = node(ClusterName.GREEN, "green-1", CaptureState.SLEEPING, List.of("blue-1", "green-1"), old, 1, 0);
+        var sleeping = node(ClusterName.GREEN, "green-1", CaptureState.SLEEPING, List.of("blue-1", "green-1"), old, NOW.toEpochMilli(), 10_000L);
         var green = with(new ClusterFacts(false, "gone", "0.9.0", null, List.of(), List.of(), null), List.of(sleeping));
         var blue = with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("Oracle", "23", List.of(new DatabaseFacts.Realm("r", true,
                 List.of(new DatabaseFacts.Workflow("w", "w", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULED_STEPS, null)))))), null));
@@ -792,8 +819,10 @@ class PreflightTest {
     void aClockDifferenceRefusesAWakeAndACutoverNamingTheNodeAndTheAdviceNamesIt() throws Exception {
         awaitReady();
         reset();
+        // a node 10 s ahead of the proxy, whose fresh report below replaces it by its sequence, not its earlier time
+        var skewed = UUID.randomUUID();
         nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-skewed", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-skewed")), List.of(),
-                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), System.currentTimeMillis() - 10_000));
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), System.currentTimeMillis() + 10_000).withProcess(skewed, 1));
         assertEquals(Status.ERROR, only(preflight.run().checks(), StatusCode.CLOCK_DIFFERS, Status.ERROR).status());
         var wake = post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}");
         Refusals.assertRefusal(wake, 409, StatusCode.CLOCK_DIFFERS, "pf-skewed", "synchronize the clocks");
@@ -812,7 +841,7 @@ class PreflightTest {
 
         greenNodeRuns(proxyVersion);
         nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-skewed", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-skewed")), List.of(),
-                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), REPORT_CLOCK.next() + 1_000_000));
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), REPORT_CLOCK.next()).withProcess(skewed, 2));
         reset();
     }
 

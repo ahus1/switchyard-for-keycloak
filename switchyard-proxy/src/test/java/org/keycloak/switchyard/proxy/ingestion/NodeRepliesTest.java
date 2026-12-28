@@ -56,28 +56,28 @@ class NodeRepliesTest {
 
     @Test
     void answersWithThePeersQueueAndReadinessForTheReportersEpochOnly() {
-        assertEquals(new NodeReply(store.queueId(ClusterName.GREEN), true, true, 30_000), replies.reply(report(ClusterName.BLUE, "e1")),
+        assertEquals(new NodeReply(store.queueId(ClusterName.GREEN), true, true, 30_000, 1L), replies.reply(report(ClusterName.BLUE, "e1"), 1L),
                 "R-ING-8, R-ING-11: GREEN's current queue, ready for e1 and idle");
-        assertFalse(replies.reply(report(ClusterName.BLUE, "e0")).targetReady(), "not for an ended epoch");
-        assertFalse(replies.reply(report(ClusterName.BLUE, null)).targetReady(), "not for a node without an epoch");
-        assertFalse(replies.reply(report(ClusterName.GREEN, "e1")).targetReady(), "BLUE has not joined the epoch");
+        assertFalse(replies.reply(report(ClusterName.BLUE, "e0"), 1L).targetReady(), "not for an ended epoch");
+        assertFalse(replies.reply(report(ClusterName.BLUE, null), 1L).targetReady(), "not for a node without an epoch");
+        assertFalse(replies.reply(report(ClusterName.GREEN, "e1"), 1L).targetReady(), "BLUE has not joined the epoch");
         readiness.update(ClusterName.GREEN, false);
-        assertFalse(replies.reply(report(ClusterName.BLUE, "e1")).targetReady(), "GREEN is not ready");
+        assertFalse(replies.reply(report(ClusterName.BLUE, "e1"), 1L).targetReady(), "GREEN is not ready");
         readiness.update(ClusterName.GREEN, true);
         epoch.set("e2");
-        assertFalse(replies.reply(report(ClusterName.BLUE, "e2")).targetReady(), "GREEN has not joined the new epoch");
+        assertFalse(replies.reply(report(ClusterName.BLUE, "e2"), 1L).targetReady(), "GREEN has not joined the new epoch");
     }
 
     @Test
     void answersBusyForTheDirectionWithWorkAndTheReplacedQueueAfterAPurge() {
         store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "b1"), 10, Limits.inMemory(Long.MAX_VALUE), false).seqIdOrThrow();
 
-        assertFalse(replies.reply(report(ClusterName.BLUE, "e1")).directionIdle());
-        assertTrue(replies.reply(report(ClusterName.GREEN, "e1")).directionIdle(), "only the direction with work is busy");
+        assertFalse(replies.reply(report(ClusterName.BLUE, "e1"), 1L).directionIdle());
+        assertTrue(replies.reply(report(ClusterName.GREEN, "e1"), 1L).directionIdle(), "only the direction with work is busy");
         String before = store.queueId(ClusterName.GREEN);
         store.purge(ClusterName.GREEN);
 
-        NodeReply after = replies.reply(report(ClusterName.BLUE, "e1"));
+        NodeReply after = replies.reply(report(ClusterName.BLUE, "e1"), 1L);
         assertTrue(after.directionIdle(), "the new incarnation holds nothing");
         assertFalse(before.equals(after.queueId()), "R-DLV-29: the purge replaced the queue the source learns of");
     }

@@ -99,7 +99,7 @@ class CloneBarrierTest {
         var view = cacheCluster == null ? null : new NodeReport.View(viewId, members);
         var report = new NodeReport(ClusterName.BLUE, name, CaptureState.RECORDING, REFRESH, cacheCluster, view,
                 cacheCluster == null ? List.of() : List.of(new NodeReport.CacheCluster(cacheCluster, members)), null, 0).withRecording(recording);
-        return new NodeReports.Entry(report, WAKE, 1, silent);
+        return new NodeReports.Entry(report, WAKE, silent);
     }
 
     private static NodeReports.Entry viewNode(String name, List<String> members, NodeReport.Recording recording) {
@@ -167,10 +167,10 @@ class CloneBarrierTest {
         var report = a.report();
         var withShared = new NodeReport(report.cluster(), "a", CaptureState.RECORDING, REFRESH, "c1", report.view(),
                 List.of(new NodeReport.CacheCluster("c1", List.of("a")), other), null, 0).withRecording(confirmed());
-        var r = step(List.of(new NodeReports.Entry(withShared, WAKE, 1, false)));
+        var r = step(List.of(new NodeReports.Entry(withShared, WAKE, false)));
         assertTrue(mentions(r, "cache cluster c2 does not report"), r.reasons().toString());
         clock.advance(10 * REFRESH);
-        assertEquals(CloneBarrier.Phase.WAITING_FOR_MEMBERS, step(List.of(new NodeReports.Entry(withShared, clock.instant(), 1, false))).phase());
+        assertEquals(CloneBarrier.Phase.WAITING_FOR_MEMBERS, step(List.of(new NodeReports.Entry(withShared, clock.instant(), false))).phase());
     }
 
     @Test
@@ -220,7 +220,7 @@ class CloneBarrierTest {
         var b = viewNode("b", members, new NodeReport.Recording(EPOCH, true, null, 1, 5L));
         var a = viewNode("a", members, confirmed());
         assertEquals(CloneBarrier.Phase.WAITING_FOR_MEMBERS, step(List.of(a, b)).phase());
-        var departed = new NodeReports.Entry(b.report().asDeparture(), WAKE, 1, false);
+        var departed = new NodeReports.Entry(b.report().asDeparture(), WAKE, false);
         var r = step(List.of(a, departed));
         assertEquals(CloneBarrier.Phase.READY, r.phase());
         assertEquals(1, r.known());

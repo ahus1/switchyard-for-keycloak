@@ -29,12 +29,20 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param departing              whether the process is shutting down (R-CAP-19)
  * @param recording              the node's confirmation of recording; {@code null} from a node that does not report it (R-CAP-31)
  * @param obligations            the process's committed and confirmed obligations of the epoch it records; {@code null} while it sleeps (R-STA-45)
+ * @param controllerAheadMillis  the controller's clock when it answered the node's previous report, less the node's clock when the answer arrived: the least
+ *                               by which the controller's clock is ahead of the node's; {@code null} until an answer carried the controller's clock (R-PRE-17)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable, Long peerCheckedAt,
         long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt, UUID incarnation,
         long sequence, boolean departing, @JsonInclude(JsonInclude.Include.NON_NULL) Recording recording,
-        @JsonInclude(JsonInclude.Include.NON_NULL) ObligationCounts obligations) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) ObligationCounts obligations, @JsonInclude(JsonInclude.Include.NON_NULL) Long controllerAheadMillis) {
+
+    /**
+     * How far the clocks of a node and the controller may differ (R-PRE-17); a delay of a report or its answer only hides a difference,
+     * so a difference beyond this one is certain.
+     */
+    public static final long CLOCK_TOLERANCE_MILLIS = 2_000;
 
     public NodeReport {
         route = route == null ? CaptureRoute.PROXY : route;
@@ -46,7 +54,7 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
             Long peerCheckedAt, long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt,
             UUID incarnation, long sequence, boolean departing) {
         this(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase,
-                facts, sentAt, incarnation, sequence, departing, null, null);
+                facts, sentAt, incarnation, sequence, departing, null, null, null);
     }
 
     /** A report from before direct routing uses the proxy route and has no peer check yet. */
@@ -64,32 +72,56 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
 
     public NodeReport withSentAt(long sentAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
     }
 
     public NodeReport withPeerProbe(boolean reachable, long checkedAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, reachable, checkedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
     }
 
     public NodeReport withProcess(UUID incarnation, long sequence) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
     }
 
     public NodeReport withRecording(Recording recording) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
     }
 
     public NodeReport withObligations(ObligationCounts obligations) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
+    }
+
+    public NodeReport withControllerAhead(Long controllerAheadMillis) {
+        return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
+                sharedDatabase, facts, sentAt, incarnation, sequence, departing, recording, obligations, controllerAheadMillis);
+    }
+
+    /** The least by which the node's clock was ahead of the controller's, from the controller's receipt of this report by its clock (R-PRE-17). */
+    public long nodeAheadMillis(long receivedAt) {
+        return sentAt - receivedAt;
+    }
+
+    /** Whether the node's clock is certainly ahead of the controller's by more than the tolerance (R-PRE-17). */
+    public boolean nodeAhead(long receivedAt) {
+        return nodeAheadMillis(receivedAt) > CLOCK_TOLERANCE_MILLIS;
+    }
+
+    /** Whether the controller's clock is certainly ahead of the node's by more than the tolerance, by the node's last measurement (R-PRE-17). */
+    public boolean controllerAhead() {
+        return controllerAhead(controllerAheadMillis);
+    }
+
+    public static boolean controllerAhead(Long controllerAheadMillis) {
+        return controllerAheadMillis != null && controllerAheadMillis > CLOCK_TOLERANCE_MILLIS;
     }
 
     public NodeReport asDeparture() {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt, incarnation, sequence, true, recording, obligations);
+                sharedDatabase, facts, sentAt, incarnation, sequence, true, recording, obligations, controllerAheadMillis);
     }
 
     /**

@@ -33,7 +33,7 @@ class RouteHandoverTest {
 
     private static NodeReports.Entry node(ClusterName cluster, String name, boolean silent) {
         var report = new NodeReport(cluster, name, CaptureState.RECORDING, CaptureRoute.PROXY, true, true, 1L, 1_000L, "kc", null, List.of(), null, 1L);
-        return new NodeReports.Entry(report, Instant.EPOCH, 0, silent);
+        return new NodeReports.Entry(report, Instant.EPOCH, silent);
     }
 
     private static RouteHandover.Unmet unmet(Map<ClusterName, List<NodeReports.Entry>> nodes) {
@@ -74,7 +74,7 @@ class RouteHandoverTest {
     void aReturnFromADrainDoesNotRelaxTheHandoverOfTheDirectRoute() {
         // the return ends the drain's protections at once, but the nodes that chose direct still must show the proxy route before the next entry step
         var direct = new NodeReport(ClusterName.BLUE, "b1", CaptureState.RECORDING, CaptureRoute.DIRECT, true, true, 1L, 1_000L, "kc", null, List.of(), null, 1L);
-        var nodes = Map.of(ClusterName.BLUE, List.of(new NodeReports.Entry(direct, Instant.EPOCH, 0, false)),
+        var nodes = Map.of(ClusterName.BLUE, List.of(new NodeReports.Entry(direct, Instant.EPOCH, false)),
                 ClusterName.GREEN, List.of(node(ClusterName.GREEN, "g1", false)));
 
         var unmet = unmet(nodes);

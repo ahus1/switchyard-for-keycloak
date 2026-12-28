@@ -80,7 +80,7 @@ public final class NodeReporter implements AutoCloseable {
     static final long STALE_SECONDS = 60;
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     static final Duration SHUTDOWN_GRACE = Duration.ofSeconds(1);
-    /** A report that took longer than this to reach the controller may read there as a clock difference, so a fresh one follows at once (R-CAP-33). */
+    /** A report that took longer than this to reach the controller may hide a difference of the clocks there, so a fresh one follows at once (R-CAP-33). */
     static final Duration LATE = Duration.ofSeconds(1);
     // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
     private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
@@ -114,6 +114,8 @@ public final class NodeReporter implements AutoCloseable {
     private NodeReport lastReport;
     // only the reporter's own thread reads and writes it
     private boolean resent;
+    // only the reporter's own thread reads and writes it: what the controller's last answer showed (R-PRE-17)
+    private Long controllerAhead;
     private volatile QueueRecovery queue;
 
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
@@ -125,7 +127,7 @@ public final class NodeReporter implements AutoCloseable {
         this.sendReport = this::send;
     }
 
-    /** For tests: {@code sendReport} answers whether the report reached the controller late. */
+    /** For tests: {@code sendReport} answers whether to send a fresh report at once. */
     NodeReporter(Supplier<NodeReport> buildReport, Predicate<NodeReport> sendReport) {
         this.factory = null;
         this.dispatcher = null;
@@ -163,9 +165,9 @@ public final class NodeReporter implements AutoCloseable {
                 }
                 lastReport = report;
             }
-            boolean late = sendReport.test(report);
-            // R-CAP-33: one fresh report after a late one, not another after a late resend
-            if (late && !resent) {
+            boolean again = sendReport.test(report);
+            // R-CAP-33, R-PRE-17: one fresh report after a late one or a changed clock finding, not another after the fresh one
+            if (again && !resent) {
                 resent = true;
                 trigger();
             } else {
@@ -361,14 +363,18 @@ public final class NodeReporter implements AutoCloseable {
         this.queue = queue;
     }
 
-    /** Sends the report and answers whether the controller accepted it more than {@link #LATE} after it was stamped. */
+    /**
+     * Sends the report and answers whether to send a fresh one at once: when the controller accepted it more than {@link #LATE} after it was stamped
+     * (R-CAP-33), or when the controller's answer changes whether its clock is ahead of the node's beyond the tolerance (R-PRE-17).
+     */
     private boolean send(NodeReport built) {
         QueueRecovery recovery = Boolean.TRUE.equals(built.departing()) ? null : queue;
         QueueRecovery.Poll poll = recovery == null ? null : recovery.beforeReport();
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
         long stamped = System.nanoTime();
         NodeReport report = built.withSentAt(Time.currentTimeMillis()).withProcess(dispatcher.incarnation(), dispatcher.nextReportSequence())
-                .withObligations(dispatcher.obligations().counts(built.recording() == null ? null : built.recording().epoch()));
+                .withObligations(dispatcher.obligations().counts(built.recording() == null ? null : built.recording().epoch()))
+                .withControllerAhead(controllerAhead);
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")
@@ -378,8 +384,10 @@ public final class NodeReporter implements AutoCloseable {
                 .POST(HttpRequest.BodyPublishers.ofString(json(report)))
                 .build();
         long tookMillis;
+        Long measured;
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            long answeredAt = Time.currentTimeMillis();
             tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stamped);
             // R-SPI-80: any answer shows the proxy reachable for the relay
             dispatcher.reached(true);
@@ -387,8 +395,10 @@ public final class NodeReporter implements AutoCloseable {
                 failed("the proxy responded " + response.statusCode());
                 return false;
             }
+            NodeReply reply = reply(response.body());
+            measured = controllerAhead(reply, answeredAt);
             if (poll != null) {
-                recovery.answered(poll, reply(response.body()));
+                recovery.answered(poll, reply);
             }
         } catch (IOException e) {
             dispatcher.reached(false);
@@ -411,11 +421,32 @@ public final class NodeReporter implements AutoCloseable {
             return false;
         }
         LOG.debugf("Sent the node report %s", report);
+        boolean changed = false;
+        if (measured != null) {
+            controllerAhead = measured;
+            changed = clockFindingChanged(report.controllerAheadMillis(), measured);
+            if (changed && NodeReport.controllerAhead(measured)) {
+                LOG.warnf("The controller's clock is at least %d ms ahead of the clock of %s, which refuses a wake and a cutover; sending a fresh report",
+                        measured, report.nodeName());
+            } else if (changed) {
+                LOG.infof("The controller's clock is no longer ahead of the clock of %s beyond the tolerance; sending a fresh report", report.nodeName());
+            }
+        }
         if (tookMillis > LATE.toMillis()) {
-            LOG.infof("The node report of %s took %d ms to reach the controller, which may read it as a clock difference; sending a fresh one", report.nodeName(), tookMillis);
+            LOG.infof("The node report of %s took %d ms to reach the controller, which may hide a clock difference there; sending a fresh one", report.nodeName(), tookMillis);
             return true;
         }
-        return false;
+        return changed;
+    }
+
+    /** The controller's clock at answering less the node's at receiving the answer, or {@code null} for an answer without the controller's clock (R-PRE-17). */
+    static Long controllerAhead(NodeReply reply, long answeredAt) {
+        return reply == null || reply.repliedAt() <= 0 ? null : reply.repliedAt() - answeredAt;
+    }
+
+    /** Whether a measurement shows the controller ahead beyond the tolerance while the report just sent did not, or the other way round (R-PRE-17). */
+    static boolean clockFindingChanged(Long sent, long measured) {
+        return NodeReport.controllerAhead(sent) != NodeReport.controllerAhead(measured);
     }
 
     // a controller that names no queue leaves the recovery as it is

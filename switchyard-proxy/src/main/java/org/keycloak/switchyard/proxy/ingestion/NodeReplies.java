@@ -26,10 +26,11 @@ public final class NodeReplies {
         this.requestTimeoutMillis = requestTimeoutMillis;
     }
 
-    public NodeReply reply(NodeReport report) {
+    /** @param repliedAt the controller's clock at answering, which the node compares with its own (R-PRE-17) */
+    public NodeReply reply(NodeReport report, long repliedAt) {
         ClusterName source = report.cluster();
         String epoch = report.recording() == null ? null : report.recording().epoch();
         SwitchyardEventStore.Direction direction = store.direction(source);
-        return new NodeReply(direction.queueId(), gate.ready(source.peer(), epoch), direction.idle(), requestTimeoutMillis);
+        return new NodeReply(direction.queueId(), gate.ready(source.peer(), epoch), direction.idle(), requestTimeoutMillis, repliedAt);
     }
 }
