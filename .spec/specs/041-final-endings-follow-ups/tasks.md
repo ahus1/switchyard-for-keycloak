@@ -1,0 +1,115 @@
+# 041 Follow-ups of final endings: tasks
+
+Status: approved.
+
+Tasks implement the accepted [plan](plan.md) for the [specification](spec.md), one at a time, in this order.
+Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping): deterministic unit tests with injected clocks and probes, and end-to-end tests only where the mapping names them (`D-406`).
+Tasks that touch the apply, the capture or the outbox (T-473, T-476 to T-478, T-481) run in the main loop; the controller tasks (T-474, T-475, T-479, T-480, T-482) and the sandbox task (T-483) may go to Sonnet sub-agents, and the coordinator reviews and commits.
+Keep every commit buildable and the existing tests green; a test of a withdrawn rule goes in the task that removes the rule.
+Do not allow mixed wire versions; the schema version rises once, in T-472.
+Update the guides, the reference and the release notes of 0.7.0 in the task whose change users or operators notice; T-485 reviews them as a whole.
+Markdown-only tasks require `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java`.
+Before completing the last task of each phase run `./mvnw -B verify` from the root, report its runtime and raise any [budget overrun](../../../docs/development/testing.md#runtime-budget).
+After the checks pass, the coordinator ticks the box, updates the handover and commits with `041 T-n: what now holds`.
+Push the branch only when the implementation is complete.
+
+## Handover
+
+Done: the spec and the plan are accepted.
+Next: T-472.
+
+## Phase A: contracts
+
+- [ ] **T-472 Define the version 6 wire contracts.**
+  `MissingReference` with its kinds and its refusal body `MissingReference.Refusal` (`missing_reference`), `ObligationOutcomes.Failure.missing`, `ObligationOutcomes.accepting`, `Admission(accepting, peerReady)`, the codes `missing_reference`, `QUEUE_FULL` and `BATCH_TOO_LARGE` in `WireCodes`; raise `SwitchyardBatch.SCHEMA_VERSION` to 6 and update every caller, without compatibility for version 5 (`R-WIRE-20`, `R-WIRE-21`).
+  Done when: `WireContractTest` round-trips the new records and `./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs` passes.
+  Prerequisites: none.
+
+## Phase B: dead letters at the source
+
+- [ ] **T-473 Settle updates at recording.**
+  `Settling.atRecording` takes every kind in `CrossingRefusals.UPDATES` as well as the ends, settles the earlier obligations they replace, dead letters included, and marks those with an open send; an unreadable session form is kept (restated `R-SPI-123`, `R-SPI-83`, `A-106`, `D-403`).
+  `RecoveryCostIT` reads `replaceable` by owner key, the due scan with retrying groups and dead letters, and the claim with `EXPLAIN` at 10,000 and 1,000,000 entries (`A-107`, `D-405`).
+  Done when: `SettleTest` and `WriterCaptureTest` cover the cases of the mapping, `RecoveryCostIT` shows each query on its index without growing with the outbox, and the module verify passes.
+  Prerequisites: none.
+
+- [ ] **T-474 Remove the controller's list of failed batches.**
+  The list, its clearing route, the verdict `FAILED_BATCHES`, the status fields and the page's notice go; `FailedBatch` only formats the `ERROR` line; the counters stay (`R-STA-50`, `R-STA-1`, `R-STA-23`, `R-STA-25`, `R-PRX-107`, `R-PRX-37`, `R-PRX-108`, `R-LOG-1`, `A-105`).
+  The end-to-end tests that used it follow: `SwitchRecoveryIT` repairs by a further change on `GREEN`, `DrainingIT`'s step 7 goes, and `ControllerNode.clearFailed` goes (`R-TST-46` restated, `R-TST-53`).
+  Done when: `InMemoryEventStoreTest`, `StatusTest`, `PurgeTest`, `ManagementRoutesTest` (`404`), `DeliveryTest` and `OutcomeLedgerTest` (each way out of `A-105`) pass, `FailedClearTest` is gone, `SwitchRecoveryIT` and `DrainingIT` pass, and the proxy verify passes.
+  Prerequisites: T-473.
+
+## Phase C: missing references
+
+- [ ] **T-475 Return a missing reference to its source.**
+  `Deliverer.finish` takes a `409 missing_reference` out of the lane through `store.returned` with the kind and name, reported by the call of outcomes, neither delivered nor failed; a forwarded batch answers `queued` (`R-DLV-35`, restated `R-DLV-4`, `R-DLV-5`, `D-395`).
+  Done when: `DeliveryTest`, `OutcomeLedgerTest` and `IngestionTest` cover them and the proxy verify passes.
+  Prerequisites: T-472, T-474.
+
+- [ ] **T-476 Refuse missing references in the apply.**
+  `MissingReferenceException` at each site of the plan in the writers and `BatchApplier`; `ApplyResource` answers `409` with the kind and name after the rollback and counts it by kind (restated `R-APL-7`, `R-MET-37`, `D-396`).
+  `ApplyIT`'s missing references expect `409` on each supported version while a foreign email stays `422`, and `WriterBoundaryIT`'s rejected later item expects `409`.
+  Done when: `ExtensionMetricsTest`, `ApplyIT` and `WriterBoundaryIT` pass, and the module verify passes.
+  Prerequisites: T-472.
+
+- [ ] **T-477 Retry a missing reference at the source.**
+  `Dispatcher` and `GroupDispatch` take `missing_reference` from either route as a failure with the backoff and the retry time, ranked below a returned crossing; `WARN` once per group and node from a bounded set; the retry counter; the dead letter after `outbox-max-retry-time` (`R-SPI-127`, restated `R-SPI-81`, `D-397`).
+  `FinalEndingsIT` on the proxy route: a user change naming a role made on `BLUE` only applies once the role exists on `GREEN`.
+  Done when: `GroupDispatchTest` with a fake clock and `DispatcherTest` cover the cases of the mapping, `FinalEndingsIT` passes, and the root `./mvnw -B verify` passes with its runtime reported.
+  Prerequisites: T-475, T-476.
+
+- [ ] **T-478 Check the deadline again after the single-use lock.**
+  `ApplyResource` checks the deadline between `lockKeys` and `ReceiptGate.admit` and answers `503 apply_too_late` (`R-APL-45`, closes `L-43`).
+  Done when: `ApplyResourceTest` with a hook after the stripe lock shows the refusal without a receipt or a write, and the module verify passes.
+  Prerequisites: none.
+
+## Phase D: the controller's admission
+
+- [ ] **T-479 Refuse by a watermark and judge batches too large.**
+  The refusing flag in `InMemoryEventStore.Queue`, cleared below three quarters of the limit at that moment, by a purge and by a restart; `accepting(target)`; `Rejection.TOO_LARGE` answered `413 BATCH_TOO_LARGE`; refusal periods logged at `INFO` from a timer of a second; the gauge `switchyard.queue.accepting`; the warning's severity in the rules file (`R-DLV-36`, `R-DLV-37`, restated `R-DLV-10`, `R-MET-38`, restated `R-MET-22`, `D-399`, `D-400`, `D-402`).
+  Done when: `InMemoryEventStoreTest`, `IngestionTest` with a fake clock, `QueueMetricsTest` and the rules test of `R-TST-5` pass, and the proxy verify passes.
+  Prerequisites: T-472.
+
+- [ ] **T-480 Show the admission and the rates, and refuse a switch while refusing.**
+  The check route `GET /q/switchyard/admission?source=` and the flag in each call of outcomes (`R-PRX-167`, `R-WIRE-21`, `D-398`); the status's `admission`, `refusingSince`, `lastRefusal`, `QUEUE_FULL` as a warning, and the rates from samples of the counters, on the page too (`R-STA-51`, `R-STA-52`, `D-401`); the switch refused with `409 QUEUE_FULL` before `BACKLOG_TOO_OLD` (`R-PRX-168`).
+  Done when: `ManagementRoutesTest`, `OutcomeCallbacksTest`, `StatusTest`, `StatusPageTest` and `RatesTest` pass, and the proxy verify passes.
+  Prerequisites: T-479.
+
+- [ ] **T-481 Gate the proxy route on the controller's admission.**
+  `ControllerReadiness` per node with the backoff of `R-SPI-80`, a check at once on an accepting call of outcomes; `Dispatcher.send` waits while refusing and `release` while the peer is not ready; `QUEUE_FULL` and no answer close the gate and restart the retry time, `413` fails the group; `Replication` reads no candidates while closed and wakes on opening (`R-SPI-128`, restated `R-SPI-81`).
+  `SpillIT` or a new `QueueFullIT`, whichever starts fewer environments: the queue refuses, the outbox keeps the changes without uploading them again, and everything arrives once the cluster is back (`R-TST-54`).
+  Done when: `ControllerReadinessTest`, `DispatcherTest` and `ReplicationTest` pass, the end-to-end test passes, and the root `./mvnw -B verify` passes with its runtime reported.
+  Prerequisites: T-477, T-480.
+
+## Phase E: spill off, sandbox, documents
+
+- [ ] **T-482 Turn the spill off by default.**
+  `switchyard.queue.spill-directory` without default; the Dockerfile, `examples/kubernetes/controller.yaml` and the proxy's test properties drop it; tests that spill set it (restated `R-CFG-16`, `R-PRX-75`, `R-PRX-72`, `D-404`).
+  Done when: `SpillDirectoryTest` and `SpillIT` pass, and the proxy verify passes.
+  Prerequisites: T-481.
+
+- [ ] **T-483 Publish the sandbox's databases.**
+  The eleventh and twelfth port after the public port, a fixed password on loopback, and the JDBC URLs in the env file; the end-to-end tests keep random ports and generated passwords (`R-SBX-33`).
+  Done when: a sandbox run shows the ports, the env file, a restart and a clone, `docs/sandbox.md` says so, and the e2e module compiles.
+  Prerequisites: none.
+
+- [ ] **T-484 Prove the whole feature.**
+  Run the end-to-end tests of the mapping together after T-482, with the spill off by default.
+  Done when: the root `./mvnw -B verify` and the extended profile pass with their runtimes reported.
+  Prerequisites: T-482, T-483.
+
+- [ ] **T-485 Update the user documents.**
+  The operations guide (`R-DOC-70`, `R-DOC-71`, restated `R-DOC-26`), the architecture guide, the reference and the examples (`R-DOC-72`, restated `R-DOC-55`), the threat model (the check route; `TM-7`'s clearing goes), and the release notes of 0.7.0, reviewed as a whole.
+  Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
+  Prerequisites: T-484.
+
+- [ ] **T-486 The maintainer accepts the feature.**
+  Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.
+  Turn requested changes into tasks before this one.
+  Done when: the maintainer explicitly approves the feature.
+  Prerequisites: T-485.
+
+- [ ] **T-487 Fold into the capability files.**
+  Move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
+  Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
+  Prerequisites: T-486 and all other tasks.
