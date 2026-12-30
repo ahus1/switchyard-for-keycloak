@@ -136,6 +136,7 @@ Neither module duplicates its contracts.
 - The controller delivers to a target only while that target is ready, as it observes on the extension's capture report on the cluster's URL (`CA-21`, `CA-28`).
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
+  A batch that names an object the target lacks returns to the source instead, which retries it within its retry limit (`CA-37`).
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
   The controller retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
