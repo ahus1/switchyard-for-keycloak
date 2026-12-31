@@ -333,7 +333,7 @@ class WireContractTest {
 
         String reordered = """
                 {"items":[{"body":"Yg==","nonce":"bg==","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
-                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":5}""";
+                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":6}""";
         SwitchyardBatch parsed = mapper.readValue(reordered, SwitchyardBatch.class);
         assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0)), "another JSON field order");
 
@@ -435,7 +435,7 @@ class WireContractTest {
         assertEquals(reply, mapper.readValue(mapper.writeValueAsString(reply), NodeReply.class));
         ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH,
                 List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of(), null), new ObligationOutcomes.Attempt(UUID.randomUUID(),
-                        List.of(new ObligationOutcomes.Failure("o2", UUID.randomUUID(), true, "expired", null)), null)));
+                        List.of(new ObligationOutcomes.Failure("o2", UUID.randomUUID(), true, "expired", null, null)), null)), false);
         assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
     }
 
@@ -458,11 +458,34 @@ class WireContractTest {
         ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.GREEN, "r", EPOCH, List.of(
                 new ObligationOutcomes.Attempt(UUID.randomUUID(), null, List.of(listing)),
                 new ObligationOutcomes.Attempt(UUID.randomUUID(), List.of(new ObligationOutcomes.Failure("o1", UUID.randomUUID(), true,
-                        CrossingChange.Refusal.ERROR, end)), null)));
+                        CrossingChange.Refusal.ERROR, end, null)), null)), true);
         assertEquals(outcomes, mapper.readValue(mapper.writeValueAsString(outcomes), ObligationOutcomes.class));
 
         Release release = new Release(ClusterName.BLUE, "r", EPOCH, List.of("o1", "o2"));
         assertEquals(release, mapper.readValue(mapper.writeValueAsString(release), Release.class));
+    }
+
+    // R-WIRE-20, R-WIRE-21
+    @Test
+    void version6CarriesMissingReferencesAndTheAdmission() throws Exception {
+        MissingReference.Refusal refusal = MissingReference.Refusal.of(2, new MissingReference(MissingReference.Kind.CLIENT_ROLE, "app/editor"));
+        String json = mapper.writeValueAsString(refusal);
+        assertEquals("{\"error\":\"missing_reference\",\"item\":2,\"kind\":\"client_role\",\"name\":\"app/editor\"}", json);
+        assertEquals(refusal, mapper.readValue(json, MissingReference.Refusal.class));
+        assertEquals(new MissingReference(MissingReference.Kind.CLIENT_ROLE, "app/editor"), refusal.missing());
+
+        ObligationOutcomes outcomes = new ObligationOutcomes(ClusterName.BLUE, "r", EPOCH, List.of(new ObligationOutcomes.Attempt(UUID.randomUUID(),
+                List.of(new ObligationOutcomes.Failure("o1", UUID.randomUUID(), true, MissingReference.Refusal.ERROR, null, refusal.missing())), null)),
+                true);
+        String outcomesJson = mapper.writeValueAsString(outcomes);
+        assertTrue(outcomesJson.contains("\"accepting\":true"), outcomesJson);
+        assertEquals(outcomes, mapper.readValue(outcomesJson, ObligationOutcomes.class));
+
+        Admission admission = new Admission(false, true);
+        assertEquals("{\"accepting\":false,\"peerReady\":true}", mapper.writeValueAsString(admission));
+        assertEquals(admission, mapper.readValue(mapper.writeValueAsString(admission), Admission.class));
+
+        assertTrue(WireCodes.APPLY.contains("missing_reference"));
     }
 
     @Test

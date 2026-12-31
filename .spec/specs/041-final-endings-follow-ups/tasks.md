@@ -15,15 +15,15 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted.
-Next: T-472.
+Done: the spec and the plan are accepted; T-472; next is T-473.
 
 ## Phase A: contracts
 
-- [ ] **T-472 Define the version 6 wire contracts.**
+- [x] **T-472 Define the version 6 wire contracts.**
   `MissingReference` with its kinds and its refusal body `MissingReference.Refusal` (`missing_reference`), `ObligationOutcomes.Failure.missing`, `ObligationOutcomes.accepting`, `Admission(accepting, peerReady)`, the codes `missing_reference`, `QUEUE_FULL` and `BATCH_TOO_LARGE` in `WireCodes`; raise `SwitchyardBatch.SCHEMA_VERSION` to 6 and update every caller, without compatibility for version 5 (`R-WIRE-20`, `R-WIRE-21`).
   Done when: `WireContractTest` round-trips the new records and `./mvnw -B verify -pl switchyard-common,switchyard-spi,switchyard-proxy -am -DskipITs` passes.
   Prerequisites: none.
+  Outcome: `MissingReference` with ten kinds and its `409` body `MissingReference.Refusal`, `ObligationOutcomes.Failure.missing`, `ObligationOutcomes.accepting` (the controller sends `true` until T-480 reads the queue), `Admission`, and `missing_reference` in `WireCodes.APPLY`; schema version 6; `BATCH_TOO_LARGE` joins `WireCodes.INGEST` in T-479 with its `StatusCode`, as the controller's tests require every ingest code to be one; module verify 261 s.
 
 ## Phase B: dead letters at the source
 

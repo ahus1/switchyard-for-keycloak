@@ -186,7 +186,7 @@ public final class OutcomeCallbacks {
                 List<ObligationOutcomes.Attempt> attempts = taken.stream()
                         .map(outcome -> new ObligationOutcomes.Attempt(outcome.attempt().attemptId(), outcome.failures(), outcome.listed()))
                         .toList();
-                byte[] body = mapper.writeValueAsBytes(new ObligationOutcomes(source, first.realm(), first.recordingEpoch(), attempts));
+                byte[] body = mapper.writeValueAsBytes(new ObligationOutcomes(source, first.realm(), first.recordingEpoch(), attempts, true));
                 String realm = URLEncoder.encode(first.realm(), StandardCharsets.UTF_8).replace("+", "%20");
                 String url = config.clusters().of(source).url().toString().replaceAll("/+$", "") + "/realms/" + realm + "/switchyard/outcomes";
                 HttpResponse<Buffer> response = client.postAbs(url)

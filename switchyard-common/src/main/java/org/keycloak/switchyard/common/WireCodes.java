@@ -19,7 +19,7 @@ public final class WireCodes {
 
     /** The apply's codes, in the field {@code error} of its answer. */
     public static final Set<String> APPLY = Set.of(INVALID_REQUEST, INVALID_BATCH, EPOCH_NOT_ACTIVE, NOT_APPLICABLE, APPLY_TOO_LATE, APPLY_RETRY,
-            CrossingChange.Refusal.ERROR);
+            CrossingChange.Refusal.ERROR, MissingReference.Refusal.ERROR);
 
     /** The controller's refusals of a batch, in the field {@code code} of its answer. */
     public static final Set<String> INGEST = Set.of("VERSION_MISMATCH", "EPOCH_MISMATCH", "ACCEPT_BY_PASSED", "QUEUE_CHANGED", "QUEUE_FULL");

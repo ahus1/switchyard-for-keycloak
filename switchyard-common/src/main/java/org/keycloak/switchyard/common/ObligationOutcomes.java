@@ -15,10 +15,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param source the cluster that captured the obligations
  * @param recordingEpoch the recording epoch of the batches (R-WIRE-17)
  * @param attempts one entry per settled attempt
+ * @param accepting whether the controller's queue for the source's peer accepts batches when the call is built (R-WIRE-21)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record ObligationOutcomes(ClusterName source, String realm, String recordingEpoch, List<Attempt> attempts) {
+public record ObligationOutcomes(ClusterName source, String realm, String recordingEpoch, List<Attempt> attempts, boolean accepting) {
 
     /**
      * The outcome of one attempt's batch for this realm.
@@ -49,8 +50,9 @@ public record ObligationOutcomes(ClusterName source, String realm, String record
      * @param retry whether sending the group again can succeed; otherwise it becomes a dead letter
      * @param reason a short code for the reason
      * @param crossing the refused update and what refuses it, when the target answered {@code CROSSING_CHANGE}
+     * @param missing the object the target lacks, when it answered {@code missing_reference} (R-WIRE-20)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Failure(String obligationId, UUID groupId, boolean retry, String reason, CrossingChange crossing) {
+    public record Failure(String obligationId, UUID groupId, boolean retry, String reason, CrossingChange crossing, MissingReference missing) {
     }
 }
