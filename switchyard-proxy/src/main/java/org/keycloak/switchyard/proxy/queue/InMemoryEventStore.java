@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.context.Context;
@@ -125,6 +126,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long memoryBytes;
         final Spill spill = new Spill();
         long rejected;
+        /** Whether the queue refuses batches until its bytes fall below three quarters of its limit (R-DLV-36); cleared with the queue by a purge. */
+        boolean refusing;
+        /** The limits of the last batch offered, for a check before any provider is set. */
+        Limits lastLimits;
         String lastError;
         Instant lastCheck;
         boolean lastReady;
@@ -190,6 +195,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private final List<CompletableFuture<Void>> ended = new ArrayList<>();
     private final Sequencer sequencer;
     private final Clock clock;
+    private volatile Function<ClusterName, Limits> limitsInForce;
     private final Map<ClusterName, Queue> queues = new EnumMap<>(ClusterName.class);
     /** The incarnation ID per target queue, read and replaced under the lock (R-DLV-29, R-PRX-37). */
     private final Map<ClusterName, String> queueIds = new EnumMap<>(ClusterName.class);
@@ -259,6 +265,40 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return stored;
     }
 
+    @Override
+    public void limitsInForce(Function<ClusterName, Limits> limits) {
+        this.limitsInForce = limits;
+    }
+
+    @Override
+    public boolean accepting(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Function<ClusterName, Limits> provider = limitsInForce;
+            Limits limits = provider == null ? queue.lastLimits : provider.apply(target);
+            if (queue.refusing && limits != null) {
+                clearBelowWatermark(queue, limits);
+            }
+            return !queue.refusing && !writerBehind(queue);
+        }
+    }
+
+    /** The spill's writer has too many batches waiting for it, which refuses batches without a watermark of its own (R-DLV-36, R-PRX-86). */
+    private boolean writerBehind(Queue queue) {
+        Spill spill = queue.spill;
+        return spill.episode != null && spill.handoffs.size() + (ledger == null ? 0 : ledger.spillFailuresHeld(queue.target.peer())) >= maxHandoffs;
+    }
+
+    private long limitBytes(Limits limits) {
+        return limits.maySpill() && spillDirectory != null ? limits.maxSize() : limits.memorySize();
+    }
+
+    private void clearBelowWatermark(Queue queue, Limits limits) {
+        if (countedBytes(queue) * 4 < limitBytes(limits) * 3) {
+            queue.refusing = false;
+        }
+    }
+
     /** Tracks what becomes of the original items of the batches stored from now on. */
     public void trackOutcomes(OutcomeLedger ledger) {
         synchronized (lock) {
@@ -312,9 +352,19 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Queue queue = queues.get(target);
         Spill spill = queue.spill;
         boolean maySpill = limits.maySpill() && spillDirectory != null;
-        // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
+        queue.lastLimits = limits;
         // while the target may spill, one batch of the largest size stays free, so the read-back has room (R-PRX-105, D-273)
-        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD + READ_BACK_HEADROOM : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
+        long reserve = maySpill ? SpillCipher.OVERHEAD + READ_BACK_HEADROOM : 0;
+        // a batch that would not fit into an empty queue is no matter of room, and no other batch waits for it (R-DLV-37)
+        if (size + reserve > limitBytes(limits)) {
+            return Stored.rejected(Rejection.TOO_LARGE);
+        }
+        if (queue.refusing) {
+            clearBelowWatermark(queue, limits);
+        }
+        // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
+        if (queue.refusing || countedBytes(queue) + size + reserve > limitBytes(limits)) {
+            queue.refusing = true;
             queue.rejected++;
             return Stored.rejected(Rejection.QUEUE_FULL);
         }
@@ -808,6 +858,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             // R-PRX-37: only the purged queue gets a new incarnation, in the same step as its purge
             queueIds.put(target, UUID.randomUUID().toString());
+            queue.refusing = false;
             return new Purged(count, from, to);
         }
     }

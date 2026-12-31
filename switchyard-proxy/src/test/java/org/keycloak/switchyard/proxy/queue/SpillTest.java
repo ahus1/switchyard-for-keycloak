@@ -363,11 +363,13 @@ class SpillTest {
         Stored behind = put("h4", THREE);
         assertEquals(Rejection.WRITER_BEHIND, behind.rejection());
         assertEquals(1, stats().rejected());
+        assertFalse(store.accepting(TARGET), "the writer's backlog refuses as a full queue does (R-DLV-36)");
         assertEquals(300, stats().spilledBytes());
         assertTrue(store.store(batch(ClusterName.GREEN, "other"), 100, THREE, false).accepted(), "the bound is per target");
 
         gate.countDown();
         await("the hand-offs written", () -> put("h5", THREE).accepted());
+        assertTrue(store.accepting(TARGET), "the writer's backlog sets no watermark of its own");
     }
 
     // R-DLV-10: admission reserves the ingested size, but the writer bounds the files by what it writes

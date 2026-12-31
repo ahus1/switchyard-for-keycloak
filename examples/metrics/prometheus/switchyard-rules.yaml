@@ -16,10 +16,10 @@ groups:
         expr: switchyard_queue_bytes / switchyard_queue_limit_bytes > 0.8
         for: 5m
         labels:
-          severity: page
+          severity: warning
         annotations:
           summary: "The queue for {{ $labels.target }} is over 80% full"
-          description: "The queue holds {{ $value | humanizePercentage }} of its limit. When it is full the controller rejects batches. Bring the target cluster back, or raise switchyard.queue.max-size."
+          description: "The queue holds {{ $value | humanizePercentage }} of its limit. When it is full the controller refuses batches, and the outboxes of the sources keep the changes. Bring the target cluster back, or raise switchyard.queue.max-size."
 
       - alert: SwitchyardBatchRejected
         expr: increase(switchyard_queue_received_total{outcome="rejected"}[5m]) > 0
