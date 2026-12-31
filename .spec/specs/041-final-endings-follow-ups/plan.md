@@ -188,7 +188,7 @@ The end-to-end tests are listed last, each with what only it can show.
 | `R-SPI-128` | `ControllerReadinessTest` with a fake probe and clock: one check per backoff, a check at once on an accepting call and none on a refusing one, only a check opens, releases gated on the peer only; `DispatcherTest` for `QUEUE_FULL`, no answer and `413`; `ReplicationTest`: no candidates read while closed, a wake on opening, a node whose first due group another node holds |
 | `R-PRX-168` | `CutoverTest`: `409 QUEUE_FULL` before `BACKLOG_TOO_OLD`, traffic unchanged; a forced switch goes |
 | `R-STA-51`, `R-STA-52` | `StatusTest`, `StatusPageTest`, `RatesTest` with a fake clock |
-| `R-MET-22` | the rules test of `R-TST-5` (`MetricsIT`, unchanged) |
+| `R-MET-22` | the rules test of `R-TST-5` (`MetricsIT`, unchanged), `dev/promtool.sh` (`queue.test.yaml`: a short burst of refusals raises no alert, refusals for 5 minutes a warning) |
 | `R-CFG-16`, `R-PRX-75`, `R-PRX-72` | `SpillDirectoryTest`: no spill without a directory, the start line; `SpillIT` with its own directory |
 | `A-107`, scaling | `RecoveryCostIT` (`D-405`): `replaceable` by owner key at recording, the due scan with retrying groups and dead letters, and the claim, each with `EXPLAIN` at 10,000 and 1,000,000 entries |
 | `R-SBX-33` | a sandbox run: the ports, the env file, a restart and a clone |

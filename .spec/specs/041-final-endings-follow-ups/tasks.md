@@ -16,7 +16,7 @@ Push the branch only when the implementation is complete.
 ## Handover
 
 Done: the spec and the plan are accepted; T-472 to T-485.
-Done also: T-488, T-489, T-490.
+Done also: T-488 to T-491.
 Next: T-486, the maintainer's acceptance, then T-487.
 
 ## Phase A: contracts
@@ -138,11 +138,17 @@ Next: T-486, the maintainer's acceptance, then T-487.
   Prerequisites: T-485.
   Outcome: `StatusResponse.Spill.enabled` comes from `SpillDirectory.enabled()`; the page's Spill section says with the spill off that `switchyard.queue.spill-directory` is not set and names the memory size, and keeps the table with the spill on; `StatusPageViewTest` renders both, `StatusTest` reads `false` without a directory and `StatusPageTest` `true` with one; the reference and the release notes follow; proxy verify 234 s.
 
+- [x] **T-491 Warn on rejected batches instead of paging.**
+  The example alert `SwitchyardBatchRejected` becomes a warning that fires after 5 minutes of refusals, as a refused batch waits in the outbox of the cluster that sent it (restated `R-MET-22`, maintainer's review at T-486); the operations guide's alert table and the release notes follow.
+  Done when: `dev/promtool.sh` passes with a fixture in which a short burst of refusals raises no alert and refusals for 5 minutes a warning, and `dev/ci.sh lint docs` passes.
+  Prerequisites: T-485.
+  Outcome: the rule is a warning with `for: 5m` and reads the refusals over `[2m]`, not `[5m]`, as a longer window carries a burst of three minutes past the 5 minutes; `queue.test.yaml` shows a burst of three minutes without an alert at 6 minutes, which fails with `[5m]`, and refusals without end as a warning at 6 and 20 minutes; the operations guide's alert table, the release notes and the testing guide follow; promtool, lint and docs pass.
+
 - [ ] **T-486 The maintainer accepts the feature.**
   Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-488, T-489, T-490.
+  Prerequisites: T-488, T-489, T-490, T-491.
 
 - [ ] **T-487 Fold into the capability files.**
   Move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
