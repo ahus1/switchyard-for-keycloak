@@ -38,7 +38,7 @@ public record SwitchyardBatch(
         String recordingEpoch,
         UUID attemptId) {
 
-    public static final int SCHEMA_VERSION = 5;
+    public static final int SCHEMA_VERSION = 6;
 
     /** The same batch with another batch ID and items: every other field, including the recording epoch, stays (R-WIRE-17, R-WIRE-18). */
     public SwitchyardBatch rebuilt(UUID newBatchId, List<SwitchyardItem> newItems) {

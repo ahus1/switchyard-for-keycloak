@@ -136,7 +136,7 @@ public class OutcomeLedgerTest {
     }
 
     static Failure failure(String obligation, UUID group, String reason) {
-        return new Failure(obligation, group, false, reason, null);
+        return new Failure(obligation, group, false, reason, null, null);
     }
 
     @Test
@@ -156,7 +156,7 @@ public class OutcomeLedgerTest {
         List<AttemptOutcome> outcomes = ledger.drain();
         assertEquals(1, outcomes.size());
         assertFalse(outcomes.getFirst().confirmed());
-        assertEquals(List.of(new Failure("o1", g, true, "CROSSING_CHANGE", change), new Failure("o2", g, true, "CROSSING_CHANGE", null)),
+        assertEquals(List.of(new Failure("o1", g, true, "CROSSING_CHANGE", change, null), new Failure("o2", g, true, "CROSSING_CHANGE", null, null)),
                 outcomes.getFirst().failures());
     }
 
