@@ -71,7 +71,8 @@ Each role also exposes health and metrics on its management port, `9000` by defa
   Between upgrades, it can stay installed asleep.
 - **The outbox.**
   A node keeps each change it records in its cluster's database until the other cluster has applied it, and the cluster's nodes send it again until it arrives, so a failed send, a cluster that is not ready yet or a restart of the controller only delays it, see [The outbox](#the-outbox).
-  A change that the other cluster refuses to apply, for example because a role it names does not exist there, becomes a dead letter in the outbox until you fix the cause and requeue it.
+  A change that names an object the other cluster lacks, for example a role created on one cluster only, waits in the outbox and is sent again until the object exists there, for up to `outbox-max-retry-time`.
+  A change that the other cluster refuses to apply, for example because an email it sets belongs to another user there, becomes a dead letter in the outbox until you fix the cause and requeue it.
 - **Draining.**
   A login in progress and an authorization code exist only on the cluster that started them, because Keycloak keeps them in memory and Switchyard does not replicate them.
   So a request for the other cluster's mode starts a drain: new requests go to the new cluster, while the logins that started on the old one finish there, and when the drain time has passed the proxy switches by itself.
@@ -1486,6 +1487,9 @@ The node logs it at `ERROR` with the dispatch group and the reason, for example 
 A dead letter stays until you requeue or remove it.
 A dead letter of a change to a user or session does not hold back later changes of that user or session, which may repair it.
 A dead letter of a user deletion, a sign-out or the removal of a single-use record holds the changes of that user, session or record on both clusters until you requeue or remove it: the cluster that recorded it holds back its later changes, and refuses the other cluster's changes of them, so handle it first; this also holds back a user or session created again under the same ID. <!-- R-DOC-69 -->
+A change that names an object the other cluster lacks, such as a role, a client or a group created on one cluster only, is sent again with a growing wait of up to a minute, and becomes a dead letter only after `outbox-max-retry-time`.
+On its first retry, the node logs at `WARN` what is missing, for example `The dispatch group 7c1e… of realm switchyard waits for realm_role admin, which cluster GREEN lacks; it is retried for up to the outbox's retry time, then becomes a dead letter; make both clusters agree by creating it on GREEN or by removing it on BLUE too`, and the metric `switchyard_outbox_missing_reference_retries_total` counts the retries by kind.
+Create the object on the cluster that lacks it, or remove it from the other cluster too, and the change applies with its next retry; the dead letter's reason, `missing_reference <kind> <name>`, names the object as well.
 A destination that becomes ready and not ready again, without end, restarts the retry time each time, so its entries never become dead letters; they stay pending, and the status, the metrics and the cutover's refusal show them. <!-- L-49 -->
 
 To handle a dead letter, read the reason in the node's log line, fix the cause, usually a structural change that broke the [freeze](#the-freeze) or another [encryption key](#the-encryption-key), and requeue it.

@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-476.
-Next: T-477.
+Done: the spec and the plan are accepted; T-472 to T-477.
+Next: T-478.
 
 ## Phase A: contracts
 
@@ -57,11 +57,12 @@ Next: T-477.
   Prerequisites: T-472.
   Outcome: `MissingReferenceException`, a `NotApplicableException`, names the user and client of a session, the federation provider, realm role, client role (`clientId/role`), client, group, identity provider, organization, organization group (alias and group path) and client scope of a user, the provider of a federated user, the client scope of a verifiable credential and the client and user of `BatchApplier`; a partial update of a user that does not exist names the user, as the restated `R-APL-7` says, unlike the plan's list that kept it not applicable; `ApplyResource` logs it at INFO rate-limited per kind; the counter is covered by `SwitchyardMetricsTest`, as there is no `ExtensionMetricsTest`; `VerifiableCredentialsIT` expects `409` too; `WriterBoundaryIT.sessionRowWritesRecordSessionSnapshots` no longer expects the count to grow after T-473 (`051b4c2e`); spi verify 55 s, `ApplyIT` and `VerifiableCredentialsIT` 175 s, `WriterBoundaryIT` 120 s.
 
-- [ ] **T-477 Retry a missing reference at the source.**
+- [x] **T-477 Retry a missing reference at the source.**
   `Dispatcher` and `GroupDispatch` take `missing_reference` from either route as a failure with the backoff and the retry time, ranked below a returned crossing; `WARN` once per group and node from a bounded set; the retry counter; the dead letter after `outbox-max-retry-time` (`R-SPI-127`, restated `R-SPI-81`, `D-397`).
   `FinalEndingsIT` on the proxy route: a user change naming a role made on `BLUE` only applies once the role exists on `GREEN`.
   Done when: `GroupDispatchTest` with a fake clock and `DispatcherTest` cover the cases of the mapping, `FinalEndingsIT` passes, and the root `./mvnw -B verify` passes with its runtime reported.
   Prerequisites: T-475, T-476.
+  Outcome: a missing reference is a certain failure ranked between a queued answer and a returned crossing, so a crossing in another realm of the batch wins; on the proxy route the outcome call settles it as a limited retry with the same backoff and expiry (`DispatchStore.RetryLimit`), while the batch's other failures keep the plain retry; the dead letter's reason is `missing_reference <kind> <name>`; the retries counter is tagged by `kind`; `OutcomeResourceTest` and `DispatchStoreTest` cover the proxy route's settling; `FreezeIT` now creates its client while asleep, as its service-account user's change waited for a client that only `BLUE` had and no longer becomes a dead letter; `FinalEndingsIT` 287 s, `FreezeIT` 87 s; root verify 1104 s with `FreezeIT` failing before its fix, then the e2e module verify 490 s.
 
 - [ ] **T-478 Check the deadline again after the single-use lock.**
   `ApplyResource` checks the deadline between `lockKeys` and `ReceiptGate.admit` and answers `503 apply_too_late` (`R-APL-45`, closes `L-43`).

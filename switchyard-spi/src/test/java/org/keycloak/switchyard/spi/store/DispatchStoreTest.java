@@ -523,6 +523,44 @@ class DispatchStoreTest {
         });
     }
 
+    // R-SPI-127, R-SPI-81: a missing reference that the controller returns retries with the backoff until its ready time runs out
+    @Test
+    void aMissingReferenceRetriesWithTheBackoffUntilItsReadyTimeRunsOut() {
+        String group = group(List.of(obligation("user:u1", null)), NOW);
+        Map<String, Disposition> missing = Map.of(group, Disposition.limited("missing_reference realm_role admin"));
+        DispatchStore.RetryLimit limit = new DispatchStore.RetryLimit(NOW + 1_000, 10_000, failing -> 100 + failing);
+
+        Claim first = claim(group).claim();
+        assertEquals(List.of(), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", first.attemptId(), missing, NOW + 10, limit)).exhausted());
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.PENDING, row.getState());
+            assertEquals(NOW + 10 + 100, row.getDueAt());
+            assertEquals("missing_reference realm_role admin", row.getReason());
+            assertNull(row.getRetryFence());
+            return null;
+        });
+
+        Claim second = claim(group, NOW + 5_000).claim();
+        assertEquals(List.of(), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", second.attemptId(), missing, NOW + 5_000, limit)).exhausted());
+        assertEquals(NOW + 5_000 + 100 + 4_990, (long) inTransaction(em -> em.find(SwitchyardDispatchEntity.class, group).getDueAt()), "the backoff grows with the time it fails");
+
+        Claim third = claim(group, NOW + 11_000).claim();
+        assertEquals(List.of(), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", third.attemptId(), missing, NOW + 10_999, limit)).exhausted(),
+                "the time before the destination was ready is not charged");
+
+        Claim last = claim(group, NOW + 23_000).claim();
+        DispatchStore.Settled exhausted = inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", last.attemptId(), missing, NOW + 23_000, limit));
+        assertEquals(List.of(group), exhausted.exhausted());
+        assertEquals(1, exhausted.deadLettered());
+        inTransaction(em -> {
+            SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, group);
+            assertEquals(DispatchState.DEAD_LETTER, row.getState());
+            assertEquals("missing_reference realm_role admin", row.getReason(), "the dead letter keeps what is missing");
+            return null;
+        });
+    }
+
     /** D-376: a confirmation names the attempt and realm and retires all of its groups there, without counting their members. */
     @Test
     void aConfirmationRetiresEveryGroupOfTheAttemptInItsRealmAndAStaleOneNothing() {
@@ -531,15 +569,15 @@ class DispatchStoreTest {
         Claim claim = claim(first).claim();
         assertEquals(sorted(first, second), claim.groupIds());
 
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", UUID.randomUUID().toString(), Map.of(), NOW).groups()),
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", UUID.randomUUID().toString(), Map.of(), NOW, NO_LIMIT).groups()),
                 "another attempt's outcome is stale");
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "other-realm", claim.attemptId(), Map.of(), NOW).groups()),
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, EPOCH, "other-realm", claim.attemptId(), Map.of(), NOW, NO_LIMIT).groups()),
                 "another realm's batch settles only that realm's groups");
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, "epoch-0", "realm", claim.attemptId(), Map.of(), NOW).groups()));
-        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW).groups()));
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE, "epoch-0", "realm", claim.attemptId(), Map.of(), NOW, NO_LIMIT).groups()));
+        assertEquals(0, count(em -> DispatchStore.settle(em, SOURCE.peer(), EPOCH, "realm", claim.attemptId(), Map.of(), NOW, NO_LIMIT).groups()));
         assertEquals(3, inTransaction(em -> DispatchStore.list(em, SOURCE, EPOCH, "realm", 10)).size());
 
-        assertEquals(new DispatchStore.Settled(2, 3, 0), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(), NOW)),
+        assertEquals(new DispatchStore.Settled(2, 3, 0), inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(), NOW, NO_LIMIT)),
                 "an attempt in flight, before the sender recorded the queue, confirms each obligation of its groups once");
         assertStoreEmpty();
         assertEquals(0, count(settle(claim, Map.of(), NOW)), "a repeated confirmation changes nothing");
@@ -554,7 +592,7 @@ class DispatchStoreTest {
         Claim claim = claim(failing).claim();
 
         assertEquals(new DispatchStore.Settled(2, 1, 1),
-                inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(failing, Disposition.deadLetter("no resync")), NOW)),
+                inTransaction(em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), Map.of(failing, Disposition.deadLetter("no resync")), NOW, NO_LIMIT)),
                 "R-MET-27: the dead letter counts its obligations");
 
         inTransaction(em -> {
@@ -893,8 +931,10 @@ class DispatchStoreTest {
         return new CrossingChange(refused.obligationId(), List.of(refusing), null, reason);
     }
 
+    private static final DispatchStore.RetryLimit NO_LIMIT = new DispatchStore.RetryLimit(0, Long.MAX_VALUE, failing -> 100 + failing);
+
     private static Function<EntityManager, Integer> settle(Claim claim, Map<String, Disposition> failures, long now) {
-        return em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), failures, now).groups();
+        return em -> DispatchStore.settle(em, SOURCE, EPOCH, "realm", claim.attemptId(), failures, now, NO_LIMIT).groups();
     }
 
     private ClaimResult claim(String candidate) {

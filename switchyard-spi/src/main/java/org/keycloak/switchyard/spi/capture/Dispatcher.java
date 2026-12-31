@@ -30,6 +30,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireCodes;
@@ -207,15 +208,21 @@ public final class Dispatcher {
                     return GroupDispatch.Answer.none(destinationName(direct) + " responded " + response.statusCode() + " without a known code" + refusal);
                 }
                 List<CrossingChange> crossing = List.of();
-                if (direct && CrossingChange.Refusal.ERROR.equals(code)) {
-                    try {
+                MissingReference missing = null;
+                try {
+                    if (direct && CrossingChange.Refusal.ERROR.equals(code)) {
                         crossing = MAPPER.readValue(response.body(), CrossingChange.Refusal.class).changes();
-                    } catch (IOException e) {
-                        return GroupDispatch.Answer.none("the other cluster's refusal cannot be read: " + e.getMessage());
+                    } else if (direct && MissingReference.Refusal.ERROR.equals(code)) {
+                        // R-SPI-127: the kind and name tell the operator what to create
+                        MissingReference named = MAPPER.readValue(response.body(), MissingReference.Refusal.class).missing();
+                        // without the kind and name it stays a certain failure like any other
+                        missing = named.kind() == null || named.name() == null ? null : named;
                     }
+                } catch (IOException e) {
+                    return GroupDispatch.Answer.none("the other cluster's refusal cannot be read: " + e.getMessage());
                 }
                 return new GroupDispatch.Answer(response.statusCode(), null, direct ? null : currentQueue(response.body()),
-                        destinationName(direct) + " responded " + response.statusCode() + refusal, true, crossing, null);
+                        destinationName(direct) + " responded " + response.statusCode() + refusal, true, crossing, null, missing);
             }
             if (direct) {
                 ApplyAnswer applied;

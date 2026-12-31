@@ -92,6 +92,8 @@ class FreezeIT {
         for (KeycloakNode node : List.of(blue, green)) {
             node.admin().put(REALM_PATH, Map.of("scimApiEnabled", true));
         }
+        // R-SPI-127: a client is structural, so it is made while asleep and reaches GREEN with the clone of the next wake
+        controller.capture("SLEEPING");
         clientId = "freeze-" + UUID.randomUUID().toString().substring(0, 8);
         clientSecret = UUID.randomUUID().toString();
         clientUuid = blue.admin().create(REALM_PATH + "/clients", Map.of("clientId", clientId, "secret", clientSecret, "publicClient", false,
@@ -112,7 +114,11 @@ class FreezeIT {
             return;
         }
         if (clientUuid != null) {
-            blue.admin().delete(REALM_PATH + "/clients/" + clientUuid);
+            for (KeycloakNode node : List.of(blue, green)) {
+                if (node.admin().get(REALM_PATH + "/clients/" + clientUuid) != null) {
+                    node.admin().delete(REALM_PATH + "/clients/" + clientUuid);
+                }
+            }
         }
         for (KeycloakNode node : List.of(blue, green)) {
             node.admin().put(REALM_PATH, Map.of("scimApiEnabled", false));

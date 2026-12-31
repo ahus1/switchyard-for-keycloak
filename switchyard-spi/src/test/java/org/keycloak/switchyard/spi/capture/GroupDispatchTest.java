@@ -44,6 +44,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.NodeReply;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -471,6 +472,30 @@ class GroupDispatchTest {
         assertEquals(DispatchState.PENDING, row(recent).getState());
         assertEquals(0, counter.counts(EPOCH).confirmed(), "R-STA-45: neither retries nor dead letters confirm anything");
         assertEquals(1, registry.get("switchyard.outbox.dead.lettered").counter().count(), "R-MET-27: the obligation of the dead letter");
+    }
+
+    // R-SPI-127, R-MET-37: a missing reference retries with the backoff, counted each time, until the ready time runs out
+    @Test
+    void aMissingReferenceRetriesWithTheBackoffAndBecomesADeadLetterAfterTheReadyTime() {
+        String group = record(NOW, user("u1"));
+        MissingReference missing = new MissingReference(MissingReference.Kind.REALM_ROLE, "admin");
+        destination = batch -> new GroupDispatch.Answer(409, null, null, "the other cluster responded 409", true, null, null, missing);
+
+        assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(group, GroupDispatch.Origin.LIVE).kind());
+        assertEquals(NOW + GroupDispatch.FIRST_BACKOFF_MILLIS, row(group).getDueAt());
+        assertNull(row(group).getRetryFence(), "a certain failure");
+        assertEquals("missing_reference realm_role admin", row(group).getReason());
+
+        clock.set(NOW + 1_000);
+        assertEquals(GroupDispatch.Kind.FAILED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind());
+        assertEquals(NOW + 2_000, row(group).getDueAt(), "the backoff grows with the time it has been failing");
+        assertEquals(2, registry.get("switchyard.outbox.missing.reference.retries").tag("kind", "realm_role").counter().count());
+
+        clock.set(NOW + MAX_RETRY);
+        assertEquals(GroupDispatch.Kind.DEAD_LETTERED, dispatch.attempt(group, GroupDispatch.Origin.RELAY).kind());
+        assertEquals(DispatchState.DEAD_LETTER, row(group).getState());
+        assertEquals("missing_reference realm_role admin", row(group).getReason(), "the dead letter keeps what is missing");
+        assertEquals(2, registry.get("switchyard.outbox.missing.reference.retries").tag("kind", "realm_role").counter().count());
     }
 
     @Test
