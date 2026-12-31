@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-484.
-Next: T-485.
+Done: the spec and the plan are accepted; T-472 to T-485.
+Next: T-486, the maintainer's acceptance.
 
 ## Phase A: contracts
 
@@ -111,10 +111,11 @@ Next: T-485.
   Prerequisites: T-482, T-483.
   Outcome: the root verify passes in 714 s (common, extension 317, controller 1314, distribution 9, end-to-end 137 with 3 skipped), above the budget of 7:30 as before this feature (719 s); its first run failed once in `TracingIT`, whose hold span reached Jaeger before the public request's span, and the test now waits for both; the extended profile passes in 1899 s with 109 tests, `FinalEndingsIT` 275 s, `RecoveryCostIT` 193 s, `QueueFullIT` 86 s.
 
-- [ ] **T-485 Update the user documents.**
+- [x] **T-485 Update the user documents.**
   The operations guide (`R-DOC-70`, `R-DOC-71`, restated `R-DOC-26`), the architecture guide, the reference and the examples (`R-DOC-72`, restated `R-DOC-55`), the threat model (the check route; `TM-7`'s clearing goes), and the release notes of 0.7.0, reviewed as a whole.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
   Prerequisites: T-484.
+  Outcome: the operations guide describes the queue's default (memory, refusing until three quarters, dead letters only after the source's retry time) and the spill in its own section, the counters starting from zero after a restart, and the dashboard's new panel; the architecture guide adds the controller's gate, `QUEUE_FULL` and `BATCH_TOO_LARGE`, and the retry of `409 missing_reference`; the Grafana dashboard gains "Queue accepts batches" and the queue alert names `memory-size`; the release notes of 0.7.0 have four highlights; the threat model already covered the check route and no clearing remained; `dev/ci.sh lint docs` and `CheckIds` pass.
 
 - [ ] **T-486 The maintainer accepts the feature.**
   Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.

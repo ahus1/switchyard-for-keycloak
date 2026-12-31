@@ -243,6 +243,9 @@ Then, under the [race guard's](#the-race-guard) lock, it checks the reservation 
 - **Direct route**: the commit only wakes the background delivery, see [the direct route](#the-direct-route). <!-- R-SPI-118 -->
 - **Retries**: a failed attempt is due again after 100 milliseconds, doubling the wait up to one minute; an attempt whose outcome is uncertain keeps its fence, as the destination may still apply it.
   The background delivery sends nothing while its destination is not ready.
+- **The controller's gate**: on the proxy route, a node sends nothing while the controller's queue toward the other cluster refuses batches. <!-- R-SPI-128 -->
+  A `503 QUEUE_FULL`, or a send without an answer, closes the node's gate in memory and restarts the retry time, so the wait makes no dead letter; the node then asks `GET /q/switchyard/admission` with the same backoff, one check at a time, and opens the gate and wakes its delivery when the controller answers that the queue accepts batches.
+  An outcome call that says the queue accepts batches starts a check at once.
 - **Headers**: a direct send carries `Switchyard-Apply-By`, see [the apply's fence](#the-applys-fence); a send to the controller carries `Switchyard-Accept-By` and `Switchyard-Queue-Id`, the incarnation of the queue it expects.
   The batch carries the recording epoch, the attempt's ID, and the ID of each item's obligation and group.
 
@@ -255,6 +258,8 @@ On the proxy route, the controller answers an accepted batch with `202`, its `se
 When a delivery ends, the controller reports each attempt's outcome to its source, at the extension's `/realms/{realm}/switchyard/outcomes`, one call at a time per source, realm and epoch, retried with backoff. <!-- R-DLV-30, R-DLV-31 -->
 The extension settles the groups in one transaction before it answers `204`.
 An applied or superseded item retires its group, a delivery that expired or that the target refused makes it a [dead letter](#dead-letters), and a failure of the controller itself, such as a failed write to its spill, makes it due again.
+A queue that has no room for a batch refuses it with `503` and `QUEUE_FULL`, and keeps refusing until its bytes fall below three quarters of its limit, so a catch-up does not alternate between accepting and refusing one batch at a time; the check route reads the same state. <!-- R-DLV-36 -->
+A batch larger than the queue's limit is refused with `413` and `BATCH_TOO_LARGE`, which does not close the gate, as no room would ever fit it.
 The controller tracks, per source, a window of attempts whose outcome it has not reported; while the window is full, it pauses the delivery in that direction and answers new batches `503`, which the source retries. <!-- D-361 -->
 
 The controller refuses a batch with `409` and `QUEUE_CHANGED` when it names another incarnation of the queue, `EPOCH_MISMATCH` when its recording epoch is not the current one, and `ACCEPT_BY_PASSED` when its `Switchyard-Accept-By` has passed; the source sends it again later. <!-- R-SPI-115 -->
@@ -314,6 +319,7 @@ The target deletes, in one transaction, the receipts of the named obligations, t
 
 A group becomes a dead letter when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready, when the destination refuses it as not applicable with `422`, when the controller reports that its delivery expired or was refused, or when the extension cannot read it. <!-- R-SPI-81, R-SPI-113 -->
 The extension logs it at `ERROR` with the group and the reason.
+A target that lacks an object that an item names, such as a role, a client or a user, refuses the batch with `409` and `missing_reference`, naming the kind and the name; the source retries it like a failure, logs at `WARN` once per group and node what is missing, and makes it a dead letter only after `outbox-max-retry-time`, so a structural edit made on both clusters within that time replicates the changes that name it. <!-- R-SPI-127 -->
 It stays until an administrator requeues or removes it through the extension's admin endpoint.
 A dead letter of an update does not hold back later sends of its users and sessions, which may repair it, and is settled when a change that replaces it is applied or recorded; a dead letter of an end holds back the later sends of what it covers, see [Ordering](#ordering). <!-- R-SPI-83 -->
 Removing a dead letter invalidates every open [cut](#the-cut-of-a-switch). <!-- D-359 -->
