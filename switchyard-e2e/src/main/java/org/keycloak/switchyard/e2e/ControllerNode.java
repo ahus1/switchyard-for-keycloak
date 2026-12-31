@@ -169,13 +169,6 @@ public final class ControllerNode {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"target\":\"" + target + "\"}")));
     }
 
-    /** Requests {@code POST /q/switchyard/queue/failed/clear} for a target cluster and returns the response. */
-    public HttpResponse<String> clearFailed(String target) {
-        return send(authorized("/q/switchyard/queue/failed/clear")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"target\":\"" + target + "\"}")));
-    }
-
     /** Replaces the rules file in the container with {@code yaml} and reloads it through {@code POST /q/switchyard/rules/reload}; returns the answer. */
     public HttpResponse<String> replaceRules(String yaml) {
         container.copyFileToContainer(Transferable.of(yaml.getBytes(StandardCharsets.UTF_8), 0666), RULES_FILE);

@@ -280,11 +280,8 @@ public class InMemoryEventStoreTest {
 
     // R-DLV-33
     @Test
-    void anEndedEpochDiscardsItsPendingAndFailedBatchesAndTheOneInDeliveryOnceItComesBack() {
+    void anEndedEpochDiscardsItsPendingBatchesAndTheOneInDeliveryOnceItComesBack() {
         assertEquals(Map.of(), store.followEpoch("e1"));
-        long failed = store.store(inEpoch(batch(ClusterName.BLUE, "f"), "e1"));
-        store.claim(ClusterName.GREEN, failed);
-        store.complete(failed, DeliveryOutcome.FAILED, "refused");
         long inDelivery = store.store(inEpoch(batch(ClusterName.BLUE, "a"), "e1"));
         long backedOff = store.store(inEpoch(batch(ClusterName.BLUE, "b"), "e1"));
         long pending = store.store(inEpoch(batch(ClusterName.BLUE, "c"), "e1"));
@@ -295,11 +292,10 @@ public class InMemoryEventStoreTest {
 
         var discarded = store.followEpoch("e2");
 
-        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(2, backedOff, pending, 1),
-                ClusterName.BLUE, new SwitchyardEventStore.Purged(1, other, other, 0)), discarded);
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(2, backedOff, pending),
+                ClusterName.BLUE, new SwitchyardEventStore.Purged(1, other, other)), discarded);
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
         assertEquals(1, store.stats(ClusterName.GREEN).inFlight(), "the batch in delivery finishes first");
-        assertEquals(List.of(), store.failed(ClusterName.GREEN));
         store.release(inDelivery, Duration.ofHours(1), "down");
         assertEquals(List.of(), store.open(ClusterName.GREEN), "it is discarded rather than retried, also while its target is not ready");
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
@@ -318,7 +314,7 @@ public class InMemoryEventStoreTest {
         store.followEpoch("e1");
         long recorded = store.store(inEpoch(batch(ClusterName.BLUE, "b"), "e1"));
 
-        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(1, recorded, recorded, 0)), store.followEpoch(null));
+        assertEquals(Map.of(ClusterName.GREEN, new SwitchyardEventStore.Purged(1, recorded, recorded)), store.followEpoch(null));
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
     }
 
@@ -571,7 +567,7 @@ public class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, null, null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, false, null, null),
                 store.stats(ClusterName.GREEN));
     }
 
@@ -603,7 +599,7 @@ public class InMemoryEventStoreTest {
     }
 
     @Test
-    void failedBatchIsKeptVisibleAndDeliveryContinues() {
+    void aFailedBatchLeavesTheQueueAndDeliveryContinues() {
         SwitchyardBatch rejected = batch(ClusterName.BLUE, "a");
         long first = store.store(rejected);
         long second = store.store(batch(ClusterName.BLUE, "a"));
@@ -611,9 +607,6 @@ public class InMemoryEventStoreTest {
         store.claimNext(ClusterName.GREEN, 10);
         store.complete(first, DeliveryOutcome.FAILED, "unknown role");
 
-        assertEquals(List.of(new FailedBatch(first, rejected.batchId(), "realm", ClusterName.BLUE, "unknown role",
-                org.keycloak.switchyard.common.BatchSummary.of(rejected.batchId(), "realm", rejected.items()).entries(), null)),
-                store.failed(ClusterName.GREEN));
         assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
         store.complete(second, DeliveryOutcome.APPLIED, null);
         TargetStats stats = store.stats(ClusterName.GREEN);
@@ -621,47 +614,6 @@ public class InMemoryEventStoreTest {
         assertEquals(1, stats.delivered());
         assertEquals(0, stats.pending() + stats.inFlight());
         assertTrue(stats.oldestPendingSeqId().isEmpty());
-    }
-
-    // R-STA-25, D-282
-    @Test
-    void theListOfFailedBatchesKeepsTheLatest100InTheOrderTheyFailedAndCountsTheOthers() {
-        ClusterName green = ClusterName.GREEN;
-        List<Long> stored = new java.util.ArrayList<>();
-        for (int i = 0; i < 105; i++) {
-            stored.add(store.store(batch(ClusterName.BLUE, "u" + i)));
-        }
-        // 50 batches fail in the opposite order of their seqIds, then 55 give up
-        for (int i = 0; i < 50; i++) {
-            long seqId = stored.get(104 - i);
-            assertTrue(store.claim(green, seqId).isPresent());
-            store.complete(seqId, DeliveryOutcome.FAILED, "bad");
-        }
-        for (int i = 0; i < 55; i++) {
-            long seqId = stored.get(54 - i);
-            assertTrue(store.claim(green, seqId).isPresent());
-            store.release(seqId, Duration.ofSeconds(1), "boom");
-        }
-        store.expire(green, true, Duration.ofSeconds(5));
-        clock.advance(Duration.ofSeconds(6));
-        assertEquals(55, store.expire(green, true, Duration.ofSeconds(5)).size());
-
-        assertEquals(100, store.failed(green).size());
-        TargetStats stats = store.stats(green);
-        assertEquals(105, stats.failed());
-        assertEquals(5, stats.failedOmitted());
-        assertEquals(105, stats.failedOpen());
-        assertEquals(stored.get(104 - 5), store.failed(green).getFirst().seqId(), "the five earliest failures are left out");
-        assertEquals(stored.get(54), store.failed(green).getLast().seqId(), "the batches that gave up fail in the order of their seqIds");
-
-        assertEquals(105, store.clearFailed(green));
-        assertEquals(List.of(), store.failed(green));
-        stats = store.stats(green);
-        assertEquals(105, stats.failed());
-        assertEquals(0, stats.failedOmitted());
-        assertEquals(0, stats.failedOpen());
-        assertEquals(0, store.clearFailed(green));
-        assertEquals(0, store.clearFailed(ClusterName.BLUE));
     }
 
     @Test

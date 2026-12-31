@@ -2,7 +2,6 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBatch;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.sync;
 
@@ -38,7 +37,7 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.Limits;
 /**
  * R-TST-9, D-261: the same seeded random sequence of ingests, claims, completions, failed attempts, expiries and purges runs on
  * {@link InMemoryEventStoreReference}, the store before 019, and on {@link InMemoryEventStore}; after each step both return the same values
- * and show the same open queues, stats and failed batches.
+ * and show the same open queues and stats.
  * <p>
  * The place where a difference is accepted, and the only one:
  * <ol>
@@ -111,35 +110,6 @@ class EventStoreEquivalenceTest {
         }
     }
 
-    /** R-STA-25, D-284: every claimed batch fails, and no purge or clearing intervenes, so both lists reach their bound and evict the same batches. */
-    @Test
-    void bothStoresBoundTheFailedBatchesTheSame() {
-        random = new Random(1);
-        clock = new TestClock();
-        holds.clear();
-        claimedIds.clear();
-        reference = new InMemoryEventStoreReference(new InMemorySequencer(), clock);
-        store = new InMemoryEventStore(new InMemorySequencer(), clock);
-        for (int round = 0; round < 80; round++) {
-            for (int i = 0; i < 20; i++) {
-                ingest("round " + round + " ingest " + i);
-            }
-            for (ClusterName target : ClusterName.values()) {
-                List<QueuedBatch> expected = reference.claimNext(target, 50);
-                assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.claimNext(target, 50)), "round " + round + " claimNext");
-                for (QueuedBatch queued : expected) {
-                    reference.complete(queued.seqId(), DeliveryOutcome.FAILED, "reason");
-                    store.complete(queued.seqId(), DeliveryOutcome.FAILED, "reason");
-                }
-            }
-            compare("round " + round);
-        }
-        for (ClusterName target : ClusterName.values()) {
-            assertEquals(InMemoryEventStore.MAX_FAILED, store.failed(target).size(), "failed list " + target);
-            assertTrue(store.stats(target).failedOmitted() > 0, "omitted " + target);
-        }
-    }
-
     void runSequence(long seed) {
         random = new Random(seed);
         clock = new TestClock();
@@ -194,8 +164,6 @@ class EventStoreEquivalenceTest {
             assertEquals(reference.expire(target, ready, max), store.expire(target, ready, max), what + " expire");
         } else if (op < 92) {
             assertEquals(reference.purge(target), store.purge(target), what + " purge");
-        } else if (op < 94) {
-            assertEquals(reference.clearFailed(target), store.clearFailed(target), what + " clearFailed");
         } else {
             Duration advance = Duration.ofSeconds(random.nextInt(30));
             clock.advance(advance);
@@ -254,7 +222,6 @@ class EventStoreEquivalenceTest {
         for (ClusterName target : ClusterName.values()) {
             List<QueuedBatch> expected = reference.open(target);
             assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.open(target)), what + " open " + target);
-            assertEquals(reference.failed(target), store.failed(target), what + " failed " + target);
             assertEquals(reference.stats(target), store.stats(target), what + " stats " + target);
             Set<String> keys = new TreeSet<>();
             for (int i = 0; i < 3; i++) {

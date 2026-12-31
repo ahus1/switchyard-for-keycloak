@@ -93,25 +93,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
 
     private static final class Queue {
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
-        final java.util.ArrayDeque<FailedBatch> failed = new java.util.ArrayDeque<>();
-        long failedOmitted;
         long failedTotal;
-
-        void fail(FailedBatch batch) {
-            if (failed.size() == 100) {
-                failed.removeFirst();
-                failedOmitted++;
-            }
-            failed.addLast(batch);
-            failedTotal++;
-        }
-
-        long clearFailed() {
-            long open = failed.size() + failedOmitted;
-            failed.clear();
-            failedOmitted = 0;
-            return open;
-        }
         long delivered;
         long memoryBytes;
         final Spill spill = new Spill();
@@ -365,7 +347,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (outcome == DeliveryOutcome.APPLIED) {
                 queue.delivered++;
             } else {
-                queue.fail(FailedBatch.of(seqId, entry.batch, reason, null));
+                queue.failedTotal++;
                 queue.lastError = reason;
             }
         }
@@ -422,9 +404,8 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
                     queue.open.remove(entry.seqId);
                     freed(queue, entry.size);
                     String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
-                    FailedBatch failed = FailedBatch.of(entry.seqId, entry.batch, reason, null);
-                    queue.fail(failed);
-                    expired.add(failed);
+                    queue.failedTotal++;
+                    expired.add(FailedBatch.of(entry.seqId, entry.batch, reason, null));
                 }
             }
             queue.lastCheck = now;
@@ -483,14 +464,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (spill.episode != null) {
                 retire(spill);
             }
-            return new Purged(count, from, to, queue.clearFailed());
-        }
-    }
-
-    @Override
-    public long clearFailed(ClusterName target) {
-        synchronized (lock) {
-            return queues.get(target).clearFailed();
+            return new Purged(count, from, to);
         }
     }
 
@@ -506,17 +480,10 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (oldestAccepted.isEmpty() && !spill.spilled.isEmpty()) {
                 oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
             }
-            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failedTotal, queue.failedOmitted, queue.failed.size() + queue.failedOmitted, queue.rejected,
+            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failedTotal, queue.rejected,
                     countedBytes(queue), oldest, oldestAccepted,
                     queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), spill.episode != null, spill.fault,
                     queue.lastError);
-        }
-    }
-
-    @Override
-    public List<FailedBatch> failed(ClusterName target) {
-        synchronized (lock) {
-            return List.copyOf(queues.get(target).failed);
         }
     }
 
@@ -699,7 +666,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         spill.spilledBytes -= work.size();
         String reason = "the write to the spill failed: " + cause;
         FailedBatch failed = FailedBatch.of(work.seqId(), work.batch(), reason, null);
-        queue.fail(failed);
+        queue.failedTotal++;
         queue.lastError = reason;
         endIfDrained(spill);
         return failed;

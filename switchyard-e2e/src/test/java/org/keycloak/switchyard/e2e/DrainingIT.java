@@ -250,63 +250,6 @@ class DrainingIT {
         }
     }
 
-    // scenario step 7: a delivery that keeps failing while GREEN is ready ends in a dead letter on the source (R-DLV-5, R-DLV-32, R-SPI-113), which
-    // keeps the closing step waiting (R-PRX-159, R-PRX-45) until an administrator requeues it by the entries that the failed batch names (R-LOG-13)
-    @Test
-    void aBatchThatKeepsFailingHoldsTheClosingStepUntilItsDeadLetterIsRequeued() throws Exception {
-        ControllerNode controller = environment.controller();
-        TestUser user = createUser(environment.blueNode());
-        awaitDelivered();
-        long failedBefore = controller.status().get("targets").get("GREEN").get("failed").asLong();
-
-        controller.cutover("GREEN", Duration.ofMinutes(10));
-        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
-                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.5");
-        try {
-            environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Retried"));
-            Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> controller.status().get("targets").get("GREEN").get("pending").asLong()
-                    + controller.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
-
-            controller.cutover("GREEN", Duration.ZERO);
-            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(controller.status().path("cutover").path("step").asText()));
-
-            Await.until(Duration.ofSeconds(20), "the controller gives up on the batch",
-                    () -> controller.status().get("targets").get("GREEN").get("failed").asLong() > failedBefore);
-            JsonNode green = controller.status().get("targets").get("GREEN");
-            JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
-            assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
-            assertFalse(dropped.has("resync"), dropped.toString());
-            List<String> named = dropped.get("entries").valueStream().map(JsonNode::asText).toList();
-            assertFalse(named.isEmpty(), dropped.toString());
-            assertTrue(controller.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())
-                    && line.contains("outbox of BLUE, entries " + named.getFirst())), "the ERROR line with the source's outbox entries");
-            assertEquals("CLOSING", controller.status().path("cutover").path("step").asText(), "the failed change still holds the closing step");
-            assertEquals("DRAINING_TO_GREEN", controller.status().get("mode").asText(), "the switch waits for the change");
-
-            String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
-            Await.until(Duration.ofSeconds(20), "the dead letter on BLUE", () -> environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
-                    .anyMatch(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())));
-            List<String> deadLetters = environment.blueNode().admin().get(outbox).get("deadLetters").valueStream()
-                    .filter(entry -> ("user:" + user.id()).equals(entry.get("entity").asText())).map(entry -> entry.get("id").asText()).toList();
-            assertTrue(deadLetters.containsAll(named), "the failed batch names the dead letters: " + named + " in " + deadLetters);
-            List<String> ids = named.stream().map(id -> "id=" + id).toList();
-            assertEquals("CLOSING", controller.status().path("cutover").path("step").asText(), "the dead letter holds the closing step");
-
-            releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
-            HttpResponse<String> requeued = environment.blueNode().admin().send("POST", outbox + "/requeue?" + String.join("&", ids), "");
-            assertEquals(200, requeued.statusCode(), requeued.body());
-            controller.awaitMode("GREEN");
-            assertEquals("Retried", environment.greenNode().admin().get(SharedEnvironment.REALM_PATH + "/users/" + user.id()).get("firstName").asText(),
-                    "the requeued change");
-        } finally {
-            releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
-            awaitDelivered();
-            if (!"BLUE".equals(controller.status().get("mode").asText())) {
-                controller.cutover("BLUE");
-            }
-        }
-    }
-
     // scenario step 8: a forced cutover does not wait for the batch pending toward the target, logs and records its source's outbox entries, users and sessions
     // (R-PRX-46, R-LOG-14, L-32); the operator can remove exactly those entries from the source's outbox (R-APL-33)
     @Test

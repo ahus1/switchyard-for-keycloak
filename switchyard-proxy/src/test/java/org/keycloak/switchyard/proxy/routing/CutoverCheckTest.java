@@ -79,6 +79,6 @@ class CutoverCheckTest {
     }
 
     private static TargetStats stats(TargetStats.SpillFault fault, long spilled) {
-        return new TargetStats(0, 0, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, spilled, false, fault, null);
+        return new TargetStats(0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, spilled, false, fault, null);
     }
 }

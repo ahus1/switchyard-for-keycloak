@@ -38,7 +38,7 @@ class AdviceTest {
 
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
         var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L, null, null, null, null, null), true, 5L, REFRESH);
-        var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, null, null);
+        var stats = new TargetStats(pending, 0, 0, failed, rejected, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, null, null);
         return new Advice.ClusterInput(ready, new ObservedCapture(report, ready, null), stats, pending);
     }
 
@@ -154,9 +154,6 @@ class AdviceTest {
         var asleep = step(advice(state, healthy(), cluster(true, CaptureState.SLEEPING, 0, 0, 0)), StatusCode.SWITCH);
         assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.GREEN)), asleep.blockedBy());
         assertTrue(Advice.sentence(asleep, c -> 0, NOW).contains("Not yet: GREEN does not record."));
-        var failed = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 0, 2, 0)), StatusCode.SWITCH);
-        assertEquals(List.of(new Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), failed.blockedBy());
-        assertTrue(Advice.sentence(failed, c -> 0, NOW).contains("Not yet: batches for GREEN failed."));
     }
 
     @Test
@@ -214,28 +211,21 @@ class AdviceTest {
     }
 
     @Test
-    void failedOrRejectedBatchesAdviseToResyncFirst() {
+    void rejectedBatchesAdviseToResyncFirst() {
         var steps = advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), cluster(true, CaptureState.RECORDING, 0, 0, 1), healthy());
         assertEquals(StatusCode.RESYNC, steps.get(0).code());
         assertEquals(ClusterName.BLUE, steps.get(0).cluster());
         assertEquals(Advice.STATUS_COMMAND, steps.get(0).command());
         assertTrue(Advice.sentence(steps.get(0), c -> 0, NOW).contains("/q/switchyard/status"));
-        var failed = advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), cluster(true, CaptureState.RECORDING, 0, 1, 0));
-        assertEquals(ClusterName.GREEN, failed.get(0).cluster());
     }
 
-    // D-283
+    // R-STA-50
     @Test
-    void clearedFailedBatchesNoLongerAdviseAResyncOrBlockTheSwitch() {
-        var stats = new TargetStats(0, 0, 0, 7, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, null, null);
-        var cleared = new Advice.ClusterInput(true, healthy().observed(), stats, 0);
+    void failedBatchesNeitherAdviseAResyncNorBlockTheSwitch() {
+        var failed = cluster(true, CaptureState.RECORDING, 0, 7, 0);
         var state = state(Mode.BLUE, CaptureState.RECORDING, null);
-        assertTrue(advice(state, healthy(), cleared).stream().noneMatch(s -> s.code() == StatusCode.RESYNC));
-        assertTrue(step(advice(state, healthy(), cleared), StatusCode.SWITCH).blockedBy().isEmpty());
-        var omittedOnly = new TargetStats(0, 0, 0, 107, 7, 7, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, false, null, null);
-        var open = new Advice.ClusterInput(true, healthy().observed(), omittedOnly, 0);
-        assertEquals(ClusterName.GREEN, advice(state, healthy(), open).get(0).cluster());
-        assertEquals(List.of(new Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), step(advice(state, healthy(), open), StatusCode.SWITCH).blockedBy());
+        assertTrue(advice(state, healthy(), failed).stream().noneMatch(s -> s.code() == StatusCode.RESYNC));
+        assertTrue(step(advice(state, healthy(), failed), StatusCode.SWITCH).blockedBy().isEmpty());
     }
 
     @Test
@@ -467,9 +457,6 @@ class AdviceTest {
         var dead = next(recording, reported(new OutboxSummary(0, 1, 1L), false), empty);
         assertEquals(Advice.Readiness.BLOCKED, dead.readiness());
         assertEquals(List.of(new Blocker(StatusCode.OUTBOX_DEAD_LETTERS, ClusterName.BLUE)), dead.blockedBy());
-
-        var failed = new Advice.ClusterInput(true, withOutbox(OutboxSummary.EMPTY), cluster(true, CaptureState.RECORDING, 0, 1, 0).stats(), 0);
-        assertEquals(Advice.Readiness.BLOCKED, next(recording, empty, failed).readiness());
 
         var stale = new Advice.ClusterInput(true, new ObservedCapture(withOutbox(OutboxSummary.EMPTY).report(), false, "down"), healthy().stats(), 0);
         assertEquals(Advice.Readiness.BLOCKED, next(recording, empty, stale).readiness());

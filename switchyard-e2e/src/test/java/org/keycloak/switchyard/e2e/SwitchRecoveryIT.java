@@ -71,7 +71,7 @@ class SwitchRecoveryIT {
      * R-TST-40 and the lost reply of R-TST-31: the confirmation of an applied change is lost, the clusters switch, the target changes the same user,
      * and the replay after a controller restart, a new attempt through the new queue, changes nothing on the target.
      * The target's later change needs the row that holds the confirmation open (R-APL-42), so it becomes a dead letter, which the test then
-     * handles as the operations guide tells an operator: requeue it on the cluster that recorded it and clear the controller's failed batches.
+     * repairs by a further change of the user on the cluster that recorded it, which settles the dead letter.
      */
     @Test
     void aReplayAfterALostConfirmationDoesNotUndoALaterChange() throws Exception {
@@ -128,14 +128,12 @@ class SwitchRecoveryIT {
             assertEquals(String.valueOf(obligations.size()), environment.queryGreenDatabase("SELECT count(*) FROM switchyard_receipt WHERE obligation_id IN ('"
                     + String.join("','", obligations) + "')").strip(), "GREEN applied each obligation once");
 
-            // the operator, with the cause gone: requeue the dead letter where it was recorded, then clear the controller's failed batches
-            List<String> deadLetters = deadLetterIds(green, owner);
-            var requeued = green.admin().send("POST", OUTBOX + "/requeue?" + deadLetters.stream().map(id -> "id=" + id).collect(Collectors.joining("&")), "");
-            assertEquals(200, requeued.statusCode(), requeued.body());
-            var cleared = controller.clearFailed("BLUE");
-            assertEquals(200, cleared.statusCode(), cleared.body());
-            Await.until(TIMEOUT, "BLUE has GREEN's later change", () -> "Later".equals(blue.admin().get(userPath).path("firstName").asText()));
-            Await.until(TIMEOUT, "GREEN's requeued change is confirmed", () -> deadLetterIds(green, owner).isEmpty());
+            // the operator, with the cause gone, repairs by a further change of the user on GREEN, which settles the dead letter where it was recorded
+            ObjectNode repair = (ObjectNode) green.admin().get(userPath);
+            repair.put("firstName", "Repaired");
+            green.admin().put(userPath, repair);
+            Await.until(TIMEOUT, "BLUE has GREEN's further change", () -> "Repaired".equals(blue.admin().get(userPath).path("firstName").asText()));
+            Await.until(TIMEOUT, "the further change settles GREEN's dead letter", () -> deadLetterIds(green, owner).isEmpty());
         } finally {
             if (lock != null) {
                 releaseInDatabase(environment::queryBlueDatabase, "120.5", lock);
@@ -145,7 +143,7 @@ class SwitchRecoveryIT {
             }
             backToBlue();
         }
-        assertEquals("Later", blue.admin().get(userPath).path("firstName").asText(), "BLUE keeps GREEN's later change after the rollback");
+        assertEquals("Repaired", blue.admin().get(userPath).path("firstName").asText(), "BLUE keeps GREEN's further change after the rollback");
     }
 
     /**

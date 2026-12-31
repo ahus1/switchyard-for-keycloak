@@ -587,9 +587,8 @@ class DeliveryTest {
         assertEquals(DeliveryOutcome.APPLIED, get(toGreen("u", "r2")).outcome());
 
         assertEquals(1, greenStub.arrivalsOf("r1"), "a rejection is final");
-        List<FailedBatch> failed = store.failed(ClusterName.GREEN);
-        assertEquals(1, failed.size());
-        assertEquals("item 1: nope", failed.get(0).reason());
+        assertEquals(1, store.stats(ClusterName.GREEN).failed());
+        assertEquals("item 1: nope", store.stats(ClusterName.GREEN).lastError());
         assertEquals(1, store.stats(ClusterName.GREEN).delivered());
     }
 
@@ -610,7 +609,7 @@ class DeliveryTest {
 
         assertEquals(1, greenStub.arrivalsOf("r1"), "a returned batch is not retried");
         assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
-        assertTrue(store.failed(ClusterName.GREEN).isEmpty());
+        assertEquals(0, store.stats(ClusterName.GREEN).failed());
         assertEquals(1, store.stats(ClusterName.GREEN).delivered());
         List<OutcomeLedger.AttemptOutcome> outcomes = ledger.drain();
         assertEquals(1, outcomes.size());
@@ -682,10 +681,6 @@ class DeliveryTest {
                 && l.contains("dead letters (outbox of BLUE, entries entry-1, trace ")), LOG_LINES.toString());
         assertTrue(LOG_LINES.stream().noneMatch(l -> l.contains("the-session") || l.contains("the-user")), "no IDs of users or sessions in the log: " + LOG_LINES);
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ")), "a rejected batch needs the operator: " + ERROR_LINES);
-        FailedBatch failed = store.failed(ClusterName.GREEN).get(0);
-        assertEquals(List.of("entry-1"), failed.entries());
-        String status = MAPPER.writeValueAsString(failed);
-        assertTrue(!status.contains("the-session") && !status.contains("resync"), status);
     }
 
     @Test
@@ -896,7 +891,6 @@ class DeliveryTest {
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
                 && l.contains("HTTP 500") && l.contains("(no outbox entries, trace ") && !l.contains("x1")), LOG_LINES.toString());
         assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")), ERROR_LINES.toString());
-        assertEquals(List.of(), store.failed(ClusterName.GREEN).get(0).entries());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
         assertTrue(blueStub.resyncBodies.isEmpty() && greenStub.resyncBodies.isEmpty(), "R-DLV-20 is withdrawn: no resync is asked for");
         assertTrue(greenStub.arrivals.indexOf("x2") > greenStub.arrivals.lastIndexOf("x1"));

@@ -11,8 +11,6 @@ import java.util.OptionalLong;
  * @param pending           batches that wait for a claim, including backed-off ones
  * @param inFlight          batches that are claimed and not yet completed or released
  * @param failed            every batch that failed since the proxy started (R-STA-25)
- * @param failedOmitted     the failed batches the list of failed batches left out since it was last cleared (R-STA-25)
- * @param failedOpen        the failed batches not yet cleared, the list's size plus {@code failedOmitted}, which the verdict and the advice use (D-283)
  * @param rejected          batches refused because the queue was full (R-DLV-10)
  * @param openBytes         the JSON size of the pending and in-flight batches, in memory and in the spill, as the queue counts it against its limit (R-DLV-10)
  * @param oldestPendingSeqId the lowest {@code seqId} among pending and in-flight batches
@@ -31,8 +29,6 @@ public record TargetStats(
         long inFlight,
         long delivered,
         long failed,
-        long failedOmitted,
-        long failedOpen,
         long rejected,
         long openBytes,
         OptionalLong oldestPendingSeqId,

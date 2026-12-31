@@ -109,28 +109,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final TreeSet<Entry> ready = new TreeSet<>(BY_SEQ);
         /** The unclaimed entries after a failed attempt, which head all their chains; {@code claimNext} moves the due ones to {@code ready} (D-260). */
         final TreeSet<Entry> backoff = new TreeSet<>(BY_NOT_BEFORE);
-        /** The latest {@link #MAX_FAILED} failed batches in the order they failed (R-STA-25, D-282). */
-        final ArrayDeque<FailedBatch> failed = new ArrayDeque<>();
-        /** The failed batches dropped from {@code failed} for its bound, and every failed batch since the start, since cleared ones count in the total only. */
-        long failedOmitted;
+        /** Every failed batch since the start (R-STA-1). */
         long failedTotal;
 
-        void fail(FailedBatch batch) {
-            if (failed.size() == MAX_FAILED) {
-                failed.removeFirst();
-                failedOmitted++;
-            }
-            failed.addLast(batch);
-            failedTotal++;
-        }
-
-        /** Empties the list and the omitted count; returns the number of open failed batches it held. */
-        long clearFailed() {
-            long open = failed.size() + failedOmitted;
-            failed.clear();
-            failedOmitted = 0;
-            return open;
-        }
         /** The entries with failed attempts, whose time {@code expire} counts (R-PRX-92). */
         final TreeSet<Entry> failing = new TreeSet<>(BY_SEQ);
         /** Running counts of the entries in memory: unclaimed and claimed ones, with their bytes, and the bytes of {@code failing}. */
@@ -157,8 +138,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-86: the batches that may wait for a target's writer. */
     static final int MAX_HANDOFFS = 10_000;
-    /** The bound of each target's list of failed batches (R-STA-25). */
-    static final int MAX_FAILED = 100;
     /** The bytes an outcome waiting for a slot counts against its queue: its identifiers and the failures of a negative one, as an estimate (R-DLV-31). */
     static final int UNSLOTTED_BYTES = 256;
 
@@ -636,7 +615,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Entry entry = queue.open.get(seqId);
             end(queue, entry, outcome == DeliveryOutcome.APPLIED ? End.APPLIED : End.FAILED);
             if (outcome == DeliveryOutcome.FAILED) {
-                queue.fail(FailedBatch.of(seqId, entry.batch, reason, entry.context));
+                queue.failedTotal++;
                 queue.lastError = reason;
             }
         }
@@ -711,9 +690,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (!entry.claimed && entry.failedFor.compareTo(maxRetryTime) > 0) {
                     end(queue, entry, End.EXPIRED);
                     String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
-                    FailedBatch failed = FailedBatch.of(entry.seqId, entry.batch, reason, entry.context);
-                    queue.fail(failed);
-                    expired.add(failed);
+                    queue.failedTotal++;
+                    expired.add(FailedBatch.of(entry.seqId, entry.batch, reason, entry.context));
                 }
             }
             queue.lastCheck = now;
@@ -804,10 +782,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 // purge is not supersession: the queue's groups get no outcome (R-DLV-30)
                 ledger.abandon(target);
             }
-            long failedBatches = queue.clearFailed();
             // R-PRX-37: only the purged queue gets a new incarnation, in the same step as its purge
             queueIds.put(target, UUID.randomUUID().toString());
-            return new Purged(count, from, to, failedBatches);
+            return new Purged(count, from, to);
         }
     }
 
@@ -826,7 +803,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             for (Queue queue : queues.values()) {
                 Purged purged = discardOtherEpochs(queue);
-                if (purged.count() > 0 || purged.failedBatches() > 0) {
+                if (purged.count() > 0) {
                     discarded.put(queue.target, purged);
                 }
             }
@@ -864,9 +841,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 retire(spill);
             }
         }
-        // batches fail only within the epoch in which their batch was admitted, which the change of the epoch ended
-        long failedBatches = queue.clearFailed();
-        return new Purged(count, from, to, failedBatches);
+        return new Purged(count, from, to);
     }
 
     /** Whether the calling thread holds the store's lock, for the test that no waiter runs under it (R-PRX-97). */
@@ -904,24 +879,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (oldestAccepted.isEmpty() && first != null) {
                 oldestAccepted = Optional.of(first.acceptedAt());
             }
-            return new TargetStats(queue.pendingCount + spill.spilledCount, queue.inFlightCount, queue.delivered, queue.failedTotal, queue.failedOmitted, queue.failed.size() + queue.failedOmitted, queue.rejected,
+            return new TargetStats(queue.pendingCount + spill.spilledCount, queue.inFlightCount, queue.delivered, queue.failedTotal, queue.rejected,
                     countedBytes(queue), oldest, oldestAccepted,
                     queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilledCount, spill.episode != null, spill.fault,
                     queue.lastError);
-        }
-    }
-
-    @Override
-    public long clearFailed(ClusterName target) {
-        synchronized (lock) {
-            return queues.get(target).clearFailed();
-        }
-    }
-
-    @Override
-    public List<FailedBatch> failed(ClusterName target) {
-        synchronized (lock) {
-            return List.copyOf(queues.get(target).failed);
         }
     }
 
@@ -1119,7 +1080,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         spill.spilledBytes -= work.size();
         String reason = "the write to the spill failed: " + cause;
         FailedBatch failed = FailedBatch.of(work.seqId(), work.batch(), reason, SpillPayload.context(work.trace()));
-        queue.fail(failed);
+        queue.failedTotal++;
         queue.lastError = reason;
         if (ledger != null) {
             ledger.spillWriteFailed(OutcomeLedger.refs(work.batch(), work.batch().items()));

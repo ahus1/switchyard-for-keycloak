@@ -184,7 +184,7 @@ Only the Keycloak nodes hold the key.
 |---|---|
 | The status shows a cluster `ready: false`, or a switch is refused with a reason that says the capture endpoint answers `401`. | The extension, the proxy and the controller have different secrets. Run `setup --force` and `docker compose --profile green down -v`, or set the same secret on both. |
 | The same, with `capture` not `reachable` and no `401`; or the extension's log shows a failed TLS handshake when it calls the controller; or the proxy's or controller's debug log shows an `SSLHandshakeException`. | A side does not trust the authority that signed the other's certificate: check `JAVA_TOOL_OPTIONS` of the proxy and the controller and `--truststore-paths` of Keycloak, and that the certificate names the host in the URL. |
-| A batch is `failed` in the status, with `failedBatches` showing a reason the receiving cluster gave with `422`. | The clusters have different encryption keys. The controller cannot tell, and the receiving cluster cannot decrypt the batch and rejects it. Give both the same key, and resync. |
+| A batch is `failed` in the status, and the controller's log shows a reason the receiving cluster gave with `422`. | The clusters have different encryption keys. The controller cannot tell, and the receiving cluster cannot decrypt the batch and rejects it. Give both the same key, and resync. |
 | The browser shows a warning. | The browser does not know the generated authority. Accept it for this example, or import `.generated/certs/ca.pem` into your browser or your system. |
 | `switchyard.localhost` does not resolve. | Most systems resolve `*.localhost` to the loopback interface; if yours does not, add `127.0.0.1 switchyard.localhost` to your hosts file. |
 

@@ -266,6 +266,25 @@ public class OutcomeLedgerTest {
         assertEquals(Set.of(), ledger.unresolved(key(purged)), "the source sends the purged work again");
     }
 
+    /** A-105: a batch that gave up after the maximum retry time reaches its source as a negative outcome, as no list of failed batches keeps it. */
+    @Test
+    void aBatchThatGaveUpAfterTheRetryTimeIsNegative() {
+        var clock = new InMemoryEventStoreTest.TestClock();
+        var timed = new InMemoryEventStore(new InMemorySequencer(), clock);
+        timed.trackOutcomes(ledger);
+        UUID g = UUID.randomUUID();
+        SwitchyardBatch failing = attempt(itemBatch(BLUE, upsert("u1")), g, "o1");
+        long seqId = timed.store(failing, 10, Limits.inMemory(Long.MAX_VALUE), false).seqIdOrThrow();
+        assertTrue(timed.claim(GREEN, seqId).isPresent());
+        timed.release(seqId, Duration.ofMillis(100), "HTTP 500");
+        timed.expire(GREEN, true, Duration.ofMinutes(5));
+        clock.advance(Duration.ofMinutes(6));
+
+        assertEquals(1, timed.expire(GREEN, true, Duration.ofMinutes(5)).size());
+
+        assertEquals(List.of(failure("o1", g, "expired")), ledger.drain().getFirst().failures());
+    }
+
     @Test
     void anUnprotectedBatchIsNotTracked() {
         store(batch(BLUE, "u1"));

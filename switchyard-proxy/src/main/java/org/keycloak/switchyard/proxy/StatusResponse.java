@@ -4,7 +4,6 @@ package org.keycloak.switchyard.proxy;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.keycloak.switchyard.common.CaptureRoute;
@@ -128,8 +127,6 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             @JsonInclude(JsonInclude.Include.ALWAYS) Instant oldestPendingAcceptedAt,
             long inFlight,
             @JsonInclude(JsonInclude.Include.ALWAYS) String lastError,
-            List<Failure> failedBatches,
-            long failedBatchesOmitted,
             Capture capture,
             List<Node> nodes,
             List<CacheClusterSummary> cacheClusters,
@@ -153,15 +150,5 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     public record Node(String name, CaptureState captureState, CaptureRoute route, boolean peerConfigured, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean peerReachable,
             @JsonInclude(JsonInclude.Include.ALWAYS) String cacheCluster,
             NodeReport.View view, List<NodeReport.CacheCluster> sharedDatabase, Instant receivedAt, boolean silent) {
-    }
-
-    /**
-     * A batch whose delivery failed for good, without item contents or a resync body (R-STA-1, R-LOG-13).
-     *
-     * @param entries the obligation IDs of its items, which the outbox administration of {@code sourceCluster} lists (R-APL-33)
-     * @param traceId the trace of its ingest, absent when it has none
-     */
-    public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason, List<String> entries,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String traceId) {
     }
 }

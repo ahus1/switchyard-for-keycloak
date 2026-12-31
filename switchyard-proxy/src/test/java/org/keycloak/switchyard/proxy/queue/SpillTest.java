@@ -390,9 +390,9 @@ class SpillTest {
         assertEquals(0, onDisk);
     }
 
-    // R-STA-25
+    // R-STA-1
     @Test
-    void theBatchesWhoseWriteFailedAreKeptInTheBoundedListOfFailedBatches() throws Exception {
+    void everyBatchWhoseWriteFailedCountsAsFailed() throws Exception {
         List<FailedBatch> reported = new CopyOnWriteArrayList<>();
         store.onWriteFailed((target, failed) -> reported.add(failed));
         store.channelWrite = (channel, buffer, position) -> {
@@ -400,16 +400,14 @@ class SpillTest {
         };
         Limits limits = new Limits(0, HEADROOM + 100_000, true);
         var small = batch(ClusterName.BLUE, "u");
-        for (int i = 0; i < 105; i++) {
+        for (int i = 0; i < 3; i++) {
             int expected = i + 1;
             store.store(small, 1, limits, false).seqIdOrThrow();
             await("the failure " + expected, () -> reported.size() == expected);
         }
 
         TargetStats stats = stats();
-        assertEquals(105, stats.failed());
-        assertEquals(5, stats.failedOmitted());
-        assertEquals(reported.subList(5, 105).stream().map(FailedBatch::seqId).toList(), store.failed(ClusterName.GREEN).stream().map(FailedBatch::seqId).toList());
+        assertEquals(3, stats.failed());
     }
 
     @Test
@@ -451,7 +449,6 @@ class SpillTest {
         assertEquals(100, stats.spilledBytes());
         assertEquals(400 + SpillCipher.OVERHEAD, stats.openBytes());
         assertTrue(stats.lastError().contains("No space left on device"));
-        assertEquals(List.of(failed), store.failed(TARGET));
         assertTrue(put("fits", limits).accepted(), "the accounting of the failed batch is free");
 
         List<Long> delivered = deliver(TARGET, 5).stream().map(QueuedBatch::seqId).toList();
@@ -568,7 +565,7 @@ class SpillTest {
 
         var discarded = store.followEpoch("next").get(TARGET);
 
-        assertEquals(new SwitchyardEventStore.Purged(3, old.get(0), old.get(2), 0), discarded, "only the three in memory");
+        assertEquals(new SwitchyardEventStore.Purged(3, old.get(0), old.get(2)), discarded, "only the three in memory");
         List<Long> delivered = new ArrayList<>();
         await("the spill read back", () -> {
             store.claimNext(TARGET, 10).forEach(q -> {

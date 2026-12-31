@@ -216,7 +216,7 @@ There is no end-to-end assertion of every startup or shutdown line, and the exis
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest`, `LogValuesTest`, `ApplyIT` (the endpoint named, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-LOG-8` | `WriteGateTest` (the same reference for the same rule and another for another rule, the reference in the log line, the line at `DEBUG` per refusal) |
 | `R-LOG-9` | Withdrawn in 040 |
-| `R-LOG-13` | `DeliveryTest`, `StatusTest` and `CutoverTest` (entry, user and session IDs and no request body or `resync` field in the lines and the status), `WireContractTest` (`BatchSummary`), `DrainingIT` (a rejected batch requeued by the entries that `failedBatches` and the `ERROR` line name) |
+| `R-LOG-13` | `DeliveryTest`, `StatusTest` and `CutoverTest` (entry, user and session IDs and no request body or `resync` field in the lines and the status), `WireContractTest` (`BatchSummary`) |
 | `R-LOG-14` | `CutoverRunTest` (a forced cutover's pending changes by user, session and entry, at most the limit of entries and the rest counted), `SwitchEntryTest` (`force` lists the blockers of every page), `DrainingIT` (removes exactly the entries that `forcedCutover` names from the source's outbox) |
 | `R-SML-1`, `R-SML-2` | `SamlIT` |
 | `R-PRE-17` (026) | `PreflightTest`, `OutboxIT`, `SamlIT` |

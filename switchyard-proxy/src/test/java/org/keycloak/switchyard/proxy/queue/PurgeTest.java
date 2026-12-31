@@ -178,32 +178,31 @@ class PurgeTest {
         assertEquals(0, mapper.readTree(purge("GREEN").body()).get("purged").asLong());
     }
 
-    // R-PRX-37
+    // R-PRX-37, R-STA-1
     @Test
-    void clearsTheFailedBatchesAndAnswersWithTheirNumber() throws Exception {
+    void answersWithoutAListOfFailedBatchesAndKeepsTheirCount() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
-        List<Long> stored = new java.util.ArrayList<>();
-        for (int i = 0; i < 102; i++) {
-            stored.add(store(ClusterName.BLUE, "purge-failed" + i));
-        }
-        for (long seqId : stored) {
-            assertTrue(store.claim(ClusterName.GREEN, seqId).isPresent());
-            store.complete(seqId, org.keycloak.switchyard.common.DeliveryOutcome.FAILED, "bad");
-        }
+        long seqId = store(ClusterName.BLUE, "purge-failed");
+        assertTrue(store.claim(ClusterName.GREEN, seqId).isPresent());
+        store.complete(seqId, org.keycloak.switchyard.common.DeliveryOutcome.FAILED, "bad");
         long failedTotal = store.stats(ClusterName.GREEN).failed();
-        assertEquals(100, store.failed(ClusterName.GREEN).size());
 
         JsonNode body = mapper.readTree(purge("GREEN").body());
 
-        assertEquals(102, body.get("failedBatches").asLong(), "the list and the omitted count");
         assertEquals(0, body.get("purged").asLong());
-        assertEquals(List.of(), store.failed(ClusterName.GREEN));
-        var stats = store.stats(ClusterName.GREEN);
-        assertEquals(0, stats.failedOmitted());
-        assertEquals(0, stats.failedOpen());
-        assertEquals(failedTotal, stats.failed());
-        assertEquals(0, mapper.readTree(purge("GREEN").body()).get("failedBatches").asLong());
+        assertTrue(body.path("failedBatches").isMissingNode());
+        assertEquals(failedTotal, store.stats(ClusterName.GREEN).failed());
+    }
+
+    // R-PRX-107: the clearing route is gone, so the router answers 404
+    @Test
+    void theClearingRouteOfFailedBatchesAnswersNotFound() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/queue/failed/clear"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"target\":\"GREEN\"}")).build();
+
+        assertEquals(404, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
     }
 
     @Test

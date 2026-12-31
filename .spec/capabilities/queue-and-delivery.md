@@ -329,7 +329,7 @@ Those that do are under their requirement.
 | Requirements | Verified by |
 |---|---|
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest`; `R-DLV-2` and `R-DLV-5` with shared user IDs, session IDs and single-use key hashes |
-| `R-DLV-5`, `R-DLV-15`, `R-DLV-16` | `DeliveryTest` (the maximum retry time counted only while ready, the rate limit, the report without a resync body, a `200` with a body as success), `DrainingIT` step 7 |
+| `R-DLV-5`, `R-DLV-15`, `R-DLV-16` | `DeliveryTest` (the maximum retry time counted only while ready, the rate limit, the report without a resync body, a `200` with a body as success) |
 | `R-DLV-10` | `InMemoryEventStoreTest` (a batch that would pass the limit), `DeliveryTest`, `SpillTest` (the limits in force per target, the writer's bound on the files) |
 | `R-DLV-14` | `DeliveryTest` (as many deliveries in flight as the concurrency) |
 | `R-DLV-17`, `R-PRX-78` | `SpillTest` (order across memory, spill and back; claims), `DeliveryTest` (the retry time of a read-back batch) |

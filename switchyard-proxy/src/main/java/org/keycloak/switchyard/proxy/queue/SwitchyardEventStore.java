@@ -159,7 +159,7 @@ public interface SwitchyardEventStore {
     default void onReadBack(Consumer<ClusterName> listener) {
     }
 
-    /** Called with each batch whose write to the spill failed, once it is counted as failed, so it logs its resync body (R-PRX-79); not under the queue's lock. */
+    /** Called with each batch whose write to the spill failed, once it is counted as failed, so it logs its diagnostics (R-PRX-79); not under the queue's lock. */
     default void onWriteFailed(BiConsumer<ClusterName, FailedBatch> listener) {
     }
 
@@ -179,7 +179,7 @@ public interface SwitchyardEventStore {
 
     /**
      * Finishes a claimed batch: {@link DeliveryOutcome#APPLIED} counts it delivered,
-     * {@link DeliveryOutcome#FAILED} keeps it visible in {@link #failed} with {@code reason}.
+     * {@link DeliveryOutcome#FAILED} counts it failed, with {@code reason} as the last error.
      *
      * @throws IllegalStateException    if the batch is not claimed
      * @throws IllegalArgumentException for any other outcome
@@ -207,7 +207,7 @@ public interface SwitchyardEventStore {
 
     /**
      * Counts the time since the previous call toward the retry time of each of the target's batches that failed a delivery, only while the target was ready
-     * at both calls, and moves those that are not claimed and have failed for longer than {@code maxRetryTime} to {@link #failed}; it returns them (R-DLV-5).
+     * at both calls, and gives up those that are not claimed and have failed for longer than {@code maxRetryTime}, counts them failed and returns them (R-DLV-5).
      */
     List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime);
 
@@ -230,15 +230,14 @@ public interface SwitchyardEventStore {
     /**
      * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).
      * It also resets the spill's accounting and clears its loss; the target's writer deletes the files, outside the queue's lock.
-     * It also empties the target's list of failed batches (R-PRX-37).
-     * Returns how many batches it removed, their {@code seqId} range, and how many failed batches it cleared.
+     * Returns how many batches it removed and their {@code seqId} range.
      */
     Purged purge(ClusterName target);
 
     /**
      * Follows the controller's established recording epoch, or {@code null} while it has none (R-DLV-33): discards, without delivering them and without an
-     * outcome, every target's pending batches of another epoch, those in its spill when it holds none of the established epoch, and the failed
-     * batches, as their sources cleared these obligations when the epoch ended (R-TST-35).
+     * outcome, every target's pending batches of another epoch and those in its spill when it holds none of the established epoch,
+     * as their sources cleared these obligations when the epoch ended (R-TST-35).
      * A batch in delivery finishes first; from then on the store discards a batch of another epoch whenever one would be claimed.
      * Returns per target what it discarded, as {@link #purge} does, only for the targets with something discarded; a repeated call with the same epoch discards nothing.
      */
@@ -247,18 +246,8 @@ public interface SwitchyardEventStore {
     }
 
     /** The outcome of {@link #purge}; the range is null when no batch was removed. */
-    record Purged(long count, Long fromSeqId, Long toSeqId, long failedBatches) {
-
-        public Purged(long count, Long fromSeqId, Long toSeqId) {
-            this(count, fromSeqId, toSeqId, 0);
-        }
+    record Purged(long count, Long fromSeqId, Long toSeqId) {
     }
 
     TargetStats stats(ClusterName target);
-
-    /** The latest failed batches of the target, at most 100, in the order they failed (R-STA-25). */
-    List<FailedBatch> failed(ClusterName target);
-
-    /** Empties the target's list of failed batches and its omitted count, keeps the count of all failures, and returns how many failed batches were open (R-PRX-107). */
-    long clearFailed(ClusterName target);
 }
