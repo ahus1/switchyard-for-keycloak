@@ -22,11 +22,12 @@ groups:
           description: "The queue holds {{ $value | humanizePercentage }} of its limit. When it is full the controller refuses batches, and the outboxes of the sources keep the changes. Bring the target cluster back, or raise switchyard.queue.memory-size, or switchyard.queue.max-size with the spill on."
 
       - alert: SwitchyardBatchRejected
-        expr: increase(switchyard_queue_received_total{outcome="rejected"}[5m]) > 0
+        expr: increase(switchyard_queue_received_total{outcome="rejected"}[2m]) > 0
+        for: 5m
         labels:
-          severity: page
+          severity: warning
         annotations:
-          summary: "The controller rejected batches for {{ $labels.target }}"
+          summary: "The controller has rejected batches for {{ $labels.target }} for 5 minutes"
           description: "The queue was full and refused a batch, whose changes wait in the outbox of the cluster that sent it. Check the queue's size and the target cluster; the outbox sends them again once the queue has room."
 
       - alert: SwitchyardDeliveryFailed

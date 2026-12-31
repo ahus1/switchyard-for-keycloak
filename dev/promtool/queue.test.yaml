@@ -1,0 +1,39 @@
+# Fixtures for the alert on batches that a full queue of the controller refuses (R-MET-22).
+# dev/promtool.sh runs them with the Prometheus image of the end-to-end environment.
+rule_files:
+  - ../../examples/metrics/prometheus/switchyard-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # GREEN's queue refuses batches for three minutes and then accepts again; BLUE's queue refuses batches without end.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_queue_received_total{target="GREEN", outcome="rejected"}'
+        values: "0 5 10 15 15x20"
+      - series: 'switchyard_queue_received_total{target="BLUE", outcome="rejected"}'
+        values: "0+5x22"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SwitchyardBatchRejected
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SwitchyardBatchRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              target: BLUE
+              outcome: rejected
+            exp_annotations:
+              summary: "The controller has rejected batches for BLUE for 5 minutes"
+              description: "The queue was full and refused a batch, whose changes wait in the outbox of the cluster that sent it. Check the queue's size and the target cluster; the outbox sends them again once the queue has room."
+      - eval_time: 20m
+        alertname: SwitchyardBatchRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              target: BLUE
+              outcome: rejected
+            exp_annotations:
+              summary: "The controller has rejected batches for BLUE for 5 minutes"
+              description: "The queue was full and refused a batch, whose changes wait in the outbox of the cluster that sent it. Check the queue's size and the target cluster; the outbox sends them again once the queue has room."
