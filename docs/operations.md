@@ -167,7 +167,7 @@ A queue that refused a batch because it was full keeps refusing until its bytes 
 Meanwhile the nodes of the cluster that recorded the changes send none of them: they keep them in the outbox, ask the controller whether the queue accepts batches again, with a growing wait of up to a minute, and send at once when the controller tells them it has room.
 Such a wait never turns the changes into dead letters, however long it lasts: a change that keeps failing becomes a [dead letter](#dead-letters) at the earliest `outbox-max-retry-time`, an hour by default, after the queue accepts batches again.
 The [status page](#the-status-page) and the [status](reference.md#the-status-json) show for each cluster whether its queue accepts batches, `ACCEPTING` or `REFUSING`, since when it refuses them, and the rates of batches into and out of the queue.
-A switch is refused with `409 QUEUE_FULL` while the queue toward its target refuses batches, also with `force`; request it again once the status shows `ACCEPTING` for the cluster.
+A switch is refused with `409 QUEUE_FULL` while the queue toward its target refuses batches; request it again once the status shows `ACCEPTING` for the cluster, or force it, which leaves the changes in the outboxes to arrive after the switch.
 A batch larger than the limit is refused with `413` and `BATCH_TOO_LARGE` until you raise the limit; the outbox of the cluster that recorded it sends it again meanwhile.
 
 With the defaults, the queues take about 300 MB of the controller's heap, in addition to what the controller needs without them; for a larger `switchyard.queue.memory-size`, plan 1.6 times it per cluster, plus 40 MB per cluster.
@@ -998,7 +998,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"mode":"BLUE","drain":"0s","force":true}' "$MANAGEMENT_URL/q/switchyard/cutover"
 ```
 
-A forced request skips only the waits for pending batches and outbox entries: the entry step's wait and refusals for the queued batches, the backlog limit and the wait for the outbox entries the controller has not accepted when it starts the switch, and the closing step's wait for the new cluster's queue.
+A forced request skips only the waits for pending batches and outbox entries: the entry step's wait and refusals for the queued batches and for a [full queue](#the-controllers-queue), the backlog limit and the wait for the outbox entries the controller has not accepted when it starts the switch, and the closing step's wait for the new cluster's queue.
 It still refuses a cluster that is not ready, does not record or does not answer, and unacknowledged failures, and the closing step still applies the bounded wait for requests in flight, the proxy acknowledgement barrier described above and the check of the cluster the switch leaves.
 The drain lasts the request's drain time, and the controller keeps delivering the queue in the background.
 A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.

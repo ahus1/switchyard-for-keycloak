@@ -926,7 +926,7 @@ public class ManagementRoutes {
      * The entry step of a request that starts a cutover or rollback (R-PRX-111, R-PRX-153, R-PRX-156, R-DLV-12, R-DLV-13), answered without blocking:
      * hands the nodes over to the proxy route if needed, takes and checks the entry cuts of both sources within the same deadline, waits until the
      * batches queued toward the target then are applied or failed unless forced, and commits the switch only if the entry still holds under the lock.
-     * A forced request passes the outbox entries that the controller has not accepted and the queued batches, but never the epoch, the answers of the
+     * A forced request passes a queue that refuses batches, the outbox entries that the controller has not accepted and the queued batches, but never the epoch, the answers of the
      * sources or their unacknowledged failures (R-PRX-162).
      * Call it under {@link CutoverRun#stateChange()}.
      */
@@ -939,10 +939,10 @@ public class ManagementRoutes {
                     "wake Switchyard and wait until the status shows both clusters RECORDING, then request again");
             return;
         }
-        if (!store.accepting(target)) {
+        if (!force && !store.accepting(target)) {
             refuseEntry(refusal, caller, next, StatusCode.QUEUE_FULL, store.stats(target).pending(), "the queue toward " + target
                     + " refuses batches until it falls below three quarters of its limit, so a switch would keep waiting for it",
-                    "read the status for the health of " + target + ", wait until its queue accepts batches again, then request again");
+                    "read the status for the health of " + target + ", wait until its queue accepts batches again, then request again, or force the cutover with \"force\": true");
             return;
         }
         Set<Long> queuedNow = force ? Set.of() : queuedToward(target);

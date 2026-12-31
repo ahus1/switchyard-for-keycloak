@@ -625,7 +625,7 @@ class CutoverTest {
 
     // R-PRX-168
     @Test
-    void theEntryStepRefusesAtOnceWhileTheQueueRefusesBatchesAndBeforeAnOldBatchIsCounted() throws Exception {
+    void theEntryStepRefusesAtOnceWhileTheQueueRefusesBatchesBeforeAnOldBatchIsCountedUnlessForced() throws Exception {
         setMode(Mode.BLUE);
         setReady(true, true);
         cutoverRun.entryLimit(Duration.ofMillis(150));
@@ -643,7 +643,9 @@ class CutoverTest {
             assertEquals(Mode.BLUE, modes.current().mode());
             assertNull(cutoverRun.entering());
             assertEquals(before + 1, refusals().size());
-            Refusals.assertRefusal(forced(Mode.GREEN, "1m"), 409, StatusCode.QUEUE_FULL, "refuses batches", "request again");
+
+            assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
+            await(() -> modes.current().mode() == Mode.GREEN);
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
