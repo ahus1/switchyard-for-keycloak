@@ -1457,9 +1457,10 @@ public final class DispatchStore {
             return Set.of();
         }
         Set<String> held = new TreeSet<>();
-        em.createQuery("SELECT b.groupId, b.kind, b.sealedItem, e.kind, e.sealedItem FROM SwitchyardObligationEntity b, SwitchyardOwnerEntity o,"
+        // an obligation's owners are its owner and container keys, so they join on the owner table's key, not by a scan of it (D-405)
+        em.createQuery("SELECT b.groupId, b.kind, b.sealedItem, e.kind, e.sealedItem FROM SwitchyardObligationEntity b,"
                         + " SwitchyardOwnerEntity oe, SwitchyardObligationEntity e WHERE b.groupId IN :groups AND b.kind IN :updates"
-                        + " AND o.obligationId = b.obligationId AND oe.ownerKey = o.ownerKey AND e.obligationId = oe.obligationId"
+                        + " AND (oe.ownerKey = b.ownerKey OR oe.ownerKey = b.containerKey) AND e.obligationId = oe.obligationId"
                         + " AND e.ownerKey = oe.ownerKey AND e.kind IN :ends AND e.sourceCluster = :source AND e.epoch = :epoch"
                         + " AND e.groupId <> b.groupId AND (e.createdAt < b.createdAt OR (e.createdAt = b.createdAt AND e.groupId < b.groupId))",
                 Object[].class)

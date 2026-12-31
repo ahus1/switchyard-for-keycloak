@@ -225,11 +225,11 @@ class WriterCaptureTest {
     }
 
     /**
-     * R-SPI-123: a recorded sign-out settles the cluster's earlier syncs of its session in its form that have no open send, and marks those
-     * with one; a sync of the other form stays.
+     * R-SPI-123: a recorded sync or sign-out settles the cluster's earlier syncs of its session in its form that have no open send, and marks
+     * those with one; a sync of the other form stays.
      */
     @Test
-    void aRecordedLogoutSettlesOrMarksTheEarlierSyncsOfItsSession() throws Exception {
+    void aRecordedSyncOrLogoutSettlesOrMarksTheEarlierSyncsOfItsSession() throws Exception {
         String url = "jdbc:h2:mem:writer-settle-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
         try (Connection keepAlive = DriverManager.getConnection(url)) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(keepAlive));
@@ -269,20 +269,24 @@ class WriterCaptureTest {
                     sealing.sessionRow(source(em), "realm-a", "u1", "s1", false);
                     em.getTransaction().commit();
                 }
+                String inFlight;
+                try (EntityManager em = schema.createEntityManager()) {
+                    em.getTransaction().begin();
+                    inFlight = em.createQuery("SELECT DISTINCT o.groupId FROM SwitchyardObligationEntity o", String.class).getSingleResult();
+                    SwitchyardDispatchEntity group = em.find(SwitchyardDispatchEntity.class, inFlight);
+                    group.setState(DispatchState.IN_FLIGHT);
+                    group.setAttemptId(UUID.randomUUID().toString());
+                    em.getTransaction().commit();
+                }
                 try (EntityManager em = schema.createEntityManager()) {
                     em.getTransaction().begin();
                     sealing.sessionRow(source(em), "realm-a", "u1", "s1", true);
                     em.getTransaction().commit();
                 }
-                String inFlight;
                 try (EntityManager em = schema.createEntityManager()) {
-                    em.getTransaction().begin();
-                    inFlight = em.createQuery("SELECT o.groupId FROM SwitchyardObligationEntity o GROUP BY o.groupId HAVING COUNT(o) = 1", String.class)
-                            .getSingleResult();
-                    SwitchyardDispatchEntity group = em.find(SwitchyardDispatchEntity.class, inFlight);
-                    group.setState(DispatchState.IN_FLIGHT);
-                    group.setAttemptId(UUID.randomUUID().toString());
-                    em.getTransaction().commit();
+                    assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.groupId = :group"
+                            + " AND o.settleOnOutcome = true", Long.class).setParameter("group", inFlight).getSingleResult(),
+                            "the later offline sync marks the earlier one in flight");
                 }
                 try (EntityManager em = schema.createEntityManager()) {
                     em.getTransaction().begin();
@@ -292,14 +296,14 @@ class WriterCaptureTest {
                 try (EntityManager em = schema.createEntityManager()) {
                     List<Object[]> left = em.createQuery("SELECT o.kind, o.groupId, o.settleOnOutcome FROM SwitchyardObligationEntity o"
                             + " ORDER BY o.kind, o.groupId", Object[].class).getResultList();
-                    assertEquals(3, left.size(), "the earlier offline sync without an open send is settled");
+                    assertEquals(3, left.size(), "the later offline sync, without an open send, is settled by the sign-out");
                     assertEquals(SessionLogout.TYPE, left.get(0)[0]);
                     assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.kind = :sync AND o.groupId = :group"
                             + " AND o.settleOnOutcome = true", Long.class).setParameter("sync", SessionSync.TYPE).setParameter("group", inFlight)
                             .getSingleResult(), "the sync in flight is marked");
-                    assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.kind = :sync AND o.groupId <> :group"
+                    assertEquals(1L, em.createQuery("SELECT COUNT(o) FROM SwitchyardObligationEntity o WHERE o.kind = :sync AND o.groupId = :group"
                             + " AND o.settleOnOutcome = false", Long.class).setParameter("sync", SessionSync.TYPE).setParameter("group", inFlight)
-                            .getSingleResult(), "the online sync stays");
+                            .getSingleResult(), "the online sync in the same group stays unmarked");
                     assertEquals(1L, em.createQuery("SELECT COUNT(r) FROM SwitchyardReleaseEntity r", Long.class).getSingleResult());
                 }
             }

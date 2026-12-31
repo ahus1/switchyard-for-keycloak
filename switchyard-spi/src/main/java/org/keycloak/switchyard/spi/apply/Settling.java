@@ -20,6 +20,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.spi.store.DispatchStore;
+import org.keycloak.switchyard.spi.store.DispatchStore.NewObligation;
 import org.keycloak.switchyard.spi.store.DispatchStore.OwnObligation;
 import org.keycloak.switchyard.spi.store.DispatchStore.Replaceable;
 import org.keycloak.switchyard.spi.store.DispatchStore.Replaced;
@@ -105,21 +106,28 @@ public final class Settling {
     }
 
     /**
-     * Settles or marks, in a recording transaction, the cluster's own obligations recorded before it that its ends and its {@code SINGLE_USE_PUT}
-     * items of the realm replace (R-SPI-123); call it before the transaction records its own obligations. Nothing is listed: the other cluster
-     * has nothing to refuse. Returns how many obligations they replaced.
+     * Settles or marks, in a recording transaction, the cluster's own obligations recorded before it, dead letters included, that its sealed ends
+     * and {@code SINGLE_USE_PUT} items and its snapshots of users and sessions of the realm replace (R-SPI-123); call it before the transaction
+     * records its own obligations. Nothing is listed: the other cluster has nothing to refuse. Returns how many obligations they replaced.
+     *
+     * @param items     the transaction's sealed items of the realm
+     * @param snapshots the transaction's obligations of the realm; those of a user or a session replace by their kind, owner key and form
      */
-    public static int atRecording(EntityManager em, ClusterName local, String epoch, String realmId, List<SwitchyardPayload> items, long now) {
+    public static int atRecording(EntityManager em, ClusterName local, String epoch, String realmId, List<SwitchyardPayload> items,
+            List<NewObligation> snapshots, long now) {
         List<SwitchyardPayload> replacing = items.stream()
                 .filter(item -> item instanceof SingleUsePut || CrossingRefusals.ENDS.contains(SwitchyardItem.typeOf(item)))
                 .toList();
+        List<NewObligation> updates = snapshots.stream().filter(obligation -> CrossingRefusals.SNAPSHOTS.contains(obligation.kind())).toList();
         Set<String> keys = new TreeSet<>();
         replacing.forEach(item -> keys.addAll(CrossingRefusals.replacedKeys(item)));
+        updates.forEach(update -> keys.add(update.ownerKey()));
         List<Replaceable> found = DispatchStore.replaceable(em, local, epoch, realmId, keys, CrossingRefusals.UPDATES);
         Map<String, Set<String>> byGroup = new TreeMap<>();
         for (Replaceable obligation : found) {
             OwnObligation own = new OwnObligation(obligation.ownerKey(), obligation.obligationId(), obligation.kind(), obligation.sealedItem(), false);
-            if (replacing.stream().anyMatch(item -> CrossingRefusals.replaces(item, own))) {
+            if (replacing.stream().anyMatch(item -> CrossingRefusals.replaces(item, own))
+                    || updates.stream().anyMatch(update -> CrossingRefusals.replacesAtRecording(update, own))) {
                 byGroup.computeIfAbsent(obligation.groupId(), k -> new TreeSet<>()).add(obligation.obligationId());
             }
         }

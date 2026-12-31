@@ -40,6 +40,9 @@ public final class CrossingRefusals {
     /** The kinds of the serving target's obligations that refuse an update of the same entity unless a dead letter (R-APL-41). */
     public static final Set<String> UPDATES = Set.of(UserUpsert.TYPE, FederatedUserUpsert.TYPE, SessionSync.TYPE, SingleUsePut.TYPE);
 
+    /** The kinds of the updates that a source records as snapshots, read again when sent (R-SPI-114). */
+    static final Set<String> SNAPSHOTS = Set.of(UserUpsert.TYPE, FederatedUserUpsert.TYPE, SessionSync.TYPE);
+
     /** Updates of the batch that cross changes of this cluster; thrown in the apply's transaction, it rolls the attempt back. */
     static final class Refused extends RuntimeException {
         private final transient List<CrossingChange> changes;
@@ -191,6 +194,25 @@ public final class CrossingRefusals {
                     && obligation.ownerKey().equals(OwnerKeys.singleUse(remove.key()));
             default -> same(obligation, item);
         };
+    }
+
+    /**
+     * Whether a snapshot that a recording transaction records replaces the cluster's earlier obligation: a user's snapshot of either kind the
+     * user's upserts of either kind, which the send reads again (A-106), and a session's snapshot the syncs of its session in its form; an
+     * obligation whose form cannot be read is kept, as settling errs on sending (D-403).
+     */
+    static boolean replacesAtRecording(DispatchStore.NewObligation update, OwnObligation obligation) {
+        if (!obligation.ownerKey().equals(update.ownerKey())) {
+            return false;
+        }
+        if (isUser(update.kind())) {
+            return isUser(obligation.kind());
+        }
+        if (SessionSync.TYPE.equals(update.kind()) && SessionSync.TYPE.equals(obligation.kind())) {
+            Boolean form = offline(obligation);
+            return form != null && form.equals(OutboxEntries.offline(update.kind(), update.sealedItem()));
+        }
+        return false;
     }
 
     // a SESSION_LOGOUT covers its session in its form, a USER_DELETE the user and its sessions, a SINGLE_USE_REMOVE its key

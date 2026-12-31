@@ -687,7 +687,8 @@ class WriterBoundaryIT {
         assertTrue(obligations(epoch).stream().anyMatch(o -> o.owner().equals("session:" + sid) && o.tx() == tx));
 
         JsonNode refreshed = refresh(node1, tokens.get("refresh_token").asText());
-        await(() -> sessionObligations(epoch, sid) > created);
+        // R-SPI-123: the refresh's snapshot replaces the login's, so the session keeps one obligation, of a later transaction
+        await(() -> obligations(epoch).stream().anyMatch(o -> o.kind().equals(SessionSync.TYPE) && o.owner().equals("session:" + sid) && o.tx() != tx));
         long afterRefresh = sessionObligations(epoch, sid);
 
         HttpResponse<String> logout = post(node1, "logout", Map.of("client_id", CLIENT, "refresh_token", refreshed.get("refresh_token").asText()));

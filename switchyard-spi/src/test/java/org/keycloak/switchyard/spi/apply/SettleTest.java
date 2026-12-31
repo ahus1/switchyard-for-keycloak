@@ -31,6 +31,7 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DecisionAnswer;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.RoutingDecision;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -39,6 +40,7 @@ import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
@@ -180,6 +182,29 @@ class SettleTest {
     }
 
     // R-SPI-122: the apply of an entity's change wakes the parked groups of the entity, even those it does not replace
+    // R-SPI-123, A-106, D-403
+    @Test
+    void aRecordedUpdateSettlesTheClustersEarlierUpdatesOfItsEntityDeadLettersIncluded() {
+        String deadLetter = own(update("t1", upsert("u1")));
+        dispatch(deadLetter, row -> row.setState(DispatchState.DEAD_LETTER));
+        own(update("t2", federated("u1")), update("t3", sync("s1", "u1", null)));
+        attempt(own(update("t4", sync("s1", "u1", true))), UUID.randomUUID(), DispatchState.IN_FLIGHT, null);
+        own(update("t5", sync("s1", "u1", null)), update("t6", new SingleUsePut("k1", 1L, null)), end("t7", new TokenRevoke("j1", 1L)));
+        String unreadable = own(update("t8", sync("s2", "u1", null)));
+        inTransaction(em -> em.createQuery("UPDATE SwitchyardObligationEntity b SET b.sealedItem = 'not json' WHERE b.obligationId = 't8'")
+                .executeUpdate());
+
+        int settled = inTransaction(em -> Settling.atRecording(em, TARGET, EPOCH, REALM, List.of(),
+                List.of(snapshot(upsert("u1")), snapshot(sync("s1", "u1", true)), snapshot(sync("s2", "u1", null))), NOW));
+
+        assertEquals(3, settled, "both user kinds, the marked offline sync; the online syncs, the put, the revoke and the unreadable form stay");
+        assertNull(dispatchRow(deadLetter), "a dead letter of the user settles");
+        assertEquals(List.of("t3", "t4", "t5", "t6", "t7", "t8"), obligations());
+        assertEquals(List.of("t4"), marked(), "the offline sync in flight is marked");
+        assertEquals(List.of("t1", "t2"), releases());
+        assertEquals(DispatchState.PENDING, dispatchRow(unreadable).getState());
+    }
+
     @Test
     void anApplyWakesTheParkedGroupsOfItsEntity() {
         String parked = own(update("t1", sync("s1", "u1", null)));
@@ -224,6 +249,18 @@ class SettleTest {
                 null, null, null);
     }
 
+    private static FederatedUserUpsert federated(String userId) {
+        return new FederatedUserUpsert(userId, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    // the obligation a recording transaction records for a user's or session's snapshot
+    private static NewObligation snapshot(SwitchyardPayload payload) {
+        OutboxEntries.Owner owner = OutboxEntries.owner(payload);
+        String body = payload instanceof SessionSync s ? json(new OutboxEntries.Snapshot(s.userId(), s.sessionId(), s.offline(), null))
+                : json(new OutboxEntries.Snapshot(payload.userId(), null, null, null));
+        return new NewObligation(UUID.randomUUID().toString(), REALM, SwitchyardItem.typeOf(payload), owner.key(), owner.container(), body, null);
+    }
+
     private static SessionSync sync(String sessionId, String userId, Boolean offline) {
         return new SessionSync(sessionId, userId, "name", null, null, null, 1, 1, null, null, null, offline);
     }
@@ -238,6 +275,7 @@ class SettleTest {
             String body = switch (obligation.payload) {
                 case SessionSync s -> json(new OutboxEntries.Snapshot(s.userId(), s.sessionId(), s.offline(), null));
                 case UserUpsert u -> json(new OutboxEntries.Snapshot(u.userId(), null, null, null));
+                case FederatedUserUpsert u -> json(new OutboxEntries.Snapshot(u.userId(), null, null, null));
                 default -> json(SwitchyardItem.of(obligation.payload, null, null, obligation.id, UUID.fromString(group)));
             };
             recorded.add(new NewObligation(obligation.id, REALM, type, owner.key(), owner.container(), body, null));
