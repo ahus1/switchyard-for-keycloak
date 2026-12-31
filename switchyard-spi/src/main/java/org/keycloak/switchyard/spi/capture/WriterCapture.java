@@ -338,7 +338,7 @@ public final class WriterCapture {
         if (obligations.isEmpty()) {
             return;
         }
-        settle(em, collector, now);
+        settle(em, collector, obligations, now);
         record(em, collector, obligations, now);
         em.flush();
         collector.recorded = true;
@@ -364,7 +364,7 @@ public final class WriterCapture {
                 long now = clock.getAsLong();
                 Collector survivors = collector.survivors();
                 List<DispatchStore.NewObligation> obligations = survivors.obligations(em, true, now);
-                settle(em, survivors, now);
+                settle(em, survivors, obligations, now);
                 record(em, survivors, obligations, now);
                 survivors.recorded = true;
                 counted(survivors);
@@ -375,11 +375,17 @@ public final class WriterCapture {
         }
     }
 
-    // R-SPI-123: before the transaction's own obligations, which its ends and puts follow and do not replace
-    private void settle(EntityManager em, Collector collector, long now) {
+    // R-SPI-123: before the transaction's own obligations, which its ends, puts and snapshots follow and do not replace
+    private void settle(EntityManager em, Collector collector, List<DispatchStore.NewObligation> obligations, long now) {
         Map<String, List<SwitchyardPayload>> byRealm = new LinkedHashMap<>();
+        Map<String, List<DispatchStore.NewObligation>> snapshots = new LinkedHashMap<>();
         collector.sealed.forEach(item -> byRealm.computeIfAbsent(item.realmId(), k -> new ArrayList<>()).add(item.payload()));
-        byRealm.forEach((realmId, items) -> collector.settled += Settling.atRecording(em, this.source, collector.epoch, realmId, items, now));
+        obligations.forEach(obligation -> {
+            byRealm.computeIfAbsent(obligation.realmId(), k -> new ArrayList<>());
+            snapshots.computeIfAbsent(obligation.realmId(), k -> new ArrayList<>()).add(obligation);
+        });
+        byRealm.forEach((realmId, items) -> collector.settled += Settling.atRecording(em, this.source, collector.epoch, realmId, items,
+                snapshots.getOrDefault(realmId, List.of()), now));
     }
 
     // D-376: one group per realm, as the target applies each realm's batch in a transaction of its own

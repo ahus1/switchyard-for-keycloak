@@ -2,6 +2,8 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
@@ -11,9 +13,11 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -33,6 +37,7 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterAll;
@@ -44,11 +49,13 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.RoutingDecision;
+import org.keycloak.switchyard.spi.apply.CrossingRefusals;
 import org.keycloak.switchyard.spi.store.DispatchStore;
 import org.keycloak.switchyard.spi.store.DispatchStore.Candidate;
 import org.keycloak.switchyard.spi.store.DispatchStore.ClaimResult;
 import org.keycloak.switchyard.spi.store.DispatchStore.NewObligation;
 import org.keycloak.switchyard.spi.store.DispatchStore.Queued;
+import org.keycloak.switchyard.spi.store.DispatchStore.Replaceable;
 import org.keycloak.switchyard.spi.store.StateStore;
 import org.keycloak.switchyard.spi.store.StateStore.Site;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
@@ -59,10 +66,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * The recovery cost of the extension's outbox on PostgreSQL (T-436, D-358, D-359, D-362, D-363, D-364): two Hibernate session factories act as
+ * The recovery cost of the extension's outbox on PostgreSQL (T-436, D-358, D-359, D-362, D-363, D-364, D-405): two Hibernate session factories act as
  * two nodes on the changelog's schema and run the production {@link DispatchStore} behind a backlog of millions of obligations.
  * It compares one with 64 buckets, each timestamp index on its own, capture alone with catch-up on one, two and four delivery slots, the scan's
- * fairness across buckets, and the sweep of an obsolete queue behind a long prefix of dead letters. Each case logs {@code EVIDENCE} lines for
+ * fairness across buckets, the sweep of an obsolete queue behind a long prefix of dead letters, and the index use of settling at recording and
+ * of the catch-up as the outbox grows. Each case logs {@code EVIDENCE} lines for
  * the plan and asserts only correctness, not timings.
  * <p>
  * {@code -Dswitchyard.cost.rows} sets the backlog behind the measurements (default 200,000), and {@code -Dswitchyard.cost.fsync=on} flushes
@@ -96,6 +104,7 @@ class RecoveryCostIT {
     private static SessionFactory nodeA;
     private static SessionFactory nodeB;
     private static final Map<String, String> INDEXES = new ConcurrentHashMap<>();
+    private static final List<String> SCANS = new ArrayList<>();
 
     @BeforeAll
     static void start() throws Exception {
@@ -296,6 +305,104 @@ class RecoveryCostIT {
                     millisSince(scanning), due.size());
             assertEquals(PAGE, due.size());
         }
+    }
+
+    /**
+     * D-405: settling at recording reads {@code replaceable} by owner key for every user and session it records, and the catch-up runs the due
+     * scan past retrying groups and dead letters and claims; each of their statements, as {@code auto_explain} logs them, uses an index and reads
+     * about as many pages at 1,000,000 entries as at 10,000.
+     */
+    @Test
+    void recordingAndCatchUpQueriesStayOnTheirIndexesAsTheOutboxGrows() throws Exception {
+        Map<Integer, Map<String, Long>> pagesBySize = new TreeMap<>();
+        for (int size : List.of(10_000, 1_000_000)) {
+            reset();
+            prefill(size, "PENDING");
+            long now = System.currentTimeMillis();
+            // 1,000 dead letters and 1% retrying later, spread over the outbox
+            sql("UPDATE SWITCHYARD_DISPATCH SET STATE = 'DEAD_LETTER', DUE_AT = NULL, REASON = 'test' WHERE GROUP_ID IN (SELECT GROUP_ID FROM"
+                    + " SWITCHYARD_OUTBOX WHERE OWNER_KEY IN (SELECT 'user:prefill-' || (i * " + size / 1_000 + ") FROM generate_series(1, 1000) i))");
+            sql("UPDATE SWITCHYARD_DISPATCH SET DUE_AT = " + (now + 3_600_000) + ", REASON = 'test' WHERE STATE = 'PENDING' AND GROUP_ID IN (SELECT"
+                    + " GROUP_ID FROM SWITCHYARD_OUTBOX WHERE OWNER_KEY IN (SELECT 'user:prefill-' || (i * 100 + 1) FROM generate_series(0, "
+                    + (size / 100 - 1) + ") i))");
+            sql("VACUUM ANALYZE");
+            Map<String, Long> pages = new LinkedHashMap<>();
+            pages.put("size", (long) size);
+            String owner = "user:prefill-" + (size / 2 + 7);
+            List<Replaceable> found = explained(pages, "replaceable", em -> DispatchStore.replaceable(em, SOURCE, EPOCH, "realm",
+                    List.of(owner, "session:absent"), CrossingRefusals.UPDATES));
+            assertEquals(1, found.size(), "the update finds the earlier obligation of its owner");
+            List<String> due = explained(pages, "due", em -> DispatchStore.due(em, SOURCE, EPOCH, 0, now, PAGE));
+            assertEquals(PAGE, due.size());
+            ClaimResult claimed = explained(pages, "claim", em -> DispatchStore.claim(em, due.getFirst(), SOURCE, EPOCH, now, now + FENCE_MILLIS,
+                    CaptureRoute.DIRECT, null, CLAIM_LIMIT));
+            assertNotNull(claimed.claim(), "the due candidate is claimed");
+            pages.remove("size");
+            pagesBySize.put(size, pages);
+        }
+        Map<String, Long> small = pagesBySize.get(10_000);
+        Map<String, Long> large = pagesBySize.get(1_000_000);
+        LOG.info("EVIDENCE index use pages read at 10,000 entries {}, at 1,000,000 entries {}", small, large);
+        assertTrue(SCANS.isEmpty(), SCANS::toString);
+        // a hundred times the entries adds about one B-tree level to each lookup, not a hundred times the pages
+        small.forEach((query, pages) -> assertTrue(large.get(query) <= 2 * pages + 16, query + " grows with the outbox: " + small + " " + large));
+    }
+
+    // runs work in one transaction whose statements auto_explain logs, asserts none scans an extension table, and adds its pages under name
+    private static <T> T explained(Map<String, Long> pages, String name, Function<EntityManager, T> work) {
+        int start = database.getLogs().length();
+        T result = inTransaction(nodeA, em -> {
+            em.unwrap(Session.class).doWork(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("LOAD 'auto_explain'");
+                    statement.execute("SET LOCAL auto_explain.log_min_duration = 0");
+                    statement.execute("SET LOCAL auto_explain.log_analyze = on");
+                    statement.execute("SET LOCAL auto_explain.log_buffers = on");
+                }
+            });
+            return work.apply(em);
+        });
+        String plans = awaitPlans(start);
+        assertFalse(plans.isEmpty(), name + " logs its plans");
+        Matcher scan = Pattern.compile("Seq Scan on (switchyard_\\w+)").matcher(plans);
+        while (scan.find()) {
+            SCANS.add(name + " scans " + scan.group(1) + " at " + pages.getOrDefault("size", 0L) + " entries");
+            LOG.info("PLAN {}:\n{}", name, plans);
+        }
+        long read = 0;
+        Matcher buffers = Pattern.compile("(?m)^\\s*Query Text:.*$|Buffers: shared hit=(\\d+)(?: read=(\\d+))?").matcher(plans);
+        boolean top = false;
+        while (buffers.find()) {
+            if (buffers.group(1) == null) {
+                top = true;
+            } else if (top) {
+                // the first Buffers line of each plan is its root node, which includes the pages of its children
+                read += Long.parseLong(buffers.group(1)) + (buffers.group(2) == null ? 0 : Long.parseLong(buffers.group(2)));
+                top = false;
+            }
+        }
+        pages.put(name, read);
+        return result;
+    }
+
+    // the server writes the plans after the commit, so wait until no new lines arrive
+    private static String awaitPlans(int start) {
+        String logs = database.getLogs();
+        for (int i = 0; i < 20; i++) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            String later = database.getLogs();
+            if (later.length() == logs.length() && logs.length() > start) {
+                break;
+            }
+            logs = later;
+        }
+        return logs.substring(Math.min(start, logs.length())).lines().filter(line -> !line.contains("LOAD") && !line.contains("SET LOCAL"))
+                .reduce("", (a, b) -> a + b + "\n");
     }
 
     private record Load(long writes, long commitP50Micros, long commitP99Micros, long poolP99Micros, double writesPerSecond, long walBytesPerWrite,
