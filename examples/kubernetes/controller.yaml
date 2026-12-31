@@ -97,8 +97,6 @@ spec:
               readOnly: true
             - name: state
               mountPath: /home/build/data
-            - name: spill
-              mountPath: /home/build/spill
       volumes:
         - name: certs
           secret:
@@ -106,7 +104,3 @@ spec:
         - name: state
           persistentVolumeClaim:
             claimName: controller-state
-        # the queue's spill of the unserved cluster; it holds the queue once, so size it from switchyard.queue.max-size
-        - name: spill
-          emptyDir:
-            sizeLimit: 2Gi

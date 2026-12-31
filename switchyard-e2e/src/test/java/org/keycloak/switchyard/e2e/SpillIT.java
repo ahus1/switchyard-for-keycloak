@@ -52,7 +52,7 @@ class SpillIT {
 
     private static final int MAX_SIGN_INS = 300;
     private static final String DEVICE_CLIENT = "switchyard-device";
-    private static final String SPILL_DIRECTORY = "/home/build/spill";
+    private static final String SPILL_DIRECTORY = "/tmp/spill";
     private static final Pattern GREEN_SEGMENT = Pattern.compile("spill-GREEN-(\\d+)\\.seg");
 
     private static SwitchyardEnvironment environment;
@@ -62,7 +62,7 @@ class SpillIT {
 
     @BeforeAll
     static void start() {
-        environment = SwitchyardEnvironment.startWithRelayToGreen(Map.of("SWITCHYARD_QUEUE_MEMORY_SIZE", "16K"));
+        environment = SwitchyardEnvironment.startWithRelayToGreen(Map.of("SWITCHYARD_QUEUE_MEMORY_SIZE", "16K", "SWITCHYARD_QUEUE_SPILL_DIRECTORY", SPILL_DIRECTORY));
         environment.cloneBlueDatabase();
         environment.startGreen();
         awaitDelivered(environment);

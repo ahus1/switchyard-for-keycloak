@@ -161,7 +161,8 @@ Neither role needs access to Keycloak's management port, `9000` by default; only
 
 ### The controller's queue
 
-The controller keeps the changes on their way to each cluster in a queue: the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, and beyond that, for the cluster that serves no traffic, in encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
+The controller keeps the changes on their way to each cluster in a queue in memory, up to `switchyard.queue.memory-size` for each cluster, `64M` by default.
+If you set `switchyard.queue.spill-directory`, the queue of the cluster that serves no traffic continues beyond that in encrypted files in that directory, its spill, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
 The defaults fit most deployments: a full queue only delays changes, which wait in the [outbox](#the-outbox) of the cluster that recorded them until the queue has room again, so plan the outbox's space rather than the queue's, see [Size the outbox](#size-the-outbox).
 A queue that refused a batch because it was full keeps refusing until its bytes fall below three quarters of its limit.
 Meanwhile the nodes of the cluster that recorded the changes send none of them: they keep them in the outbox, ask the controller whether the queue accepts batches again, with a growing wait of up to a minute, and send at once when the controller tells them it has room.
@@ -169,7 +170,9 @@ Such a wait never turns the changes into dead letters, however long it lasts.
 A batch larger than the limit is refused with `413` and `BATCH_TOO_LARGE` until you raise the limit; the outbox of the cluster that recorded it sends it again meanwhile.
 A cutover waits until the files are read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
 
-Give the spill directory a volume of its own, apart from the [state file's](#the-state-file), as the [Kubernetes notes](#kubernetes-notes) show; the container image writes to `/home/build/spill`.
+The spill only lets the queue hold more than its memory: the controller deletes the spill's files when it starts, and the outboxes keep the changes anyway, so without the spill they wait in the outboxes, and the controller needs no disk for its queue.
+The controller logs at its start whether the queue spills and which limit applies.
+If you turn the spill on, give the spill directory a volume of its own, apart from the [state file's](#the-state-file); the container image sets no spill directory.
 The files are scratch space, which the controller deletes when it starts, so the volume needs no persistence, and a Kubernetes `emptyDir` with a size limit of `switchyard.queue.max-size` fits.
 Put it on a local SSD or a fast block volume: a network filesystem can stall writes for seconds, and the controller then refuses batches, which wait in the outbox, and a volume in memory puts the files back into the container's memory.
 The controller logs a `WARN` line when it starts if the directory has less free space than `switchyard.queue.max-size`, and the [preflight check](#the-preflight-check) warns about it at each run; the controller refuses to start if it cannot create, empty or write the directory.
@@ -1306,15 +1309,12 @@ spec:
             - {name: SWITCHYARD_ROLE, value: controller}
           volumeMounts:
             - {name: state, mountPath: /home/build/data}
-            - {name: spill, mountPath: /home/build/spill}
       volumes:
         - name: state
           persistentVolumeClaim: {claimName: controller-state}
-        - name: spill
-          emptyDir: {sizeLimit: 2Gi}
 ```
 
-Size the controller's [spill](#the-controllers-queue) volume from `switchyard.queue.max-size`, and put it on local disk, not in memory.
+If you turn on the controller's [spill](#the-controllers-queue), add a volume for it, such as an `emptyDir` with a `sizeLimit` of `switchyard.queue.max-size` on local disk, not in memory, and set `SWITCHYARD_QUEUE_SPILL_DIRECTORY` to its mount path.
 Protect the controller's regular port with an internal Service and an internal ingress with network access controls or ingress authentication, or use port forwarding.
 Add the TLS settings of [TLS](#tls) as environment variables, with the certificates and the trust store from Secrets.
 The controller and proxies need the shared secret, while only Keycloak nodes need the encryption key.

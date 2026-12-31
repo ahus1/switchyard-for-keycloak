@@ -193,7 +193,6 @@
                                 <copy file="${project.basedir}/../LICENSE.txt" todir="${project.build.directory}/image"/>
                                 <copy file="${project.build.directory}/generated-notice/META-INF/switchyard/NOTICE" todir="${project.build.directory}/image"/>
                                 <mkdir dir="${project.build.directory}/image/data"/>
-                                <mkdir dir="${project.build.directory}/image/spill"/>
                             </target>
                         </configuration>
                     </execution>

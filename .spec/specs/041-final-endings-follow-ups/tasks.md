@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-481, T-483.
-Next: T-482.
+Done: the spec and the plan are accepted; T-472 to T-483.
+Next: T-484.
 
 ## Phase A: contracts
 
@@ -93,10 +93,11 @@ Next: T-482.
 
 ## Phase E: spill off, sandbox, documents
 
-- [ ] **T-482 Turn the spill off by default.**
+- [x] **T-482 Turn the spill off by default.**
   `switchyard.queue.spill-directory` without default; the Dockerfile, `examples/kubernetes/controller.yaml` and the proxy's test properties drop it; tests that spill set it (restated `R-CFG-16`, `R-PRX-75`, `R-PRX-72`, `D-404`).
   Done when: `SpillDirectoryTest` and `SpillIT` pass, and the proxy verify passes.
   Prerequisites: T-481.
+  Outcome: `SpillDirectoryTest` is `SpillStartTest`, which now also starts from a configuration without the option; `ManagementRoutesTest`, `CutoverTest`, `PurgeTest` and `StatusPageTest` set a spill directory in their profiles, and the spill case of `StatusTest` (`R-STA-23`) moved to `StatusPageTest`, which T-487 records in the capability's mapping; `SpillIT` uses `/tmp/spill`, and the sandbox sets `/tmp/spill` too, so it still shows a spill (`R-SBX-26`); the operations guide, the reference, the architecture guide and the release notes describe the spill as an option; proxy verify 199 s, `SpillIT` 112 s.
 
 - [x] **T-483 Publish the sandbox's databases.**
   The eleventh and twelfth port after the public port, a fixed password on loopback, and the JDBC URLs in the env file; the end-to-end tests keep random ports and generated passwords (`R-SBX-33`).

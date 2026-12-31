@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
-import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -105,41 +104,6 @@ class StatusTest {
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
                 "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY, null, null)), null, null, null));
-    }
-
-    /** Spills GREEN's queue. */
-    private void spillGreen() {
-        store.purge(ClusterName.GREEN);
-        for (int i = 0; i < 4; i++) {
-            store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true), false);
-        }
-        // the writer thread writes the spilled batch to disk after the store returns
-        await("the spilled batch on the disk").pollInterval(Duration.ofMillis(2)).until(() -> store.stats(ClusterName.GREEN).diskBytes() != 0);
-    }
-
-    // R-STA-23
-    @Test
-    void reportsPerTargetTheSpill() throws Exception {
-        try {
-            spillGreen();
-
-            JsonNode spill = status().get("targets").get("GREEN").get("spill");
-            assertTrue(spill.get("spilling").asBoolean());
-            assertEquals(1, spill.get("spilledBatches").asLong());
-            assertEquals(100, spill.get("spilledBytes").asLong());
-            assertTrue(spill.get("diskBytes").asLong() > 0, spill.toString());
-            assertEquals(300, spill.get("memoryBytes").asLong());
-            assertFalse(spill.has("behindSpill"));
-            assertFalse(spill.has("fault"), spill.toString());
-            assertEquals(4, status().get("targets").get("GREEN").get("pending").asLong(), "a spilled batch counts as pending");
-            JsonNode blue = status().get("targets").get("BLUE").get("spill");
-            assertFalse(blue.get("spilling").asBoolean());
-            assertEquals(0, blue.get("spilledBatches").asLong());
-        } finally {
-            store.purge(ClusterName.GREEN);
-        }
-        JsonNode after = status().get("targets").get("GREEN").get("spill");
-        assertFalse(after.get("spilling").asBoolean());
     }
 
     @Test

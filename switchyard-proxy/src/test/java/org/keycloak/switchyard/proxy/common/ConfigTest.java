@@ -62,7 +62,7 @@ public class ConfigTest {
         assertTrue(config.state().enabled());
         assertEquals(2L * 1024 * 1024 * 1024, config.queue().maxSize().asLongValue());
         assertEquals(64L * 1024 * 1024, config.queue().memorySize().asLongValue());
-        assertEquals(java.util.Optional.of("spill"), config.queue().spillDirectory());
+        assertEquals(java.util.Optional.empty(), config.queue().spillDirectory());
     }
 
     @Test

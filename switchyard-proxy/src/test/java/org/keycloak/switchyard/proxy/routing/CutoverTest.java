@@ -85,7 +85,8 @@ class CutoverTest {
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
                     "switchyard.readiness.interval", "20ms",
                     // 56 MB of declared bytes then refuse the next batch and stay above three quarters of the limit, as the read-back reserve is 16 MiB
-                    "switchyard.queue.max-size", "70M");
+                    "switchyard.queue.max-size", "70M",
+                    "switchyard.queue.spill-directory", "target/cutover-spill");
         }
     }
 

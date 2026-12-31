@@ -120,8 +120,7 @@ public interface SwitchyardConfig {
         @WithDefault("64M")
         MemorySize memorySize();
 
-        /** Directory of the spill files, relative to the working directory; an empty value turns the spill off (R-CFG-16, R-PRX-72, R-PRX-75). */
-        @WithDefault("spill")
+        /** Directory of the spill files, relative to the working directory; unset or empty, the default, the controller does not spill (R-CFG-16, R-PRX-72, R-PRX-75). */
         Optional<String> spillDirectory();
     }
 

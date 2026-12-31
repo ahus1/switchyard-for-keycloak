@@ -150,4 +150,14 @@ class SpillStartTest {
                 "switchyard.queue.spill-directory", ""));
         assertEquals(Optional.empty(), config.queue().spillDirectory());
     }
+
+    // R-CFG-16, R-PRX-75
+    @Test
+    void theSpillIsOffWithoutTheOption() {
+        var config = ConfigTest.map(java.util.Map.of("switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret",
+                "switchyard.clusters.blue.url", "http://blue:8080", "switchyard.clusters.green.url", "http://green:8080"));
+        var lines = logOf(() -> assertFalse(new SpillDirectory(config).enabled()));
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).startsWith("INFO ") && lines.get(0).contains("off") && lines.get(0).contains("memory-size"), lines.get(0));
+    }
 }
