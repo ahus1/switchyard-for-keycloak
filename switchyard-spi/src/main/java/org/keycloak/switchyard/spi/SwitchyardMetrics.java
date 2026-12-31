@@ -24,6 +24,7 @@ import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.CrossingChange;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 
@@ -55,6 +56,7 @@ public class SwitchyardMetrics {
     static final String RECEIPTS = "switchyard.receipts";
     static final String LISTED_ATTEMPTS = "switchyard.listed.attempts";
     static final String CROSSING_REFUSED = "switchyard.crossing.refused";
+    static final String MISSING_REFERENCES = "switchyard.apply.missing.references";
     static final String SETTLED = "switchyard.settled";
     static final String RELEASED = "switchyard.released";
 
@@ -158,6 +160,10 @@ public class SwitchyardMetrics {
     public void crossingRefused(CrossingChange.Reason reason, String type) {
     }
 
+    /** A batch of the other cluster that the apply refused because an item names an object of this kind that this cluster lacks (R-MET-37). */
+    public void missingReference(MissingReference.Kind kind) {
+    }
+
     /** Obligations of this cluster that ended before the other cluster applied them, once their transaction committed (R-MET-36). */
     public void settled(Settled cause, int count) {
     }
@@ -183,6 +189,7 @@ public class SwitchyardMetrics {
         private final Counter outboxRemoved;
         private final MeterRegistry registry;
         private final Map<Settled, Counter> settled = new EnumMap<>(Settled.class);
+        private final Map<MissingReference.Kind, Counter> missingReferences = new EnumMap<>(MissingReference.Kind.class);
         private final Counter released;
 
         Active(MeterRegistry registry) {
@@ -242,6 +249,10 @@ public class SwitchyardMetrics {
             released = Counter.builder(RELEASED).description("Obligations whose release the other cluster acknowledged").register(registry);
             for (CrossingChange.Reason reason : CrossingChange.Reason.values()) {
                 TYPES.values().forEach(type -> crossingCounter(reason, type));
+            }
+            for (MissingReference.Kind kind : MissingReference.Kind.values()) {
+                missingReferences.put(kind, Counter.builder(MISSING_REFERENCES).tag("kind", kind.code())
+                        .description("Batches of the other cluster that the apply refused, as an item names an object of this kind that this cluster lacks").register(registry));
             }
         }
 
@@ -339,6 +350,11 @@ public class SwitchyardMetrics {
         @Override
         public void crossingRefused(CrossingChange.Reason reason, String type) {
             crossingCounter(reason, type).increment();
+        }
+
+        @Override
+        public void missingReference(MissingReference.Kind kind) {
+            missingReferences.get(kind).increment();
         }
 
         @Override

@@ -19,6 +19,7 @@ import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.storage.UserStorageUtil;
 import org.keycloak.storage.jpa.entity.FederatedUser;
 import org.keycloak.switchyard.common.IssuedVerifiableCredentialSnapshot;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.VerifiableCredentialSnapshot;
 import org.keycloak.switchyard.spi.user.FederatedStorageProxy;
 import org.keycloak.switchyard.spi.user.VerifiableCredentials;
@@ -60,7 +61,7 @@ final class VerifiableCredentialWriter {
         List<VerifiableCredentialSnapshot> wantedCredentials = credentials == null ? List.of() : credentials;
         for (VerifiableCredentialSnapshot credential : wantedCredentials) {
             if (realm.getClientScopeById(credential.clientScopeId()) == null) {
-                throw new NotApplicableException("client scope " + credential.clientScopeId() + " does not exist");
+                throw new MissingReferenceException(MissingReference.Kind.CLIENT_SCOPE, credential.clientScopeId(), "client scope " + credential.clientScopeId() + " does not exist");
             }
         }
         boolean federated = !StorageId.isLocalStorage(userId);

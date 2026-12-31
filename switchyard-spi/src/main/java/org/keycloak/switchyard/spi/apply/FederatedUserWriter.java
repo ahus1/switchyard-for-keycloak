@@ -30,6 +30,7 @@ import org.keycloak.storage.UserStorageUtil;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
@@ -66,7 +67,7 @@ final class FederatedUserWriter {
             throw new NotApplicableException("user " + userId + " does not belong to user federation provider " + item.federationLink());
         }
         if (realm.getComponent(federationLink) == null) {
-            throw new NotApplicableException("user federation provider " + federationLink + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.USER_FEDERATION_PROVIDER, federationLink, "user federation provider " + federationLink + " does not exist");
         }
         UserModel user = DetachedFederatedUser.of(userId, federationLink);
         UserFederatedStorageProvider storage = storage();

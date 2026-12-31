@@ -57,6 +57,7 @@ import org.keycloak.switchyard.common.CutPage;
 import org.keycloak.switchyard.common.CutTaken;
 import org.keycloak.switchyard.common.DecisionAnswer.Outcome;
 import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -100,6 +101,7 @@ final class ApplyResource implements RealmResourceProvider {
     private static final RateLimit FAILED_AUTHENTICATIONS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     private static final RateLimit LATE_APPLIES = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     private static final RateLimit CROSSINGS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    private static final RateLimit MISSING_REFERENCES = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     // its lock waits are not the capture's, so it counts none (R-MET-7)
     private static final Guard FENCE = new Guard();
     /** How long an outcome waits for the guard's locks before the controller reports it again. */
@@ -611,6 +613,16 @@ final class ApplyResource implements RealmResourceProvider {
                     batch.batchId(), batch.sourceCluster(), realm.getName(), batch.recordingEpoch(), e.getMessage());
             return error(409, WireCodes.EPOCH_NOT_ACTIVE, null, e.getMessage());
         } catch (Rejected e) {
+            if (e.cause instanceof MissingReferenceException missing) {
+                // R-APL-7: the source retries until an edit on this cluster adds the object (R-SPI-127), and logs it once per group
+                if (MISSING_REFERENCES.allow(missing.missing().kind().code())) {
+                    LOG.infof("Refused, for a retry by the source, batch %s from %s for realm %s at item %d: %s;"
+                            + " further refusals for a missing object of this kind are not logged for a minute",
+                            batch.batchId(), batch.sourceCluster(), realm.getName(), e.item, missing.getMessage());
+                }
+                metrics().missingReference(missing.missing().kind());
+                return json(409, MissingReference.Refusal.of(e.item, missing.missing()));
+            }
             Refusal refusal = Refusal.of(e.cause);
             if (refusal.status() == 409) {
                 LOG.warnf("Refused, for a retry, batch %s from %s for realm %s at item %d: %s",
@@ -713,8 +725,8 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     /**
-     * The answer to an item that cannot apply: {@code 409} for a model exception other than a duplicate, which may be a race that one more
-     * attempt fixes, and {@code 422} for the rest, which do not change with a retry (R-APL-32).
+     * The answer to an item that cannot apply, other than a missing object: {@code 409} for a model exception other than a duplicate, which may
+     * be a race that one more attempt fixes, and {@code 422} for the rest, which do not change with a retry (R-APL-32).
      */
     record Refusal(int status, String error) {
 

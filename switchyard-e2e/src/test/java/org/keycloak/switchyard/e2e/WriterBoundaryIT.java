@@ -560,7 +560,7 @@ class WriterBoundaryIT {
         int now = now();
         HttpResponse<String> response = apply(upsert(userId, "rejected", "Rejected", List.of()), sync(sid, userId, "rejected", now, now, Map.of()),
                 upsert(userId, "rejected", "Rejected", List.of("no-such-role")));
-        assertEquals(422, response.statusCode(), response.body());
+        assertEquals(409, response.statusCode(), response.body());
         // a deferred session write runs only when its transaction commits, so give it the time it would take
         Thread.sleep(BEYOND_GRACE.toMillis());
         LOG.info("EVIDENCE apply-rejected status={} receipts={} user={} sessions={}", response.statusCode(), receipts(),

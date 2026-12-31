@@ -15,6 +15,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.CrossingChange;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.OutboxSummary;
 
 class SwitchyardMetricsTest {
@@ -139,5 +140,20 @@ class SwitchyardMetricsTest {
         assertEquals(3, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "apply").counter().count());
         assertEquals(1, registry.get(SwitchyardMetrics.SETTLED).tag("cause", "local").counter().count());
         assertEquals(4, registry.get(SwitchyardMetrics.RELEASED).counter().count());
+    }
+
+    /** R-MET-37: the refusals for a missing object count by its kind, each kind from zero. */
+    @Test
+    void missingReferencesByKind() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        SwitchyardMetrics metrics = SwitchyardMetrics.of(registry);
+        assertEquals(MissingReference.Kind.values().length, registry.find(SwitchyardMetrics.MISSING_REFERENCES).counters().size());
+
+        metrics.missingReference(MissingReference.Kind.REALM_ROLE);
+        metrics.missingReference(MissingReference.Kind.REALM_ROLE);
+        metrics.missingReference(MissingReference.Kind.USER);
+        assertEquals(2, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "realm_role").counter().count());
+        assertEquals(1, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "user").counter().count());
+        assertEquals(0, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "client_scope").counter().count());
     }
 }

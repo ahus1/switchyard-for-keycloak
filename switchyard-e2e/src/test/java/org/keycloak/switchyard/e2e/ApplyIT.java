@@ -56,6 +56,7 @@ import org.keycloak.switchyard.common.ConsentSnapshot;
 import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.IdentityProviderLink;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -257,49 +258,68 @@ class ApplyIT {
         }
     }
 
+    /** R-APL-7: a missing object answers 409 with its kind and name, so the source retries; an email of another user stays not applicable. */
     @ParameterizedTest
     @EnumSource(ClusterName.class)
-    void missingReferencesAndForeignEmailsAreNotApplicable(ClusterName cluster) {
+    void missingReferencesAreRefusedForARetryAndForeignEmailsAreNotApplicable(ClusterName cluster) {
         KeycloakNode node = node(cluster);
         String secret = environment.secrets().switchyardSecret();
         String userId = UUID.randomUUID().toString();
         String username = "erin-" + userId;
         UserUpsert valid = full(userId, username, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null);
-        TestUser owner = createUser(node);
-        String foreignEmail = owner.username() + "@example.org";
-        Map<String, UserUpsert> rejected = new LinkedHashMap<>();
-        rejected.put("no-such-client", with(valid, Map.of("no-such-client", List.of("viewer")), null, null, null, null, null, null, null));
-        rejected.put("no-such-role", with(valid, Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("no-such-role")), null, null, null, null, null, null,
-                null));
-        rejected.put("/no-such-group", with(valid, null, List.of("/no-such-group"), null, null, null, null, null, null));
-        rejected.put("no-such-org", with(valid, null, null, List.of(new OrganizationMembership("no-such-org", "MANAGED")), null, null, null, null,
-                null));
-        rejected.put("/no-such-org-group", with(valid, null, null, List.of(new OrganizationMembership(ORGANIZATION, "UNMANAGED")),
-                List.of(new OrganizationGroupMembership(ORGANIZATION, "/no-such-org-group")), null, null, null, null));
-        rejected.put("no-such-scope", with(valid, null, null, null, null, List.of(new ConsentSnapshot(CONSENT_CLIENT, List.of("no-such-scope"))),
-                null, null, null));
-        rejected.put("no-such-idp", with(valid, null, null, null, null, null, List.of(new IdentityProviderLink("no-such-idp", "x", "x", null)), null,
-                null));
-        rejected.put("no-such-federation", with(valid, null, null, null, null, null, null, "no-such-federation", null));
-        // R-APL-28: the reason names the user IDs, not the email
-        rejected.put("the email of user " + userId + " belongs to user " + owner.id(), with(valid, null, null, null, null, null, null, null, foreignEmail));
+        int now = (int) (System.currentTimeMillis() / 1000);
+        String federationLink = UUID.randomUUID().toString();
+        String absentUser = UUID.randomUUID().toString();
+        Map<MissingReference, SwitchyardPayload> missing = new LinkedHashMap<>();
+        missing.put(new MissingReference(MissingReference.Kind.CLIENT, "no-such-client"),
+                with(valid, Map.of("no-such-client", List.of("viewer")), null, null, null, null, null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.CLIENT_ROLE, SwitchyardEnvironment.CLIENT_ID + "/no-such-role"),
+                with(valid, Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("no-such-role")), null, null, null, null, null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.REALM_ROLE, "no-such-realm-role"),
+                basic(userId, username, null, null, null, null, true, null, List.of("no-such-realm-role")));
+        missing.put(new MissingReference(MissingReference.Kind.GROUP, "/no-such-group"),
+                with(valid, null, List.of("/no-such-group"), null, null, null, null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.ORGANIZATION, "no-such-org"),
+                with(valid, null, null, List.of(new OrganizationMembership("no-such-org", "MANAGED")), null, null, null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.ORGANIZATION_GROUP, ORGANIZATION + "/no-such-org-group"),
+                with(valid, null, null, List.of(new OrganizationMembership(ORGANIZATION, "UNMANAGED")),
+                        List.of(new OrganizationGroupMembership(ORGANIZATION, "/no-such-org-group")), null, null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.CLIENT_SCOPE, "no-such-scope"),
+                with(valid, null, null, null, null, List.of(new ConsentSnapshot(CONSENT_CLIENT, List.of("no-such-scope"))), null, null, null));
+        missing.put(new MissingReference(MissingReference.Kind.IDENTITY_PROVIDER, "no-such-idp"),
+                with(valid, null, null, null, null, null, List.of(new IdentityProviderLink("no-such-idp", "x", "x", null)), null, null));
+        missing.put(new MissingReference(MissingReference.Kind.USER_FEDERATION_PROVIDER, "no-such-federation"),
+                with(valid, null, null, null, null, null, null, "no-such-federation", null));
+        // R-APL-25: a user without import of a federation that the target lacks
+        missing.put(new MissingReference(MissingReference.Kind.USER_FEDERATION_PROVIDER, federationLink),
+                new FederatedUserUpsert("f:" + federationLink + ":" + username, federationLink, null, Map.of("firstName", List.of("Erin")), List.of(),
+                        List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null));
+        // a session whose user has not arrived yet
+        missing.put(new MissingReference(MissingReference.Kind.USER, absentUser),
+                new SessionSync(UUID.randomUUID().toString(), absentUser, "absent", "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
+                        List.of()));
 
-        rejected.forEach((reference, upsert) -> {
-            HttpResponse<String> response = apply(node, secret, batch(upsert));
-            assertEquals(422, response.statusCode(), reference + ": " + response.body());
-            assertTrue(read(response.body()).get("reason").asText().contains(reference), response.body());
-            assertFalse(response.body().contains(foreignEmail), reference + ": no email in the reason");
+        missing.forEach((reference, item) -> {
+            HttpResponse<String> response = apply(node, secret, batch(item));
+            assertEquals(409, response.statusCode(), reference + ": " + response.body());
+            JsonNode body = read(response.body());
+            assertEquals("missing_reference", body.get("error").asText(), response.body());
+            assertEquals(0, body.get("item").asInt(), response.body());
+            assertEquals(reference.kind().code(), body.get("kind").asText(), response.body());
+            assertEquals(reference.name(), body.get("name").asText(), response.body());
             assertTrue(node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(),
                     reference + ": nothing left behind");
         });
 
-        // R-APL-25: a user without import of a federation that the target lacks
-        String federationLink = UUID.randomUUID().toString();
-        FederatedUserUpsert federated = new FederatedUserUpsert("f:" + federationLink + ":" + username, federationLink, null,
-                Map.of("firstName", List.of("Erin")), List.of(), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
-        HttpResponse<String> response = apply(node, secret, batch(federated));
+        // R-APL-28: the reason names the user IDs, not the email
+        TestUser owner = createUser(node);
+        String foreignEmail = owner.username() + "@example.org";
+        HttpResponse<String> response = apply(node, secret, batch(with(valid, null, null, null, null, null, null, null, foreignEmail)));
         assertEquals(422, response.statusCode(), response.body());
-        assertTrue(read(response.body()).get("reason").asText().contains(federationLink), response.body());
+        assertEquals("not_applicable", read(response.body()).get("error").asText(), response.body());
+        assertTrue(read(response.body()).get("reason").asText().contains("the email of user " + userId + " belongs to user " + owner.id()), response.body());
+        assertFalse(response.body().contains(foreignEmail), "no email in the reason");
+        assertTrue(node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
     }
 
     /** R-APL-31: the apply replaces the notes of the user session and of its client sessions, and clears the action and the redirect URI. */
@@ -598,15 +618,15 @@ class ApplyIT {
 
         HttpResponse<String> response = apply(target, secret, batch(upsert, sync));
 
-        assertEquals(422, response.statusCode());
+        assertEquals(409, response.statusCode());
         JsonNode body = read(response.body());
-        assertEquals("not_applicable", body.get("error").asText());
+        assertEquals("missing_reference", body.get("error").asText());
         assertEquals(1, body.get("item").asInt());
-        assertTrue(body.get("reason").asText().contains("no-such-client"), body.toString());
+        assertEquals("no-such-client", body.get("name").asText(), body.toString());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
 
         UserUpsert missingRole = basic(userId, username, null, null, null, null, true, null, List.of("no-such-role"));
-        assertEquals(422, apply(target, secret, batch(missingRole)).statusCode());
+        assertEquals(409, apply(target, secret, batch(missingRole)).statusCode());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
     }
 

@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-475.
-Next: T-476.
+Done: the spec and the plan are accepted; T-472 to T-476.
+Next: T-477.
 
 ## Phase A: contracts
 
@@ -50,11 +50,12 @@ Next: T-476.
   Prerequisites: T-472, T-474.
   Outcome: `Deliverer.finish` reads a `409` that is not `CROSSING_CHANGE` as `missing_reference` when it names a kind and a name, records the version header as for `200` and `422`, and returns the batch through `store.returned(seqId, refusal)`; any other `409` is retried in the lane as before; `OutcomeLedger.returned` reports every obligation of the batch as a failure to retry with the code, and the one whose item names the object carries its kind and name; a forward during a cutover answers `queued` by the same path as a forwarded `CROSSING_CHANGE`, so ingestion needed no change; the reference says such a batch is not retried by the controller; proxy verify 201 s.
 
-- [ ] **T-476 Refuse missing references in the apply.**
+- [x] **T-476 Refuse missing references in the apply.**
   `MissingReferenceException` at each site of the plan in the writers and `BatchApplier`; `ApplyResource` answers `409` with the kind and name after the rollback and counts it by kind (restated `R-APL-7`, `R-MET-37`, `D-396`).
   `ApplyIT`'s missing references expect `409` on each supported version while a foreign email stays `422`, and `WriterBoundaryIT`'s rejected later item expects `409`.
   Done when: `ExtensionMetricsTest`, `ApplyIT` and `WriterBoundaryIT` pass, and the module verify passes.
   Prerequisites: T-472.
+  Outcome: `MissingReferenceException`, a `NotApplicableException`, names the user and client of a session, the federation provider, realm role, client role (`clientId/role`), client, group, identity provider, organization, organization group (alias and group path) and client scope of a user, the provider of a federated user, the client scope of a verifiable credential and the client and user of `BatchApplier`; a partial update of a user that does not exist names the user, as the restated `R-APL-7` says, unlike the plan's list that kept it not applicable; `ApplyResource` logs it at INFO rate-limited per kind; the counter is covered by `SwitchyardMetricsTest`, as there is no `ExtensionMetricsTest`; `VerifiableCredentialsIT` expects `409` too; `WriterBoundaryIT.sessionRowWritesRecordSessionSnapshots` no longer expects the count to grow after T-473 (`051b4c2e`); spi verify 55 s, `ApplyIT` and `VerifiableCredentialsIT` 175 s, `WriterBoundaryIT` 120 s.
 
 - [ ] **T-477 Retry a missing reference at the source.**
   `Dispatcher` and `GroupDispatch` take `missing_reference` from either route as a failure with the backoff and the retry time, ranked below a returned crossing; `WARN` once per group and node from a bounded set; the retry counter; the dead letter after `outbox-max-retry-time` (`R-SPI-127`, restated `R-SPI-81`, `D-397`).
