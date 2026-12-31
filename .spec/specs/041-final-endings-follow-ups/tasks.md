@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-477.
-Next: T-478.
+Done: the spec and the plan are accepted; T-472 to T-478.
+Next: T-479.
 
 ## Phase A: contracts
 
@@ -64,10 +64,11 @@ Next: T-478.
   Prerequisites: T-475, T-476.
   Outcome: a missing reference is a certain failure ranked between a queued answer and a returned crossing, so a crossing in another realm of the batch wins; on the proxy route the outcome call settles it as a limited retry with the same backoff and expiry (`DispatchStore.RetryLimit`), while the batch's other failures keep the plain retry; the dead letter's reason is `missing_reference <kind> <name>`; the retries counter is tagged by `kind`; `OutcomeResourceTest` and `DispatchStoreTest` cover the proxy route's settling; `FreezeIT` now creates its client while asleep, as its service-account user's change waited for a client that only `BLUE` had and no longer becomes a dead letter; `FinalEndingsIT` 287 s, `FreezeIT` 87 s; root verify 1104 s with `FreezeIT` failing before its fix, then the e2e module verify 490 s.
 
-- [ ] **T-478 Check the deadline again after the single-use lock.**
+- [x] **T-478 Check the deadline again after the single-use lock.**
   `ApplyResource` checks the deadline between `lockKeys` and `ReceiptGate.admit` and answers `503 apply_too_late` (`R-APL-45`, closes `L-43`).
   Done when: `ApplyResourceTest` with a hook after the stripe lock shows the refusal without a receipt or a write, and the module verify passes.
   Prerequisites: none.
+  Outcome: `ApplyResource.admitAfterLocks` takes the stripe lock, a hook, the second check with an injected clock and then the admission; the test is in `ReceiptGateTest`, which has the schema on H2, the recording state and the receipt count that `ApplyResourceTest` lacks, and shows that the stall comes after the stripe lock, that no receipt is written and that a batch at its deadline still applies; the never-released mark of a single-use-only group with an unknown outcome (`D-387`) stays, as this feature does not lift it; the reference, the architecture guide and the release notes describe the second check; spi verify 37 s.
 
 ## Phase D: the controller's admission
 

@@ -10,10 +10,12 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 import jakarta.persistence.EntityManager;
@@ -30,9 +32,12 @@ import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.RoutingDecision;
+import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.spi.capture.Guard;
+import org.keycloak.switchyard.spi.store.KeyStripes;
 import org.keycloak.switchyard.spi.store.StateStore;
 import org.keycloak.switchyard.spi.store.StateStore.Site;
 import org.keycloak.switchyard.spi.store.SwitchyardJpaEntityProviderFactory;
@@ -136,6 +141,33 @@ class ReceiptGateTest {
 
         // the retry skips the effects of the receipted obligation
         assertEquals(Set.of(0), admit(batch(EPOCH, item("o1", concurrent))));
+    }
+
+    // R-APL-45, L-43: the deadline is checked again after the stripe of a single-use key, so a copy that stalled there writes no receipt
+    @Test
+    void aBatchThatPassesItsDeadlineWhileItLocksASingleUseKeyIsRefusedWithoutAReceipt() {
+        recording();
+        SwitchyardBatch batch = batch(EPOCH, item("o1", UUID.randomUUID()));
+        List<SwitchyardPayload> items = List.of(new SingleUsePut("k1", null, Map.of()));
+        long applyBy = 1_000;
+        AtomicLong clock = new AtomicLong(applyBy);
+        Runnable stall = () -> {
+            try (EntityManager other = factory.createEntityManager()) {
+                other.getTransaction().begin();
+                assertThrows(KeyStripes.Busy.class, () -> KeyStripes.lock(other, List.of("k1"), false), "the stall comes after the stripe lock");
+                other.getTransaction().rollback();
+            }
+            clock.set(applyBy + 1);
+        };
+
+        assertThrows(ApplyResource.TooLate.class, () -> inTransaction(em -> ApplyResource.admitAfterLocks(em, items, applyBy, clock::get, stall,
+                () -> GATE.admit(em, REALM, batch))));
+        assertEquals(0, receipts(), "no receipt, so a copy sent again applies");
+
+        clock.set(applyBy);
+        assertEquals(Set.of(), inTransaction(em -> ApplyResource.admitAfterLocks(em, items, applyBy, clock::get, () -> {
+        }, () -> GATE.admit(em, REALM, batch)).skip()), "at the deadline the batch still applies");
+        assertEquals(1, receipts());
     }
 
     @Test
