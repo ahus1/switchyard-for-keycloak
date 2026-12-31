@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-483.
-Next: T-484.
+Done: the spec and the plan are accepted; T-472 to T-484.
+Next: T-485.
 
 ## Phase A: contracts
 
@@ -105,10 +105,11 @@ Next: T-484.
   Prerequisites: none.
   Outcome: `SandboxIT` reads the JDBC URLs, `DATABASE_USERNAME` and the fixed `DATABASE_PASSWORD` from the env file and connects to `BLUE`'s database on its published port, and to `GREEN`'s after `rebuild-green` clones it into the same container; the bindings are fixed host ports, so a restart keeps them; the sandbox prints both URLs at start; `SandboxIT` now looks for thirteen free ports; `SandboxIT` 79 s.
 
-- [ ] **T-484 Prove the whole feature.**
+- [x] **T-484 Prove the whole feature.**
   Run the end-to-end tests of the mapping together after T-482, with the spill off by default.
   Done when: the root `./mvnw -B verify` and the extended profile pass with their runtimes reported.
   Prerequisites: T-482, T-483.
+  Outcome: the root verify passes in 714 s (common, extension 317, controller 1314, distribution 9, end-to-end 137 with 3 skipped), above the budget of 7:30 as before this feature (719 s); its first run failed once in `TracingIT`, whose hold span reached Jaeger before the public request's span, and the test now waits for both; the extended profile passes in 1899 s with 109 tests, `FinalEndingsIT` 275 s, `RecoveryCostIT` 193 s, `QueueFullIT` 86 s.
 
 - [ ] **T-485 Update the user documents.**
   The operations guide (`R-DOC-70`, `R-DOC-71`, restated `R-DOC-26`), the architecture guide, the reference and the examples (`R-DOC-72`, restated `R-DOC-55`), the threat model (the check route; `TM-7`'s clearing goes), and the release notes of 0.7.0, reviewed as a whole.
