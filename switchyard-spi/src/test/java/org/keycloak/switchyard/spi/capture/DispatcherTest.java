@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.keycloak.switchyard.common.Admission;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureRoute;
@@ -49,6 +51,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.MissingReference;
+import org.keycloak.switchyard.common.Release;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -106,6 +109,8 @@ class DispatcherTest {
     private volatile String peerResponseBody = "";
     private volatile String proxyResponseBody = "{\"code\":\"QUEUE_FULL\"}";
     private volatile boolean versioned = true;
+    private final List<String> checks = new CopyOnWriteArrayList<>();
+    private volatile String admissionBody = "{\"accepting\":false,\"peerReady\":true}";
 
     private record Seen(String path, String applyBy, String acceptBy, String authorization, String queueId) {
     }
@@ -119,6 +124,13 @@ class DispatcherTest {
 
     private HttpServer endpoint(List<Seen> requests, AtomicInteger status, boolean direct) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(ControllerProbe.ADMISSION_PATH, exchange -> {
+            checks.add(exchange.getRequestURI().getQuery() + " " + exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] response = admissionBody.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
         server.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
             String applyBy = exchange.getRequestHeaders().getFirst("Switchyard-Apply-By");
@@ -182,6 +194,8 @@ class DispatcherTest {
         dispatcher.capture().update(self);
         // R-SPI-126: a check found the other cluster ready
         dispatcher.peer().probed(true, self);
+        // R-SPI-128: a check found the controller's queue accepting and the other cluster ready
+        dispatcher.controller().checked(new Admission(true, true));
         return dispatcher;
     }
 
@@ -392,6 +406,84 @@ class DispatcherTest {
         assertEquals(409, answer.status());
         assertEquals("queue-2", answer.queueId());
         assertEquals(List.of("queue-1"), proxyRequests.stream().map(Seen::queueId).toList());
+    }
+
+    /** R-SPI-128: nothing goes through the controller while its queue refuses, releases only wait for the other cluster. */
+    @Test
+    void aClosedGateSendsNoBatchThroughTheControllerAndReleasesWaitOnlyForTheOtherCluster() {
+        Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
+        proxyStatus.set(204);
+        dispatcher.controller().checked(new Admission(false, true));
+
+        GroupDispatch.Answer answer = send(dispatcher);
+
+        assertFalse(answer.sent());
+        assertTrue(proxyRequests.isEmpty());
+        assertNull(dispatcher.release(CaptureRoute.PROXY, release(), 2_000), "a release goes while the queue refuses");
+        assertEquals(1, proxyRequests.size());
+
+        dispatcher.controller().checked(new Admission(true, false));
+        assertEquals("the other cluster is not ready", dispatcher.release(CaptureRoute.PROXY, release(), 2_000));
+        assertEquals(1, proxyRequests.size());
+    }
+
+    /** R-SPI-128, R-SPI-81: a full queue and a send without an answer close the gate and restart the retry time; a node report opens nothing. */
+    @Test
+    void aFullQueueOrNoAnswerClosesTheGateAndRestartsTheRetryTimeAndOnlyACheckOpensIt() throws Exception {
+        for (boolean answered : List.of(true, false)) {
+            Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofMillis(answered ? 2_000 : 100));
+            dispatcher.reached(true);
+            long readySince = dispatcher.readySince(CaptureRoute.PROXY);
+            Thread.sleep(20);
+            proxyStatus.set(503);
+            proxyResponseBody = "{\"code\":\"QUEUE_FULL\"}";
+            proxyDelayMillis = answered ? 0 : 500;
+
+            send(dispatcher);
+
+            assertFalse(dispatcher.controller().accepting(), "answered " + answered);
+            assertTrue(dispatcher.readySince(CaptureRoute.PROXY) > readySince, "the retry time restarts");
+            dispatcher.reached(true);
+            assertFalse(dispatcher.controller().accepting(), "a node report's answer does not open the gate");
+            assertFalse(dispatcher.sending(CaptureRoute.PROXY));
+            proxyRequests.clear();
+            assertFalse(send(dispatcher).sent());
+            assertTrue(proxyRequests.isEmpty());
+            waitFor(() -> !checks.isEmpty());
+            assertEquals("source=BLUE Bearer " + SECRET, checks.getFirst());
+            admissionBody = "{\"accepting\":true,\"peerReady\":true}";
+            dispatcher.controller().checkNow();
+            waitFor(() -> dispatcher.controller().accepting());
+            dispatcher.close();
+            checks.clear();
+            admissionBody = "{\"accepting\":false,\"peerReady\":true}";
+        }
+    }
+
+    /** R-SPI-128: a batch too large for the queue fails on its own and leaves the gate open. */
+    @Test
+    void aBatchTooLargeLeavesTheGateOpen() {
+        Dispatcher dispatcher = dispatcher(CaptureRoute.PROXY, Duration.ofSeconds(2));
+        proxyStatus.set(413);
+        proxyResponseBody = "{\"code\":\"BATCH_TOO_LARGE\"}";
+
+        GroupDispatch.Answer answer = send(dispatcher);
+
+        assertEquals(413, answer.status());
+        assertTrue(dispatcher.controller().accepting());
+        assertTrue(dispatcher.sending(CaptureRoute.PROXY));
+    }
+
+    private static Release release() {
+        return new Release(ClusterName.BLUE, "realm", "epoch-1", List.of("o1"));
+    }
+
+    private static void waitFor(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.currentTimeMillis() < deadline, "timed out");
+            Thread.sleep(10);
+        }
     }
 
     // R-CAP-15

@@ -209,7 +209,7 @@ final class ApplyResource implements RealmResourceProvider {
                                 + " then requeue or remove them", stored.exhausted(), config.orElseThrow().outboxMaxRetryTime());
                     }
                     return stored.groups();
-                });
+                }, () -> dispatcher.ifPresent(d -> d.controller().checkNow()));
         return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));
     }
 

@@ -50,7 +50,7 @@ final class RefusalPeriods {
         if (period == null) {
             periods.put(target, period = new Period(clock.instant()));
             period.refused = 1;
-            lines.info(reason + ", and the controller refuses batches; the sources' outboxes keep them and send them again");
+            lines.info(Character.toUpperCase(reason.charAt(0)) + reason.substring(1) + ", and the controller refuses batches; the sources' outboxes keep them and send them again");
             return;
         }
         period.refused++;
