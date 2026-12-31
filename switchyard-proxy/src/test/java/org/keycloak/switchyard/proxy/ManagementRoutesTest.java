@@ -44,7 +44,8 @@ class ManagementRoutesTest {
         public Map<String, String> getConfigOverrides() {
             // GREEN serves, so BLUE's queue may spill and is limited to 70 MiB, of which the read-back reserve takes 16 MiB; 56 MB of declared bytes then refuse the next batch
             // and stay above three quarters of the limit
-            return Map.of("switchyard.initial-mode", "GREEN", "switchyard.queue.max-size", "70M");
+            return Map.of("switchyard.initial-mode", "GREEN", "switchyard.queue.max-size", "70M",
+                    "switchyard.queue.spill-directory", "target/management-routes-spill");
         }
     }
 

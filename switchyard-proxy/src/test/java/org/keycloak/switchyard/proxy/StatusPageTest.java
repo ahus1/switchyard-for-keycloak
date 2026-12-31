@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,7 +45,7 @@ class StatusPageTest {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.clusters.blue.url", "http://localhost:18081/?a=1&b='x'");
+            return Map.of("switchyard.clusters.blue.url", "http://localhost:18081/?a=1&b='x'", "switchyard.queue.spill-directory", "target/status-page-spill");
         }
     }
 
@@ -184,6 +185,21 @@ class StatusPageTest {
             store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "page-spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true), false);
         }
         try {
+            // the writer thread writes the spilled batch to disk after the store returns
+            await("the spilled batch on the disk").pollInterval(Duration.ofMillis(2)).until(() -> store.stats(ClusterName.GREEN).diskBytes() != 0);
+            // R-STA-23: the status reports the spill per target, and a spilled batch counts as pending
+            var targets = new com.fasterxml.jackson.databind.ObjectMapper().readTree(get("/q/switchyard/status", SECRET).body()).get("targets");
+            var spill = targets.get("GREEN").get("spill");
+            assertTrue(spill.get("spilling").asBoolean(), spill.toString());
+            assertEquals(1, spill.get("spilledBatches").asLong());
+            assertEquals(100, spill.get("spilledBytes").asLong());
+            assertTrue(spill.get("diskBytes").asLong() > 0, spill.toString());
+            assertEquals(300, spill.get("memoryBytes").asLong());
+            assertFalse(spill.has("behindSpill"));
+            assertFalse(spill.has("fault"), spill.toString());
+            assertEquals(4, targets.get("GREEN").get("pending").asLong(), "a spilled batch counts as pending");
+            assertFalse(targets.get("BLUE").get("spill").get("spilling").asBoolean());
+            assertEquals(0, targets.get("BLUE").get("spill").get("spilledBatches").asLong());
             String page = get("/?view=diagnostics").body();
             assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th>"), page);
             assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));

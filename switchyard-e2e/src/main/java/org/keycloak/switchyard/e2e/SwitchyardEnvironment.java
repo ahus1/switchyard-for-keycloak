@@ -881,6 +881,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .withCopyToContainer(Transferable.of(ControllerNode.EMPTY_RULES.getBytes(StandardCharsets.UTF_8), 0666), ControllerNode.RULES_FILE);
         } else {
             container.withEnv("SWITCHYARD_QUEUE_MEMORY_SIZE", SandboxMain.QUEUE_MEMORY_SIZE);
+            // R-SBX-26: the sandbox shows a spill, which the operator turns on (R-CFG-16)
+            container.withEnv("SWITCHYARD_QUEUE_SPILL_DIRECTORY", "/tmp/spill");
             // the directory, not the file, so a reload reads a file that an editor replaced on saving; relabelled for SELinux
             container.withEnv("SWITCHYARD_RULES_FILE", SANDBOX_RULES_DIRECTORY + "/" + SandboxMain.RULES_FILE_NAME)
                     .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(new Bind(sandboxRules.toString(),

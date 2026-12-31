@@ -547,7 +547,7 @@ One lock guards both queues, as each step under it is short.
 
 ## The spill of the queue
 
-The queue of the cluster that serves no traffic can grow for hours, for example while an operator builds that cluster from a clone, so beyond `switchyard.queue.memory-size` the controller writes its batches to files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together.
+The queue of the cluster that serves no traffic can grow for hours, for example while an operator builds that cluster from a clone, so when the operator sets `switchyard.queue.spill-directory`, beyond `switchyard.queue.memory-size` the controller writes its batches to files in that directory, up to `switchyard.queue.max-size` for memory and files together.
 The serving cluster's queue never spills, and neither queue spills while draining, so at most one cluster spills, and a cutover waits until the spill is read back.
 The files are scratch space and not a store: the controller deletes them when it starts, so they need no format that survives a version and no recovery.
 

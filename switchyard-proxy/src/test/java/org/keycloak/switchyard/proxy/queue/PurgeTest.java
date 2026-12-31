@@ -43,7 +43,8 @@ class PurgeTest {
         public Map<String, String> getConfigOverrides() {
             return Map.of("switchyard.initial-mode", "BLUE",
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.readiness.interval", "20ms");
+                    "switchyard.readiness.interval", "20ms",
+                    "switchyard.queue.spill-directory", "target/purge-spill");
         }
     }
 
