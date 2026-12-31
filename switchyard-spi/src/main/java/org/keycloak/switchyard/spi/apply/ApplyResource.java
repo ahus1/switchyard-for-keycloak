@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -583,10 +585,10 @@ final class ApplyResource implements RealmResourceProvider {
             applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
             Applying.mark(applying);
             EntityManager em = applying.getProvider(JpaConnectionProvider.class).getEntityManager();
-            lockKeys(em, items);
             ClusterName local = config.orElseThrow().cluster();
-            ReceiptGate.Admitted admitted = admission.admit(em, applyingRealm.getId(), batch,
-                    positions -> CrossingRefusals.check(em, local, applyingRealm.getId(), batch, sealed, items, positions));
+            ReceiptGate.Admitted admitted = admitAfterLocks(em, items, applyBy, Time::currentTimeMillis, () -> {
+            }, () -> admission.admit(em, applyingRealm.getId(), batch,
+                    positions -> CrossingRefusals.check(em, local, applyingRealm.getId(), batch, sealed, items, positions)));
             BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
             List<Integer> applied = new ArrayList<>();
             for (int i = 0; i < items.size(); i++) {
@@ -673,6 +675,20 @@ final class ApplyResource implements RealmResourceProvider {
                 .forEach(pair -> current.crossingRefused(pair.getKey(), pair.getValue()));
     }
 
+    /**
+     * Locks the stripes of the batch's single-use keys, the last of its locks, then checks the deadline again before it admits the batch
+     * (R-APL-45, L-43): a copy that passes holds every lock it needs until it commits, so a later batch of the same key applies after it.
+     */
+    static ReceiptGate.Admitted admitAfterLocks(EntityManager em, List<SwitchyardPayload> items, Long applyBy, LongSupplier clock, Runnable afterLocks,
+            Supplier<ReceiptGate.Admitted> admit) {
+        lockKeys(em, items);
+        afterLocks.run();
+        if (applyBy != null && clock.getAsLong() > applyBy) {
+            throw new TooLate();
+        }
+        return admit.get();
+    }
+
     // D-390: without waiting, as the guard holds rows, so a local writer that holds a stripe makes the guard retry
     private static void lockKeys(EntityManager em, List<SwitchyardPayload> items) {
         List<String> keys = new ArrayList<>();
@@ -723,7 +739,7 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     /** The apply passed the time of {@link WireHeaders#APPLY_BY} after it locked the rows; it rolls the attempt back. */
-    private static final class TooLate extends RuntimeException {
+    static final class TooLate extends RuntimeException {
         TooLate() {
             super(null, null, false, false);
         }

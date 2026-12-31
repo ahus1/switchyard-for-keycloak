@@ -125,6 +125,7 @@ The extension fences each apply against that:
 1. The controller sends with each attempt the header `Switchyard-Apply-By`: the time of the send plus the request timeout, less 5 seconds for the clocks and the commit.
 2. The extension applies the batch in a transaction of its own and first locks the rows of the batch's users and sessions, as the race guard does, with a lock that doesn't wait and a retry with backoff until that time.
 3. With the rows locked, it checks the time once more; past it, or without the lock in time, it rolls back and answers `503` with `apply_too_late`, and the controller retries.
+4. It then locks the stripes of the single-use keys that the batch names, in `SWITCHYARD_KEY_STRIPE`, and checks the time again before it writes its receipts, so a batch that stalled between its locks is refused the same way. <!-- R-APL-45 -->
 
 A later batch of the same user waits for the lock until an earlier apply that started in time has committed, and an earlier apply that gets the rows only after a later one is past its time and changes nothing.
 
