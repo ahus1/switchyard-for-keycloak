@@ -190,6 +190,28 @@ public class InMemoryEventStoreTest {
     }
 
     @Test
+    void theAdmissionNamesWhenTheRefusalBeganAndWhenItLastHappened() {
+        Limits limits = Limits.inMemory(100);
+        store.store(batch(ClusterName.BLUE, "a"), 90, limits, false);
+        assertEquals(new SwitchyardEventStore.QueueAdmission(true, null, null), store.admission(ClusterName.GREEN));
+        Instant first = clock.instant();
+        store.store(batch(ClusterName.BLUE, "b"), 20, limits, false);
+        clock.advance(Duration.ofSeconds(5));
+        store.store(batch(ClusterName.BLUE, "c"), 20, limits, false);
+        assertEquals(new SwitchyardEventStore.QueueAdmission(false, first, first.plusSeconds(5)), store.admission(ClusterName.GREEN));
+
+        clock.advance(Duration.ofSeconds(5));
+        long delivered = store.claimNext(ClusterName.GREEN, 1).getFirst().seqId();
+        store.complete(delivered, DeliveryOutcome.APPLIED, null);
+        assertEquals(new SwitchyardEventStore.QueueAdmission(true, null, first.plusSeconds(5)), store.admission(ClusterName.GREEN), "accepting again, the last refusal stays");
+
+        store.store(batch(ClusterName.BLUE, "d"), 90, limits, false);
+        store.store(batch(ClusterName.BLUE, "e"), 20, limits, false);
+        store.purge(ClusterName.GREEN);
+        assertEquals(new SwitchyardEventStore.QueueAdmission(true, null, null), store.admission(ClusterName.GREEN), "a purge forgets the refusals");
+    }
+
+    @Test
     void aPurgeEndsTheRefusalAtOnce() {
         Limits limits = Limits.inMemory(100);
         store.store(batch(ClusterName.BLUE, "a"), 90, limits, false);

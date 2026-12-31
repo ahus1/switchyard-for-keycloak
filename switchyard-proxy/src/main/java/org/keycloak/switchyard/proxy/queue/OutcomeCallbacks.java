@@ -50,6 +50,7 @@ public final class OutcomeCallbacks {
     private final Vertx vertx;
     private final SwitchyardConfig config;
     private final OutcomeLedger ledger;
+    private final SwitchyardEventStore store;
     private final ReadinessMonitor readiness;
     private final ObjectMapper mapper;
     private final Map<ClusterName, Run> runs = new EnumMap<>(ClusterName.class);
@@ -57,10 +58,12 @@ public final class OutcomeCallbacks {
     private WebClient client;
     private volatile boolean closed;
 
-    public OutcomeCallbacks(Vertx vertx, SwitchyardConfig config, OutcomeLedger ledger, ReadinessMonitor readiness, ObjectMapper mapper) {
+    public OutcomeCallbacks(Vertx vertx, SwitchyardConfig config, OutcomeLedger ledger, SwitchyardEventStore store, ReadinessMonitor readiness,
+            ObjectMapper mapper) {
         this.vertx = vertx;
         this.config = config;
         this.ledger = ledger;
+        this.store = store;
         this.readiness = readiness;
         this.mapper = mapper;
         for (ClusterName source : ClusterName.values()) {
@@ -186,7 +189,7 @@ public final class OutcomeCallbacks {
                 List<ObligationOutcomes.Attempt> attempts = taken.stream()
                         .map(outcome -> new ObligationOutcomes.Attempt(outcome.attempt().attemptId(), outcome.failures(), outcome.listed()))
                         .toList();
-                byte[] body = mapper.writeValueAsBytes(new ObligationOutcomes(source, first.realm(), first.recordingEpoch(), attempts, true));
+                byte[] body = mapper.writeValueAsBytes(new ObligationOutcomes(source, first.realm(), first.recordingEpoch(), attempts, store.accepting(source.peer())));
                 String realm = URLEncoder.encode(first.realm(), StandardCharsets.UTF_8).replace("+", "%20");
                 String url = config.clusters().of(source).url().toString().replaceAll("/+$", "") + "/realms/" + realm + "/switchyard/outcomes";
                 HttpResponse<Buffer> response = client.postAbs(url)

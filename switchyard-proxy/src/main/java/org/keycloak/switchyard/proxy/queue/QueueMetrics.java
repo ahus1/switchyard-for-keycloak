@@ -66,6 +66,16 @@ public class QueueMetrics {
         (accepted ? this.accepted : rejected).get(target).increment();
     }
 
+    /** The batches the queue accepted since the controller started, for the rates of the status (R-STA-52). */
+    public long acceptedTotal(ClusterName target) {
+        return (long) accepted.get(target).count();
+    }
+
+    /** The batches the controller delivered since it started, for the rates of the status (R-STA-52). */
+    public long deliveredTotal(ClusterName target) {
+        return (long) attempts.get(target).get(DeliveryOutcome.APPLIED).count();
+    }
+
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
     public void attempt(ClusterName target, DeliveryOutcome outcome) {
         attempts.get(target).get(outcome).increment();

@@ -83,7 +83,9 @@ class CutoverTest {
                     "switchyard.initial-mode", "GREEN",
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.readiness.interval", "20ms");
+                    "switchyard.readiness.interval", "20ms",
+                    // 56 MB of declared bytes then refuse the next batch and stay above three quarters of the limit, as the read-back reserve is 16 MiB
+                    "switchyard.queue.max-size", "70M");
         }
     }
 
@@ -618,6 +620,35 @@ class CutoverTest {
             gate.complete();
         }
         await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    // R-PRX-168
+    @Test
+    void theEntryStepRefusesAtOnceWhileTheQueueRefusesBatchesAndBeforeAnOldBatchIsCounted() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        cutoverRun.entryLimit(Duration.ofMillis(150));
+        int before = refusals().size();
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            ingestion.ingest(batchFrom(ClusterName.BLUE), 56_000_000);
+            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+            assertTrue(ingestion.ingest(batchFrom(ClusterName.BLUE), 2_000_000).failed());
+            assertFalse(store.accepting(ClusterName.GREEN));
+            Thread.sleep(300);
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.QUEUE_FULL, "the queue toward GREEN refuses batches",
+                    "wait until its queue accepts batches again, then request again");
+            assertEquals(Mode.BLUE, modes.current().mode());
+            assertNull(cutoverRun.entering());
+            assertEquals(before + 1, refusals().size());
+            Refusals.assertRefusal(forced(Mode.GREEN, "1m"), 409, StatusCode.QUEUE_FULL, "refuses batches", "request again");
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+        assertTrue(store.accepting(ClusterName.GREEN));
     }
 
     @Test

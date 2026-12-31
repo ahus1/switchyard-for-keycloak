@@ -51,7 +51,7 @@ Out of scope:
 | Boundary | Callers | Authentication |
 |---|---|---|
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none, and refuses frozen and unknown writes while Switchyard records |
-| Controller's regular listener (`/q/switchyard/*`) | The extension (ingestion, node reports and releases, which the controller passes to the other cluster without storing them), operators (status, cutover, capture, purge, fencing, reload of the rules file) | Shared secret as a bearer token |
+| Controller's regular listener (`/q/switchyard/*`) | The extension (ingestion, the admission check, node reports and releases, which the controller passes to the other cluster without storing them), operators (status, cutover, capture, purge, fencing, reload of the rules file) | Shared secret as a bearer token |
 | Controller's protocol for the proxies (`/q/switchyard/proxy/*`, on the controller's regular listener) | The proxies (registration, poll, departure, hold) | Shared secret as a bearer token; bodies bounded while they arrive |
 | Status page (controller's regular listener, `/`) | Operators with a browser | None; read-only |
 | Identification page (proxy's `:9000/`) | Operators, load balancers | None; read-only, fixed text with no version, status or control, sent with `Cache-Control: no-store`, a Content-Security-Policy that forbids scripts and framing, and `nosniff` <!-- R-STA-39 --> |

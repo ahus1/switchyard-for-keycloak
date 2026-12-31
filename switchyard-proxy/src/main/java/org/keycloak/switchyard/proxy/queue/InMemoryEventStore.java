@@ -128,6 +128,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long rejected;
         /** Whether the queue refuses batches until its bytes fall below three quarters of its limit (R-DLV-36); cleared with the queue by a purge. */
         boolean refusing;
+        /** When the queue began to refuse batches, or null while it accepts them; judged at each refusal and each check (R-STA-51). */
+        Instant refusingSince;
+        /** When the queue last refused a batch for lack of room or because the spill's writer is behind, or null since the queue was created or purged. */
+        Instant lastRefusal;
         /** The limits of the last batch offered, for a check before any provider is set. */
         Limits lastLimits;
         String lastError;
@@ -272,6 +276,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     @Override
     public boolean accepting(ClusterName target) {
+        return admission(target).accepting();
+    }
+
+    @Override
+    public QueueAdmission admission(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);
             Function<ClusterName, Limits> provider = limitsInForce;
@@ -279,7 +288,23 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (queue.refusing && limits != null) {
                 clearBelowWatermark(queue, limits);
             }
-            return !queue.refusing && !writerBehind(queue);
+            boolean accepting = !queue.refusing && !writerBehind(queue);
+            if (accepting) {
+                queue.refusingSince = null;
+            } else if (queue.refusingSince == null) {
+                queue.refusingSince = clock.instant();
+            }
+            return new QueueAdmission(accepting, queue.refusingSince, queue.lastRefusal);
+        }
+    }
+
+    /** Counts a batch refused for lack of room or because the spill's writer is behind, and notes when the refusal began and when it last happened. */
+    private void refused(Queue queue) {
+        Instant now = clock.instant();
+        queue.rejected++;
+        queue.lastRefusal = now;
+        if (queue.refusingSince == null) {
+            queue.refusingSince = now;
         }
     }
 
@@ -365,13 +390,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
         if (queue.refusing || countedBytes(queue) + size + reserve > limitBytes(limits)) {
             queue.refusing = true;
-            queue.rejected++;
+            refused(queue);
             return Stored.rejected(Rejection.QUEUE_FULL);
         }
         // routing: a target that spills keeps spilling until the spill is read back, whatever the limits say now, so no batch passes another
         boolean toSpill = spill.episode != null || maySpill && queue.memoryBytes + size > limits.memorySize();
         if (toSpill && spill.handoffs.size() + (ledger == null ? 0 : ledger.spillFailuresHeld(batch.sourceCluster())) >= maxHandoffs) {
-            queue.rejected++;
+            refused(queue);
             return Stored.rejected(Rejection.WRITER_BEHIND);
         }
         if (ledger != null) {
@@ -859,6 +884,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             // R-PRX-37: only the purged queue gets a new incarnation, in the same step as its purge
             queueIds.put(target, UUID.randomUUID().toString());
             queue.refusing = false;
+            queue.refusingSince = null;
+            queue.lastRefusal = null;
             return new Purged(count, from, to);
         }
     }

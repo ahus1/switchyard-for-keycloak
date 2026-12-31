@@ -31,6 +31,7 @@ import org.keycloak.switchyard.proxy.queue.Deliverable;
 import org.keycloak.switchyard.proxy.queue.Deliverer;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
 import org.keycloak.switchyard.proxy.queue.QueueMetrics;
+import org.keycloak.switchyard.proxy.queue.Rates;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
@@ -64,6 +65,9 @@ public class Ingestion {
     /** The batches under synchronous delivery (R-DLV-8) per target: from the moment the batch is stored until its delivery attempt ends, as {@code backlog} needs only the count (D-290). */
     private final Map<ClusterName, AtomicInteger> synchronous = new EnumMap<>(ClusterName.class);
     private final RefusalPeriods refusals;
+    private final Rates rates;
+    @Inject
+    NodeReports nodeReports;
     /** The limit each target's oversized batch was last warned about, so a limit that stays warns once (R-DLV-37). */
     private final Map<ClusterName, Long> warnedTooLarge = new EnumMap<>(ClusterName.class);
     private final Predicate<ClusterName> deliverable;
@@ -126,6 +130,8 @@ public class Ingestion {
         this.metrics = metrics;
         this.spill = spill;
         this.claimLock = deliverer.claimLock();
+        // R-STA-52: the rates toward a target cover the interval of the trend of the source that sends to it
+        this.rates = new Rates(clock, target -> nodeReports == null ? NodeReports.RATE_WINDOW_MILLIS : nodeReports.window(target.peer()));
         this.refusals = new RefusalPeriods(clock, Duration.ofMillis(NodeReports.RATE_WINDOW_MILLIS), new RefusalPeriods.Lines() {
             @Override
             public void info(String line) {
@@ -144,10 +150,16 @@ public class Ingestion {
         }
     }
 
-    /** Lets the periods end that the queue has left for a whole interval, which no ingest of the target need tell. */
+    /** The rates of the queue's counters, sampled by the timer of a second (D-400, D-401). */
+    public Rates rates() {
+        return rates;
+    }
+
+    /** Lets the periods end that the queue has left for a whole interval, which no ingest of the target need tell, and samples the counters of the rates. */
     void tick() {
         for (ClusterName target : ClusterName.values()) {
             refusals.accepting(target, store.accepting(target));
+            rates.sample(target, metrics.acceptedTotal(target), metrics.deliveredTotal(target));
         }
         refusals.tick();
     }

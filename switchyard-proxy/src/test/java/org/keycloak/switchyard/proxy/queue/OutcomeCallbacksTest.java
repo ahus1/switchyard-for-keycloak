@@ -2,10 +2,12 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.itemBatch;
 import static org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.upsert;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +32,7 @@ import org.keycloak.switchyard.common.ObligationOutcomes;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.OutcomeCallbacks.Outcome;
 import org.keycloak.switchyard.proxy.queue.OutcomeLedger.Disposition;
 
@@ -50,6 +53,7 @@ class OutcomeCallbacksTest {
     private HttpServer server;
     private OutcomeLedger ledger;
     private ReadinessMonitor readiness;
+    private InMemoryEventStore store;
     private OutcomeCallbacks callbacks;
 
     @BeforeAll
@@ -73,6 +77,7 @@ class OutcomeCallbacksTest {
             request.response().setStatusCode(status.getAsInt()).end();
         })).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         ledger = new OutcomeLedger();
+        store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         readiness = new ReadinessMonitor();
         readiness.update(GREEN, true);
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
@@ -81,7 +86,7 @@ class OutcomeCallbacksTest {
         properties.put("switchyard.delivery.initial-backoff", "10ms");
         properties.put("switchyard.delivery.max-backoff", "20ms");
         properties.put("switchyard.delivery.poll-interval", "10ms");
-        callbacks = new OutcomeCallbacks(vertx, ConfigTest.map(properties), ledger, readiness, MAPPER);
+        callbacks = new OutcomeCallbacks(vertx, ConfigTest.map(properties), ledger, store, readiness, MAPPER);
     }
 
     @AfterEach
@@ -130,6 +135,22 @@ class OutcomeCallbacksTest {
         assertEquals("/realms/r%202/switchyard/outcomes", calls.get(1).path());
         assertEquals(2, callbacks.calls(GREEN, Outcome.STORED));
         assertEquals(0, ledger.negativePending(GREEN));
+    }
+
+    // R-WIRE-21
+    @Test
+    void eachCallSaysWhetherTheQueueTowardTheSourcesPeerAcceptsBatches() {
+        settle("r1", "expired");
+        callbacks.start();
+        await("reported", () -> calls.size() == 1);
+        assertTrue(calls.getFirst().body().accepting());
+
+        var limits = SwitchyardEventStore.Limits.inMemory(100);
+        store.store(InMemoryEventStoreTest.batch(GREEN, "a"), 90, limits, false);
+        store.store(InMemoryEventStoreTest.batch(GREEN, "b"), 20, limits, false);
+        settle("r2", "expired");
+        await("reported again", () -> calls.size() == 2);
+        assertFalse(calls.get(1).body().accepting(), "BLUE's queue refuses, though every outcome of the call is negative");
     }
 
     @Test
