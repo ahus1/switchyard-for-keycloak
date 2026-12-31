@@ -16,8 +16,8 @@ Push the branch only when the implementation is complete.
 ## Handover
 
 Done: the spec and the plan are accepted; T-472 to T-485.
-Done also: T-488, T-490.
-Next: T-489, from the maintainer's review, then T-486.
+Done also: T-488, T-489, T-490.
+Next: T-486, the maintainer's acceptance, then T-487.
 
 ## Phase A: contracts
 
@@ -125,10 +125,11 @@ Next: T-489, from the maintainer's review, then T-486.
   Prerequisites: T-485.
   Outcome: `ManagementRoutes.enterEntryStep` asks whether the queue accepts batches only for a request without `force`, and the refusal now names forcing as the other way; `CutoverTest` shows the refusal, then a forced switch to `GREEN` while the queue still refuses; the operations guide's queue section and Force a cutover, the reference and the release notes follow, and the spec's `R-PRX-168` gains why; proxy verify 214 s.
 
-- [ ] **T-489 Reword the highlights of 0.7.0.**
+- [x] **T-489 Reword the highlights of 0.7.0.**
   A change that names a missing object is retried; a full queue no longer leads to dead letters; the controller without a spill needs no disk space to plan, which simplifies setup and operations (maintainer's review at T-486).
   Done when: `dev/ci.sh lint docs` passes.
   Prerequisites: T-485.
+  Outcome: the highlights read "A change that names a missing object is retried", "A full controller queue no longer leads to dead letters" and "Simpler setup and operations without a spill", the last saying that free disk space no longer needs to be calculated; lint and docs pass.
 
 - [x] **T-490 Show that the spill is off.**
   The status JSON says per target whether the spill is on (`spill.enabled`), and the page's Spill section says with the spill off that it is off and that the queue stays in memory up to `switchyard.queue.memory-size`, instead of a table of zeros (restated `R-STA-23`, maintainer's review at T-486).
