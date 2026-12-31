@@ -16,7 +16,8 @@ Push the branch only when the implementation is complete.
 ## Handover
 
 Done: the spec and the plan are accepted; T-472 to T-485.
-Next: T-486, the maintainer's acceptance.
+Done also: T-488.
+Next: T-489, from the maintainer's review, then T-486.
 
 ## Phase A: contracts
 
@@ -117,11 +118,23 @@ Next: T-486, the maintainer's acceptance.
   Prerequisites: T-484.
   Outcome: the operations guide describes the queue's default (memory, refusing until three quarters, dead letters only after the source's retry time) and the spill in its own section, the counters starting from zero after a restart, and the dashboard's new panel; the architecture guide adds the controller's gate, `QUEUE_FULL` and `BATCH_TOO_LARGE`, and the retry of `409 missing_reference`; the Grafana dashboard gains "Queue accepts batches" and the queue alert names `memory-size`; the release notes of 0.7.0 have four highlights; the threat model already covered the check route and no clearing remained; `dev/ci.sh lint docs` and `CheckIds` pass.
 
+- [x] **T-488 Let a forced switch pass a full queue.**
+  A switch requested with `force` while the queue toward its target refuses batches goes ahead, as it passes the outbox entries that the controller has not accepted; only a switch without `force` is refused with `409 QUEUE_FULL` (restated `R-PRX-168`, `R-DOC-71`, maintainer's review at T-486).
+  The spec, the plan, the reference, the operations guide and the release notes follow.
+  Done when: `CutoverTest` shows the refusal without `force` and the forced switch, and the proxy verify passes.
+  Prerequisites: T-485.
+  Outcome: `ManagementRoutes.enterEntryStep` asks whether the queue accepts batches only for a request without `force`, and the refusal now names forcing as the other way; `CutoverTest` shows the refusal, then a forced switch to `GREEN` while the queue still refuses; the operations guide's queue section and Force a cutover, the reference and the release notes follow, and the spec's `R-PRX-168` gains why; proxy verify 214 s.
+
+- [ ] **T-489 Reword the highlights of 0.7.0.**
+  A change that names a missing object is retried; a full queue no longer leads to dead letters; the controller without a spill needs no disk space to plan, which simplifies setup and operations (maintainer's review at T-486).
+  Done when: `dev/ci.sh lint docs` passes.
+  Prerequisites: T-485.
+
 - [ ] **T-486 The maintainer accepts the feature.**
   Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-485.
+  Prerequisites: T-488, T-489.
 
 - [ ] **T-487 Fold into the capability files.**
   Move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
