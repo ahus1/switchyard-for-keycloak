@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-478.
-Next: T-479.
+Done: the spec and the plan are accepted; T-472 to T-479.
+Next: T-480.
 
 ## Phase A: contracts
 
@@ -72,10 +72,11 @@ Next: T-479.
 
 ## Phase D: the controller's admission
 
-- [ ] **T-479 Refuse by a watermark and judge batches too large.**
+- [x] **T-479 Refuse by a watermark and judge batches too large.**
   The refusing flag in `InMemoryEventStore.Queue`, cleared below three quarters of the limit at that moment, by a purge and by a restart; `accepting(target)`; `Rejection.TOO_LARGE` answered `413 BATCH_TOO_LARGE`; refusal periods logged at `INFO` from a timer of a second; the gauge `switchyard.queue.accepting`; the warning's severity in the rules file (`R-DLV-36`, `R-DLV-37`, restated `R-DLV-10`, `R-MET-38`, restated `R-MET-22`, `D-399`, `D-400`, `D-402`).
   Done when: `InMemoryEventStoreTest`, `IngestionTest` with a fake clock, `QueueMetricsTest` and the rules test of `R-TST-5` pass, and the proxy verify passes.
   Prerequisites: T-472.
+  Outcome: the store judges `TOO_LARGE` before room, sets `refusing` at a refusal for room and clears it below three quarters of the limit that `Ingestion` names as in force, or by a purge; `accepting` is also false while the spill's writer is behind, which sets no watermark (`SpillTest`); `RefusalPeriods` ends a period after a minute (`NodeReports.RATE_WINDOW_MILLIS`) of accepting, judged by the timer of a second; `InMemoryEventStoreReference` follows the same rules for `EventStoreEquivalenceTest`; `refusingSince` and `lastRefusal` come with the status in T-480; the alert `SwitchyardBatchRejected` stays a page, as the spec restates only `SwitchyardQueueNearLimit`; proxy verify 3 min 20 s, `MetricsIT` 74 s.
 
 - [ ] **T-480 Show the admission and the rates, and refuse a switch while refusing.**
   The check route `GET /q/switchyard/admission?source=` and the flag in each call of outcomes (`R-PRX-167`, `R-WIRE-21`, `D-398`); the status's `admission`, `refusingSince`, `lastRefusal`, `QUEUE_FULL` as a warning, and the rates from samples of the counters, on the page too (`R-STA-51`, `R-STA-52`, `D-401`); the switch refused with `409 QUEUE_FULL` before `BACKLOG_TOO_OLD` (`R-PRX-168`).

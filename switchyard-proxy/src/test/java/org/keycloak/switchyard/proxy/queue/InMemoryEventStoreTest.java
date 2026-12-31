@@ -173,6 +173,43 @@ public class InMemoryEventStoreTest {
     }
 
     @Test
+    void aFullQueueRefusesUntilItsBytesFallBelowThreeQuartersOfTheLimitInForce() {
+        Limits limits = Limits.inMemory(100);
+        store.store(batch(ClusterName.BLUE, "a"), 40, limits, false);
+        store.store(batch(ClusterName.BLUE, "b"), 40, limits, false);
+        assertTrue(store.accepting(ClusterName.GREEN));
+        assertEquals(Rejection.QUEUE_FULL, store.store(batch(ClusterName.BLUE, "c"), 40, limits, false).rejection());
+        assertFalse(store.accepting(ClusterName.GREEN));
+
+        long delivered = store.claimNext(ClusterName.GREEN, 1).getFirst().seqId();
+        store.complete(delivered, DeliveryOutcome.APPLIED, null);
+        assertEquals(Rejection.QUEUE_FULL, store.store(batch(ClusterName.BLUE, "d"), 10, Limits.inMemory(50), false).rejection(), "judged by the limit at that moment: 40 is not below 37.5");
+        assertFalse(store.accepting(ClusterName.GREEN));
+        assertTrue(store.store(batch(ClusterName.BLUE, "e"), 10, Limits.inMemory(100), false).accepted(), "40 is below 75");
+        assertTrue(store.accepting(ClusterName.GREEN));
+    }
+
+    @Test
+    void aPurgeEndsTheRefusalAtOnce() {
+        Limits limits = Limits.inMemory(100);
+        store.store(batch(ClusterName.BLUE, "a"), 90, limits, false);
+        assertEquals(Rejection.QUEUE_FULL, store.store(batch(ClusterName.BLUE, "b"), 20, limits, false).rejection());
+        assertFalse(store.accepting(ClusterName.GREEN));
+        store.purge(ClusterName.GREEN);
+        assertTrue(store.accepting(ClusterName.GREEN));
+        assertTrue(store.accepting(ClusterName.BLUE), "the other target never refused");
+    }
+
+    @Test
+    void aBatchLargerThanTheLimitIsTooLargeAndRefusesNothingElse() {
+        Limits limits = Limits.inMemory(100);
+        assertEquals(Rejection.TOO_LARGE, store.store(batch(ClusterName.BLUE, "a"), 101, limits, false).rejection());
+        assertTrue(store.accepting(ClusterName.GREEN));
+        assertEquals(0, store.stats(ClusterName.GREEN).rejected(), "not a refusal for lack of room");
+        assertTrue(store.store(batch(ClusterName.BLUE, "b"), 100, limits, false).accepted());
+    }
+
+    @Test
     void sequencerIsStrictlyIncreasing() {
         Sequencer sequencer = new InMemorySequencer();
         long previous = sequencer.next();

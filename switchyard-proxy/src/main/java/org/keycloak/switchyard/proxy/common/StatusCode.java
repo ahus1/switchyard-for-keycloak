@@ -94,6 +94,8 @@ public enum StatusCode {
     DECISION_NOT_COMMITTED(Kind.REFUSAL),
     /** The queue of the target cluster is full (503). */
     QUEUE_FULL(Kind.REFUSAL),
+    /** A batch is larger than the limit of the target's queue, so no room would ever fit it (413, R-DLV-37). */
+    BATCH_TOO_LARGE(Kind.REFUSAL),
     /** The controller has no established recording epoch, or the batch belongs to another one (409, R-ING-7). */
     EPOCH_MISMATCH(Kind.REFUSAL),
     /** The batch's {@code Switchyard-Accept-By} deadline is missing, malformed or past at admission (409, R-ING-9). */

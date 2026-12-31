@@ -439,6 +439,59 @@ class IngestionTest {
     }
 
     @Test
+    void refusesABatchLargerThanTheLimitWithoutCountingARefusal() throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s")) {
+            SwitchyardBatch batch = mapper.readValue(envelope(ClusterName.BLUE), SwitchyardBatch.class);
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> harness.ingestion.ingest(batch, 151).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS));
+            assertTrue(e.getCause() instanceof Ingestion.BatchTooLargeException);
+            assertTrue(e.getCause().getMessage().contains("151") && e.getCause().getMessage().contains("switchyard.queue.memory-size 150"), e.getCause().getMessage());
+            assertEquals(0, harness.own.stats(ClusterName.GREEN).rejected());
+            assertTrue(harness.own.accepting(ClusterName.GREEN));
+        }
+    }
+
+    @Test
+    void logsOneInfoLineAtTheStartAndOneAtTheEndOfAPeriodOfRefusals() {
+        var clock = new InMemoryEventStoreTest.TestClock();
+        List<String> lines = new java.util.ArrayList<>();
+        var periods = new RefusalPeriods(clock, java.time.Duration.ofSeconds(60), new RefusalPeriods.Lines() {
+            @Override
+            public void info(String line) {
+                lines.add("INFO " + line);
+            }
+
+            @Override
+            public void debug(String line) {
+                lines.add("DEBUG " + line);
+            }
+        });
+        periods.refused(ClusterName.GREEN, "full");
+        periods.refused(ClusterName.GREEN, "full");
+        clock.advance(java.time.Duration.ofSeconds(30));
+        periods.accepting(ClusterName.GREEN, true);
+        clock.advance(java.time.Duration.ofSeconds(59));
+        periods.tick();
+        periods.refused(ClusterName.GREEN, "full");
+        periods.accepting(ClusterName.GREEN, true);
+        clock.advance(java.time.Duration.ofSeconds(59));
+        periods.tick();
+        assertEquals(4, lines.size(), lines.toString());
+        clock.advance(java.time.Duration.ofSeconds(1));
+        periods.tick();
+        periods.tick();
+
+        assertEquals(List.of("INFO full, and the controller refuses batches; the sources' outboxes keep them and send them again",
+                "DEBUG The queue for GREEN accepts batches again", "DEBUG The queue for GREEN refuses batches again",
+                "DEBUG The queue for GREEN accepts batches again",
+                "INFO The queue for GREEN accepts batches again; it refused 3 batches over 89 seconds"), lines);
+
+        periods.refused(ClusterName.GREEN, "full");
+        assertEquals("INFO", lines.getLast().substring(0, 4), "a refusal after a quiet interval starts a new period");
+        assertEquals(6, lines.size());
+    }
+
+    @Test
     void answersQueuedOnceTheForwardTimeoutExpiresWhileDraining() throws Exception {
         try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "100ms")) {
             harness.gate = Promise.promise();

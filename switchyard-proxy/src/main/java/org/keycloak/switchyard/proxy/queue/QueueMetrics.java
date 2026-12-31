@@ -30,6 +30,7 @@ public class QueueMetrics {
     static final String QUEUE_BYTES = "switchyard.queue.bytes";
     static final String QUEUE_OLDEST_AGE = "switchyard.queue.oldest.age";
     static final String QUEUE_LIMIT = "switchyard.queue.limit";
+    static final String QUEUE_ACCEPTING = "switchyard.queue.accepting";
     static final String QUEUE_RECEIVED = "switchyard.queue.received";
     static final String DELIVERY_ATTEMPTS = "switchyard.delivery.attempts";
     static final String DELIVERY_SLOT = "switchyard.delivery.slot";
@@ -98,6 +99,8 @@ public class QueueMetrics {
                     .register(registry);
             Gauge.builder(QUEUE_LIMIT, () -> config.queue().maxSize().asLongValue()).tag("target", tag).baseUnit("bytes")
                     .description("The queue's limit, switchyard.queue.max-size").register(registry);
+            Gauge.builder(QUEUE_ACCEPTING, () -> store.accepting(target) ? 1 : 0).tag("target", tag)
+                    .description("1 while the queue accepts batches, 0 while it refuses them until its bytes fall below three quarters of its limit").register(registry);
             accepted.put(target, receivedCounter(registry, tag, "accepted"));
             rejected.put(target, receivedCounter(registry, tag, "rejected"));
             Map<DeliveryOutcome, Counter> perOutcome = new EnumMap<>(DeliveryOutcome.class);

@@ -88,6 +88,17 @@ public class QueueMetricsTest {
     }
 
     @Test
+    void theAcceptingGaugeIsOneUntilTheQueueRefusesAndZeroWhileItDoes() {
+        assertEquals(1, value("switchyard.queue.accepting", "target", "GREEN"));
+        store.store(batch("a", "a1"), 900, SwitchyardEventStore.Limits.inMemory(1000), false);
+        store.store(batch("b", "b1"), 200, SwitchyardEventStore.Limits.inMemory(1000), false);
+        assertEquals(0, value("switchyard.queue.accepting", "target", "GREEN"));
+        assertEquals(1, value("switchyard.queue.accepting", "target", "BLUE"));
+        store.purge(ClusterName.GREEN);
+        assertEquals(1, value("switchyard.queue.accepting", "target", "GREEN"));
+    }
+
+    @Test
     void receivedAndAttemptsAreCountedPerTargetAndOutcome() {
         metrics.received(ClusterName.GREEN, true);
         metrics.received(ClusterName.GREEN, true);

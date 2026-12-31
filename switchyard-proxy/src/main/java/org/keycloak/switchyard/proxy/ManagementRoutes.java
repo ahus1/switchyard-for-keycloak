@@ -365,6 +365,8 @@ public class ManagementRoutes {
         }).onFailure(e -> {
             if (e instanceof Ingestion.AdmissionRefusedException refused) {
                 refuseAdmission(ctx, source, refused);
+            } else if (e instanceof Ingestion.BatchTooLargeException) {
+                refuse(ctx, 413, StatusCode.BATCH_TOO_LARGE, e.getMessage(), "raise the limit and restart the controller; the source's outbox keeps the batch and sends it again");
             } else if (e instanceof Ingestion.QueueFullException) {
                 refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue; the source's outbox keeps the batch and sends it again");
             } else {

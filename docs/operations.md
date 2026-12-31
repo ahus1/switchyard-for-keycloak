@@ -163,6 +163,8 @@ Neither role needs access to Keycloak's management port, `9000` by default; only
 
 The controller keeps the changes on their way to each cluster in a queue: the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, and beyond that, for the cluster that serves no traffic, in encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
 The defaults fit most deployments: a full queue only delays changes, which wait in the [outbox](#the-outbox) of the cluster that recorded them until the queue has room again, so plan the outbox's space rather than the queue's, see [Size the outbox](#size-the-outbox).
+A queue that refused a batch because it was full keeps refusing until its bytes fall below three quarters of its limit.
+A batch larger than the limit is refused with `413` and `BATCH_TOO_LARGE` until you raise the limit; the outbox of the cluster that recorded it sends it again meanwhile.
 A cutover waits until the files are read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
 
 Give the spill directory a volume of its own, apart from the [state file's](#the-state-file), as the [Kubernetes notes](#kubernetes-notes) show; the container image writes to `/home/build/spill`.
@@ -1808,8 +1810,8 @@ Receipts that keep growing while both clusters are ready mean that releases do n
 | Alert | Severity | Means | What to do |
 |---|---|---|---|
 | `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for the `failed` count. |
-| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the controller rejects batches. | Bring the target cluster back; a higher limit needs a restart of the controller, which loses the queue, so size it before the upgrade. |
-| `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above; the outbox of the cluster that sent the batches sends them again. |
+| `SwitchyardQueueNearLimit` | `warning` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the controller refuses batches until the queue falls below three quarters of its limit, and the outboxes of the sources keep the changes. | Bring the target cluster back; a higher limit needs a restart of the controller, which loses the queue, so size it before the upgrade. |
+| `SwitchyardBatchRejected` | `page` | A full queue refused batches, whose changes wait in the outbox of the cluster that sent them. | Free the queue as above; the outbox of the cluster that sent the batches sends them again. |
 | `SwitchyardDeliveryFailed` | `page` | The controller gave up on a batch, so the clusters differ. | Find the batch and its outbox entries in the status and the controller's log, its reason in the target's log, fix the cause and [requeue](#failed-dispatches-and-resync) the entries. |
 | `SwitchyardSpillFault` | `page` | The controller could not read a record of a spill, so it delivers nothing to the cluster until it restarts. | Follow [An unreadable spill](#an-unreadable-spill). |
 | `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |

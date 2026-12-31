@@ -22,7 +22,7 @@ public final class WireCodes {
             CrossingChange.Refusal.ERROR, MissingReference.Refusal.ERROR);
 
     /** The controller's refusals of a batch, in the field {@code code} of its answer. */
-    public static final Set<String> INGEST = Set.of("VERSION_MISMATCH", "EPOCH_MISMATCH", "ACCEPT_BY_PASSED", "QUEUE_CHANGED", "QUEUE_FULL");
+    public static final Set<String> INGEST = Set.of("VERSION_MISMATCH", "EPOCH_MISMATCH", "ACCEPT_BY_PASSED", "QUEUE_CHANGED", "QUEUE_FULL", "BATCH_TOO_LARGE");
 
     private WireCodes() {
     }

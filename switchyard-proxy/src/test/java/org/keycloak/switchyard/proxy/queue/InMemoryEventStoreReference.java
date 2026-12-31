@@ -98,6 +98,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         long memoryBytes;
         final Spill spill = new Spill();
         long rejected;
+        boolean refusing;
         String lastError;
         Instant lastCheck;
         boolean lastReady;
@@ -189,8 +190,16 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         Queue queue = queues.get(target);
         Spill spill = queue.spill;
         boolean maySpill = limits.maySpill() && spillDirectory != null;
+        long limit = maySpill ? limits.maxSize() : limits.memorySize();
+        if (size + (maySpill ? SpillCipher.OVERHEAD : 0) > limit) {
+            return Stored.rejected(Rejection.TOO_LARGE);
+        }
+        if (queue.refusing && countedBytes(queue) * 4 < limit * 3) {
+            queue.refusing = false;
+        }
         // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
-        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
+        if (queue.refusing || countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD : 0) > limit) {
+            queue.refusing = true;
             queue.rejected++;
             return Stored.rejected(Rejection.QUEUE_FULL);
         }
@@ -469,6 +478,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (spill.episode != null) {
                 retire(spill);
             }
+            queue.refusing = false;
             return new Purged(count, from, to);
         }
     }

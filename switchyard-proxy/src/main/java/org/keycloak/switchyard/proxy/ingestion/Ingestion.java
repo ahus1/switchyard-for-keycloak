@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy.ingestion;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -63,8 +63,17 @@ public class Ingestion {
     private final Object claimLock;
     /** The batches under synchronous delivery (R-DLV-8) per target: from the moment the batch is stored until its delivery attempt ends, as {@code backlog} needs only the count (D-290). */
     private final Map<ClusterName, AtomicInteger> synchronous = new EnumMap<>(ClusterName.class);
-    private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
+    private final RefusalPeriods refusals;
+    /** The limit each target's oversized batch was last warned about, so a limit that stays warns once (R-DLV-37). */
+    private final Map<ClusterName, Long> warnedTooLarge = new EnumMap<>(ClusterName.class);
     private final Predicate<ClusterName> deliverable;
+
+    /** The batch is larger than the target's limit in force, so it would not fit into an empty queue (R-DLV-37). */
+    public static final class BatchTooLargeException extends RuntimeException {
+        BatchTooLargeException(String message) {
+            super(message, null, false, false);
+        }
+    }
 
     /** The controller refused the batch at admission, before it took a {@code seqId} or changed a queue (R-ING-7, R-ING-9, R-ING-10). */
     public static final class AdmissionRefusedException extends RuntimeException {
@@ -90,14 +99,21 @@ public class Ingestion {
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
-            QueueMetrics metrics, SpillDirectory spill, Deliverable deliverable) {
-        this(store, readiness, deliverer, worker, cutover, vertx, config, modes, tracing, metrics, spill, (Predicate<ClusterName>) deliverable);
+            QueueMetrics metrics, SpillDirectory spill, Deliverable deliverable, Clock clock) {
+        this(store, readiness, deliverer, worker, cutover, vertx, config, modes, tracing, metrics, spill, (Predicate<ClusterName>) deliverable, clock);
     }
 
     /** @param deliverable whether a batch may be delivered to a target before the answer, such as an {@code EpochGate} that also requires the target's epoch (R-ING-6) */
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
             QueueMetrics metrics, SpillDirectory spill, Predicate<ClusterName> deliverable) {
+        this(store, readiness, deliverer, worker, cutover, vertx, config, modes, tracing, metrics, spill, deliverable, Clock.systemUTC());
+    }
+
+    /** @param clock the clock of the refusal periods, which a timer of a second ends (D-400) */
+    public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
+            Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
+            QueueMetrics metrics, SpillDirectory spill, Predicate<ClusterName> deliverable, Clock clock) {
         this.deliverable = deliverable;
         this.store = store;
         this.deliverer = deliverer;
@@ -110,9 +126,30 @@ public class Ingestion {
         this.metrics = metrics;
         this.spill = spill;
         this.claimLock = deliverer.claimLock();
+        this.refusals = new RefusalPeriods(clock, Duration.ofMillis(NodeReports.RATE_WINDOW_MILLIS), new RefusalPeriods.Lines() {
+            @Override
+            public void info(String line) {
+                LOG.info(line);
+            }
+
+            @Override
+            public void debug(String line) {
+                LOG.debug(line);
+            }
+        });
+        store.limitsInForce(target -> limits(this.modes.current().mode(), target.peer()));
+        vertx.setPeriodic(1000, id -> tick());
         for (ClusterName cluster : ClusterName.values()) {
             synchronous.put(cluster, new AtomicInteger());
         }
+    }
+
+    /** Lets the periods end that the queue has left for a whole interval, which no ingest of the target need tell. */
+    void tick() {
+        for (ClusterName target : ClusterName.values()) {
+            refusals.accepting(target, store.accepting(target));
+        }
+        refusals.tick();
     }
 
     private static boolean refusedAtAdmission(SwitchyardEventStore.Rejection rejection) {
@@ -197,22 +234,30 @@ public class Ingestion {
                 return Future.failedFuture(new AdmissionRefusedException(stored.rejection(), queueId));
             }
             if (!stored.accepted()) {
+                if (stored.rejection() == SwitchyardEventStore.Rejection.TOO_LARGE) {
+                    boolean spills = limits.maySpill();
+                    long limit = spills ? limits.maxSize() : limits.memorySize();
+                    String option = "switchyard.queue." + (spills ? "max-size" : "memory-size");
+                    String tooLarge = "the batch of " + size + " bytes is larger than the limit of the queue for " + target + " (" + option + " " + limit + " bytes)";
+                    Long warned = warnedTooLarge.put(target, limit);
+                    if (warned == null || warned != limit) {
+                        LOG.warnf("%s, so the controller refuses it; the source's outbox keeps it and sends it again until the limit is raised", tooLarge);
+                    }
+                    tracing.endIngest(traced, "refused");
+                    return Future.failedFuture(new BatchTooLargeException(tooLarge));
+                }
                 String reason;
                 if (stored.rejection() == SwitchyardEventStore.Rejection.WRITER_BEHIND) {
                     reason = "the spill's disk for " + target + " is behind: too many batches wait for its writer";
                 } else {
                     reason = "the queue for " + target + " is full (switchyard.queue." + (limits.maySpill() ? "max-size" : "memory-size") + ")";
                 }
-                if (full.add(target)) {
-                    LOG.warnf("%s, and the proxy rejects batches; the sources' outboxes keep them and send them again", reason);
-                }
+                refusals.refused(target, reason);
                 metrics.received(target, false);
                 tracing.endIngest(traced, "rejected");
                 return Future.failedFuture(new QueueFullException(reason));
             }
-            if (full.remove(target)) {
-                LOG.infof("The queue for %s accepts batches again", target);
-            }
+            refusals.accepting(target, true);
             metrics.received(target, true);
             seqId = stored.seqId();
             tracing.setSeqId(traced, seqId);

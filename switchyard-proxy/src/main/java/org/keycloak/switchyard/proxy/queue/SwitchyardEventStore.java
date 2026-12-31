@@ -61,6 +61,18 @@ public interface SwitchyardEventStore {
     }
 
     /**
+     * Whether the target's queue accepts batches: it does not while it refuses for lack of room until its bytes fall below three quarters of the limit in
+     * force at this moment, nor while its spill's writer is behind (R-DLV-36); it changes nothing else.
+     */
+    default boolean accepting(ClusterName target) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no admission state");
+    }
+
+    /** Sets the limits in force per target, which {@link #accepting} judges the watermark by; the limits of the last batch offered apply until then. */
+    default void limitsInForce(java.util.function.Function<ClusterName, Limits> limits) {
+    }
+
+    /**
      * The current incarnation ID of the target's queue: fresh for each target when the store is created, before it accepts work, and replaced by each purge of
      * that target alone (R-DLV-29, R-PRX-37).
      */
@@ -110,6 +122,8 @@ public interface SwitchyardEventStore {
     enum Rejection {
         /** The target's queue is at its limit in force (R-DLV-10). */
         QUEUE_FULL,
+        /** The batch is larger than the target's limit in force, so it would not fit into an empty queue (R-DLV-37). */
+        TOO_LARGE,
         /** The target's writer has too many batches waiting for it, because the spill's disk is behind (R-PRX-86). */
         WRITER_BEHIND,
         /** The controller has no established recording epoch, or the batch's epoch is absent or another (R-ING-7). */
