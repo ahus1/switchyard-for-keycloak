@@ -105,6 +105,8 @@ public final class SandboxMain {
             out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Prometheus:        " + address.prometheusUrl());
             out.println("Grafana:           " + address.grafanaUrl() + " (dashboard 'Switchyard')");
+            out.println("BLUE database:     " + address.jdbcUrl("BLUE", SwitchyardEnvironment.DATABASE));
+            out.println("GREEN database:    " + address.jdbcUrl("GREEN", SwitchyardEnvironment.DATABASE) + " (after 'rebuild-green')");
             out.println("Queue memory size: " + QUEUE_MEMORY_SIZE + " (switchyard.queue.memory-size; a few dozen logins on a stopped GREEN spill to disk)");
             out.println("Credentials:       " + envFile.toAbsolutePath());
             out.println("Rules file:        " + rules.resolve(RULES_FILE_NAME) + " (run dev/reload-rules.sh after an edit)");
@@ -243,6 +245,10 @@ public final class SandboxMain {
         values.put("SWITCHYARD_SECRET", secrets.switchyardSecret());
         // R-SBX-11: the key that both clusters encrypt and decrypt items with
         values.put("ENCRYPTION_KEY", secrets.encryptionKey());
+        values.put("SWITCHYARD_BLUE_JDBC_URL", address.jdbcUrl("BLUE", SwitchyardEnvironment.DATABASE));
+        values.put("SWITCHYARD_GREEN_JDBC_URL", address.jdbcUrl("GREEN", SwitchyardEnvironment.DATABASE));
+        values.put("DATABASE_USERNAME", SwitchyardEnvironment.DATABASE);
+        values.put("DATABASE_PASSWORD", secrets.databasePassword());
         values.put("LDAP_URL", address.ldapUrl());
         values.put("LDAP_BIND_DN", SwitchyardEnvironment.LDAP_BIND_DN);
         values.put("LDAP_BIND_PASSWORD", secrets.ldapAdminPassword());

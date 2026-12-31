@@ -6,23 +6,24 @@ import java.net.URI;
 /**
  * The host ports of the sandbox: the proxy's public listener, which is also the {@code --hostname} of both clusters,
  * the direct listeners of {@code BLUE} and {@code GREEN} for their admin consoles (R-SBX-7), the Jaeger UI (D-82),
- * the proxy's management interface, the LDAP directory (D-121), and Prometheus and Grafana (R-SBX-24).
+ * the proxy's management interface, the LDAP directory (D-121), Prometheus and Grafana (R-SBX-24), and the databases of {@code BLUE} and
+ * {@code GREEN} (R-SBX-33).
  */
 public record SandboxAddress(String host, int publicPort, int blueAdminPort, int greenAdminPort, int jaegerPort, int managementPort, int ldapPort, int prometheusPort,
-        int grafanaPort) {
+        int grafanaPort, int blueDatabasePort, int greenDatabasePort) {
 
     public static final String DEFAULT_PUBLIC_URL = "http://localhost:8080";
 
     /** The address for a public URL such as {@code http://localhost:8080}; the admin consoles use the next two ports, the Jaeger UI the third,
      * the proxy's management interface the fourth, the LDAP directory the fifth,
-     * and after the three debug ports Prometheus the ninth and Grafana the tenth. */
+     * after the three debug ports Prometheus the ninth and Grafana the tenth, and the databases of {@code BLUE} and {@code GREEN} the eleventh and twelfth. */
     public static SandboxAddress of(String publicUrl) {
         URI uri = URI.create(publicUrl);
         if (!"http".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() < 0) {
             throw new IllegalArgumentException("Expected a public URL like " + DEFAULT_PUBLIC_URL + ", got " + publicUrl);
         }
         return new SandboxAddress(uri.getHost(), uri.getPort(), uri.getPort() + 1, uri.getPort() + 2, uri.getPort() + 3, uri.getPort() + 4, uri.getPort() + 5,
-                uri.getPort() + 9, uri.getPort() + 10);
+                uri.getPort() + 9, uri.getPort() + 10, uri.getPort() + 11, uri.getPort() + 12);
     }
 
     public String publicUrl() {
@@ -47,6 +48,14 @@ public record SandboxAddress(String host, int publicPort, int blueAdminPort, int
 
     public String ldapUrl() {
         return "ldap://" + host + ":" + ldapPort;
+    }
+
+    public int databasePort(String cluster) {
+        return "BLUE".equals(cluster) ? blueDatabasePort : greenDatabasePort;
+    }
+
+    public String jdbcUrl(String cluster, String database) {
+        return "jdbc:postgresql://" + host + ":" + databasePort(cluster) + "/" + database;
     }
 
     public String adminUrl(String cluster) {

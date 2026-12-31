@@ -93,7 +93,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     static final boolean DEBUG = Boolean.getBoolean("switchyard.debug");
     private static final String STATE_FILE = "/home/build/data/switchyard-state.json";
     private static final String SANDBOX_RULES_DIRECTORY = "/home/build/rules";
-    private static final String DATABASE = "keycloak";
+    static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
     private static final String LDAP_ALIAS = "ldap";
@@ -1138,6 +1138,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withPassword(secrets.databasePassword())
                 .withNetwork(network)
                 .withNetworkAliases(alias);
+        if (sandbox != null) {
+            // R-SBX-33: a fixed host port, which the clone of GREEN keeps as it restores into the same container
+            database.setPortBindings(List.of(sandbox.binding(sandbox.databasePort("db-blue".equals(alias) ? "BLUE" : "GREEN"), 5432)));
+        }
         start(database);
         progress.accept("Database " + alias + " ready");
         return database;

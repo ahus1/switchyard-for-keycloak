@@ -10,7 +10,7 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 - JDK 21 or later, with `JAVA_HOME` set.
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
 - `curl` for the helper scripts, and optionally `jq`, which indents the output of `dev/status.sh`.
-- Free ports 8080 to 8085, 8089 and 8090 on `localhost`, and 8086 to 8088 with `--debug`.
+- Free ports 8080 to 8085 and 8089 to 8092 on `localhost`, and 8086 to 8088 with `--debug`.
 - For the walkthrough with a user from LDAP: `ldapsearch`, from the OpenLDAP client tools, and an authenticator app on your phone.
 
 The Maven wrapper provides Maven.
@@ -35,7 +35,7 @@ dev/sandbox.sh
 
 The script builds the project and runs the sandbox in the foreground.
 While it starts, it prints a line with the seconds since the start for each component that is ready; the first start downloads the images and takes a few minutes.
-When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials, the shared secret and the encryption key (`ENCRYPTION_KEY`).
+When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials, the shared secret, the encryption key (`ENCRYPTION_KEY`), and the databases' JDBC URLs (`SWITCHYARD_BLUE_JDBC_URL`, `SWITCHYARD_GREEN_JDBC_URL`) with their credentials (`DATABASE_USERNAME`, `DATABASE_PASSWORD`).
 The file is git-ignored, readable only by you, and removed when the sandbox stops.
 
 The passwords that you type in the browser are fixed, so you don't need to look them up:
@@ -45,8 +45,9 @@ The passwords that you type in the browser are fixed, so you don't need to look 
 | Admin console of `BLUE` and `GREEN` | `admin` | `admin` |
 | User in the realm `switchyard` | `alice` | `password` |
 | User from LDAP in the realm `switchyard-ldap` | `lara` | `password` |
+| Databases of `BLUE` and `GREEN`, for example in a database tool | `keycloak` | `keycloak` |
 
-The sandbox generates everything else that only scripts and containers read: the shared secret, the client secret, the secret of the bootstrap admin client, the database and LDAP bind passwords, and the encryption key.
+The sandbox generates everything else that only scripts and containers read: the shared secret, the client secret, the secret of the bootstrap admin client, the LDAP bind password, and the encryption key.
 When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` address, the sandbox is reachable from other machines, and it generates every password.
 
 | What | Where |
@@ -59,6 +60,8 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 | LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
 | Prometheus, with the metrics and the example alerts, scraping every 5 seconds | `http://localhost:8089/` |
 | Grafana with the dashboard "Switchyard" and its exemplars linked to Jaeger; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
+| PostgreSQL database of `BLUE`, with the outbox, receipts and dead letters of the extension | `jdbc:postgresql://localhost:8091/keycloak` |
+| PostgreSQL database of `GREEN`, once started; it keeps its port when the sandbox clones `BLUE` into it | `jdbc:postgresql://localhost:8092/keycloak` |
 
 ```mermaid
 flowchart LR
@@ -103,7 +106,7 @@ To try a change to the extension on `GREEN`, build the JAR in another terminal, 
 ./mvnw -B -pl switchyard-spi -am package -DskipTests
 ```
 
-To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the controller's regular interface the fourth, and the LDAP directory the fifth; Prometheus and Grafana use the ninth and tenth, after the debug ports.
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the controller's regular interface the fourth, and the LDAP directory the fifth; Prometheus and Grafana use the ninth and tenth, after the debug ports, and the databases of `BLUE` and `GREEN` the eleventh and twelfth.
 
 ### Debug
 

@@ -89,6 +89,10 @@ class SandboxIT {
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
             assertEquals(address.managementUrl(), values.getProperty("MANAGEMENT_URL"));
             assertEquals(address.ldapUrl(), values.getProperty("LDAP_URL"));
+            assertEquals("jdbc:postgresql://localhost:" + address.blueDatabasePort() + "/keycloak", values.getProperty("SWITCHYARD_BLUE_JDBC_URL"));
+            assertEquals("jdbc:postgresql://localhost:" + address.greenDatabasePort() + "/keycloak", values.getProperty("SWITCHYARD_GREEN_JDBC_URL"));
+            assertEquals(Secrets.SANDBOX_DATABASE_PASSWORD, values.getProperty("DATABASE_PASSWORD"));
+            assertTrue(publicTables(values, "SWITCHYARD_BLUE_JDBC_URL") > 0, "BLUE's database on its published port");
             for (String key : List.of("BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "PROMETHEUS_URL", "GRAFANA_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_USERNAME", "LDAP_PASSWORD")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
@@ -112,6 +116,7 @@ class SandboxIT {
             console.write("rebuild-green\n".getBytes(StandardCharsets.UTF_8));
             console.flush();
             Await.until(STARTUP, "GREEN to start", () -> output.toString(StandardCharsets.UTF_8).contains("GREEN is running."));
+            assertTrue(publicTables(values, "SWITCHYARD_GREEN_JDBC_URL") > 0, "the clone of BLUE on GREEN's published port");
             Await.until(STARTUP, "every node to report peer reachability", () -> {
                 JsonNode status = environment.get().controller().status();
                 return nodesReachPeer(status.path("targets").path("BLUE").path("nodes"))
@@ -283,6 +288,17 @@ class SandboxIT {
     }
 
     /** Eleven free consecutive ports outside the host's ephemeral range. */
+    /** R-SBX-33: a database tool reaches the database with the URL and the credentials of the env file. */
+    private static int publicTables(Properties values, String urlKey) throws java.sql.SQLException {
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection(values.getProperty(urlKey), values.getProperty("DATABASE_USERNAME"),
+                values.getProperty("DATABASE_PASSWORD"));
+                java.sql.ResultSet result = connection.createStatement()
+                        .executeQuery("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")) {
+            result.next();
+            return result.getInt(1);
+        }
+    }
+
     private static int freePorts() throws IOException {
         Path rangeFile = Path.of("/proc/sys/net/ipv4/ip_local_port_range");
         if (Files.exists(rangeFile)) {
@@ -295,17 +311,17 @@ class SandboxIT {
     }
 
     static int freePorts(int ephemeralFirst, int ephemeralLast, IntPredicate available) {
-        for (int port = 1024; port <= 65525; port++) {
-            if (port <= ephemeralLast && port + 10 >= ephemeralFirst) {
+        for (int port = 1024; port <= 65523; port++) {
+            if (port <= ephemeralLast && port + 12 >= ephemeralFirst) {
                 port = ephemeralLast;
                 continue;
             }
             int first = port;
-            if (java.util.stream.IntStream.rangeClosed(0, 10).allMatch(offset -> available.test(first + offset))) {
+            if (java.util.stream.IntStream.rangeClosed(0, 12).allMatch(offset -> available.test(first + offset))) {
                 return port;
             }
         }
-        throw new IllegalStateException("No eleven consecutive free ports outside the ephemeral range " + ephemeralFirst + "-" + ephemeralLast);
+        throw new IllegalStateException("No thirteen consecutive free ports outside the ephemeral range " + ephemeralFirst + "-" + ephemeralLast);
     }
 
     private static boolean free(int port) {

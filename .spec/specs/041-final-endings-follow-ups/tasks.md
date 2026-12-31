@@ -15,7 +15,7 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-479.
+Done: the spec and the plan are accepted; T-472 to T-479, T-483.
 Next: T-480.
 
 ## Phase A: contracts
@@ -96,10 +96,11 @@ Next: T-480.
   Done when: `SpillDirectoryTest` and `SpillIT` pass, and the proxy verify passes.
   Prerequisites: T-481.
 
-- [ ] **T-483 Publish the sandbox's databases.**
+- [x] **T-483 Publish the sandbox's databases.**
   The eleventh and twelfth port after the public port, a fixed password on loopback, and the JDBC URLs in the env file; the end-to-end tests keep random ports and generated passwords (`R-SBX-33`).
   Done when: a sandbox run shows the ports, the env file, a restart and a clone, `docs/sandbox.md` says so, and the e2e module compiles.
   Prerequisites: none.
+  Outcome: `SandboxIT` reads the JDBC URLs, `DATABASE_USERNAME` and the fixed `DATABASE_PASSWORD` from the env file and connects to `BLUE`'s database on its published port, and to `GREEN`'s after `rebuild-green` clones it into the same container; the bindings are fixed host ports, so a restart keeps them; the sandbox prints both URLs at start; `SandboxIT` now looks for thirteen free ports; `SandboxIT` 79 s.
 
 - [ ] **T-484 Prove the whole feature.**
   Run the end-to-end tests of the mapping together after T-482, with the spill off by default.
