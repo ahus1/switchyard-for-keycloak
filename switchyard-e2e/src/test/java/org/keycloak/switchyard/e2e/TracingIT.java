@@ -133,10 +133,12 @@ class TracingIT {
 
         Jaeger jaeger = new Jaeger(environment);
         AtomicReference<Trace> found = new AtomicReference<>();
-        Await.until(TIMEOUT, "the hold's trace in Jaeger", () -> {
+        // the request's span ends after the hold's and may reach Jaeger in a later export
+        Await.until(TIMEOUT, "the hold's trace with the public request's span in Jaeger", () -> {
             for (Trace candidate : jaeger.traces("switchyard-proxy", "switchyard hold", startMicros)) {
                 Trace trace = jaeger.trace(candidate.id());
-                if (trace.first("switchyard hold") != null) {
+                JsonNode hold = trace.first("switchyard hold");
+                if (hold != null && trace.parent(hold) != null) {
                     found.set(trace);
                     return true;
                 }
