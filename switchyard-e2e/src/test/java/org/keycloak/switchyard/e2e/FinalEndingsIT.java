@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -379,6 +380,37 @@ class FinalEndingsIT {
         awaitDelivered(environment);
         assertEquals("Unanswered", firstName(green(), first.id()));
         assertNotNull(green().admin().get(userPath(second.id())), "BLUE sends again once a check succeeds");
+    }
+
+    // R-SPI-127, R-APL-7: a change naming a role that only BLUE has waits at BLUE and applies once GREEN has the role too
+    @Test
+    @Order(12)
+    void aUserChangeNamingARoleOnlyTheSourceHasAppliesOnceTheOtherClusterHasIt() {
+        useRoute("proxy");
+        TestUser user = createUser(blue());
+        awaitDelivered(environment);
+        String role = "only-blue-" + UUID.randomUUID();
+        blue().admin().post(REALM_PATH + "/roles", Map.of("name", role));
+        try {
+            blue().admin().post(userPath(user.id()) + "/role-mappings/realm", List.of(blue().admin().get(REALM_PATH + "/roles/" + role)));
+            sleep(HELD);
+            assertFalse(realmRoles(green(), user.id()).contains(role), "GREEN cannot apply the change yet");
+            assertNoDeadLetters();
+
+            green().admin().post(REALM_PATH + "/roles", Map.of("name", role));
+            awaitDelivered(environment);
+            assertTrue(realmRoles(green(), user.id()).contains(role), "the change applies once GREEN has the role");
+            assertNoDeadLetters();
+        } finally {
+            blue().admin().delete(REALM_PATH + "/roles/" + role);
+            if (green().admin().get(REALM_PATH + "/roles/" + role) != null) {
+                green().admin().delete(REALM_PATH + "/roles/" + role);
+            }
+        }
+    }
+
+    private static List<String> realmRoles(KeycloakNode node, String userId) {
+        return node.admin().get(userPath(userId) + "/role-mappings/realm").valueStream().map(role -> role.get("name").asText()).toList();
     }
 
     /**

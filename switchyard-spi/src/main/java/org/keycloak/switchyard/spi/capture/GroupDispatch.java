@@ -33,6 +33,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -62,6 +63,7 @@ public final class GroupDispatch {
     static final String PROXY_FAILED = "proxy failed";
     static final String EXHAUSTED = "ready time exhausted";
     static final String GUARD_BUSY = "the race guard's lock was not taken in time";
+    private static final int RETURNED = 4;
 
     /** Who attempts: the live dispatch after the commit, or the relay. */
     public enum Origin {
@@ -145,14 +147,20 @@ public final class GroupDispatch {
     /**
      * The destination's answer: its status and, from the proxy, the outcome and queue; {@code status} is {@code -1} without an answer, and
      * {@code sent} is {@code false} if no byte left this node, as without a destination. A direct {@code 409 CROSSING_CHANGE} carries the
-     * refused updates (R-SPI-122), and a direct confirmation the target's lists per applied item (R-APL-43).
+     * refused updates (R-SPI-122), a direct {@code 409 missing_reference} the object that the other cluster lacks (R-SPI-127), and a direct
+     * confirmation the target's lists per applied item (R-APL-43).
      */
     public record Answer(int status, DeliveryOutcome outcome, String queueId, String reason, boolean sent, List<CrossingChange> crossing,
-            List<ApplyAnswer.Listing> listed) {
+            List<ApplyAnswer.Listing> listed, MissingReference missing) {
 
         public Answer {
             crossing = crossing == null ? List.of() : List.copyOf(crossing);
             listed = listed == null ? List.of() : List.copyOf(listed);
+        }
+
+        public Answer(int status, DeliveryOutcome outcome, String queueId, String reason, boolean sent, List<CrossingChange> crossing,
+                List<ApplyAnswer.Listing> listed) {
+            this(status, outcome, queueId, reason, sent, crossing, listed, null);
         }
 
         public static Answer none(String reason) {
@@ -166,6 +174,11 @@ public final class GroupDispatch {
         /** Whether the other cluster returned the batch, as some of its updates cross its own changes (R-SPI-122). */
         boolean returned() {
             return status == 409 && !crossing.isEmpty();
+        }
+
+        /** Whether the other cluster refused the batch as it lacks an object that an item names (R-SPI-127). */
+        boolean missingReference() {
+            return status == 409 && crossing.isEmpty() && missing != null;
         }
 
         boolean acknowledged() {
@@ -332,6 +345,7 @@ public final class GroupDispatch {
         private long fence;
         private Set<String> dependencies = Set.of();
         private List<Parsed> parsed = List.of();
+        private final Map<String, String> realmNames = new HashMap<>();
 
         private Attempt(DispatchStore.Claim reserved, Origin origin, CaptureRoute route, String epoch, String incarnation, Budget budget, long start,
                 long lockDeadline) {
@@ -388,6 +402,7 @@ public final class GroupDispatch {
                         }
                     }
                     SwitchyardBatch batch = batch(snapshots, realm.getValue());
+                    realmNames.put(realm.getKey(), batch.realm());
                     answer[0] = batch.items().isEmpty() ? null
                             : sender.send(origin, route, batch, deadline, Math.max(0, sendDeadline - clock.getAsLong()), incarnation,
                                     traceparents(realm.getValue()));
@@ -511,7 +526,7 @@ public final class GroupDispatch {
                 } else if (rank(worst) == 2) {
                     // R-SPI-77: accepted is not confirmed; the outcome callback settles it
                     queued.computeIfAbsent(worst.queueId(), k -> new ArrayList<>()).add(group);
-                } else if (rank(worst) == 3) {
+                } else if (rank(worst) == RETURNED) {
                     returned.add(group);
                 } else {
                     failed.computeIfAbsent(worst, k -> new ArrayList<>()).add(group);
@@ -540,7 +555,7 @@ public final class GroupDispatch {
             }
             DispatchStore.Settled listedRetired = listedRetiring;
             for (Map.Entry<String, Answer> answer : answers.entrySet()) {
-                if (answer.getValue() == null || rank(answer.getValue()) != 3) {
+                if (answer.getValue() == null || rank(answer.getValue()) != RETURNED) {
                     continue;
                 }
                 List<String> groups = returned.stream().filter(group -> realmsOf.getOrDefault(group, Set.of()).contains(answer.getKey())).toList();
@@ -554,7 +569,7 @@ public final class GroupDispatch {
                 }
             }
             List<String> rejected = new ArrayList<>();
-            List<String> expired = new ArrayList<>();
+            Map<Answer, List<String>> expired = new LinkedHashMap<>();
             Map<Answer, List<String>> retry = new LinkedHashMap<>();
             Map<Answer, Long> due = new HashMap<>();
             List<String> unknown = new ArrayList<>();
@@ -579,7 +594,7 @@ public final class GroupDispatch {
                             continue;
                         }
                         if (now - Math.max(p.retryStart(), readySince) >= settings.maxRetryMillis()) {
-                            expired.add(group);
+                            expired.computeIfAbsent(failure, k -> new ArrayList<>()).add(group);
                         } else {
                             retry.computeIfAbsent(failure, k -> new ArrayList<>()).add(group);
                             failingSince = Math.min(failingSince, p.failedSince() == null ? now : p.failedSince());
@@ -606,8 +621,10 @@ public final class GroupDispatch {
                     DispatchStore.failed(em, attemptId, retrying.getValue(), due.get(retrying.getKey()), code(retrying.getKey()), now,
                             uncertain(retrying.getKey()));
                 }
-                if (!expired.isEmpty()) {
-                    deadLettered += DispatchStore.deadLettered(em, attemptId, expired, EXHAUSTED, now);
+                for (Map.Entry<Answer, List<String>> exhausted : expired.entrySet()) {
+                    // R-SPI-127: a missing reference keeps its reason, which tells what to create
+                    deadLettered += DispatchStore.deadLettered(em, attemptId, exhausted.getValue(),
+                            exhausted.getKey().missingReference() ? code(exhausted.getKey()) : EXHAUSTED, now);
                 }
                 DispatchStore.noRelease(em, unknown);
                 return retired.plus(listedRetired).plus(new DispatchStore.Settled(0, 0, deadLettered));
@@ -627,15 +644,20 @@ public final class GroupDispatch {
             }
             Answer failure = failed.keySet().iterator().next();
             String reason = reason(failure);
-            retry.forEach((answer, groups) -> LOG.debugf("The dispatch attempt %s for groups %s failed: %s", attemptId, groups, reason(answer)));
-            if (!expired.isEmpty()) {
-                LOG.errorf("The dispatch groups %s are dead letters after %s of failures: %s; fix the cause, then requeue or remove them", expired,
-                        Duration.ofMillis(settings.maxRetryMillis()), reason);
-            }
+            retry.forEach((answer, groups) -> {
+                LOG.debugf("The dispatch attempt %s for groups %s failed: %s", attemptId, groups, reason(answer));
+                if (answer.missingReference()) {
+                    String realm = answers.entrySet().stream().filter(e -> e.getValue() == answer).map(e -> realmNames.get(e.getKey())).findFirst().orElse(null);
+                    groups.forEach(group -> counter.missingReference(group, realm, answer.missing(), settings.source().peer()));
+                }
+            });
+            expired.forEach((answer, groups) -> LOG.errorf("The dispatch groups %s are dead letters after %s of failures: %s; fix the cause, then requeue"
+                    + " or remove them", groups, Duration.ofMillis(settings.maxRetryMillis()), reason(answer)));
             return result(retry.isEmpty() ? Kind.DEAD_LETTERED : Kind.FAILED, reason);
         }
 
-        // nothing to send or applied, accepted into the queue, returned by the other cluster, failed, rejected for good
+        // nothing to send or applied, accepted into the queue, refused for a missing reference, returned by the other cluster, failed, rejected
+        // for good; a returned crossing outranks a missing reference, so a group refused for both settles by R-SPI-122 (R-SPI-127)
         private int rank(Answer answer) {
             if (answer == null) {
                 return 0;
@@ -643,10 +665,13 @@ public final class GroupDispatch {
             if (delivered(answer)) {
                 return route == CaptureRoute.PROXY && answer.outcome() == DeliveryOutcome.QUEUED ? 2 : 1;
             }
-            if (answer.returned()) {
+            if (answer.missingReference()) {
                 return 3;
             }
-            return answer.status() == 422 ? 5 : 4;
+            if (answer.returned()) {
+                return RETURNED;
+            }
+            return answer.status() == 422 ? 6 : 5;
         }
 
         // R-APL-43: stores the lists and retires the groups under the guard's locks of the realm's entities; null if the locks were not taken
@@ -824,6 +849,9 @@ public final class GroupDispatch {
     }
 
     static String code(Answer answer) {
+        if (answer.missingReference()) {
+            return missingCode(answer.missing());
+        }
         if (!answer.sent()) {
             return NOT_SENT;
         }
@@ -831,6 +859,11 @@ public final class GroupDispatch {
             return NO_ANSWER;
         }
         return answer.outcome() == DeliveryOutcome.FAILED ? PROXY_FAILED : "rejected " + answer.status();
+    }
+
+    /** The reason that a group refused for a missing reference keeps, with the kind and name of the object (R-SPI-127). */
+    public static String missingCode(MissingReference missing) {
+        return MissingReference.Refusal.ERROR + " " + missing.kind().code() + " " + missing.name();
     }
 
     /** The wait before a retry, doubling with the time the group has been failing, from 100 ms up to a minute. */

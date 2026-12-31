@@ -155,5 +155,9 @@ class SwitchyardMetricsTest {
         assertEquals(2, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "realm_role").counter().count());
         assertEquals(1, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "user").counter().count());
         assertEquals(0, registry.get(SwitchyardMetrics.MISSING_REFERENCES).tag("kind", "client_scope").counter().count());
+
+        metrics.missingReferenceRetried(MissingReference.Kind.CLIENT);
+        assertEquals(1, registry.get(SwitchyardMetrics.OUTBOX_MISSING_REFERENCE_RETRIES).tag("kind", "client").counter().count());
+        assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_MISSING_REFERENCE_RETRIES).tag("kind", "user").counter().count());
     }
 }

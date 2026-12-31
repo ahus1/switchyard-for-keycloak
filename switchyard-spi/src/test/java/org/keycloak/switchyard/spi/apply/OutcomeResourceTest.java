@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.ObligationOutcomes;
 import org.keycloak.switchyard.common.ObligationOutcomes.Attempt;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
@@ -41,9 +42,9 @@ class OutcomeResourceTest {
                         new Failure("o3", OTHER_GROUP, true, "expired", null, null)), null)), true));
 
         assertEquals(new Answer(204, null, null), answer);
-        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of()), new Settlement(ATTEMPT.toString(),
+        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of(), Map.of()), new Settlement(ATTEMPT.toString(),
                 Map.of(GROUP.toString(), Disposition.deadLetter("no resync"), OTHER_GROUP.toString(),
-                        Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "expired")), List.of(), List.of())), stored);
+                        Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "expired")), List.of(), List.of(), Map.of())), stored);
     }
 
     // R-SPI-122, R-APL-43: a returned batch carries its refusals, a confirmed one the attempts that its items listed
@@ -56,10 +57,25 @@ class OutcomeResourceTest {
                 new Attempt(ATTEMPT, List.of(new Failure("o1", GROUP, true, "crossing change", crossing, null)), null)), true));
 
         assertEquals(new Answer(204, null, null), answer);
-        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of(listing)), new Settlement(ATTEMPT.toString(),
-                Map.of(GROUP.toString(), Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "crossing change")), List.of(crossing), List.of())),
+        assertEquals(List.of(new Settlement(confirmed.toString(), Map.of(), List.of(), List.of(listing), Map.of()), new Settlement(ATTEMPT.toString(),
+                Map.of(GROUP.toString(), Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, "crossing change")), List.of(crossing), List.of(), Map.of())),
                 stored);
         assertTrue(stored.get(1).returned());
+    }
+
+    // R-SPI-127: the group whose item names the missing object retries limited, the other groups of the batch as before
+    @Test
+    void aMissingReferenceRetriesItsGroupWithTheLimitAndNamesTheObject() throws Exception {
+        MissingReference missing = new MissingReference(MissingReference.Kind.REALM_ROLE, "admin");
+        Answer answer = handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(ATTEMPT, List.of(
+                new Failure("o1", GROUP, true, MissingReference.Refusal.ERROR, null, missing),
+                new Failure("o2", GROUP, true, MissingReference.Refusal.ERROR, null, null),
+                new Failure("o3", OTHER_GROUP, true, MissingReference.Refusal.ERROR, null, null)), null)), true));
+
+        assertEquals(new Answer(204, null, null), answer);
+        assertEquals(List.of(new Settlement(ATTEMPT.toString(), Map.of(GROUP.toString(), Disposition.limited("missing_reference realm_role admin"),
+                OTHER_GROUP.toString(), Disposition.retry(NOW + OutcomeResource.RETRY_DELAY_MILLIS, MissingReference.Refusal.ERROR)), List.of(), List.of(),
+                Map.of(GROUP.toString(), missing))), stored);
     }
 
     @Test

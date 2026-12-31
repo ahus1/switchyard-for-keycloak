@@ -48,6 +48,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -344,6 +345,21 @@ class DispatcherTest {
         peerResponseBody = "{\"items\":[{\"obligationId\":\"o2\",\"attempts\":[{\"attemptId\":\"" + attempt + "\",\"obligationIds\":[\"p2\"]}]}]}";
         GroupDispatch.Answer applied = send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2)));
         assertEquals(List.of(new ApplyAnswer.Listing("o2", List.of(new ApplyAnswer.ListedAttempt(attempt, List.of("p2"))))), applied.listed());
+    }
+
+    // R-SPI-127: a missing reference names the object, and one that names none is a certain failure all the same
+    @Test
+    void theDirectRouteReadsTheMissingReference() {
+        peerStatus.set(409);
+        peerResponseBody = "{\"error\":\"missing_reference\",\"item\":0,\"kind\":\"realm_role\",\"name\":\"admin\"}";
+        GroupDispatch.Answer missing = send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2)));
+        assertTrue(missing.missingReference());
+        assertEquals(new MissingReference(MissingReference.Kind.REALM_ROLE, "admin"), missing.missing());
+
+        peerResponseBody = "{\"error\":\"missing_reference\"}";
+        GroupDispatch.Answer unnamed = send(dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2)));
+        assertEquals(409, unnamed.status());
+        assertFalse(unnamed.missingReference());
     }
 
     @Test

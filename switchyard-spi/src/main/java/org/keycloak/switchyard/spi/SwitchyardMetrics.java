@@ -52,6 +52,7 @@ public class SwitchyardMetrics {
     static final String OUTBOX_CONFIRMED = "switchyard.outbox.confirmed";
     static final String OUTBOX_DEAD_LETTERED = "switchyard.outbox.dead.lettered";
     static final String OUTBOX_REMOVED = "switchyard.outbox.removed";
+    static final String OUTBOX_MISSING_REFERENCE_RETRIES = "switchyard.outbox.missing.reference.retries";
     static final String PARKED_GROUPS = "switchyard.parked.groups";
     static final String RECEIPTS = "switchyard.receipts";
     static final String LISTED_ATTEMPTS = "switchyard.listed.attempts";
@@ -164,6 +165,10 @@ public class SwitchyardMetrics {
     public void missingReference(MissingReference.Kind kind) {
     }
 
+    /** A group of this cluster that the other cluster refused as it lacks an object of this kind, retried later (R-MET-37, R-SPI-127). */
+    public void missingReferenceRetried(MissingReference.Kind kind) {
+    }
+
     /** Obligations of this cluster that ended before the other cluster applied them, once their transaction committed (R-MET-36). */
     public void settled(Settled cause, int count) {
     }
@@ -190,6 +195,7 @@ public class SwitchyardMetrics {
         private final MeterRegistry registry;
         private final Map<Settled, Counter> settled = new EnumMap<>(Settled.class);
         private final Map<MissingReference.Kind, Counter> missingReferences = new EnumMap<>(MissingReference.Kind.class);
+        private final Map<MissingReference.Kind, Counter> missingReferenceRetries = new EnumMap<>(MissingReference.Kind.class);
         private final Counter released;
 
         Active(MeterRegistry registry) {
@@ -253,6 +259,8 @@ public class SwitchyardMetrics {
             for (MissingReference.Kind kind : MissingReference.Kind.values()) {
                 missingReferences.put(kind, Counter.builder(MISSING_REFERENCES).tag("kind", kind.code())
                         .description("Batches of the other cluster that the apply refused, as an item names an object of this kind that this cluster lacks").register(registry));
+                missingReferenceRetries.put(kind, Counter.builder(OUTBOX_MISSING_REFERENCE_RETRIES).tag("kind", kind.code())
+                        .description("Groups of this cluster's outbox retried, as the other cluster lacks an object of this kind that they name").register(registry));
             }
         }
 
@@ -355,6 +363,11 @@ public class SwitchyardMetrics {
         @Override
         public void missingReference(MissingReference.Kind kind) {
             missingReferences.get(kind).increment();
+        }
+
+        @Override
+        public void missingReferenceRetried(MissingReference.Kind kind) {
+            missingReferenceRetries.get(kind).increment();
         }
 
         @Override

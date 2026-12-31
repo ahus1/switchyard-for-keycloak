@@ -50,6 +50,7 @@ import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CloneBarrierAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
@@ -166,6 +167,9 @@ final class ApplyResource implements RealmResourceProvider {
         ClusterName local = config.orElseThrow().cluster();
         OutcomeResource.Answer answer = OutcomeResource.handle(local, realm.getName(), body, Time.currentTimeMillis(),
                 (epoch, settlements, now) -> {
+                    // R-SPI-127, R-SPI-81: a missing reference retries with the backoff and the ready time of the direct route
+                    DispatchStore.RetryLimit limit = new DispatchStore.RetryLimit(dispatcher.map(d -> d.readySince(CaptureRoute.PROXY)).orElse(now),
+                            config.orElseThrow().outboxMaxRetryTime().toMillis(), GroupDispatch::backoff);
                     DispatchStore.Settled result = DispatchStore.Settled.NONE;
                     List<OutcomeResource.Settlement> plain = settlements.stream().filter(s -> !s.returned() && s.listed().isEmpty()).toList();
                     if (!plain.isEmpty()) {
@@ -173,7 +177,8 @@ final class ApplyResource implements RealmResourceProvider {
                             EntityManager em = job.getProvider(JpaConnectionProvider.class).getEntityManager();
                             DispatchStore.Settled settled = DispatchStore.Settled.NONE;
                             for (OutcomeResource.Settlement settlement : plain) {
-                                settled = settled.plus(DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now));
+                                settled = settled.plus(DispatchStore.settle(em, local, epoch, realm.getId(), settlement.attemptId(), settlement.failures(), now,
+                                        limit));
                             }
                             return settled;
                         });
@@ -182,14 +187,25 @@ final class ApplyResource implements RealmResourceProvider {
                         if (!settlement.returned() && settlement.listed().isEmpty()) {
                             continue;
                         }
-                        result = result.plus(guardedOutcome(local, realm, epoch, settlement, now));
+                        result = result.plus(guardedOutcome(local, realm, epoch, settlement, now, limit));
                     }
                     DispatchStore.Settled stored = result;
                     // R-STA-45, R-MET-27: counted once its transaction committed
                     dispatcher.ifPresent(d -> {
                         d.obligations().confirmed(epoch, stored.confirmed());
                         d.obligations().deadLettered(stored.deadLettered());
+                        for (OutcomeResource.Settlement settlement : plain) {
+                            settlement.missing().forEach((group, missing) -> {
+                                if (!stored.exhausted().contains(group)) {
+                                    d.obligations().missingReference(group, realm.getName(), missing, local.peer());
+                                }
+                            });
+                        }
                     });
+                    if (!stored.exhausted().isEmpty()) {
+                        LOG.errorf("The dispatch groups %s are dead letters after %s of failures: the other cluster lacks an object they name; fix the cause,"
+                                + " then requeue or remove them", stored.exhausted(), config.orElseThrow().outboxMaxRetryTime());
+                    }
                     return stored.groups();
                 });
         return versioned(answer.error() == null ? Response.status(answer.status()).build() : error(answer.status(), answer.error(), null, answer.reason()));
@@ -199,7 +215,8 @@ final class ApplyResource implements RealmResourceProvider {
      * Settles a returned batch (R-SPI-122) or stores the lists of a confirmed one with its retirement (R-APL-43) under the guard's locks of the
      * attempt's users and sessions, as the direct route does; throws if the locks were not taken in time, so the controller reports it again.
      */
-    private DispatchStore.Settled guardedOutcome(ClusterName local, RealmModel realm, String epoch, OutcomeResource.Settlement settlement, long now) {
+    private DispatchStore.Settled guardedOutcome(ClusterName local, RealmModel realm, String epoch, OutcomeResource.Settlement settlement, long now,
+            DispatchStore.RetryLimit limit) {
         Set<String> users = new TreeSet<>();
         Set<String> sessions = new TreeSet<>();
         KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(), job -> {
@@ -221,7 +238,7 @@ final class ApplyResource implements RealmResourceProvider {
                                 GroupDispatch::backoff);
                     } else {
                         DispatchStore.storeListings(em, local, epoch, lockedRealm.getId(), settlement.listed());
-                        settled[0] = DispatchStore.settle(em, local, epoch, lockedRealm.getId(), settlement.attemptId(), settlement.failures(), now);
+                        settled[0] = DispatchStore.settle(em, local, epoch, lockedRealm.getId(), settlement.attemptId(), settlement.failures(), now, limit);
                     }
                 });
         if (!locked) {

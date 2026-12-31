@@ -12,7 +12,9 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.ObligationOutcomes;
+import org.keycloak.switchyard.spi.capture.GroupDispatch;
 import org.keycloak.switchyard.spi.store.DispatchStore.Disposition;
 
 /**
@@ -30,13 +32,16 @@ final class OutcomeResource {
 
     /**
      * One attempt to settle: the failed groups of its batch, keyed by group, and nothing for a confirmed batch; the refusals of a batch that the
-     * other cluster returned (R-SPI-122), and the attempts that the confirmation of its items listed (R-APL-43).
+     * other cluster returned (R-SPI-122), the attempts that the confirmation of its items listed (R-APL-43), and the object that the other
+     * cluster lacks, keyed by the group whose item names it (R-SPI-127).
      */
-    record Settlement(String attemptId, Map<String, Disposition> failures, List<CrossingChange> crossing, List<ApplyAnswer.Listing> listed) {
+    record Settlement(String attemptId, Map<String, Disposition> failures, List<CrossingChange> crossing, List<ApplyAnswer.Listing> listed,
+            Map<String, MissingReference> missing) {
 
         Settlement {
             crossing = List.copyOf(crossing);
             listed = List.copyOf(listed);
+            missing = Map.copyOf(missing);
         }
 
         boolean returned() {
@@ -76,19 +81,27 @@ final class OutcomeResource {
             }
             Map<String, Disposition> failures = new HashMap<>();
             List<CrossingChange> crossing = new ArrayList<>();
+            Map<String, MissingReference> missing = new HashMap<>();
             for (ObligationOutcomes.Failure failure : attempt.failures()) {
                 if (failure == null || failure.groupId() == null || isBlank(failure.reason())) {
                     return Answer.invalid("every failure must name its groupId and reason");
                 }
-                Disposition disposition = failure.retry() ? Disposition.retry(now + RETRY_DELAY_MILLIS, failure.reason())
-                        : Disposition.deadLetter(failure.reason());
-                // the worst failure of a group settles it: a dead letter over a retry, the latest retry over an earlier one
+                boolean named = failure.missing() != null && failure.missing().kind() != null && failure.missing().name() != null;
+                // R-SPI-127: the group whose item names the missing object retries with the backoff and the ready time of the direct route
+                Disposition disposition = !failure.retry() ? Disposition.deadLetter(failure.reason())
+                        : named ? Disposition.limited(GroupDispatch.missingCode(failure.missing()))
+                        : Disposition.retry(now + RETRY_DELAY_MILLIS, failure.reason());
+                if (named) {
+                    missing.put(failure.groupId().toString(), failure.missing());
+                }
+                // the worst failure of a group settles it: a dead letter over a retry, a missing reference over another retry, the latest retry over
+                // an earlier one
                 failures.merge(failure.groupId().toString(), disposition, OutcomeResource::worse);
                 if (failure.crossing() != null) {
                     crossing.add(failure.crossing());
                 }
             }
-            settlements.add(new Settlement(attempt.attemptId().toString(), Map.copyOf(failures), crossing, attempt.listed()));
+            settlements.add(new Settlement(attempt.attemptId().toString(), Map.copyOf(failures), crossing, attempt.listed(), missing));
         }
         try {
             store.settle(outcomes.recordingEpoch(), settlements, now);
@@ -100,9 +113,10 @@ final class OutcomeResource {
         return new Answer(204, null, null);
     }
 
+    // a dead letter over a limited retry over a plain one, in the order of the kinds
     private static Disposition worse(Disposition a, Disposition b) {
         if (a.kind() != b.kind()) {
-            return a.kind() == Disposition.Kind.DEAD_LETTER ? a : b;
+            return a.kind().compareTo(b.kind()) > 0 ? a : b;
         }
         return b.dueAt() > a.dueAt() ? b : a;
     }

@@ -99,6 +99,11 @@ public final class DispatchStore {
         public enum Kind {
             /** Failed for now: the group is pending again at {@code dueAt}. */
             RETRY,
+            /**
+             * Refused as the other cluster lacks an object it names: pending again after the backoff of the time it has been failing, and a dead
+             * letter once its ready time runs out (R-SPI-127, R-SPI-81).
+             */
+            LIMITED,
             /** Failed permanently: the group is kept for the administrator with the reason (R-SPI-113). */
             DEAD_LETTER
         }
@@ -107,9 +112,20 @@ public final class DispatchStore {
             return new Disposition(Kind.RETRY, dueAt, reason);
         }
 
+        public static Disposition limited(String reason) {
+            return new Disposition(Kind.LIMITED, 0, reason);
+        }
+
         public static Disposition deadLetter(String reason) {
             return new Disposition(Kind.DEAD_LETTER, 0, reason);
         }
+    }
+
+    /**
+     * The ready time of a limited retry (R-SPI-81): since when the route's destination has been ready, the time after which the group becomes a
+     * dead letter, and the delay before a further send, from how long the group has been failing.
+     */
+    public record RetryLimit(long readySince, long maxRetryMillis, LongUnaryOperator backoff) {
     }
 
     /** An obligation as the administrator sees it, with its group but without its sealed item (R-APL-33). */
@@ -569,13 +585,26 @@ public final class DispatchStore {
         return obligations;
     }
 
-    /** How many groups a confirmation changed, and how many obligations it retired as applied or made dead letters (R-STA-45, R-MET-27). */
-    public record Settled(int groups, int confirmed, int deadLettered) {
+    /**
+     * How many groups a confirmation changed, and how many obligations it retired as applied or made dead letters (R-STA-45, R-MET-27), with the
+     * groups whose ready time ran out (R-SPI-81).
+     */
+    public record Settled(int groups, int confirmed, int deadLettered, List<String> exhausted) {
 
         public static final Settled NONE = new Settled(0, 0, 0);
 
+        public Settled {
+            exhausted = List.copyOf(exhausted);
+        }
+
+        public Settled(int groups, int confirmed, int deadLettered) {
+            this(groups, confirmed, deadLettered, List.of());
+        }
+
         public Settled plus(Settled other) {
-            return new Settled(groups + other.groups, confirmed + other.confirmed, deadLettered + other.deadLettered);
+            List<String> both = new ArrayList<>(exhausted);
+            both.addAll(other.exhausted);
+            return new Settled(groups + other.groups, confirmed + other.confirmed, deadLettered + other.deadLettered, both);
         }
     }
 
@@ -678,14 +707,16 @@ public final class DispatchStore {
      * attempt leaves out what a logout or deletion in the same batch removed. A group that a requeue or a newer attempt holds is left alone, so a
      * stale or repeated outcome changes nothing; so is a dead letter, which waits for the administrator, also when the attempt dead-lettered it
      * without sending it. An outcome that arrives before the sender recorded the queue's acceptance settles the group all the same, and the
-     * sender's later update then finds nothing.
+     * sender's later update then finds nothing. A limited retry is due again after the backoff of {@code limit}, or becomes a dead letter with its
+     * reason once its ready time ran out, which the result lists.
      */
     public static Settled settle(EntityManager em, ClusterName source, String epoch, String realmId, String attemptId, Map<String, Disposition> failures,
-            long now) {
+            long now, RetryLimit limit) {
         List<String> groups = attemptGroups(em, source, epoch, realmId, attemptId);
         int settled = 0;
         int confirmed = 0;
         int deadLettered = 0;
+        List<String> exhausted = new ArrayList<>();
         for (String groupId : groups) {
             SwitchyardDispatchEntity row = em.find(SwitchyardDispatchEntity.class, groupId, LockModeType.PESSIMISTIC_WRITE);
             if (row == null || !attemptId.equals(row.getAttemptId()) || row.getState() == DispatchState.DEAD_LETTER) {
@@ -696,6 +727,21 @@ public final class DispatchStore {
                 confirmed += delete(em, row, now);
             } else if (!settleMarked(em, row, now)) {
                 // R-SPI-123: the failure settled everything the group still held
+            } else if (failure.kind() == Disposition.Kind.LIMITED) {
+                Progress progress = progress(em, List.of(groupId)).get(groupId);
+                long start = progress == null ? now : progress.retryStart();
+                failing(row, now);
+                row.setReason(code(failure.reason()));
+                if (now - Math.max(start, limit.readySince()) >= limit.maxRetryMillis()) {
+                    row.setState(DispatchState.DEAD_LETTER);
+                    row.setDueAt(null);
+                    deadLettered += (int) size(em, groupId);
+                    exhausted.add(groupId);
+                } else {
+                    row.setState(DispatchState.PENDING);
+                    row.setDueAt(now + limit.backoff().applyAsLong(now - row.getFailedSince()));
+                    row.setRetryFence(null);
+                }
             } else if (failure.kind() == Disposition.Kind.DEAD_LETTER) {
                 row.setState(DispatchState.DEAD_LETTER);
                 row.setDueAt(null);
@@ -713,7 +759,7 @@ public final class DispatchStore {
             settled++;
         }
         em.flush();
-        return new Settled(settled, confirmed, deadLettered);
+        return new Settled(settled, confirmed, deadLettered, exhausted);
     }
 
     /**
