@@ -212,21 +212,41 @@ class ReleaseTest {
     }
 
     @Test
+    void theLoopClaimsAndSendsNothingWhileTheOtherClusterIsNotReady() {
+        released("realm", NOW);
+        List<Release> sent = new ArrayList<>();
+
+        assertEquals(0, releases(new AtomicLong(NOW), release -> {
+            sent.add(release);
+            return null;
+        }, false).run());
+        assertEquals(List.of(), sent);
+        assertEquals(1, releases(new AtomicLong(NOW), release -> {
+            sent.add(release);
+            return null;
+        }).run());
+    }
+
+    @Test
     void theLoopSendsNothingWhileTheNodeDoesNotRecord() {
         released("realm", NOW);
         List<Release> sent = new ArrayList<>();
         Releases releases = new Releases(SOURCE, () -> new CaptureRecord(CaptureState.SLEEPING, 0L, CaptureRoute.DIRECT, 1L, ClusterName.GREEN, null, null), store(), (route, release) -> {
             sent.add(release);
             return null;
-        }, () -> NOW, HOLD);
+        }, () -> NOW, HOLD, route -> true);
 
         assertEquals(0, releases.run());
         assertEquals(List.of(), sent);
     }
 
     private Releases releases(AtomicLong clock, Function<Release, String> sender) {
+        return releases(clock, sender, true);
+    }
+
+    private Releases releases(AtomicLong clock, Function<Release, String> sender, boolean ready) {
         return new Releases(SOURCE, () -> new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT, 1L, ClusterName.GREEN, EPOCH, null), store(),
-                (route, release) -> sender.apply(release), clock::get, HOLD);
+                (route, release) -> sender.apply(release), clock::get, HOLD, route -> ready);
     }
 
     private Releases.Store store() {

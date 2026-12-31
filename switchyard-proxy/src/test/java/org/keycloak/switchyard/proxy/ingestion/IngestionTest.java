@@ -481,7 +481,7 @@ class IngestionTest {
         periods.tick();
         periods.tick();
 
-        assertEquals(List.of("INFO full, and the controller refuses batches; the sources' outboxes keep them and send them again",
+        assertEquals(List.of("INFO Full, and the controller refuses batches; the sources' outboxes keep them and send them again",
                 "DEBUG The queue for GREEN accepts batches again", "DEBUG The queue for GREEN refuses batches again",
                 "DEBUG The queue for GREEN accepts batches again",
                 "INFO The queue for GREEN accepts batches again; it refused 3 batches over 89 seconds"), lines);

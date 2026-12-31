@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
@@ -21,6 +23,7 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -41,6 +44,7 @@ public final class Replication implements AutoCloseable {
     static final int RECOVERY_PAGE = 100;
     private static final String BOUND = Replication.class.getName() + ".bound";
 
+    private final Dispatcher dispatcher;
     private final WriterCapture writer;
     private final GroupDispatch dispatch;
     private final QueueRecovery queue;
@@ -49,6 +53,7 @@ public final class Replication implements AutoCloseable {
     private volatile Tracer tracer;
 
     private Replication(KeycloakSessionFactory factory, Dispatcher dispatcher, WriterCapture writer, Runnable reportNow) {
+        this.dispatcher = dispatcher;
         this.writer = writer;
         SwitchyardConfig config = dispatcher.config();
         ClusterName source = config.cluster();
@@ -85,7 +90,7 @@ public final class Replication implements AutoCloseable {
                 }, capture::initiating, dispatcher.obligations());
         long sendTimeout = config.outboxSendTimeout().toMillis();
         Releases releases = new Releases(source, capture::view, releaseStore(factory, source, dispatcher), (route, release) -> dispatcher.release(route, release,
-                sendTimeout), Time::currentTimeMillis, sendTimeout);
+                sendTimeout), Time::currentTimeMillis, sendTimeout, dispatcher::releasing);
         long interval = Math.max(1, config.captureRefreshInterval().toMillis());
         this.releasing = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "switchyard-releases");
@@ -141,21 +146,38 @@ public final class Replication implements AutoCloseable {
     public static Replication start(KeycloakSessionFactory factory, Dispatcher dispatcher, WriterCapture writer, Runnable reportNow) {
         Replication replication = new Replication(factory, dispatcher, writer, reportNow);
         ClusterName source = dispatcher.config().cluster();
-        replication.delivery = DirectDelivery.start(DirectDelivery.Settings.defaults(), (start, limit) -> {
-            String epoch = epoch(dispatcher.capture().view());
-            if (epoch == null) {
-                return List.of();
-            }
-            return KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> {
-                EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
-                return DispatchStore.candidates(em, source, epoch, start, Time.currentTimeMillis(), limit);
-            });
-        }, group -> replication.dispatch.attempt(group, GroupDispatch.Origin.RELAY), "switchyard-delivery");
+        replication.delivery = DirectDelivery.start(DirectDelivery.Settings.defaults(), candidates(dispatcher.capture()::view, dispatcher::sending,
+                (epoch, start, limit) -> KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> {
+                    EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
+                    return DispatchStore.candidates(em, source, epoch, start, Time.currentTimeMillis(), limit);
+                })), group -> replication.dispatch.attempt(group, GroupDispatch.Origin.RELAY), "switchyard-delivery");
         writer.onCommitted(replication::wake);
         // R-SPI-126: what waited for the other cluster goes once a check finds it ready
         dispatcher.peer().onReady(replication::wake);
+        dispatcher.controller().onReady(replication::wake);
         writer.onProxyRecording(replication::bind);
         return replication;
+    }
+
+    /** Reads the due groups of an epoch from {@code start}, at most {@code limit}. */
+    @FunctionalInterface
+    interface EpochCandidates {
+        List<DispatchStore.Candidate> page(String epoch, int start, int limit);
+    }
+
+    /**
+     * The delivery's candidates: none while the node does not record, and none read while the controller's queue refuses on the proxy route, which
+     * asks for a check instead; a check that finds room wakes the delivery (R-SPI-128).
+     */
+    static DirectDelivery.Candidates candidates(Supplier<CaptureRecord> view, Predicate<CaptureRoute> sending, EpochCandidates read) {
+        return (start, limit) -> {
+            CaptureRecord record = view.get();
+            String epoch = epoch(record);
+            if (epoch == null || record.route() == CaptureRoute.PROXY && !sending.test(CaptureRoute.PROXY)) {
+                return List.of();
+            }
+            return read.page(epoch, start, limit);
+        };
     }
 
     /** The recovery of groups that a controller queue accepted, which the node report polls and answers. */
@@ -168,7 +190,13 @@ public final class Replication implements AutoCloseable {
      * commit; whatever an attempt leaves is the delivery's once its grace period has passed (C-3).
      */
     public void live(KeycloakSession session) {
-        for (String group : WriterCapture.takeCommitted(session)) {
+        List<String> committed = WriterCapture.takeCommitted(session);
+        CaptureRecord view = dispatcher.capture().view();
+        if (!committed.isEmpty() && view != null && view.route() == CaptureRoute.PROXY && !dispatcher.sending(CaptureRoute.PROXY)) {
+            // R-SPI-128: the groups wait in the outbox, and the delivery sends them once a check finds room
+            return;
+        }
+        for (String group : committed) {
             // R-TRC-1: a child of the span of the request that committed the change
             Span span = Tracing.startDispatch(session);
             try (Scope ignored = span.makeCurrent()) {

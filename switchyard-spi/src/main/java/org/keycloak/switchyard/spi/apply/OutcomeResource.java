@@ -58,7 +58,11 @@ final class OutcomeResource {
     private OutcomeResource() {
     }
 
-    static Answer handle(ClusterName local, String realm, byte[] body, long now, Store store) {
+    /**
+     * Settles the outcomes of {@code body}; {@code accepting} runs when the call says that the controller's queue accepts batches again, so the
+     * node checks the controller at once (R-SPI-128, R-WIRE-21).
+     */
+    static Answer handle(ClusterName local, String realm, byte[] body, long now, Store store, Runnable accepting) {
         ObligationOutcomes outcomes;
         try {
             outcomes = MAPPER.readValue(body, ObligationOutcomes.class);
@@ -73,6 +77,9 @@ final class OutcomeResource {
         }
         if (!realm.equals(outcomes.realm())) {
             return Answer.invalid("the outcomes are for realm " + outcomes.realm());
+        }
+        if (outcomes.accepting()) {
+            accepting.run();
         }
         List<Settlement> settlements = new ArrayList<>(outcomes.attempts().size());
         for (ObligationOutcomes.Attempt attempt : outcomes.attempts()) {

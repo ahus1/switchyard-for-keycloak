@@ -46,6 +46,7 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
 public final class Dispatcher {
 
     private static final String NO_ANSWER = "no answer within ";
+    private static final String QUEUE_FULL = "QUEUE_FULL";
 
     private static final Logger LOG = Logger.getLogger(Dispatcher.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -69,6 +70,7 @@ public final class Dispatcher {
     // R-SPI-81: since when the controller has answered without a break, or -1 while it does not
     private volatile long proxyReadySince = -1;
     private final PeerReadiness peer;
+    private final ControllerReadiness controller;
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -81,11 +83,41 @@ public final class Dispatcher {
         this.cipher = new ItemCipher(config.encryptionKey());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
         this.peer = new PeerReadiness(config, capture::view);
+        this.controller = new ControllerReadiness(config);
     }
 
     /** Whether this node may send to the other cluster on the direct route (R-SPI-126). */
     public PeerReadiness peer() {
         return peer;
+    }
+
+    /** Whether this node may send to the controller on the proxy route (R-SPI-128). */
+    public ControllerReadiness controller() {
+        return controller;
+    }
+
+    /** Whether a batch may go by the route now; asks for a check of a closed gate on the proxy route (R-SPI-126, R-SPI-128). */
+    public boolean sending(CaptureRoute route) {
+        if (route == CaptureRoute.DIRECT) {
+            return peer.ready();
+        }
+        if (controller.accepting()) {
+            return true;
+        }
+        controller.demand();
+        return false;
+    }
+
+    /** Whether a release may go by the route now; on the proxy route only while the other cluster is ready, whether or not the queue accepts. */
+    public boolean releasing(CaptureRoute route) {
+        if (route == CaptureRoute.DIRECT) {
+            return peer.ready();
+        }
+        if (controller.peerReady()) {
+            return true;
+        }
+        controller.demand();
+        return false;
     }
 
     public SwitchyardConfig config() {
@@ -158,6 +190,11 @@ public final class Dispatcher {
             LOG.debugf("Batch %s waits: cluster %s is not ready", batch.batchId(), config.cluster().peer());
             return GroupDispatch.Answer.unsent("the other cluster is not ready");
         }
+        if (!direct && !sending(route)) {
+            // R-SPI-128: nothing goes to the controller until a check finds its queue accepting
+            LOG.debugf("Batch %s waits: the controller's queue does not accept batches", batch.batchId());
+            return GroupDispatch.Answer.unsent("the controller's queue does not accept batches");
+        }
         // R-TRC-4: the live dispatch's span or the relay's is current
         Span span = Span.current();
         Tracing.describe(span, batch.batchId(), batch.realm(), batch.sourceCluster(), config.cluster().peer(), batch.sourceVersion(), batch.items(),
@@ -206,6 +243,10 @@ public final class Dispatcher {
                 if (code == null || !(direct ? WireCodes.APPLY : WireCodes.INGEST).contains(code)) {
                     // D-387: only a code the source knows makes the failure certain
                     return GroupDispatch.Answer.none(destinationName(direct) + " responded " + response.statusCode() + " without a known code" + refusal);
+                }
+                if (!direct && QUEUE_FULL.equals(code)) {
+                    // R-SPI-128, R-SPI-81: the gate closes and the retry time restarts until a check finds room
+                    controller.refused();
                 }
                 List<CrossingChange> crossing = List.of();
                 MissingReference missing = null;
@@ -272,7 +313,7 @@ public final class Dispatcher {
      */
     public String release(CaptureRoute route, Release release, long timeoutMillis) {
         boolean direct = route == CaptureRoute.DIRECT;
-        if (direct && !peer.ready()) {
+        if (!releasing(route)) {
             return "the other cluster is not ready";
         }
         URI destination = direct ? destination(release.realm(), RELEASES_PATH) : URI.create(config.controllerUrl().toString().replaceAll("/+$", "")
@@ -341,23 +382,35 @@ public final class Dispatcher {
         proxyReachable = reachable;
     }
 
-    /** Since when the route's destination has been ready without a break, or now if it is not (R-SPI-81, R-SPI-126). */
+    /** Since when the route's destination has been ready without a break, or now if it is not (R-SPI-81, R-SPI-126, R-SPI-128). */
     public long readySince(CaptureRoute route) {
-        long since = route == CaptureRoute.DIRECT ? peer.readySince() : proxyReadySince;
+        long since;
+        if (route == CaptureRoute.DIRECT) {
+            since = peer.readySince();
+        } else {
+            long reachable = proxyReadySince;
+            long accepting = controller.readySince();
+            since = reachable < 0 || accepting < 0 ? -1 : Math.max(reachable, accepting);
+        }
         return since < 0 ? Time.currentTimeMillis() : since;
     }
 
     private void reached(boolean direct, boolean reachable) {
         if (!direct) {
             reached(reachable);
+            if (!reachable) {
+                // R-SPI-128: a send without an answer closes the gate as a full queue does
+                controller.refused();
+            }
         } else if (!reachable) {
             peer.unanswered();
         }
     }
 
-    /** Stops the checks of the other cluster. */
+    /** Stops the checks of the other cluster and of the controller. */
     public void close() {
         peer.close();
+        controller.close();
     }
 
     // R-TRC-1: the context of the current span, which is the dispatch span

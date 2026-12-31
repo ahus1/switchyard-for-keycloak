@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.capture;
 
 import java.util.List;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.jboss.logging.Logger;
@@ -50,16 +51,19 @@ public final class Releases {
     private final Sender sender;
     private final LongSupplier clock;
     private final long holdMillis;
+    private final Predicate<CaptureRoute> ready;
     private long failingSince = -1;
 
-    /** {@code holdMillis} is how long a claim keeps other nodes from sending its rows, at least the send's timeout. */
-    public Releases(ClusterName source, Supplier<CaptureRecord> capture, Store store, Sender sender, LongSupplier clock, long holdMillis) {
+    /** {@code holdMillis} is how long a claim keeps other nodes from sending its rows, at least the send's timeout; {@code ready} says whether a release may go by the route now. */
+    public Releases(ClusterName source, Supplier<CaptureRecord> capture, Store store, Sender sender, LongSupplier clock, long holdMillis,
+            Predicate<CaptureRoute> ready) {
         this.source = source;
         this.capture = capture;
         this.store = store;
         this.sender = sender;
         this.clock = clock;
         this.holdMillis = holdMillis;
+        this.ready = ready;
     }
 
     /** Sends what is due while the node records; returns the number of obligations whose release the other cluster acknowledged. */
@@ -70,6 +74,10 @@ public final class Releases {
         }
         String epoch = record.recordingEpoch();
         CaptureRoute route = record.route();
+        if (!ready.test(route)) {
+            // R-SPI-126, R-SPI-128: nothing is claimed while the other cluster is not ready
+            return 0;
+        }
         int released = 0;
         for (String realmId : store.dueRealms(epoch, clock.getAsLong())) {
             while (true) {

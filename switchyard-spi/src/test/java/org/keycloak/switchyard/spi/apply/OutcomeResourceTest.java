@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -84,10 +85,25 @@ class OutcomeResourceTest {
 
         Answer answer = OutcomeResource.handle(ClusterName.BLUE, "realm", body, NOW, (epoch, settlements, now) -> {
             throw new IllegalStateException("commit failed");
+        }, () -> {
         });
 
         assertEquals(503, answer.status());
         assertEquals("outcomes_not_stored", answer.error());
+    }
+
+    @Test
+    void aCallSayingTheQueueAcceptsAgainChecksTheControllerAtOnceAndARefusingOneDoesNot() throws Exception {
+        List<Attempt> attempts = List.of(new Attempt(ATTEMPT, null, null));
+        AtomicInteger checks = new AtomicInteger();
+
+        OutcomeResource.handle(ClusterName.BLUE, "realm", body(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", attempts, false)), NOW,
+                this::store, checks::incrementAndGet);
+        assertEquals(0, checks.get());
+
+        OutcomeResource.handle(ClusterName.BLUE, "realm", body(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", attempts, true)), NOW,
+                this::store, checks::incrementAndGet);
+        assertEquals(1, checks.get());
     }
 
     @Test
@@ -99,7 +115,8 @@ class OutcomeResourceTest {
         assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(null, null, null)), true)), "attemptId");
         assertInvalid(handle(new ObligationOutcomes(ClusterName.BLUE, "realm", "epoch-1", List.of(new Attempt(ATTEMPT,
                 List.of(new Failure("o1", null, false, "expired", null, null)), null)), true)), "groupId");
-        assertInvalid(OutcomeResource.handle(ClusterName.BLUE, "realm", "{".getBytes(StandardCharsets.UTF_8), NOW, this::store), "not valid JSON");
+        assertInvalid(OutcomeResource.handle(ClusterName.BLUE, "realm", "{".getBytes(StandardCharsets.UTF_8), NOW, this::store, () -> {
+        }), "not valid JSON");
         assertTrue(stored.isEmpty());
     }
 
@@ -109,7 +126,8 @@ class OutcomeResourceTest {
     }
 
     private Answer handle(ObligationOutcomes outcomes) throws Exception {
-        return OutcomeResource.handle(ClusterName.BLUE, "realm", body(outcomes), NOW, this::store);
+        return OutcomeResource.handle(ClusterName.BLUE, "realm", body(outcomes), NOW, this::store, () -> {
+        });
     }
 
     private int store(String epoch, List<Settlement> settlements, long now) {

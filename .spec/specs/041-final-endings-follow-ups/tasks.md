@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-480, T-483.
-Next: T-481.
+Done: the spec and the plan are accepted; T-472 to T-481, T-483.
+Next: T-482.
 
 ## Phase A: contracts
 
@@ -84,11 +84,12 @@ Next: T-481.
   Prerequisites: T-479.
   Outcome: `InMemoryEventStore.admission` keeps `refusingSince` and `lastRefusal`, both cleared by a purge, and judges as `accepting`, so a refusal while the spill's writer is behind counts too; `Rates` samples `acceptedTotal` and `deliveredTotal` each second of `Ingestion.tick` over the interval that `NodeReports.window` gives the source that sends to the target, `UNKNOWN` below two samples, cleared by a purge; `QUEUE_FULL` is `ATTENTION` in the verdict and refuses a switch, forced or not, after the epoch check and before `BACKLOG_TOO_OLD`; the status test is `ManagementRoutesTest` and the page test `StatusPageViewTest`; proxy verify 206 s.
 
-- [ ] **T-481 Gate the proxy route on the controller's admission.**
+- [x] **T-481 Gate the proxy route on the controller's admission.**
   `ControllerReadiness` per node with the backoff of `R-SPI-80`, a check at once on an accepting call of outcomes; `Dispatcher.send` waits while refusing and `release` while the peer is not ready; `QUEUE_FULL` and no answer close the gate and restart the retry time, `413` fails the group; `Replication` reads no candidates while closed and wakes on opening (`R-SPI-128`, restated `R-SPI-81`).
   `SpillIT` or a new `QueueFullIT`, whichever starts fewer environments: the queue refuses, the outbox keeps the changes without uploading them again, and everything arrives once the cluster is back (`R-TST-54`).
   Done when: `ControllerReadinessTest`, `DispatcherTest` and `ReplicationTest` pass, the end-to-end test passes, and the root `./mvnw -B verify` passes with its runtime reported.
   Prerequisites: T-477, T-480.
+  Outcome: `ControllerReadiness` per node, closed at start, checks through `ControllerProbe` only when a sender asks (`demand`), with the backoff of `GroupDispatch.backoff` since the first failure, and opens only on a check; an accepting call of outcomes checks at once; `Dispatcher` sends on the proxy route only while it is open and releases only while the peer is ready, a `QUEUE_FULL` or no answer closes it, and `readySince(PROXY)` is now while closed, so the retry time does not run; `Replication.live` and the delivery's candidates wait while closed, and the gate's opening wakes the delivery; `QueueFullIT`, in the extended profile as it starts its own environment with the spill off and a `16K` queue, shows the refusal in the status, no upload and no dead letter past a `10s` `outbox-max-retry-time`, and the delivery once the cluster is back (95 s); its single log line found that a period's line started in lower case, fixed in its own commit; root verify 719 s.
 
 ## Phase E: spill off, sandbox, documents
 

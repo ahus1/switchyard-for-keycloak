@@ -164,6 +164,8 @@ Neither role needs access to Keycloak's management port, `9000` by default; only
 The controller keeps the changes on their way to each cluster in a queue: the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, and beyond that, for the cluster that serves no traffic, in encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
 The defaults fit most deployments: a full queue only delays changes, which wait in the [outbox](#the-outbox) of the cluster that recorded them until the queue has room again, so plan the outbox's space rather than the queue's, see [Size the outbox](#size-the-outbox).
 A queue that refused a batch because it was full keeps refusing until its bytes fall below three quarters of its limit.
+Meanwhile the nodes of the cluster that recorded the changes send none of them: they keep them in the outbox, ask the controller whether the queue accepts batches again, with a growing wait of up to a minute, and send at once when the controller tells them it has room.
+Such a wait never turns the changes into dead letters, however long it lasts.
 A batch larger than the limit is refused with `413` and `BATCH_TOO_LARGE` until you raise the limit; the outbox of the cluster that recorded it sends it again meanwhile.
 A cutover waits until the files are read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
 

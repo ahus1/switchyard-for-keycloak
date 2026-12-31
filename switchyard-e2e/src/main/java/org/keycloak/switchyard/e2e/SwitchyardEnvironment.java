@@ -119,6 +119,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private String publicUrl;
     private String controllerUrl = "http://" + CONTROLLER_ALIAS + ":8080";
     private String dispatchTimeout;
+    /** Runtime options of every Keycloak node, which the options of a single start override. */
+    private Map<String, String> keycloakEnv = Map.of();
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
     private final List<GenericContainer<?>> keycloakContainers = new ArrayList<>();
@@ -192,7 +194,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * writes past the proxy and sends its batches to the proxy (D-231).
      */
     public static SwitchyardEnvironment startWithRelayToGreen(Map<String, String> proxyEnv) {
+        return startWithRelayToGreen(proxyEnv, Map.of());
+    }
+
+    /** As {@link #startWithRelayToGreen(Map)}, with the runtime options in {@code keycloakEnv} on every Keycloak node. */
+    public static SwitchyardEnvironment startWithRelayToGreen(Map<String, String> proxyEnv, Map<String, String> keycloakEnv) {
         SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
+        environment.keycloakEnv = Map.copyOf(keycloakEnv);
         Map<String, String> env = new HashMap<>(proxyEnv);
         env.put("SWITCHYARD_CLUSTERS_GREEN_URL", "http://" + GREEN_RELAY_ALIAS + ":8080");
         environment.proxyEnv = Map.copyOf(env);
@@ -1272,6 +1280,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PEER_URL", "http://" + LINK_RELAY_ALIAS + ":" + LINK_PORTS.get(cluster + "-peer"));
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CONTROLLER_URL", "http://" + LINK_RELAY_ALIAS + ":" + LINK_PORTS.get(cluster + "-controller"));
         }
+        container.withEnv(keycloakEnv);
         container.withEnv(env);
         if (DEBUG) {
             // kc.sh opens the debug port without suspending; in the tests, a debugger attaches at the mapped port that the log names
