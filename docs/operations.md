@@ -161,24 +161,17 @@ Neither role needs access to Keycloak's management port, `9000` by default; only
 
 ### The controller's queue
 
-The controller keeps the changes on their way to each cluster in a queue in memory, up to `switchyard.queue.memory-size` for each cluster, `64M` by default.
-If you set `switchyard.queue.spill-directory`, the queue of the cluster that serves no traffic continues beyond that in encrypted files in that directory, its spill, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
-The defaults fit most deployments: a full queue only delays changes, which wait in the [outbox](#the-outbox) of the cluster that recorded them until the queue has room again, so plan the outbox's space rather than the queue's, see [Size the outbox](#size-the-outbox).
+The controller keeps the changes on their way to each cluster in a queue in memory, up to `switchyard.queue.memory-size` for each cluster, `64M` by default, and logs at its start which limit applies.
+The default fits most deployments: a full queue only delays changes, which wait in the [outbox](#the-outbox) of the cluster that recorded them until the queue has room again, so plan the outbox's space rather than the queue's, see [Size the outbox](#size-the-outbox).
 A queue that refused a batch because it was full keeps refusing until its bytes fall below three quarters of its limit.
 Meanwhile the nodes of the cluster that recorded the changes send none of them: they keep them in the outbox, ask the controller whether the queue accepts batches again, with a growing wait of up to a minute, and send at once when the controller tells them it has room.
-Such a wait never turns the changes into dead letters, however long it lasts.
+Such a wait never turns the changes into dead letters, however long it lasts: a change that keeps failing becomes a [dead letter](#dead-letters) at the earliest `outbox-max-retry-time`, an hour by default, after the queue accepts batches again.
+The [status page](#the-status-page) and the [status](reference.md#the-status-json) show for each cluster whether its queue accepts batches, `ACCEPTING` or `REFUSING`, since when it refuses them, and the rates of batches into and out of the queue.
+A switch is refused with `409 QUEUE_FULL` while the queue toward its target refuses batches, also with `force`; request it again once the status shows `ACCEPTING` for the cluster.
 A batch larger than the limit is refused with `413` and `BATCH_TOO_LARGE` until you raise the limit; the outbox of the cluster that recorded it sends it again meanwhile.
-A cutover waits until the files are read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
-
-The spill only lets the queue hold more than its memory: the controller deletes the spill's files when it starts, and the outboxes keep the changes anyway, so without the spill they wait in the outboxes, and the controller needs no disk for its queue.
-The controller logs at its start whether the queue spills and which limit applies.
-If you turn the spill on, give the spill directory a volume of its own, apart from the [state file's](#the-state-file); the container image sets no spill directory.
-The files are scratch space, which the controller deletes when it starts, so the volume needs no persistence, and a Kubernetes `emptyDir` with a size limit of `switchyard.queue.max-size` fits.
-Put it on a local SSD or a fast block volume: a network filesystem can stall writes for seconds, and the controller then refuses batches, which wait in the outbox, and a volume in memory puts the files back into the container's memory.
-The controller logs a `WARN` line when it starts if the directory has less free space than `switchyard.queue.max-size`, and the [preflight check](#the-preflight-check) warns about it at each run; the controller refuses to start if it cannot create, empty or write the directory.
 
 With the defaults, the queues take about 300 MB of the controller's heap, in addition to what the controller needs without them; for a larger `switchyard.queue.memory-size`, plan 1.6 times it per cluster, plus 40 MB per cluster.
-In a container with a memory limit, leave room beyond the heap for the operating system's cache of the files, for example 1 GB; with too little, writes stall, which the alert `SwitchyardSpillWriteSlow` shows.
+To let the queue grow beyond the controller's memory, see [The spill of the controller's queue](#the-spill-of-the-controllers-queue).
 
 ### Size the outbox
 
@@ -237,6 +230,20 @@ When a cluster runs far from the controller, as in a switchover between regions,
 
 Measure the round trip from a node of each cluster to the controller's regular port, for example with `curl -w '%{time_total}'`, and add a margin.
 Each Keycloak request that changes users or sessions waits after its commit up to about twice the dispatch timeout, once for the [race guard's](architecture.md#the-race-guard) lock on its users and sessions and once for the answer, and Keycloak's own writes to a locked user or session wait as well; a dispatch that runs out of time leaves the change in the [outbox](#the-outbox), which sends it later, so a short timeout delays changes and a long one delays requests.
+
+### The spill of the controller's queue
+
+The spill is optional, and off unless you set `switchyard.queue.spill-directory`, also in the container image.
+A cluster catches up about as fast without it, as the outboxes send the changes that do not fit in the controller's memory, oldest first, whenever the queue accepts again.
+Turn it on only when you would rather keep those changes on the controller's disk than in the outbox of the cluster that records them, for example when that cluster's database has little room for a backlog of hours.
+With the spill on, the queue of the cluster that serves no traffic continues beyond `switchyard.queue.memory-size` in encrypted files in that directory, up to `switchyard.queue.max-size` for memory and files together, `2G` by default.
+A cutover waits until the files are read back, see [Changes on the cluster that is not serving](#changes-on-the-cluster-that-is-not-serving).
+
+Give the spill directory a volume of its own, apart from the [state file's](#the-state-file), and set `SWITCHYARD_QUEUE_SPILL_DIRECTORY` to its path, as the [Kubernetes notes](#kubernetes-notes) show.
+The files are scratch space, which the controller deletes when it starts, so the volume needs no persistence, and a Kubernetes `emptyDir` with a size limit of `switchyard.queue.max-size` fits.
+Put it on a local SSD or a fast block volume: a network filesystem can stall writes for seconds, and the controller then refuses batches, which wait in the outbox, and a volume in memory puts the files back into the container's memory.
+The controller logs a `WARN` line when it starts if the directory has less free space than `switchyard.queue.max-size`, and the [preflight check](#the-preflight-check) warns about it at each run; the controller refuses to start if it cannot create, empty or write the directory.
+In a container with a memory limit, leave room beyond the heap for the operating system's cache of the files, for example 1 GB; with too little, writes stall, which the alert `SwitchyardSpillWriteSlow` shows.
 
 ## Install asleep
 
@@ -1314,7 +1321,7 @@ spec:
           persistentVolumeClaim: {claimName: controller-state}
 ```
 
-If you turn on the controller's [spill](#the-controllers-queue), add a volume for it, such as an `emptyDir` with a `sizeLimit` of `switchyard.queue.max-size` on local disk, not in memory, and set `SWITCHYARD_QUEUE_SPILL_DIRECTORY` to its mount path.
+If you turn on the controller's [spill](#the-spill-of-the-controllers-queue), add a volume for it, such as an `emptyDir` with a `sizeLimit` of `switchyard.queue.max-size` on local disk, not in memory, and set `SWITCHYARD_QUEUE_SPILL_DIRECTORY` to its mount path.
 Protect the controller's regular port with an internal Service and an internal ingress with network access controls or ingress authentication, or use port forwarding.
 Add the TLS settings of [TLS](#tls) as environment variables, with the certificates and the trust store from Secrets.
 The controller and proxies need the shared secret, while only Keycloak nodes need the encryption key.
@@ -1376,12 +1383,13 @@ A public proxy restart loses nothing; a new proxy waits until it receives its fi
 ### After a controller restart
 
 The controller keeps its mode in its [state file](#the-state-file), but loses its queue. <!-- R-DLV-30 -->
+Its counters, such as `delivered`, `failed` and `rejected`, start again from zero; they are historical observations, while the dead letters in the outboxes are what needs action. <!-- R-DOC-26 -->
 The clusters keep each change in their [outbox](#the-outbox) until the other cluster has applied it, so they send the lost changes again, in order, about 30 seconds later; nothing needs a clone or a resync.
 Established proxies keep serving their last applied state while the controller is down, and the [timeline](reference.md#the-status-json) records each stop and start and whether the stop was graceful.
 
 ### An unreadable spill
 
-When the controller cannot read, decrypt or parse a record of a cluster's [spill](#the-controllers-queue), for example because the disk of the spill directory fails, it stops delivering to that cluster.
+When the controller cannot read, decrypt or parse a record of a cluster's [spill](#the-spill-of-the-controllers-queue), for example because the disk of the spill directory fails, it stops delivering to that cluster.
 It logs an `ERROR` line that names the cluster, the cause and the number of unread batches:
 
 ```text
@@ -1415,7 +1423,6 @@ Logins in progress must start again, and the other cluster is not a safe switch 
 ### A controller that points at the wrong cluster
 
 If the controller's mode names a cluster that is not the one your users have been working on, for example after it lost its state file and started in the default initial mode, do not switch with a cutover.
-A switch is refused with `QUEUE_FULL` while the queue toward the cluster refuses batches for lack of room, also with `force`; wait until the status shows `ACCEPTING` for the cluster, then request again.
 A cutover is refused while a cluster sleeps or a node does not record, also with `force`, because users would land on a cluster that lacks their changes. <!-- R-CAP-11 -->
 Instead, decide which cluster holds the current state of your users:
 
@@ -1491,7 +1498,7 @@ The status shows each cluster's parked groups, `parkedGroups`, and the age of th
 An entry becomes a dead letter when the destination refuses it as not applicable, with `422`, when the controller reports that the other cluster refused it or that it gave up its delivery, or when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready.
 The node logs it at `ERROR` with the dispatch group and the reason, for example `The dispatch groups [7c1e…] are dead letters after PT1H of failures: HTTP 500; fix the cause, then requeue or remove them`; the [admin endpoint](reference.md#endpoints-of-the-extension) lists each entry with its type, its user or session and its reason.
 A dead letter stays until you requeue or remove it.
-A dead letter of a change to a user or session does not hold back later changes of that user or session, which may repair it.
+A dead letter of a change to a user or session does not hold back later changes of that user or session, and a later change of the same user or session settles it, as it carries the current state.
 A dead letter of a user deletion, a sign-out or the removal of a single-use record holds the changes of that user, session or record on both clusters until you requeue or remove it: the cluster that recorded it holds back its later changes, and refuses the other cluster's changes of them, so handle it first; this also holds back a user or session created again under the same ID. <!-- R-DOC-69 -->
 A change that names an object the other cluster lacks, such as a role, a client or a group created on one cluster only, is sent again with a growing wait of up to a minute, and becomes a dead letter only after `outbox-max-retry-time`.
 On its first retry, the node logs at `WARN` what is missing, for example `The dispatch group 7c1e… of realm switchyard waits for realm_role admin, which cluster GREEN lacks; it is retried for up to the outbox's retry time, then becomes a dead letter; make both clusters agree by creating it on GREEN or by removing it on BLUE too`, and the metric `switchyard_outbox_missing_reference_retries_total` counts the retries by kind.
@@ -1522,7 +1529,7 @@ Each requeue and removal is logged at `INFO` with the number of entries, and the
 
 ## Failed dispatches and resync
 
-When the other cluster refuses a change as not applicable, for example because a role that it names does not exist there, or keeps failing it for `switchyard.delivery.max-retry-time`, `5m` by default, while it is ready, the cluster that recorded the change keeps it as a [dead letter](#dead-letters) in its outbox.
+When the other cluster refuses a change as not applicable, for example because the email of a user is already taken there, or keeps failing it for `switchyard.delivery.max-retry-time`, `5m` by default, while it is ready, the cluster that recorded the change keeps it as a [dead letter](#dead-letters) in its outbox.
 The user's request that made the change succeeded all the same.
 
 On the proxy route, the controller also logs an `ERROR` line, `Cluster … rejected batch …` or `Gave up delivering batch …`, with the reason and the batch's outbox entries, never the changes.
@@ -1784,6 +1791,7 @@ Import [`examples/metrics/grafana/switchyard.json`](../examples/metrics/grafana/
 The annotation **Draining** shades the time series while the proxy drains, so you see whether a peak in the lag, the held requests or the queue falls into a switch.
 The top row shows the mode, each cluster's readiness, the queue for the target cluster and whether that queue spills to disk at a glance; it does not depend on the variable, except for the queue and the spill.
 
+The row **Proxy route** shows, for the target cluster, whether its queue accepts batches, `refusing` from a refusal for lack of room until the queue falls below three quarters of its limit, next to the queue, the deliveries and the replication lag.
 The row **Spill** shows, for the target cluster, the memory against its limit, the disk of the spill against its unread bytes, the mean and the maximum time of a write, and an estimate of the time until the spill is read back.
 The estimate divides the unread bytes by the rate at which they fell over the last 5 minutes, and it appears only while they fall.
 The row shows whether the spill has a fault.
