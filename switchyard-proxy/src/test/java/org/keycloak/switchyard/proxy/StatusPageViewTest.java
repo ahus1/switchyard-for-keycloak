@@ -54,14 +54,14 @@ class StatusPageViewTest {
 
     private static StatusPage.Model model(ControllerStatus.View controller, Preflight.Result preflight, List<Advice.Step> advice, StatusPage.Cluster... clusters) {
         return new StatusPage.Model(Mode.BLUE, CaptureState.RECORDING, CaptureRoute.PROXY, null, controller, ManagementRoutes.Level.OK, List.of(clusters), advice, null, null,
-                preflight, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L));
+                preflight, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L), null);
     }
 
     private static StatusPage.Model next(Advice.NextSwitch next, CloneBarrier.Readiness clone, List<Advice.Step> advice) {
         var ok = new ManagementRoutes.Verdict(ManagementRoutes.Level.OK);
         return new StatusPage.Model(Mode.GREEN, CaptureState.RECORDING, CaptureRoute.PROXY, null, null, ManagementRoutes.Level.OK,
                 List.of(cluster(ClusterName.BLUE, stats(0, false), EMPTY, ok), cluster(ClusterName.GREEN, stats(0, false), EMPTY, ok)), advice, next, clone,
-                null, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L));
+                null, NOW, Map.of(ClusterName.BLUE, 0L, ClusterName.GREEN, 0L), null);
     }
 
     // R-STA-44, R-STA-46
@@ -134,6 +134,24 @@ class StatusPageViewTest {
         String quiet = pageOf(cluster(ClusterName.GREEN, stats(3, false), EMPTY, ok,
                 new SwitchyardEventStore.QueueAdmission(true, null, NOW.minusSeconds(241)), new StatusResponse.Rates(StatusResponse.Rates.State.UNKNOWN, null, null, 240_000L)));
         assertTrue(quiet.contains("accepting batches<br>rates unknown"), quiet);
+    }
+
+    // R-STA-23
+    @Test
+    void theSpillSectionSaysThatTheSpillIsOffInsteadOfShowingItsCounts() {
+        var ok = new ManagementRoutes.Verdict(ManagementRoutes.Level.OK);
+        var on = model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, false), EMPTY, ok), cluster(ClusterName.GREEN, stats(0, false), EMPTY, ok));
+        String spills = StatusPage.html(View.DIAGNOSTICS, false, on);
+        assertTrue(spills.contains("<th>Spills</th>"), spills);
+        assertFalse(spills.contains("The spill is off"), spills);
+
+        var off = new StatusPage.Model(on.mode(), on.capture(), on.route(), on.cutover(), on.controller(), on.overall(), on.clusters(), on.advice(), on.nextSwitch(),
+                on.cloneReadiness(), on.preflight(), on.now(), on.pending(), 262_144L);
+        String page = StatusPage.html(View.DIAGNOSTICS, false, off);
+        assertTrue(page.contains("<section id=\"spill\">\n<h2>Spill</h2>\n<p>The spill is off, as <code>switchyard.queue.spill-directory</code> is not set: "
+                + "the queue of each cluster stays in memory, up to <code>switchyard.queue.memory-size</code> of 262144 bytes"), page);
+        assertFalse(page.contains("<th>Spills</th>"), page);
+        assertTrue(page.contains("<section id=\"writes\">"), page);
     }
 
     private static String pageOf(StatusPage.Cluster cluster) {

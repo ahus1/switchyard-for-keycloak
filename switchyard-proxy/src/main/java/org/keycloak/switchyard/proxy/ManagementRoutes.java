@@ -73,6 +73,7 @@ import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
 import org.keycloak.switchyard.proxy.ingestion.RouteHandover;
 import org.keycloak.switchyard.proxy.queue.ReleaseRelay;
+import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
@@ -175,6 +176,9 @@ public class ManagementRoutes {
 
     @Inject
     ProxyMembership membership;
+
+    @Inject
+    SpillDirectory spillDirectory;
 
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
@@ -421,7 +425,7 @@ public class ManagementRoutes {
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
                             .toList(),
                     nodeReports.summary(cluster),
-                    new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(),
+                    new StatusResponse.Spill(spillDirectory.enabled(), stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(),
                             stats.spillFault()),
                     queue.accepting() ? StatusResponse.Admission.ACCEPTING : StatusResponse.Admission.REFUSING, queue.refusingSince(), queue.lastRefusal(),
                     StatusResponse.Rates.of(ingestion.rates(), cluster)));
@@ -493,7 +497,8 @@ public class ManagementRoutes {
         }
         var advice = advice(current, now);
         var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,
-                clusters, advice.steps(), advice.next(), epochProof.cloneReadiness(), preflight.last(), now, pending);
+                clusters, advice.steps(), advice.next(), epochProof.cloneReadiness(), preflight.last(), now, pending,
+                spillDirectory.enabled() ? null : config.queue().memorySize().asLongValue());
         var view = StatusPage.view(ctx.request().getParam("view"));
         sendPage(ctx, StatusPage.html(view, "off".equals(ctx.request().getParam("refresh")), model));
     }

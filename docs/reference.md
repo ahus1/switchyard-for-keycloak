@@ -352,6 +352,7 @@ Every other write under `/admin/` or `/realms/{realm}/` that no rule matches is 
 | `targets.<cluster>.held` | Requests [the hold](operations.md#the-hold) delayed. | Any value while draining. |
 | `targets.<cluster>.holdTimeouts` | Held requests forwarded after the hold timeout, summed over the proxies that reported; `null` while none has. | `0`, or rare. |
 | `targets.<cluster>.holdOverflows` | Requests forwarded without a hold because `switchyard.hold.max-requests` was reached. | `0`. |
+| `targets.<cluster>.spill.enabled` | Whether the spill is on, as `switchyard.queue.spill-directory` is set; with the spill off, the status page says so instead of showing the spill's counts, which stay `0`. | `false` by default, `true` with a spill directory. |
 | `targets.<cluster>.spill.spilling` | Whether the queue toward the cluster spills to disk now. | `false`, or `true` while the cluster is away. |
 | `targets.<cluster>.spill.spilledBatches` | Batches in the spill, which `pending` counts. | `0`, or falling once the cluster returns. |
 | `targets.<cluster>.spill.spilledBytes` | The JSON size of the batches in the spill. | `0`, or falling. |

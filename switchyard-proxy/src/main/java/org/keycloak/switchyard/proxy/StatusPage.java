@@ -59,11 +59,14 @@ final class StatusPage {
             SwitchyardEventStore.QueueAdmission admission, StatusResponse.Rates rates, List<CacheClusterSummary> nodes, ReplicationSection.Cluster replication) {
     }
 
-    /** What the page needs of the proxy; {@code controller} and {@code preflight} are null while unknown. */
+    /**
+     * What the page needs of the proxy; {@code controller} and {@code preflight} are null while unknown, {@code spillOffMemorySize} is the memory size
+     * of each queue while the spill is off and null while it is on.
+     */
     record Model(Mode mode, CaptureState capture, CaptureRoute route, Cutover cutover, ControllerStatus.View controller,
             ManagementRoutes.Level overall, List<Cluster> clusters, List<Advice.Step> advice, Advice.NextSwitch nextSwitch, CloneBarrier.Readiness cloneReadiness,
             Preflight.Result preflight, Instant now,
-            Map<ClusterName, Long> pending) {
+            Map<ClusterName, Long> pending, Long spillOffMemorySize) {
     }
 
     private StatusPage() {
@@ -514,7 +517,21 @@ final class StatusPage {
         page.append("</table></div>\n<p>Each proxy counts since it started and the sum covers the proxies that reported, so a proxy that has not reported or is gone is missing from it; "
                 + "unavailable means that none reported.</p>\n</section>\n");
 
-        page.append("<section id=\"spill\">\n<h2>Spill</h2>\n<div class=\"scroll\"><table><caption>The spill of each cluster's queue to disk, as it is now</caption>"
+        page.append("<section id=\"spill\">\n<h2>Spill</h2>\n");
+        if (m.spillOffMemorySize() != null) {
+            page.append("<p>The spill is off, as <code>switchyard.queue.spill-directory</code> is not set: the queue of each cluster stays in memory, up to "
+                    + "<code>switchyard.queue.memory-size</code> of ").append(m.spillOffMemorySize())
+                    .append(" bytes, and the outboxes of the clusters keep the changes beyond it.</p>\n");
+        } else {
+            spillTable(page, m);
+        }
+        page.append("</section>\n");
+
+        page.append("<section id=\"writes\">\n<h2>Writes</h2>\n").append(writesNote(m.controller())).append("</section>\n");
+    }
+
+    private static void spillTable(StringBuilder page, Model m) {
+        page.append("<div class=\"scroll\"><table><caption>The spill of each cluster's queue to disk, as it is now</caption>"
                 + "<tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Fault</th></tr>\n");
         for (Cluster c : m.clusters()) {
             var s = c.stats();
@@ -531,9 +548,6 @@ final class StatusPage {
                         .append(escape(SPILL_FAULT_REMEDY)).append("</p>\n");
             }
         }
-        page.append("</section>\n");
-
-        page.append("<section id=\"writes\">\n<h2>Writes</h2>\n").append(writesNote(m.controller())).append("</section>\n");
     }
 
     private static void controller(StringBuilder page, ControllerStatus.View view) {
