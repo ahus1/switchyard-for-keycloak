@@ -190,6 +190,7 @@ class StatusPageTest {
             // R-STA-23: the status reports the spill per target, and a spilled batch counts as pending
             var targets = new com.fasterxml.jackson.databind.ObjectMapper().readTree(get("/q/switchyard/status", SECRET).body()).get("targets");
             var spill = targets.get("GREEN").get("spill");
+            assertTrue(spill.get("enabled").asBoolean(), spill.toString());
             assertTrue(spill.get("spilling").asBoolean(), spill.toString());
             assertEquals(1, spill.get("spilledBatches").asLong());
             assertEquals(100, spill.get("spilledBytes").asLong());
@@ -205,6 +206,7 @@ class StatusPageTest {
             assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>none</td>"), row(page, "<th>Spills</th>", "GREEN"));
             assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>none</td>", row(page, "<th>Spills</th>", "BLUE"));
             assertFalse(page.contains("its spill cannot be read"), page);
+            assertFalse(page.contains("The spill is off"), page);
         } finally {
             store.purge(ClusterName.GREEN);
         }

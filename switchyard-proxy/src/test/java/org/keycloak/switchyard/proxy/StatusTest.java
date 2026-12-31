@@ -144,6 +144,8 @@ class StatusTest {
         assertFalse(target.has("failedBatches"));
         assertFalse(target.has("failedBatchesOmitted"));
         assertEquals(0, target.get("inFlight").asLong());
+        // R-STA-23: this profile sets no spill directory
+        assertFalse(target.get("spill").get("enabled").asBoolean(), target.toString());
         assertEquals("connection refused", target.get("lastError").asText());
         assertTrue(target.get("oldestPendingSeqId").asLong() <= third);
         assertTrue(fourth > third);

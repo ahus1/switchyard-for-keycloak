@@ -16,7 +16,7 @@ Push the branch only when the implementation is complete.
 ## Handover
 
 Done: the spec and the plan are accepted; T-472 to T-485.
-Done also: T-488.
+Done also: T-488, T-490.
 Next: T-489, from the maintainer's review, then T-486.
 
 ## Phase A: contracts
@@ -130,11 +130,18 @@ Next: T-489, from the maintainer's review, then T-486.
   Done when: `dev/ci.sh lint docs` passes.
   Prerequisites: T-485.
 
+- [x] **T-490 Show that the spill is off.**
+  The status JSON says per target whether the spill is on (`spill.enabled`), and the page's Spill section says with the spill off that it is off and that the queue stays in memory up to `switchyard.queue.memory-size`, instead of a table of zeros (restated `R-STA-23`, maintainer's review at T-486).
+  The spec, the reference and the release notes follow.
+  Done when: `StatusTest`, `StatusPageTest` and `StatusPageViewTest` show both states and the proxy verify passes.
+  Prerequisites: T-485.
+  Outcome: `StatusResponse.Spill.enabled` comes from `SpillDirectory.enabled()`; the page's Spill section says with the spill off that `switchyard.queue.spill-directory` is not set and names the memory size, and keeps the table with the spill on; `StatusPageViewTest` renders both, `StatusTest` reads `false` without a directory and `StatusPageTest` `true` with one; the reference and the release notes follow; proxy verify 234 s.
+
 - [ ] **T-486 The maintainer accepts the feature.**
   Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
-  Prerequisites: T-488, T-489.
+  Prerequisites: T-488, T-489, T-490.
 
 - [ ] **T-487 Fold into the capability files.**
   Move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.

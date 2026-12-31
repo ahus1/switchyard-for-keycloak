@@ -166,11 +166,11 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     }
 
     /**
-     * The queue's spill of one target (R-STA-23, R-PRX-80): whether it spills, its spilled batches and their bytes, the bytes in memory,
+     * The queue's spill of one target (R-STA-23, R-PRX-80): whether the spill is on, whether it spills, its spilled batches and their bytes, the bytes in memory,
      * and the fault of a spill with a record that could not be read, which stops the delivery until the controller
      * restarts, omitted without one.
      */
-    public record Spill(boolean spilling, long spilledBatches, long spilledBytes, long diskBytes, long memoryBytes,
+    public record Spill(boolean enabled, boolean spilling, long spilledBatches, long spilledBytes, long diskBytes, long memoryBytes,
             @JsonInclude(JsonInclude.Include.NON_NULL) org.keycloak.switchyard.proxy.queue.TargetStats.SpillFault fault) {
     }
 
