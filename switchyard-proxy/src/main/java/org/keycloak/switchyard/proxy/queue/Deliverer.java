@@ -30,6 +30,7 @@ import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.HttpClients;
@@ -164,10 +165,11 @@ public class Deliverer {
         DeliveryOutcome answer = null;
         String spanOutcome = "retry";
         try {
-            if (response != null && (response.statusCode() == 200 || response.statusCode() == 422)) {
+            CrossingChange.Refusal refusal = response != null && response.statusCode() == 409 ? crossingRefusal(response) : null;
+            MissingReference.Refusal missing = response != null && response.statusCode() == 409 && refusal == null ? missingRefusal(response) : null;
+            if (response != null && (response.statusCode() == 200 || response.statusCode() == 422 || missing != null)) {
                 versions.record(target, response::getHeader);
             }
-            CrossingChange.Refusal refusal = response != null && response.statusCode() == 409 ? crossingRefusal(response) : null;
             if (response != null && response.statusCode() == 200) {
                 List<ApplyAnswer.Listing> listed = listings(response, seqId);
                 store.applied(seqId, listed);
@@ -183,6 +185,12 @@ public class Deliverer {
                 LOG.debugf("Cluster %s returned batch %s (seqId %d): %d updates cross its changes; the source decides what to send again", target,
                         queued.batch().batchId(), seqId, refusal.changes().size());
                 store.returned(seqId, refusal.changes());
+                outcome = DeliveryOutcome.QUEUED;
+                spanOutcome = "returned";
+            } else if (missing != null) {
+                LOG.debugf("Cluster %s returned batch %s (seqId %d): an item names %s %s, which it lacks; the source sends the group again", target,
+                        queued.batch().batchId(), seqId, missing.kind(), missing.name());
+                store.returned(seqId, missing);
                 outcome = DeliveryOutcome.QUEUED;
                 spanOutcome = "returned";
             } else if (response != null && response.statusCode() == 422) {
@@ -223,6 +231,16 @@ public class Deliverer {
         try {
             CrossingChange.Refusal refusal = mapper.readValue(response.bodyAsBuffer().getBytes(), CrossingChange.Refusal.class);
             return CrossingChange.Refusal.ERROR.equals(refusal.error()) ? refusal : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The refusal of a {@code 409 missing_reference}; null for any other {@code 409}. */
+    private MissingReference.Refusal missingRefusal(HttpResponse<Buffer> response) {
+        try {
+            MissingReference.Refusal refusal = mapper.readValue(response.bodyAsBuffer().getBytes(), MissingReference.Refusal.class);
+            return MissingReference.Refusal.ERROR.equals(refusal.error()) && refusal.kind() != null && refusal.name() != null ? refusal : null;
         } catch (Exception e) {
             return null;
         }

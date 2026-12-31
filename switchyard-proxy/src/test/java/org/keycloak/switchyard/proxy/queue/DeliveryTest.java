@@ -52,6 +52,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -615,6 +616,28 @@ class DeliveryTest {
         assertEquals(1, outcomes.size());
         assertEquals("CROSSING_CHANGE", outcomes.getFirst().failures().getFirst().reason());
         assertEquals(change, outcomes.getFirst().failures().getFirst().crossing());
+    }
+
+    @Test
+    void returnsABatchRefusedWithAMissingReferenceWithoutARetryAndReportsItWithTheCode() throws Exception {
+        greenStub.ready = true;
+        greenStub.auto = label -> label.equals("r1") ? 409 : 200;
+        greenStub.body409 = "{\"error\":\"missing_reference\",\"item\":0,\"kind\":\"client_role\",\"name\":\"c1/admin\"}";
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        assertEquals(DeliveryOutcome.QUEUED, get(attemptToGreen("u", "r1", "o1")).outcome(), "the outcome travels with the callback");
+        assertEquals(DeliveryOutcome.APPLIED, get(toGreen("u", "r2")).outcome(), "the next batch of the lane is delivered");
+
+        assertEquals(1, greenStub.arrivalsOf("r1"), "a returned batch is not retried");
+        assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, store.stats(ClusterName.GREEN).failed());
+        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
+        List<OutcomeLedger.AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        var failure = outcomes.getFirst().failures().getFirst();
+        assertEquals("missing_reference", failure.reason());
+        assertTrue(failure.retry());
+        assertEquals(new MissingReference(MissingReference.Kind.CLIENT_ROLE, "c1/admin"), failure.missing());
     }
 
     @Test

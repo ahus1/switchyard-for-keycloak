@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -201,7 +202,15 @@ public final class OutcomeLedger {
                 named.put(change.refusedObligationId(), change);
             }
         }
-        settle(refs, CrossingChange.Refusal.ERROR, true, named);
+        settle(refs, CrossingChange.Refusal.ERROR, true, named, Map.of());
+    }
+
+    /**
+     * The target returned the batch with {@code missing_reference}: its obligations fail so the source sends the groups again, and the one whose item
+     * names the object carries it (R-DLV-35).
+     */
+    public synchronized void returned(Collection<Ref> refs, Map<String, MissingReference> missing) {
+        settle(refs, MissingReference.Refusal.ERROR, true, Map.of(), missing);
     }
 
     /** Resolves the obligations as failed for good for the reason, a short code such as {@code expired}: the source makes their groups dead letters (R-SPI-113). */
@@ -232,16 +241,16 @@ public final class OutcomeLedger {
     }
 
     private void settle(Collection<Ref> refs, String reason, boolean retry) {
-        settle(refs, reason, retry, Map.of());
+        settle(refs, reason, retry, Map.of(), Map.of());
     }
 
-    private void settle(Collection<Ref> refs, String reason, boolean retry, Map<String, CrossingChange> crossing) {
+    private void settle(Collection<Ref> refs, String reason, boolean retry, Map<String, CrossingChange> crossing, Map<String, MissingReference> missing) {
         Set<AttemptKey> touched = new LinkedHashSet<>();
         for (Ref ref : refs) {
             Tracked tracked = attempts.get(ref.attempt());
             if (tracked != null && tracked.unresolved.remove(ref.obligationId())) {
                 if (reason != null) {
-                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason, crossing.get(ref.obligationId()), null));
+                    tracked.failures.put(ref.obligationId(), new Failure(ref.obligationId(), ref.groupId(), retry, reason, crossing.get(ref.obligationId()), missing.get(ref.obligationId())));
                 }
                 touched.add(ref.attempt());
             }

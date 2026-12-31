@@ -288,6 +288,7 @@ class IngestionTest {
         final HttpServer server;
         final AtomicInteger arrivals = new AtomicInteger();
         volatile Promise<Void> gate;
+        volatile String body409;
         final ReadinessMonitor readiness = new ReadinessMonitor();
         final InMemoryEventStore own;
         final InMemoryStateStore states;
@@ -310,7 +311,9 @@ class IngestionTest {
             server = vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
                 arrivals.incrementAndGet();
                 Promise<Void> held = gate;
-                if (held == null) {
+                if (body409 != null) {
+                    request.response().setStatusCode(409).end(body409);
+                } else if (held == null) {
                     request.response().setStatusCode(200).end();
                 } else {
                     held.future().onSuccess(v -> request.response().setStatusCode(200).end());
@@ -417,6 +420,21 @@ class IngestionTest {
                 assertEquals(DeliveryOutcome.APPLIED, response.outcome(), mode.name());
                 assertEquals(1, harness.delivered(target));
             }
+        }
+    }
+
+    @Test
+    void answersQueuedWhenTheTargetReturnsTheForwardedBatchWithAMissingReference() throws Exception {
+        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "10s")) {
+            harness.body409 = "{\"error\":\"missing_reference\",\"item\":0,\"kind\":\"user\",\"name\":\"u1\"}";
+
+            IngestResponse response = harness.ingest(ClusterName.BLUE);
+
+            assertEquals(DeliveryOutcome.QUEUED, response.outcome(), "its outcome follows by the call of outcomes");
+            assertEquals(1, harness.arrivals.get(), "a returned batch is not retried");
+            assertEquals(0, harness.delivered(ClusterName.GREEN));
+            assertEquals(0, harness.own.stats(ClusterName.GREEN).failed());
+            assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN));
         }
     }
 
