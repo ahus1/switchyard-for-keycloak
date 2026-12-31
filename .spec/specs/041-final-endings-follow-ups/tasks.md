@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-474.
-Next: T-475.
+Done: the spec and the plan are accepted; T-472 to T-475.
+Next: T-476.
 
 ## Phase A: contracts
 
@@ -44,10 +44,11 @@ Next: T-475.
 
 ## Phase C: missing references
 
-- [ ] **T-475 Return a missing reference to its source.**
+- [x] **T-475 Return a missing reference to its source.**
   `Deliverer.finish` takes a `409 missing_reference` out of the lane through `store.returned` with the kind and name, reported by the call of outcomes, neither delivered nor failed; a forwarded batch answers `queued` (`R-DLV-35`, restated `R-DLV-4`, `R-DLV-5`, `D-395`).
   Done when: `DeliveryTest`, `OutcomeLedgerTest` and `IngestionTest` cover them and the proxy verify passes.
   Prerequisites: T-472, T-474.
+  Outcome: `Deliverer.finish` reads a `409` that is not `CROSSING_CHANGE` as `missing_reference` when it names a kind and a name, records the version header as for `200` and `422`, and returns the batch through `store.returned(seqId, refusal)`; any other `409` is retried in the lane as before; `OutcomeLedger.returned` reports every obligation of the batch as a failure to retry with the code, and the one whose item names the object carries its kind and name; a forward during a cutover answers `queued` by the same path as a forwarded `CROSSING_CHANGE`, so ingestion needed no change; the reference says such a batch is not retried by the controller; proxy verify 201 s.
 
 - [ ] **T-476 Refuse missing references in the apply.**
   `MissingReferenceException` at each site of the plan in the writers and `BatchApplier`; `ApplyResource` answers `409` with the kind and name after the rollback and counts it by kind (restated `R-APL-7`, `R-MET-37`, `D-396`).

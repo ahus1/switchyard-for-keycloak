@@ -26,6 +26,7 @@ import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.ObligationOutcomes.Failure;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -157,6 +158,24 @@ public class OutcomeLedgerTest {
         assertEquals(1, outcomes.size());
         assertFalse(outcomes.getFirst().confirmed());
         assertEquals(List.of(new Failure("o1", g, true, "CROSSING_CHANGE", change, null), new Failure("o2", g, true, "CROSSING_CHANGE", null, null)),
+                outcomes.getFirst().failures());
+    }
+
+    @Test
+    void aBatchReturnedWithAMissingReferenceLeavesTheQueueAndTheCallCarriesTheCodeKindAndName() {
+        UUID g = UUID.randomUUID();
+        long first = store(attempt(itemBatch(BLUE, upsert("u1"), upsert("u2")), g, "o1", "o2"));
+        assertEquals(1, store.claimNext(GREEN, 10).size());
+
+        var missing = new MissingReference(MissingReference.Kind.GROUP, "g7");
+        store.returned(first, MissingReference.Refusal.of(1, missing));
+
+        assertEquals(0, store.stats(GREEN).failed(), "a returned batch is not a failed one");
+        assertEquals(0, store.stats(GREEN).delivered());
+        assertEquals(0, store.stats(GREEN).pending() + store.stats(GREEN).inFlight());
+        List<AttemptOutcome> outcomes = ledger.drain();
+        assertEquals(1, outcomes.size());
+        assertEquals(List.of(new Failure("o1", g, true, "missing_reference", null, null), new Failure("o2", g, true, "missing_reference", null, missing)),
                 outcomes.getFirst().failures());
     }
 

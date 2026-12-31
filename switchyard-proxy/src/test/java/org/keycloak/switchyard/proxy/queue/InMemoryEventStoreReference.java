@@ -367,6 +367,11 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     @Override
+    public void returned(long seqId, org.keycloak.switchyard.common.MissingReference.Refusal refusal) {
+        returned(seqId, List.<org.keycloak.switchyard.common.CrossingChange>of());
+    }
+
+    @Override
     public void release(long seqId, Duration backoff, String error) {
         synchronized (lock) {
             Queue queue = queueOfClaimed(seqId);

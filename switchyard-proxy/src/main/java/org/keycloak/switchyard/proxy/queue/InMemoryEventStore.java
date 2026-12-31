@@ -36,6 +36,7 @@ import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.Sequencer;
@@ -474,6 +475,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private void end(Queue queue, Entry entry, End how, List<ApplyAnswer.Listing> lists, List<CrossingChange> changes) {
+        end(queue, entry, how, lists, changes, null);
+    }
+
+    private void end(Queue queue, Entry entry, End how, List<ApplyAnswer.Listing> lists, List<CrossingChange> changes, MissingReference.Refusal missing) {
         ended.add(entry.ended);
         queue.open.remove(entry.seqId);
         queue.ready.remove(entry);
@@ -515,7 +520,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 case EXPIRED -> "expired";
                 default -> "delivery failed";
             };
-            if (how == End.RETURNED) {
+            if (how == End.RETURNED && missing != null) {
+                ledger.returned(refs, missingByObligation(entry.batch, missing));
+            } else if (how == End.RETURNED) {
                 ledger.returned(refs, changes);
             } else if (how == End.APPLIED) {
                 ledger.applied(refs, lists);
@@ -638,6 +645,23 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             end(queue, queue.open.get(seqId), End.RETURNED, List.of(), changes);
         }
         flush();
+    }
+
+    @Override
+    public void returned(long seqId, MissingReference.Refusal refusal) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            end(queue, queue.open.get(seqId), End.RETURNED, List.of(), List.of(), refusal);
+        }
+        flush();
+    }
+
+    private static Map<String, MissingReference> missingByObligation(SwitchyardBatch batch, MissingReference.Refusal refusal) {
+        Integer index = refusal.item();
+        if (index == null || index < 0 || index >= batch.items().size() || batch.items().get(index).obligationId() == null) {
+            return Map.of();
+        }
+        return Map.of(batch.items().get(index).obligationId(), refusal.missing());
     }
 
     @Override

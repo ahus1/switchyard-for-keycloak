@@ -16,6 +16,7 @@ import org.keycloak.switchyard.common.ApplyAnswer;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.CrossingChange;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 
@@ -196,6 +197,14 @@ public interface SwitchyardEventStore {
      * @throws IllegalStateException if the batch is not claimed
      */
     void returned(long seqId, List<CrossingChange> changes);
+
+    /**
+     * Finishes a claimed batch that the target returned with {@code missing_reference}: it leaves the queue without a retry, counts neither as delivered nor as
+     * failed, and its outcome carries the code and the missing object (R-DLV-35).
+     *
+     * @throws IllegalStateException if the batch is not claimed
+     */
+    void returned(long seqId, MissingReference.Refusal refusal);
 
     /**
      * Returns a claimed batch to pending after a failed attempt.
