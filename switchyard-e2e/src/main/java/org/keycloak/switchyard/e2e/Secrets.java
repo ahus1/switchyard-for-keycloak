@@ -18,6 +18,9 @@ public record Secrets(String adminPassword, String userPassword, String clientSe
     /** The password of every user in the realms and in the directory in a sandbox on the loopback interface (R-SBX-17, D-163). */
     public static final String SANDBOX_USER_PASSWORD = "password";
 
+    /** The database password in a sandbox on the loopback interface, which a developer types in a database tool (R-SBX-33). */
+    public static final String SANDBOX_DATABASE_PASSWORD = "keycloak";
+
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static Secrets generate() {
@@ -27,14 +30,14 @@ public record Secrets(String adminPassword, String userPassword, String clientSe
     }
 
     /**
-     * The secrets of a sandbox: on the loopback interface, the passwords a person types in the browser are fixed, and everything that only
+     * The secrets of a sandbox: on the loopback interface, the passwords a person types in the browser or a database tool are fixed, and everything that only
      * scripts and containers read stays generated; on another address, every password is generated (R-SBX-17).
      */
     public static Secrets sandbox(boolean loopback) {
         Secrets generated = generate();
         return loopback
                 ? new Secrets(SANDBOX_ADMIN_PASSWORD, SANDBOX_USER_PASSWORD, generated.clientSecret(), generated.switchyardSecret(),
-                        generated.databasePassword(), generated.ldapAdminPassword(), generated.encryptionKey(), generated.adminClientSecret())
+                        SANDBOX_DATABASE_PASSWORD, generated.ldapAdminPassword(), generated.encryptionKey(), generated.adminClientSecret())
                 : generated;
     }
 
