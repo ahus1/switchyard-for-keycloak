@@ -15,7 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 and T-473; next is T-474.
+Done: the spec and the plan are accepted; T-472 to T-474.
+Next: T-475.
 
 ## Phase A: contracts
 
@@ -34,11 +35,12 @@ Done: the spec and the plan are accepted; T-472 and T-473; next is T-474.
   Prerequisites: none.
   Outcome: `Settling.atRecording` also takes the transaction's snapshots of users and sessions (`CrossingRefusals.replacesAtRecording`: a user kind replaces either user kind, a sync only one of its readable form) next to its sealed ends and `SINGLE_USE_PUT` items; `RecoveryCostIT.recordingAndCatchUpQueriesStayOnTheirIndexesAsTheOutboxGrows` logs each statement's plan with `auto_explain` and found the claim's check for earlier ends (`heldByEnds`) scanning `SWITCHYARD_OWNER` by obligation, 11,456 pages at 1,000,000 entries; it now joins the owner and container keys on the owner table's key, without a schema change; pages read at 10,000 and 1,000,000 entries: `replaceable` 8 and 11, due scan 4 and 5, claim 53 and 65; module verify 233 s.
 
-- [ ] **T-474 Remove the controller's list of failed batches.**
+- [x] **T-474 Remove the controller's list of failed batches.**
   The list, its clearing route, the verdict `FAILED_BATCHES`, the status fields and the page's notice go; `FailedBatch` only formats the `ERROR` line; the counters stay (`R-STA-50`, `R-STA-1`, `R-STA-23`, `R-STA-25`, `R-PRX-107`, `R-PRX-37`, `R-PRX-108`, `R-LOG-1`, `A-105`).
   The end-to-end tests that used it follow: `SwitchRecoveryIT` repairs by a further change on `GREEN`, `DrainingIT`'s step 7 goes, and `ControllerNode.clearFailed` goes (`R-TST-46` restated, `R-TST-53`).
   Done when: `InMemoryEventStoreTest`, `StatusTest`, `PurgeTest`, `ManagementRoutesTest` (`404`), `DeliveryTest` and `OutcomeLedgerTest` (each way out of `A-105`) pass, `FailedClearTest` is gone, `SwitchRecoveryIT` and `DrainingIT` pass, and the proxy verify passes.
   Prerequisites: T-473.
+  Outcome: the list, its clearing route (now `404`, checked in `PurgeTest`, as there is no `ManagementRoutesTest`), the verdict, the status fields, the page's notice and the purge's `failedBatches` are gone; the advice `RESYNC` follows rejected batches only; `onWriteFailed` stays, as it counts a failed spill write and logs its `ERROR` line, but keeps nothing; `OutcomeLedgerTest` gains the expiry's negative outcome, and the other ways out of `A-105` already had their tests; `SwitchRecoveryIT` repairs by a further change on `GREEN`; `DrainingIT` loses step 7 and the mappings of `R-LOG-13`, `R-DLV-5` and `R-PRX-159` follow; the reference, the operations guide, the threat model, the examples and the release notes follow; the requirement texts change in T-487; proxy verify 189 s, `SwitchRecoveryIT` and `DrainingIT` 274 s.
 
 ## Phase C: missing references
 

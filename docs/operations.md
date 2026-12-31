@@ -378,7 +378,7 @@ The controller counts them as failed in the status and logs `Cluster … rejecte
 ERROR [org.keycloak.switchyard.spi.apply.ApplyResource] (executor-thread-1) Rejected batch 6f1c… from BLUE for realm switchyard with keyId 999b9b677e9863fd at item 0: the batch is encrypted with key 999b9b677e9863fd, not with key 2a41c0e8d7b35f60; correct the configuration, then requeue the dead letters that the source's outbox keeps
 ```
 
-Give both clusters the same key, restart the nodes with the wrong one, and requeue the dead letters of the failed batches, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+Give both clusters the same key, restart the nodes with the wrong one, and requeue the dead letters, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 A rejection at an item other than the key check, for example `the item's type or clear fields do not match its body`, means that something between the clusters changed the batch.
 To change the key, see [Rotate the encryption key](#rotate-the-encryption-key).
 
@@ -919,7 +919,7 @@ The procedure:
    The clone also holds the entries of `BLUE`'s [outbox](#the-outbox), which are `BLUE`'s to send, and whose changes the clone already holds; `GREEN`'s first node turns them into receipts before it accepts changes, and logs `Switchyard turned 2 outbox entries of the other cluster, which this database inherited, into receipts`, so `GREEN` acknowledges them without applying them again when `BLUE` sends them.
    The controller queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
    Keep the proxy route until then: the controller accepts the [direct route](#the-route-of-replication) only while both clusters are ready.
-3. Wait until the status shows `GREEN` ready, no failed batches and no dead letters, and the overview says the switch can be requested now.
+3. Wait until the status shows `GREEN` ready and no dead letters, and the overview says the switch can be requested now.
    Now you can choose the [direct route](#the-route-of-replication) for the time until the switch.
 4. Request `GREEN` with a drain time that lets the logins started on `BLUE` finish, for example `"drain": "300s"`.
    With the direct route, the controller first has every node of both clusters send to it again, as the drain needs every change in its queue, see [The route in a drain](#the-route-in-a-drain).
@@ -1049,7 +1049,7 @@ Signs that you may give it up:
 - The new version has gone through a full cycle of your own traffic: the peak hours, and the scheduled jobs and batch runs of your applications that log in, such as nightly or month-end runs.
 - Each important client has logged in, refreshed its tokens and logged out on the new version, including rarely used clients and those that use offline tokens.
 - Login failures, error responses and latency on the new version look like they did on the old one, in Keycloak's events, logs and metrics.
-- The status page says the rollback can be requested now, with no failed batches and no dead letters.
+- The status page says the rollback can be requested now, with no dead letters.
 
 Each day of the window keeps the freeze on clients and realm settings, and the latency that recording adds.
 A rollback stays as safe on the last day as on the first, because Switchyard keeps replicating until you put it to sleep.
@@ -1060,7 +1060,7 @@ A rollback stays as safe on the last day as on the first, because Switchyard kee
 2. Stop `BLUE`, and wait until the status shows it as not ready.
 
 The sleep ends the recording epoch, and the clusters clear what they still had to send in it.
-The controller then discards the batches it still queued in that epoch for either cluster, in memory and in its spill, with their failed batches, and logs one `INFO` line per cluster with their number and `seqId` range; a batch being delivered finishes first.
+The controller then discards the batches it still queued in that epoch for either cluster, in memory and in its spill, and logs one `INFO` line per cluster with their number and `seqId` range; a batch being delivered finishes first.
 So `pending` reaches `0` on its own, and you need not [purge](#purge-the-queue-of-a-cluster-that-will-not-return) the queue of the cluster you stopped.
 
 Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the controller keeps trying to send it the capture state, which does no harm.
@@ -1082,7 +1082,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"target":"BLUE"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
 ```
 
-The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range and the number of failed batches cleared, and answers with the same.
+The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, logs an `INFO` line with the number of batches and their `seqId` range, and answers with the same.
 A purge does not clear a [spill fault](#an-unreadable-spill): the controller delivers nothing to the cluster until it restarts.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
@@ -1347,8 +1347,8 @@ See the [endpoint reference](reference.md#for-operators) for its answers.
 | Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The controller cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue, or put Switchyard to sleep, which discards it. |
 | Page `Problem`; the cluster that the mode routes to is not `ready` | Users get errors from that cluster. | Fix it as any Keycloak outage; if the new version is at fault and the other cluster is ready with `pending` `0`, [roll back](#cutover). |
 | Users get an error when they change something while Switchyard records; Keycloak log names a failed write of a Switchyard table | A node could not keep the change in its cluster's outbox, so Keycloak rolled the change back. | Fix the database, for example its free space or the extension's tables; see [The outbox](#the-outbox). |
-| Page `Attention`; `OUTBOX_PENDING` | The other cluster is ready, but the cluster's oldest pending entry is older than a minute, or no entry was confirmed in the last minute, for example because the controller's queue toward the other cluster does not deliver, or a node of the cluster cannot reach the controller. | Check the controller's log and `targets.<other cluster>` in the status for failed batches or a spill fault, and the cluster's log for failed sends; the entries go once the cause is fixed. |
-| Page `Problem`; `OUTBOX_DEAD_LETTERS` or `FAILED_BATCHES`; Keycloak log `The dispatch groups … are dead letters`, or controller log `Cluster … rejected batch …` or `Gave up delivering batch …` | A change failed for good, so the clusters differ and a switch is refused. | Fix the cause, then requeue or remove the entry and clear the controller's list, see [Failed dispatches and resync](#failed-dispatches-and-resync). |
+| Page `Attention`; `OUTBOX_PENDING` | The other cluster is ready, but the cluster's oldest pending entry is older than a minute, or no entry was confirmed in the last minute, for example because the controller's queue toward the other cluster does not deliver, or a node of the cluster cannot reach the controller. | Check the controller's log and `targets.<other cluster>` in the status for the `failed` count or a spill fault, and the cluster's log for failed sends; the entries go once the cause is fixed. |
+| Page `Problem`; `OUTBOX_DEAD_LETTERS`; Keycloak log `The dispatch groups … are dead letters`, or controller log `Cluster … rejected batch …` or `Gave up delivering batch …` | A change failed for good, so the clusters differ and a switch is refused. | Fix the cause, then requeue or remove the entry, see [Failed dispatches and resync](#failed-dispatches-and-resync). |
 | `holdTimeouts` growing while draining | Requests waited the whole hold timeout for their batches. | Wait for `pending` to fall; raise `switchyard.hold.timeout` if the cluster applies slowly, see [The hold](#the-hold). |
 | `holdOverflows` above `0` | Too many requests waited at once. | Raise `switchyard.hold.max-requests`. |
 | Page `Attention`; a cluster's capture `state` differs from `capture` | A node has not followed the capture state yet. | Wait one capture refresh interval; if it stays, check that the cluster is reachable. |
@@ -1515,20 +1515,11 @@ Each requeue and removal is logged at `INFO` with the number of entries, and the
 When the other cluster refuses a change as not applicable, for example because a role that it names does not exist there, or keeps failing it for `switchyard.delivery.max-retry-time`, `5m` by default, while it is ready, the cluster that recorded the change keeps it as a [dead letter](#dead-letters) in its outbox.
 The user's request that made the change succeeded all the same.
 
-On the proxy route, the controller also logs an `ERROR` line, `Cluster … rejected batch …` or `Gave up delivering batch …`, with the reason and the batch's outbox entries, never the changes, and lists the latest 100 such batches of each cluster in the status's `failedBatches`.
-While that list is not empty, the cluster's verdict is `PROBLEM` with `FAILED_BATCHES`, and a switch to that cluster is refused.
+On the proxy route, the controller also logs an `ERROR` line, `Cluster … rejected batch …` or `Gave up delivering batch …`, with the reason and the batch's outbox entries, never the changes.
+The dead letter in the outbox is what the status shows, with the verdict `PROBLEM` and `OUTBOX_DEAD_LETTERS`, and it holds the switch.
 
 1. Fix the cause, usually a structural change that broke the [freeze](#the-freeze) or a different [encryption key](#the-encryption-key).
 2. Requeue the dead letters on the cluster that recorded them, see [Dead letters](#dead-letters), or resync their users and sessions, see below.
-3. Clear the controller's list, so that the verdict and the switch no longer wait for it:
-
-   ```shell
-   curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
-     --data '{"target":"GREEN"}' "$MANAGEMENT_URL/q/switchyard/queue/failed/clear"
-   ```
-
-   The controller answers `200` with the number of failed batches it cleared, and keeps the counter `failed`; a purge of the cluster's queue clears the list as well.
-   Clear it only after you handled every dead letter, also those of batches beyond the latest 100, which `failedBatchesOmitted` counts.
 
 ### Resync users and sessions
 
@@ -1812,7 +1803,7 @@ Receipts that keep growing while both clusters are ready mean that releases do n
 
 | Alert | Severity | Means | What to do |
 |---|---|---|---|
-| `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for failed batches. |
+| `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for the `failed` count. |
 | `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the controller rejects batches. | Bring the target cluster back; a higher limit needs a restart of the controller, which loses the queue, so size it before the upgrade. |
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above; the outbox of the cluster that sent the batches sends them again. |
 | `SwitchyardDeliveryFailed` | `page` | The controller gave up on a batch, so the clusters differ. | Find the batch and its outbox entries in the status and the controller's log, its reason in the target's log, fix the cause and [requeue](#failed-dispatches-and-resync) the entries. |

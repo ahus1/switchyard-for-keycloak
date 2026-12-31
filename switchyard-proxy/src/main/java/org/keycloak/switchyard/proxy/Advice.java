@@ -134,7 +134,7 @@ public final class Advice {
 
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = clusters.get(cluster).stats();
-            if (stats.failedOpen() > 0 || stats.rejected() > 0) {
+            if (stats.rejected() > 0) {
                 steps.add(new Step(StatusCode.RESYNC, cluster, STATUS_COMMAND, List.of(), null));
             }
         }
@@ -214,9 +214,6 @@ public final class Advice {
             blockedBy.clear();
         }
         blockedBy.addAll(0, versionBlockers(clusters));
-        if (otherInput.stats().failedOpen() > 0) {
-            blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
-        }
         for (ClusterName cluster : ClusterName.values()) {
             if (clusters.get(cluster).nodes().stream().anyMatch(CacheClusterSummary::split)) {
                 blockedBy.add(new Blocker(StatusCode.SPLIT_VIEW, cluster));
@@ -399,7 +396,6 @@ public final class Advice {
             case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
             case CLONE_NOT_READY -> "Switchyard has not marked the database of " + name + " ready to clone";
             case STANDBY_NOT_ELIGIBLE -> name + " was cloned before Switchyard marked the database ready to clone; rebuild it from a new clone";
-            case FAILED_BATCHES -> "batches for " + name + " failed";
             case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
             case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
             case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";

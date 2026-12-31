@@ -16,8 +16,6 @@ public enum StatusCode {
     SESSIONS_IN_BATCHES(Kind.REFUSAL),
     /** The cluster does not answer on its capture endpoint while Switchyard needs it. */
     NOT_READY(Kind.STATE),
-    /** The cluster could not apply one or more batches. */
-    FAILED_BATCHES(Kind.STATE),
     /** The cluster reports another capture state than the desired one. */
     CAPTURE_DIFFERS(Kind.STATE),
     /** Batches are queued for the cluster. */
@@ -113,7 +111,7 @@ public enum StatusCode {
     /** The option of the rules file is not set, so there is nothing to reload. */
     RULES_FILE_NOT_SET(Kind.REFUSAL),
 
-    /** Batches for a cluster failed or were rejected: fix the cause and requeue their outbox entries. */
+    /** Batches for a cluster were rejected: fix the cause and requeue their outbox entries. */
     RESYNC(Kind.ADVICE),
     /** Wake Switchyard before an upgrade. */
     WAKE(Kind.ADVICE),

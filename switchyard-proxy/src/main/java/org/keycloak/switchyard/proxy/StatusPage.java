@@ -273,11 +273,6 @@ final class StatusPage {
             } else if (verdict.level() == ManagementRoutes.Level.Attention) {
                 attention.add(new Notice(ManagementRoutes.Level.Attention, name + ": " + verdict.reason()));
             }
-            long failed = c.stats().failedOpen();
-            if (failed > 0) {
-                problems.add(new Notice(ManagementRoutes.Level.Problem, name + ": " + failed + (failed == 1 ? " batch" : " batches")
-                        + " could not be applied; the status JSON names them"));
-            }
             var outbox = c.replication().outbox();
             if (outbox.deadLetters()) {
                 long count = outbox.counts().deadLetters();

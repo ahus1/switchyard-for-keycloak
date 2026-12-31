@@ -10,7 +10,7 @@ groups:
           severity: page
         annotations:
           summary: "Changes for {{ $labels.target }} have waited more than a minute"
-          description: "The oldest queued batch for {{ $labels.target }} is {{ $value | humanizeDuration }} old. Check that the cluster is ready and applying, and the controller's status for failed batches."
+          description: "The oldest queued batch for {{ $labels.target }} is {{ $value | humanizeDuration }} old. Check that the cluster is ready and applying, and the controller's status for the failed count."
 
       - alert: SwitchyardQueueNearLimit
         expr: switchyard_queue_bytes / switchyard_queue_limit_bytes > 0.8

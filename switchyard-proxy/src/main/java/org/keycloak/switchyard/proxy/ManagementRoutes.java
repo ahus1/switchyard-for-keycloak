@@ -227,9 +227,6 @@ public class ManagementRoutes {
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::purge, false);
-        router.post("/q/switchyard/queue/failed/clear")
-                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
-                .blockingHandler(this::clearFailed, false);
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -382,9 +379,6 @@ public class ManagementRoutes {
         var targets = new EnumMap<ClusterName, StatusResponse.Target>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
-            var failures = store.failed(cluster).stream()
-                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.entries(), f.traceId()))
-                    .toList();
             Verdict verdict = verdict(cluster);
             var holds = ControllerStatus.holds(controller, cluster.name());
             targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster),
@@ -392,7 +386,7 @@ public class ManagementRoutes {
                     stats.failed(), stats.rejected(),
                     holds == null ? null : holds.held(), holds == null ? null : holds.holdTimeouts(), holds == null ? null : holds.holdOverflows(),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
-                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
+                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), captureStatus(cluster),
                     nodeReports.reports(cluster).stream()
                             .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().route(), e.report().peerConfigured(),
                                     e.report().peerReachable(),
@@ -548,12 +542,6 @@ public class ManagementRoutes {
             codes.add(StatusCode.NOT_READY);
             outboxConditions(cluster, observed, outbox, codes, reasons, Level.Problem);
             return new Verdict(Level.Problem, codes, reasons.get(0));
-        }
-        long failed = store.stats(cluster).failedOpen();
-        if (failed > 0) {
-            codes.add(StatusCode.FAILED_BATCHES);
-            reasons.add(failed + (failed == 1 ? " batch" : " batches") + " could not be applied; the status JSON names them");
-            level = Level.Problem;
         }
         CaptureState reported = observed.report() == null ? null : observed.report().record().state();
         if (current.capture() != null && reported != null && reported != current.capture()) {
@@ -920,7 +908,7 @@ public class ManagementRoutes {
         if (!queuedNow.isEmpty() && cutoverRun.hasTooOldBatch(target, requestedAt)) {
             refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queuedNow.size(), "a batch queued for " + target
                     + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queuedNow.size() + " batches are pending",
-                    "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
+                    "read the status for the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
             return;
         }
         cutoverRun.beginEntry(target);
@@ -983,7 +971,7 @@ public class ManagementRoutes {
                             cutoverRun.endEntry();
                             refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
                                     + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
-                                    "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
+                                    "read the status for the queue of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
                         } else {
                             SwitchEntry.Entry checked = cutoverRun.switchEntry().recheckNow(entry);
                             try {
@@ -1509,25 +1497,6 @@ public class ManagementRoutes {
         return names.stream().map(name -> LogValues.quote(name, 200)).collect(Collectors.joining(",", "[", "]"));
     }
 
-    private void clearFailed(RoutingContext ctx) {
-        String caller = caller(ctx);
-        ClusterName target;
-        try {
-            target = ClusterName.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("target").asText());
-        } catch (IOException | RuntimeException e) {
-            reject(ctx, "missing or unknown target");
-            return;
-        }
-        long cleared = store.clearFailed(target);
-        LOG.infof("Clearing of failed batches by %s: target %s, %d failed batches cleared", caller, target, cleared);
-        try {
-            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new ClearFailedResponse(target, cleared)));
-        } catch (JsonProcessingException e) {
-            ctx.fail(e);
-        }
-    }
-
     private void purge(RoutingContext ctx) {
         synchronized (cutoverRun.stateChange()) {
             purgeTarget(ctx);
@@ -1560,20 +1529,17 @@ public class ManagementRoutes {
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
-        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d failed batches cleared", caller, target, purged.count(),
-                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.failedBatches());
+        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s", caller, target, purged.count(),
+                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.failedBatches())));
+                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
-    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long failedBatches) {
-    }
-
-    record ClearFailedResponse(ClusterName target, long cleared) {
+    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId) {
     }
 
     /** Answers 409 and logs the refusal with the caller and what it asked for, at WARN. */

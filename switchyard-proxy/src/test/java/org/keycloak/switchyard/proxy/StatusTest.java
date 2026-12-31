@@ -143,7 +143,7 @@ class StatusTest {
     }
 
     @Test
-    void reportsModeCountsAndFailedBatchesWithoutContents() throws Exception {
+    void reportsModeAndCountsWithoutAListOfFailedBatches() throws Exception {
         JsonNode before = status().get("targets").get("GREEN");
         long pendingBefore = before.get("pending").asLong();
         long deliveredBefore = before.get("delivered").asLong();
@@ -177,26 +177,13 @@ class StatusTest {
         assertEquals(pendingBefore + 2, target.get("pending").asLong());
         assertEquals(deliveredBefore + 1, target.get("delivered").asLong());
         assertEquals(failedBefore + 1, target.get("failed").asLong());
-        assertEquals(0, target.get("failedBatchesOmitted").asLong());
+        assertFalse(target.has("failedBatches"));
+        assertFalse(target.has("failedBatchesOmitted"));
         assertEquals(0, target.get("inFlight").asLong());
         assertEquals("connection refused", target.get("lastError").asText());
         assertTrue(target.get("oldestPendingSeqId").asLong() <= third);
         assertTrue(fourth > third);
 
-        JsonNode failure = null;
-        for (JsonNode f : target.get("failedBatches")) {
-            if (f.get("seqId").asLong() == second) {
-                failure = f;
-            }
-        }
-        assertTrue(failure != null, "failed batch is listed");
-        assertEquals("status-realm", failure.get("realm").asText());
-        assertEquals("BLUE", failure.get("sourceCluster").asText());
-        assertEquals("unknown type", failure.get("reason").asText());
-        assertTrue(failure.has("batchId"));
-        assertTrue(failure.get("entries").isArray(), failure.toString());
-        assertFalse(failure.has("resync"), failure.toString());
-        assertFalse(failure.toString().contains("secret-session-id"), failure.toString());
         assertFalse(get("Bearer test-secret-at-least-32-bytes-long").body().contains("\"body\""));
 
         assertTrue(root.get("targets").get("BLUE").has("pending"));

@@ -452,7 +452,7 @@ Those that do are under their requirement.
 | `R-PRX-156` (040) | `SwitchEntryTest` (the cut of the cluster that is not serving read without an incarnation, the serving cluster's against its peer's queue), `CutResourceTest`, `SourceCutIT` (a group the queue accepted still blocks the cut read without an incarnation) |
 | `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-PRX-162`, `R-PRX-111` … `R-PRX-113`, `R-DLV-12` (031) | `SwitchEntryTest` (delayed positives, late admissions, the deadline, a replaced queue, negative outcomes, the backlog on the reports and on the exact count, `force`), `CutClientTest`, `SourceCutTest`, `CutResourceTest`, `SourceCutCheckTest`, `OutcomeLedgerTest`, `CutoverTest`, `SourceCutIT`, `RecoveryIT` |
 | `R-PRX-155` | `GroupDispatchTest`, `DispatchStoreTest`, `GuardedDispatchIT`, `DirectRouteIT` |
-| `R-PRX-159`, `R-PRX-44`, `R-PRX-45` (031) | `ClosingCheckTest` (a change of a request in flight holds closing in both directions, readiness, a replaced queue, a failed spill write, cancellation, an unanswered source), `DrainingIT` (closing held on a dead letter), `SourceCutIT`, `RecoveryIT`, `SwitchRecoveryIT` |
+| `R-PRX-159`, `R-PRX-44`, `R-PRX-45` (031) | `ClosingCheckTest` (a change of a request in flight holds closing in both directions, readiness, a replaced queue, a failed spill write, cancellation, an unanswered source), `SourceCutCheckTest` (closing held on a dead letter), `SourceCutIT`, `RecoveryIT`, `SwitchRecoveryIT` |
 | `R-PRX-46` (031) | `CutoverRunTest` (the pending changes of a forced cutover by user, session and entry), `SwitchEntryTest` (`force` lists the blockers), `DrainingIT` (removes exactly the entries that `forcedCutover` names) |
 
 ## History
