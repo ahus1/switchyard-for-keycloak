@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy.queue;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,6 +66,20 @@ public interface SwitchyardEventStore {
      * force at this moment, nor while its spill's writer is behind (R-DLV-36); it changes nothing else.
      */
     default boolean accepting(ClusterName target) {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no admission state");
+    }
+
+    /**
+     * The target's admission with the time since when it refuses and the time of its last refusal, for the status (R-STA-51); it judges as {@link #accepting} does.
+     *
+     * @param accepting whether the queue accepts batches
+     * @param refusingSince when the queue began to refuse, null while it accepts
+     * @param lastRefusal when it last refused a batch, null if it did not since it was created or purged
+     */
+    record QueueAdmission(boolean accepting, Instant refusingSince, Instant lastRefusal) {
+    }
+
+    default QueueAdmission admission(ClusterName target) {
         throw new UnsupportedOperationException(getClass().getSimpleName() + " has no admission state");
     }
 

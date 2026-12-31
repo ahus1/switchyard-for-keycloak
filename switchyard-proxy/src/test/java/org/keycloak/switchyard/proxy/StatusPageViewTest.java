@@ -22,6 +22,7 @@ import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.ingestion.CloneBarrier;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
@@ -39,7 +40,13 @@ class StatusPageViewTest {
     }
 
     private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict) {
-        return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, List.of(),
+        return cluster(name, stats, outbox, verdict, new SwitchyardEventStore.QueueAdmission(true, null, null),
+                new StatusResponse.Rates(StatusResponse.Rates.State.UNKNOWN, null, null, 240_000L));
+    }
+
+    private static StatusPage.Cluster cluster(ClusterName name, TargetStats stats, OutboxStatus outbox, ManagementRoutes.Verdict verdict,
+            SwitchyardEventStore.QueueAdmission admission, StatusResponse.Rates rates) {
+        return new StatusPage.Cluster(name, "http://secret-url-" + name + ":8080", true, "RECORDING", stats, verdict, admission, rates, List.of(),
                 new ReplicationSection.Cluster(List.of(), List.of(), outbox, UNOBSERVED));
     }
 
@@ -109,6 +116,28 @@ class StatusPageViewTest {
     private static StatusPage.Model healthy() {
         return model(null, null, List.of(), cluster(ClusterName.BLUE, stats(0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)),
                 cluster(ClusterName.GREEN, stats(0, false), EMPTY, new ManagementRoutes.Verdict(ManagementRoutes.Level.OK)));
+    }
+
+    // R-STA-51, R-STA-52
+    @Test
+    void thePageShowsTheAdmissionAndTheRatesNextToTheQueue() {
+        var ok = new ManagementRoutes.Verdict(ManagementRoutes.Level.OK);
+        var rates = new StatusResponse.Rates(StatusResponse.Rates.State.KNOWN, 12.34, 0.5, 240_000L);
+        String refusing = pageOf(cluster(ClusterName.GREEN, stats(3, false), EMPTY, ok,
+                new SwitchyardEventStore.QueueAdmission(false, NOW.minusSeconds(42), NOW.minusSeconds(1)), rates));
+        assertTrue(refusing.contains("refusing batches since 42 s<br>in 12.3 per s, delivered 0.5 per s"), refusing);
+
+        String recent = pageOf(cluster(ClusterName.GREEN, stats(3, false), EMPTY, ok,
+                new SwitchyardEventStore.QueueAdmission(true, null, NOW.minusSeconds(200)), rates));
+        assertTrue(recent.contains("accepting batches, it refused during the last 4 min<br>in 12.3 per s"), recent);
+
+        String quiet = pageOf(cluster(ClusterName.GREEN, stats(3, false), EMPTY, ok,
+                new SwitchyardEventStore.QueueAdmission(true, null, NOW.minusSeconds(241)), new StatusResponse.Rates(StatusResponse.Rates.State.UNKNOWN, null, null, 240_000L)));
+        assertTrue(quiet.contains("accepting batches<br>rates unknown"), quiet);
+    }
+
+    private static String pageOf(StatusPage.Cluster cluster) {
+        return StatusPage.html(View.OVERVIEW, false, model(null, null, List.of(), cluster));
     }
 
     @Test

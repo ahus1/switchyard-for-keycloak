@@ -39,6 +39,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.Admission;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
@@ -192,6 +193,12 @@ public class ManagementRoutes {
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
+        router.get("/q/switchyard/admission").order(-1).handler(ctx -> {
+            // as for the events: the extension counts only an answer with this header as the controller's
+            ctx.response().putHeader(WireHeaders.SWITCHYARD_VERSION, proxyVersion);
+            ctx.next();
+        });
+        router.get("/q/switchyard/admission").handler(this::admission);
         router.post("/q/switchyard/releases").order(-1).handler(ctx -> {
             // as for the events: the extension counts only an answer with this header as the controller's
             ctx.response().putHeader(WireHeaders.SWITCHYARD_VERSION, proxyVersion);
@@ -270,6 +277,23 @@ public class ManagementRoutes {
         try {
             ctx.response().setStatusCode(200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new NodeReplies(store, epochProof.gate(), config.delivery().requestTimeout().toMillis()).reply(report, clock.millis())));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
+    /** R-PRX-167: whether the queue toward the source's peer accepts batches and whether the peer is ready, which reads no body, stores nothing and counts nothing. */
+    private void admission(RoutingContext ctx) {
+        ClusterName source;
+        try {
+            source = ClusterName.valueOf(String.valueOf(ctx.request().getParam("source")));
+        } catch (IllegalArgumentException e) {
+            reject(ctx, "the check needs the query parameter source, BLUE or GREEN");
+            return;
+        }
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new Admission(store.accepting(source.peer()), readiness.isReady(source.peer()))));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -382,6 +406,7 @@ public class ManagementRoutes {
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
             Verdict verdict = verdict(cluster);
+            var queue = store.admission(cluster);
             var holds = ControllerStatus.holds(controller, cluster.name());
             targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster),
                     verdict.verdictName(), verdict.codes(), stats.pending(), stats.delivered(),
@@ -397,7 +422,9 @@ public class ManagementRoutes {
                             .toList(),
                     nodeReports.summary(cluster),
                     new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(),
-                            stats.spillFault())));
+                            stats.spillFault()),
+                    queue.accepting() ? StatusResponse.Admission.ACCEPTING : StatusResponse.Admission.REFUSING, queue.refusingSince(), queue.lastRefusal(),
+                    StatusResponse.Rates.of(ingestion.rates(), cluster)));
         }
         var advice = advice(state, Instant.now());
         try {
@@ -459,6 +486,7 @@ public class ManagementRoutes {
                 overall = verdict.level();
             }
             clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
+                    store.admission(cluster), StatusResponse.Rates.of(ingestion.rates(), cluster),
                     nodeReports.summary(cluster),
                     new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
                             OutboxStatus.of(observed), nodeReports.progress(cluster))));
@@ -589,10 +617,15 @@ public class ManagementRoutes {
     }
 
     /**
-     * Adds a backlog above the limit and the dead letters, both problems, and pending entries that stall, a reason for attention, of the last counts that the cluster
-     * reported (R-STA-8, R-STA-47); it returns the worse level.
+     * Adds a queue that refuses batches, a reason for attention (R-STA-51), then a backlog above the limit and the dead letters, both problems, and pending entries that stall,
+     * a reason for attention, of the last counts that the cluster reported (R-STA-8, R-STA-47); it returns the worse level.
      */
     private Level outboxConditions(ClusterName cluster, ObservedCapture observed, OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
+        if (!store.accepting(cluster)) {
+            codes.add(StatusCode.QUEUE_FULL);
+            reasons.add("its queue refuses batches until it falls below three quarters of its limit; the outboxes of the sources keep the changes");
+            level = level == Level.OK ? Level.Attention : level;
+        }
         long limit = config.drain().maxBacklog();
         if (outbox.counts() != null && outstanding(outbox.counts()) > limit) {
             codes.add(StatusCode.BACKLOG_TOO_LARGE);
@@ -904,6 +937,12 @@ public class ManagementRoutes {
         if (epoch == null) {
             refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "no recording epoch is established",
                     "wake Switchyard and wait until the status shows both clusters RECORDING, then request again");
+            return;
+        }
+        if (!store.accepting(target)) {
+            refuseEntry(refusal, caller, next, StatusCode.QUEUE_FULL, store.stats(target).pending(), "the queue toward " + target
+                    + " refuses batches until it falls below three quarters of its limit, so a switch would keep waiting for it",
+                    "read the status for the health of " + target + ", wait until its queue accepts batches again, then request again");
             return;
         }
         Set<Long> queuedNow = force ? Set.of() : queuedToward(target);
@@ -1531,6 +1570,7 @@ public class ManagementRoutes {
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
+        ingestion.rates().clear(target);
         LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s", caller, target, purged.count(),
                 purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());
         try {

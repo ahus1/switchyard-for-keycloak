@@ -48,7 +48,7 @@ public class NodeReports {
     }
 
     /** The least time over which the proxy keeps the obligation counts of each node to compare them (R-STA-45). */
-    static final long RATE_WINDOW_MILLIS = 60_000;
+    public static final long RATE_WINDOW_MILLIS = 60_000;
 
     /** Whether the outstanding work of a source cluster shrinks, stays, grows or is not known (R-STA-45). */
     public enum Trend {
@@ -150,6 +150,11 @@ public class NodeReports {
                 kept.removeFirst();
             }
         }
+    }
+
+    /** The interval of the cluster's trend: the longest of its reporting nodes' windows, or the least one without reports (R-STA-45). */
+    public long window(ClusterName cluster) {
+        return reports(cluster).stream().mapToLong(e -> window(e.report().refreshIntervalMillis())).max().orElse(RATE_WINDOW_MILLIS);
     }
 
     /** The interval over which the rates are observed (D-379), which also tells a stalled outbox entry from one under way (R-STA-8, D-382). */

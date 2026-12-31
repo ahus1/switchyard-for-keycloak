@@ -469,6 +469,7 @@ The migration verdict is not an end-to-end availability check: a standby that ha
 Current cluster problems, lost spill data and proxy coordination warnings remain visible in the overview.
 
 Choose **Diagnostics**, at `/?view=diagnostics`, for the cluster URLs, replication routes and peers, outboxes, queue storage and full counters.
+The overview shows for each cluster whether its queue accepts batches, since when it refuses them, a note when it refused one during the interval of the rates, and the rates in and out of the queue.
 Its delivery table counts, for each cluster, pending, delivered, in-flight, failed and rejected batches, and shows how long ago the controller accepted the oldest pending batch.
 The following table shows requests held and holds that timed out for each cluster.
 Cumulative counters are historical observations, separate from unresolved failures.
@@ -1412,6 +1413,7 @@ Logins in progress must start again, and the other cluster is not a safe switch 
 ### A controller that points at the wrong cluster
 
 If the controller's mode names a cluster that is not the one your users have been working on, for example after it lost its state file and started in the default initial mode, do not switch with a cutover.
+A switch is refused with `QUEUE_FULL` while the queue toward the cluster refuses batches for lack of room, also with `force`; wait until the status shows `ACCEPTING` for the cluster, then request again.
 A cutover is refused while a cluster sleeps or a node does not record, also with `force`, because users would land on a cluster that lacks their changes. <!-- R-CAP-11 -->
 Instead, decide which cluster holds the current state of your users:
 

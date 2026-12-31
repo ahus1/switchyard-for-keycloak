@@ -15,8 +15,8 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-479, T-483.
-Next: T-480.
+Done: the spec and the plan are accepted; T-472 to T-480, T-483.
+Next: T-481.
 
 ## Phase A: contracts
 
@@ -78,10 +78,11 @@ Next: T-480.
   Prerequisites: T-472.
   Outcome: the store judges `TOO_LARGE` before room, sets `refusing` at a refusal for room and clears it below three quarters of the limit that `Ingestion` names as in force, or by a purge; `accepting` is also false while the spill's writer is behind, which sets no watermark (`SpillTest`); `RefusalPeriods` ends a period after a minute (`NodeReports.RATE_WINDOW_MILLIS`) of accepting, judged by the timer of a second; `InMemoryEventStoreReference` follows the same rules for `EventStoreEquivalenceTest`; `refusingSince` and `lastRefusal` come with the status in T-480; the alert `SwitchyardBatchRejected` stays a page, as the spec restates only `SwitchyardQueueNearLimit`; proxy verify 3 min 20 s, `MetricsIT` 74 s.
 
-- [ ] **T-480 Show the admission and the rates, and refuse a switch while refusing.**
+- [x] **T-480 Show the admission and the rates, and refuse a switch while refusing.**
   The check route `GET /q/switchyard/admission?source=` and the flag in each call of outcomes (`R-PRX-167`, `R-WIRE-21`, `D-398`); the status's `admission`, `refusingSince`, `lastRefusal`, `QUEUE_FULL` as a warning, and the rates from samples of the counters, on the page too (`R-STA-51`, `R-STA-52`, `D-401`); the switch refused with `409 QUEUE_FULL` before `BACKLOG_TOO_OLD` (`R-PRX-168`).
   Done when: `ManagementRoutesTest`, `OutcomeCallbacksTest`, `StatusTest`, `StatusPageTest` and `RatesTest` pass, and the proxy verify passes.
   Prerequisites: T-479.
+  Outcome: `InMemoryEventStore.admission` keeps `refusingSince` and `lastRefusal`, both cleared by a purge, and judges as `accepting`, so a refusal while the spill's writer is behind counts too; `Rates` samples `acceptedTotal` and `deliveredTotal` each second of `Ingestion.tick` over the interval that `NodeReports.window` gives the source that sends to the target, `UNKNOWN` below two samples, cleared by a purge; `QUEUE_FULL` is `ATTENTION` in the verdict and refuses a switch, forced or not, after the epoch check and before `BACKLOG_TOO_OLD`; the status test is `ManagementRoutesTest` and the page test `StatusPageViewTest`; proxy verify 206 s.
 
 - [ ] **T-481 Gate the proxy route on the controller's admission.**
   `ControllerReadiness` per node with the backoff of `R-SPI-80`, a check at once on an accepting call of outcomes; `Dispatcher.send` waits while refusing and `release` while the peer is not ready; `QUEUE_FULL` and no answer close the gate and restart the retry time, `413` fails the group; `Replication` reads no candidates while closed and wakes on opening (`R-SPI-128`, restated `R-SPI-81`).

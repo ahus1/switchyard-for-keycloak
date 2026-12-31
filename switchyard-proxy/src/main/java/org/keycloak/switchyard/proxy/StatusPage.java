@@ -22,6 +22,7 @@ import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.ingestion.CloneBarrier;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.Cutover;
 import org.keycloak.switchyard.proxy.state.ControllerState;
@@ -55,7 +56,7 @@ final class StatusPage {
 
     /** What the page needs of one cluster. */
     record Cluster(ClusterName name, String url, boolean ready, String reported, TargetStats stats, ManagementRoutes.Verdict verdict,
-            List<CacheClusterSummary> nodes, ReplicationSection.Cluster replication) {
+            SwitchyardEventStore.QueueAdmission admission, StatusResponse.Rates rates, List<CacheClusterSummary> nodes, ReplicationSection.Cluster replication) {
     }
 
     /** What the page needs of the proxy; {@code controller} and {@code preflight} are null while unknown. */
@@ -124,11 +125,11 @@ final class StatusPage {
         nextStep(page, m, refreshOff);
 
         page.append("<section id=\"clusters\">\n<h2>Clusters</h2>\n<div class=\"scroll\"><table><caption>BLUE and GREEN compared; the verdict is the migration status of the cluster</caption>"
-                + "<tr><th>Cluster</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Outbox</th><th>Verdict</th></tr>\n");
+                + "<tr><th>Cluster</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Queue</th><th>Nodes</th><th>Outbox</th><th>Verdict</th></tr>\n");
         for (Cluster c : m.clusters()) {
             page.append("<tr><td>").append(escape(c.name().name())).append("</td><td>").append(c.ready() ? "yes" : "no")
                     .append("</td><td>").append(escape(c.reported())).append("</td><td>").append(c.stats().pending())
-                    .append("</td><td>").append(nodesCell(c.nodes())).append("</td><td>").append(outboxSummary(c, m.now()))
+                    .append("</td><td>").append(queueCell(c, m.now())).append("</td><td>").append(nodesCell(c.nodes())).append("</td><td>").append(outboxSummary(c, m.now()))
                     .append("</td><td>").append(c.verdict().html()).append("</td></tr>\n");
         }
         page.append("</table></div>\n<p>Pending batches are in the controller's queue; the outbox holds what a node could not send. The URLs and the counters are in the <a href=\"")
@@ -422,6 +423,34 @@ final class StatusPage {
         return seconds < 120 ? seconds + " s" : seconds < 7200 ? seconds / 60 + " min" : seconds / 3600 + " h";
     }
 
+    /** Whether the queue accepts batches, since when it refuses or that it refused during the interval of the rates, and the rates beside it (R-STA-51, R-STA-52). */
+    private static String queueCell(Cluster c, Instant now) {
+        var admission = c.admission();
+        var cell = new StringBuilder();
+        if (!admission.accepting()) {
+            cell.append("refusing batches");
+            if (admission.refusingSince() != null) {
+                cell.append(" since ").append(Math.max(0, Duration.between(admission.refusingSince(), now).toSeconds())).append(" s");
+            }
+        } else {
+            cell.append("accepting batches");
+            if (admission.lastRefusal() != null && Duration.between(admission.lastRefusal(), now).toMillis() <= c.rates().intervalMillis()) {
+                cell.append(", it refused during the last ").append(age(Duration.ofMillis(c.rates().intervalMillis())));
+            }
+        }
+        var rates = c.rates();
+        if (rates.state() == StatusResponse.Rates.State.KNOWN) {
+            cell.append("<br>in ").append(rate(rates.acceptedPerSecond())).append(" per s, delivered ").append(rate(rates.deliveredPerSecond())).append(" per s");
+        } else {
+            cell.append("<br>rates unknown");
+        }
+        return cell.toString();
+    }
+
+    private static String rate(double perSecond) {
+        return String.format(Locale.ROOT, "%.1f", perSecond);
+    }
+
     // ---- diagnostics
 
     private static void diagnostics(StringBuilder page, Model m, boolean refreshOff) {
@@ -434,11 +463,11 @@ final class StatusPage {
                 + "<a href=\"#spill\">Spill</a> <a href=\"#writes\">Writes</a></nav>\n");
 
         page.append("<section id=\"clusters\">\n<h2>Clusters</h2>\n<div class=\"scroll\"><table><caption>The clusters as the controller reaches them now</caption>"
-                + "<tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
+                + "<tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Queue</th><th>Nodes</th><th>Verdict</th></tr>\n");
         for (Cluster c : m.clusters()) {
             page.append("<tr><td>").append(escape(c.name().name())).append("</td><td>").append(escape(c.url())).append("</td><td>").append(c.ready() ? "yes" : "no")
                     .append("</td><td>").append(escape(c.reported())).append("</td><td>").append(c.stats().pending())
-                    .append("</td><td>").append(nodesCell(c.nodes())).append("</td><td>").append(c.verdict().html()).append("</td></tr>\n");
+                    .append("</td><td>").append(queueCell(c, m.now())).append("</td><td>").append(nodesCell(c.nodes())).append("</td><td>").append(c.verdict().html()).append("</td></tr>\n");
         }
         page.append("</table></div>\n</section>\n");
 

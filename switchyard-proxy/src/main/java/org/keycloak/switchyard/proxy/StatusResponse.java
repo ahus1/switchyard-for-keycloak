@@ -109,6 +109,8 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
      * of the cluster's extension (R-STA-9).
      * {@code cacheClusters} tells per cache cluster how many nodes record and names those that do not (R-CAP-16, R-CAP-17).
      * {@code verdict} is OK, ATTENTION or PROBLEM, and {@code codes} the state codes behind it, empty when it is OK (R-STA-15).
+     * {@code admission} tells whether the queue accepts batches, with {@code refusingSince} while it refuses and {@code lastRefusal}, the time of its last refusal,
+     * absent if it refused none since it was created or purged (R-STA-51); {@code rates} are the batches per second that it accepted and delivered (R-STA-52).
      */
     public record Target(
             @JsonInclude(JsonInclude.Include.ALWAYS) String keycloakVersion,
@@ -130,7 +132,37 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             Capture capture,
             List<Node> nodes,
             List<CacheClusterSummary> cacheClusters,
-            Spill spill) {
+            Spill spill,
+            Admission admission,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Instant refusingSince,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Instant lastRefusal,
+            Rates rates) {
+    }
+
+    /** Whether a target's queue accepts batches (R-STA-51). */
+    public enum Admission {
+        ACCEPTING, REFUSING
+    }
+
+    /**
+     * The batches per second that a target's queue accepted and that the controller delivered, over the last {@code intervalMillis} (R-STA-52);
+     * the rates are absent while {@code state} is {@code UNKNOWN}, until the controller has read the counters twice after its start or a purge.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Rates(State state, Double acceptedPerSecond, Double deliveredPerSecond, long intervalMillis) {
+
+        public enum State {
+            KNOWN, UNKNOWN
+        }
+
+        public static Rates of(org.keycloak.switchyard.proxy.queue.Rates rates, ClusterName target) {
+            var accepted = rates.accepted(target);
+            var delivered = rates.delivered(target);
+            if (accepted.isEmpty() || delivered.isEmpty()) {
+                return new Rates(State.UNKNOWN, null, null, rates.windowMillis(target));
+            }
+            return new Rates(State.KNOWN, accepted.getAsDouble(), delivered.getAsDouble(), rates.windowMillis(target));
+        }
     }
 
     /**

@@ -71,8 +71,9 @@ class StateBeans {
     /** Reports the settled outcomes to their source clusters (R-DLV-25, R-DLV-28, R-DLV-32). */
     @Produces
     @Singleton
-    OutcomeCallbacks outcomeCallbacks(Vertx vertx, SwitchyardConfig config, OutcomeLedger ledger, ReadinessMonitor readiness, ObjectMapper mapper) {
-        OutcomeCallbacks callbacks = new OutcomeCallbacks(vertx, config, ledger, readiness, mapper);
+    OutcomeCallbacks outcomeCallbacks(Vertx vertx, SwitchyardConfig config, OutcomeLedger ledger, SwitchyardEventStore store, ReadinessMonitor readiness,
+            ObjectMapper mapper) {
+        OutcomeCallbacks callbacks = new OutcomeCallbacks(vertx, config, ledger, store, readiness, mapper);
         callbacks.start();
         return callbacks;
     }
