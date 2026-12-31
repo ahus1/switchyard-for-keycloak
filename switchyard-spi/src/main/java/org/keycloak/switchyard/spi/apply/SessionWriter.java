@@ -19,6 +19,7 @@ import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.services.managers.UserSessionManager;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SessionSync;
 
 /**
@@ -35,7 +36,7 @@ final class SessionWriter {
     UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data, boolean offline) {
         UserModel user = session.users().getUserById(realm, data.userId());
         if (user == null) {
-            throw new NotApplicableException("user " + data.userId() + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.USER, data.userId(), "user " + data.userId() + " does not exist");
         }
         if (data.started() == null) {
             throw new NotApplicableException("session " + data.sessionId() + " does not exist and the item has no start time");
@@ -156,7 +157,7 @@ final class SessionWriter {
     private static ClientModel client(RealmModel realm, ClientSessionSnapshot snapshot) {
         ClientModel client = realm.getClientByClientId(snapshot.clientId());
         if (client == null) {
-            throw new NotApplicableException("client " + snapshot.clientId() + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.CLIENT, snapshot.clientId(), "client " + snapshot.clientId() + " does not exist");
         }
         return client;
     }

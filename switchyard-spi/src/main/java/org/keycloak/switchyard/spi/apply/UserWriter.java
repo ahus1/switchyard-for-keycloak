@@ -33,6 +33,7 @@ import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.ConsentSnapshot;
 import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.IdentityProviderLink;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.UserDelete;
@@ -68,7 +69,7 @@ final class UserWriter {
         UserModel user = local.getUserById(realm, item.userId());
         if (user == null) {
             if (item.username() == null) {
-                throw new NotApplicableException("user " + item.userId() + " does not exist and the item has no username");
+                throw new MissingReferenceException(MissingReference.Kind.USER, item.userId(), "user " + item.userId() + " does not exist and the item has no username");
             }
             user = session.users().addUser(realm, item.userId(), item.username(), false, false);
         } else {
@@ -177,7 +178,7 @@ final class UserWriter {
         }
         if (!Objects.equals(item.federationLink(), user.getFederationLink())) {
             if (item.federationLink() != null && realm.getComponent(item.federationLink()) == null) {
-                throw new NotApplicableException("user federation provider " + item.federationLink() + " does not exist");
+                throw new MissingReferenceException(MissingReference.Kind.USER_FEDERATION_PROVIDER, item.federationLink(), "user federation provider " + item.federationLink() + " does not exist");
             }
             user.setFederationLink(item.federationLink());
         }
@@ -237,7 +238,7 @@ final class UserWriter {
         for (String name : names) {
             RoleModel role = realm.getRole(name);
             if (role == null) {
-                throw new NotApplicableException("realm role " + name + " does not exist");
+                throw new MissingReferenceException(MissingReference.Kind.REALM_ROLE, name, "realm role " + name + " does not exist");
             }
             wanted.add(role);
         }
@@ -255,7 +256,7 @@ final class UserWriter {
             for (String name : roleNames) {
                 RoleModel role = client.getRole(name);
                 if (role == null) {
-                    throw new NotApplicableException("client role " + name + " of client " + clientId + " does not exist");
+                    throw new MissingReferenceException(MissingReference.Kind.CLIENT_ROLE, clientId + "/" + name, "client role " + name + " of client " + clientId + " does not exist");
                 }
                 wanted.add(role);
             }
@@ -274,7 +275,7 @@ final class UserWriter {
     private ClientModel client(String clientId) {
         ClientModel client = realm.getClientByClientId(clientId);
         if (client == null) {
-            throw new NotApplicableException("client " + clientId + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.CLIENT, clientId, "client " + clientId + " does not exist");
         }
         return client;
     }
@@ -294,7 +295,7 @@ final class UserWriter {
     GroupModel groupOf(String path) {
         GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, path);
         if (group == null || group.getType() == GroupModel.Type.ORGANIZATION) {
-            throw new NotApplicableException("group " + path + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.GROUP, path, "group " + path + " does not exist");
         }
         return group;
     }
@@ -303,7 +304,7 @@ final class UserWriter {
         Map<String, IdentityProviderLink> wanted = new LinkedHashMap<>();
         for (IdentityProviderLink link : links) {
             if (session.identityProviders().getByAlias(link.alias()) == null) {
-                throw new NotApplicableException("identity provider " + link.alias() + " does not exist");
+                throw new MissingReferenceException(MissingReference.Kind.IDENTITY_PROVIDER, link.alias(), "identity provider " + link.alias() + " does not exist");
             }
             wanted.put(link.alias(), link);
         }
@@ -406,7 +407,8 @@ final class UserWriter {
         OrganizationModel organization = organization(provider, membership.organizationAlias());
         GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, organization, membership.groupPath());
         if (group == null) {
-            throw new NotApplicableException("group " + membership.groupPath() + " of organization " + membership.organizationAlias() + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.ORGANIZATION_GROUP, membership.organizationAlias() + membership.groupPath(),
+                    "group " + membership.groupPath() + " of organization " + membership.organizationAlias() + " does not exist");
         }
         return group;
     }
@@ -414,7 +416,7 @@ final class UserWriter {
     static OrganizationModel organization(OrganizationProvider provider, String alias) {
         OrganizationModel organization = provider == null ? null : provider.getByAlias(alias);
         if (organization == null) {
-            throw new NotApplicableException("organization " + alias + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.ORGANIZATION, alias, "organization " + alias + " does not exist");
         }
         return organization;
     }
@@ -452,7 +454,7 @@ final class UserWriter {
     private ClientScopeModel clientScope(String name) {
         ClientScopeModel scope = name == null || name.isBlank() ? null : realm.getClientScopesStream().filter(s -> name.equals(s.getName())).findFirst().orElse(null);
         if (scope == null) {
-            throw new NotApplicableException("client scope " + name + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.CLIENT_SCOPE, name, "client scope " + name + " does not exist");
         }
         return scope;
     }

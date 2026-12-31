@@ -15,6 +15,7 @@ import org.keycloak.models.UserSessionModel;
 import org.keycloak.services.managers.UserSessionManager;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
+import org.keycloak.switchyard.common.MissingReference;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -146,7 +147,7 @@ final class BatchApplier {
         UserModel user = user(item.userId());
         ClientModel client = realm.getClientByClientId(item.clientId());
         if (client == null) {
-            throw new NotApplicableException("client " + item.clientId() + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.CLIENT, item.clientId(), "client " + item.clientId() + " does not exist");
         }
         new UserSessionManager(session).revokeOfflineToken(user, client);
         if (Boolean.TRUE.equals(item.online())) {
@@ -162,7 +163,7 @@ final class BatchApplier {
     private UserModel user(String userId) {
         UserModel user = session.users().getUserById(realm, userId);
         if (user == null) {
-            throw new NotApplicableException("user " + userId + " does not exist");
+            throw new MissingReferenceException(MissingReference.Kind.USER, userId, "user " + userId + " does not exist");
         }
         return user;
     }

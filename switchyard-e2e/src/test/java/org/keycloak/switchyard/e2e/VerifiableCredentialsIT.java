@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
@@ -140,9 +141,9 @@ class VerifiableCredentialsIT {
         assertEquals(valid, issued(environment::queryGreenDatabase, tables, userId), "only the valid one on GREEN");
     }
 
-    /** R-APL-26: a verifiable credential for a client scope that the target does not have makes the batch not applicable. */
+    /** R-APL-26, R-APL-7: a verifiable credential for a client scope that the target does not have refuses the batch for a retry. */
     @Test
-    void credentialForAMissingClientScopeIsNotApplicable() {
+    void credentialForAMissingClientScopeIsRefusedForARetry() {
         KeycloakNode green = environment.greenNode();
         String userId = storedUser();
         String missing = UUID.randomUUID().toString();
@@ -151,8 +152,9 @@ class VerifiableCredentialsIT {
         HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), Sealing.batch(environment.secrets().encryptionKey(),
                 SharedEnvironment.epoch(green, environment.secrets().switchyardSecret()), ClusterName.BLUE,
                 "26.8.2", List.of(userId), List.of(), null, List.of(upsert), null));
-        assertEquals(422, response.statusCode(), response.body());
-        assertEquals(true, response.body().contains("client scope " + missing + " does not exist"), response.body());
+        assertEquals(409, response.statusCode(), response.body());
+        assertTrue(response.body().contains("\"error\":\"missing_reference\"") && response.body().contains("\"kind\":\"client_scope\"")
+                && response.body().contains("\"name\":\"" + missing + "\""), response.body());
     }
 
     private record Tables(String credentials, String issued) {
