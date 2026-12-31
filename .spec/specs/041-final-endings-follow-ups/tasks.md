@@ -1,6 +1,6 @@
 # 041 Follow-ups of final endings: tasks
 
-Status: approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement the accepted [plan](plan.md) for the [specification](spec.md), one at a time, in this order.
 Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping): deterministic unit tests with injected clocks and probes, and end-to-end tests only where the mapping names them (`D-406`).
@@ -15,9 +15,7 @@ Push the branch only when the implementation is complete.
 
 ## Handover
 
-Done: the spec and the plan are accepted; T-472 to T-485.
-Done also: T-488 to T-491.
-Next: T-486, the maintainer's acceptance, then T-487.
+Done: 041 is folded into the capability files and frozen; next is login failures (016), the next item of Milestone 2 in the roadmap.
 
 ## Phase A: contracts
 
@@ -144,13 +142,15 @@ Next: T-486, the maintainer's acceptance, then T-487.
   Prerequisites: T-485.
   Outcome: the rule is a warning with `for: 5m` and reads the refusals over `[2m]`, not `[5m]`, as a longer window carries a burst of three minutes past the 5 minutes; `queue.test.yaml` shows a burst of three minutes without an alert at 6 minutes, which fails with `[5m]`, and refusals without end as a warning at 6 and 20 minutes; the operations guide's alert table, the release notes and the testing guide follow; promtool, lint and docs pass.
 
-- [ ] **T-486 The maintainer accepts the feature.**
+- [x] **T-486 The maintainer accepts the feature.**
   Present the evidence: the end-to-end results, the query plans of `RecoveryCostIT` at 10,000 and 1,000,000 entries, and the runtimes.
   Turn requested changes into tasks before this one.
   Done when: the maintainer explicitly approves the feature.
   Prerequisites: T-488, T-489, T-490, T-491.
+  Outcome: the maintainer accepted the feature after T-488 to T-491; the spec's scope line that a missing user or realm stays rejected is restated in T-487 to match `R-APL-7` and the code, which answer `409` and retry; the root verify of 714 s stays over the budget, as it was before this feature (719 s).
 
-- [ ] **T-487 Fold into the capability files.**
-  Move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
+- [x] **T-487 Fold into the capability files.**
+  Restate the spec's scope line on a missing user or realm to match `R-APL-7` (maintainer at T-486); move every new, restated and withdrawn requirement and the plan's spec changes into their capability files, fold the decisions that shaped one requirement into it, close `L-43`, settle `A-105` to `A-107`, fold `D-282`, `D-283` and `D-285`, update the roadmap and `docs/feedback.md`, and freeze the spec, plan and tasks.
   Done when: `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java` pass.
   Prerequisites: T-486 and all other tasks.
+  Outcome: the requirements of 041 and the plan's spec changes are in their capability files, with `D-395` to `D-399` and `D-401` to `D-405` folded into the requirement or assumption each shaped, and `D-400` and `D-406` in the decision log; `D-282`, `D-283` and `D-285` stay folded into the withdrawn `R-STA-25` and `R-PRX-107`; the spec's scope line keeps only a missing realm and a foreign username or email not applicable, as `R-APL-7` and the code retry a missing user; `L-43` is closed; `A-105` to `A-107` are settled; the mapping of `R-STA-23` names `StatusPageTest` and `StatusPageViewTest`; the roadmap and `docs/feedback.md` follow; `dev/ci.sh lint docs` and `CheckIds` pass.

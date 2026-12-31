@@ -14,6 +14,12 @@ Tell us which versions you upgraded from and to, on which database and platform,
 A switch refuses to start while a cluster has more pending changes than `switchyard.drain.max-backlog`, 100,000 by default (see [size the outbox](operations.md#size-the-outbox)).
 Tell us how many changes your realms write, how long you record and how large the outbox grew: [discussion](https://github.com/ahus1/switchyard-for-keycloak/discussions/70).
 
+## Does a cluster catch up fast enough without the spill?
+
+When a cluster is away for a long time, its changes beyond the controller's memory wait in the outbox of the other cluster, which sends them once the cluster is back (see [the controller's queue](operations.md#the-controllers-queue)); the [spill](operations.md#the-spill-of-the-controllers-queue) to the controller's disk is off unless you turn it on.
+We plan to remove the spill once catching up from the outboxes alone has proven itself (roadmap: [removing the spill](../.spec/roadmap.md#not-scheduled), [041](../.spec/specs/041-final-endings-follow-ups/spec.md)).
+Tell us how long a cluster took to catch up after an outage, how long its queue showed `REFUSING`, and whether you turned the spill on, and why: [discussions](https://github.com/ahus1/switchyard-for-keycloak/discussions).
+
 ## Would you try a new version on part of the traffic first?
 
 Canary routing would send chosen traffic, by client IP address, a cookie, a user or a session, to the new cluster before the switch, while the rest stays on the old one (roadmap: [canary routing](../.spec/roadmap.md#not-scheduled), [012](../.spec/specs/012-canary/spec.md)).

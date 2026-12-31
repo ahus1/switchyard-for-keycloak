@@ -1,6 +1,6 @@
 # 041 Follow-ups of final endings
 
-Status: accepted.
+Status: accepted; frozen.
 
 ## Goal
 
@@ -29,7 +29,9 @@ In scope:
 Out of scope:
 
 - Capture of structural edits (roadmap, `C-14`): an edit on both clusters stays the operator's work, as the operations guide describes.
-- A missing user or realm, and a username or email that belongs to another user, which stay rejected (`R-APL-7`): a user arrives in its own batch before its sessions (`R-SPI-74`), and a realm is not edited during recording.
+- A realm that the target lacks, and a username or email that belongs to another user, which stay rejected as not applicable (`R-APL-7`), as a realm is not edited during recording.
+  A missing user is a missing reference and is retried (`R-APL-7`, `R-SPI-127`), as a session or a partial update of a user can arrive while the user's creation waits for its own missing reference.
+  (The accepted text kept a missing user rejected, as a user arrives in its own batch before its sessions (`R-SPI-74`); the fold of T-487 restated it to match `R-APL-7`, at the maintainer's request in T-486.)
 - Removing the spill and its options, which a later feature decides once the catch-up from the outboxes alone has proven itself ([roadmap](../../roadmap.md)).
 - Login failures (`L-38`, [016](../016-login-failures/spec.md)) and the hold by requests in flight (`L-41`, [017](../017-in-flight-hold/spec.md)), the next roadmap items.
 
@@ -150,13 +152,13 @@ Out of scope:
   Why: a full queue no longer turns changes into dead letters, as the outboxes keep them (`R-DLV-36`), so it needs attention but nobody needs to wake up.
 - **R-STA-23** (restated) as in 040, without the failed batches, which are gone (`R-STA-50`); the status JSON SHALL also show per target whether the spill is on, and WHILE the spill is off, the status page SHALL say so with the memory size that bounds each queue instead of showing the spill's counts.
   Why: with the spill off by default (`R-PRX-75`), a row that says the cluster does not spill reads as a spill that is idle, not as one that is off (maintainer's review).
-- **R-LOG-1** (restated) as in its first text, without the clearing of the failed batches, which is gone (`R-PRX-107`).
+- **R-LOG-1** (restated, [Preflight and hardening](../../capabilities/preflight-and-hardening.md)) as in its first text, without the clearing of the failed batches, which is gone (`R-PRX-107`).
 - **R-SPI-81** (restated) IF a group keeps failing for `--spi-events-listener--switchyard--outbox-max-retry-time`, `1h` by default, while its destination is ready, THEN THE extension SHALL move its obligations to dead letters (`R-SPI-113`) and log them at `ERROR` with the reason and the action to requeue or remove them; THE relay SHALL restart that time whenever it finds the destination not ready, and SHALL take the controller as not ready from an answer `503` with the code `QUEUE_FULL` until a check finds its queue accepting again (`R-SPI-128`).
   Why `QUEUE_FULL` is not ready: the controller refuses the batch only because its queue for the cluster is full, which the cluster's return or a purge ends, not the batch; a dead letter after the hour would need an administrator's requeue for a change that needs no repair (user decision), and the withdrawn `R-SPI-120` treated the controller behind its spill the same way.
   Rejected: a limit of its own for a full queue, which would still turn changes into dead letters after an outage that outlasts it.
   Consequence: during a catch-up the queue refuses and accepts again in cycles (`R-DLV-36`), and each refusal restarts the time, so a group that keeps failing, such as one with `missing_reference`, becomes a dead letter only once the catch-up has ended and the hour has passed; it is still sent at each opening, and nothing is lost (user decision).
   Rejected for now: a `QUEUE_FULL` that closes the gate without restarting the time, so that only reachability restarts it and a refused group gathers no time, which keeps the hour during a catch-up but gives readiness two meanings; revisit if operators wait for such dead letters during long catch-ups.
-- **R-CFG-16** (restated) as in 027, with `switchyard.queue.spill-directory` empty by default, so the controller does not spill unless the operator sets it (`R-PRX-75`).
+- **R-CFG-16** (restated, [Configuration](../../capabilities/configuration.md)) as in 027, with `switchyard.queue.spill-directory` empty by default, so the controller does not spill unless the operator sets it (`R-PRX-75`).
   Why: the controller deletes the spill files when it starts (`R-PRX-81`), so the spill only holds what the sources' outboxes keep anyway, and a controller without it needs no disk, volume or free-space check (user decision).
 - **R-PRX-72** (restated) as in 027, with no spill directory set in the container image; an operator who turns the spill on gives the controller a directory of its own, apart from the state file's.
 - **R-DOC-55** (restated) as in 040, with the empty default of `switchyard.queue.spill-directory`.

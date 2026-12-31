@@ -3,7 +3,7 @@
 Status: living; second pilot of the living specs (`D-278`).
 
 This is the current contract of what operators can measure and trace in Switchyard: the metrics of the extension, the proxy and the controller, their dashboard and example alerts, and the traces of a batch.
-It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span), [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends), [027](../specs/027-proxy-high-availability/spec.md) (the metrics of each role) and [031](../specs/031-recoverable-recording-and-replication/spec.md) (the outbox on every version) and [040](../specs/040-final-endings/spec.md) (the crossings' gauges and counters, and the refused batches), as they hold now.
+It collects the requirements of [004](../specs/004-operating/spec.md) (tracing), [011](../specs/011-metrics/spec.md) (metrics), [018](../specs/018-queue-spill/spec.md) (the spill's metrics and trace) [019](../specs/019-queue-complexity/spec.md) (the hold's span), [026](../specs/026-durable-replication/spec.md) (the outbox's metrics and trace, and the direct sends), [027](../specs/027-proxy-high-availability/spec.md) (the metrics of each role) and [031](../specs/031-recoverable-recording-and-replication/spec.md) (the outbox on every version) [040](../specs/040-final-endings/spec.md) (the crossings' gauges and counters, and the refused batches) and [041](../specs/041-final-endings-follow-ups/spec.md) (the missing references, the queue's admission and the alerts of a full queue), as they hold now.
 Where an older requirement below says the proxy for the queue, the delivery, the mode or the capture state, the controller role now reports it (`R-PRX-115` in [Routing and cutover](routing-and-cutover.md#the-proxy-and-the-controller)), and `R-MET-35` names the metrics of each role.
 The 011 spec is frozen history; the other three keep requirements of other capabilities and stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-TRC-8`)", and none of these means it is live.
@@ -71,6 +71,8 @@ Out of scope:
   The gauges are `switchyard_parked_groups`, `switchyard_receipts` and `switchyard_listed_attempts`, read with the bounded counts of the outbox and labelled as cluster-wide as in `R-MET-27`; the counters are `switchyard_crossing_refused_total` by `reason` and `type`, `switchyard_settled_total` by `cause` and `switchyard_released_total`.
   The dashboard of `R-MET-21` shows them in a row of their own for both clusters: the parked groups, the receipts and listed attempts, the refused batches, and the settled and released obligations.
   Why: while the other cluster is unavailable, parked groups wait and receipts grow (`R-STA-49`), and the refused batches by reason replace the controller's counter of the items behind its spill (`R-MET-24`, `D-394`).
+- **R-MET-37** (041) THE extension SHALL count the batches it refused with `missing_reference` by the kind of the missing object, and the groups it retried for that reason.
+  The counters are `switchyard.apply.missing.references` and `switchyard.outbox.missing.reference.retries`, each with the tag `kind` (`R-SPI-127`).
 
 ### Proxy and controller
 
@@ -117,6 +119,8 @@ Out of scope:
 - **R-MET-34** (027) WHILE the controller is unreachable, THE proxy and extension metrics SHALL remain available from their own management ports and show the proxy's last applied mode and freeze, and the extension's current capture state, send failures and outbox where supported (user input).
   They do not reveal the controller's queue while it is unreachable.
 - **R-MET-35** (027) THE metrics and spans SHALL be named for what each role measures; the dashboard and alerts SHALL follow any renames in the same release.
+- **R-MET-38** (041) THE controller SHALL report per target the queue's admission (`R-STA-51`) as a gauge of `1` while it accepts and `0` while it refuses.
+  The gauge is `switchyard.queue.accepting` with the tag `target`, and the dashboard's queue panel shows it.
 
 ### The spill's metrics
 
@@ -137,13 +141,16 @@ Out of scope:
   JSON files and not dashboards as code with an SDK: a few dashboards need no build step, and the sandbox and the tests read the same files.
   It assumes one controller, so the mode and the queue need no selector; the panels of the public proxies show each proxy's applied mode and connection to the controller by instance (`R-MET-34`).
   Amended in the capability: before 027 it assumed one proxy, which held the mode and the queue.
-- **R-MET-22** (restated, 031) THE distribution SHALL ship example alerts as a Prometheus rules file, with thresholds as starting points that the operator tunes:
-  - page: the oldest queued batch older than 60 seconds for 5 minutes; the queued bytes above 80% of the queue's limit for 5 minutes; any rejected batch; failed deliveries; a spill that cannot be read (`R-MET-26`);
-  - warn: more than 1% of the extension's sends timing out for 10 minutes; rejected applies; the mode draining for 15 minutes; delivery slots saturated, with a queue that grows, for 10 minutes; a cluster not ready while the mode needs it;
+- **R-MET-22** (restated, 031, 041) THE distribution SHALL ship example alerts as a Prometheus rules file, with thresholds as starting points that the operator tunes:
+  - page: the oldest queued batch older than 60 seconds for 5 minutes; failed deliveries; a spill that cannot be read (`R-MET-26`);
+  - warn: the queued bytes above 80% of the queue's limit for 5 minutes; batches that a full queue refuses for 5 minutes; more than 1% of the extension's sends timing out for 10 minutes; rejected applies; the mode draining for 15 minutes; delivery slots saturated, with a queue that grows, for 10 minutes; a cluster not ready while the mode needs it;
   - info: a restart of the controller or of a public proxy, from the JVM's uptime; more than one version within a cluster for 30 minutes; refused writes during the freeze, per rule.
   Why: the sandbox loads the rules file and exercises its alerts, so the operator copies alerts that run; the thresholds are first guesses that operators' feedback refines (`R-DOC-47`).
   (The earlier text paged on a batch lost to an unreadable line, and its info alert said that a restart of the proxy loses the queue (`L-4`); since 031 a restart and an unreadable spill lose no recorded change, as the sources send it again (`R-DLV-30`).)
   (The 031 spec does not restate it; the fold of T-440 caught it.)
+  Why the full queue warns (041): a full queue no longer turns changes into dead letters, as the outboxes keep them (`R-DLV-36`), so it needs attention but nobody needs to wake up.
+  (The 031 text paged on the queued bytes above 80% of the limit and on any rejected batch.)
+  `SwitchyardBatchRejected` fires after `increase(...[2m]) > 0` held for 5 minutes, so a short burst of refusals during a catch-up raises nothing; a longer window would carry a burst of three minutes past the 5 minutes.
 - **R-MET-25** (restated, 040) THE dashboard of `R-MET-21` SHALL show, for the selected target, the bytes in memory against their limit, the spill's disk against its unread bytes, the mean and maximum write time, an estimate of the time until the spill is read back, from the unread bytes and the rate at which they fall, whether its spill has a fault, and its top row SHALL show whether the target spills; the test of `R-TST-5` covers the new queries as the others.
   Why the estimate: the on-call SRE sees when a cutover can start.
   (The 031 text also showed the items of a cluster behind its spill by type and action, whose counter 040 withdrew with `R-MET-24`, and the lost batches, which T-424 of 031 had replaced with the spill's fault.)
@@ -250,6 +257,9 @@ Those that do are under their requirement.
 | `R-MET-19` | `SwitchyardMetricsTest` (no-op without a registry) |
 | `R-MET-21`, `R-MET-22`, `R-TST-5` | `MetricsIT`, review in the sandbox |
 | `R-SBX-24`, `R-SBX-25` | `SandboxIT` |
+| `R-MET-37` | `SwitchyardMetricsTest` (the counters by kind) |
+| `R-MET-38` | `QueueMetricsTest` (the gauge while accepting and refusing) |
+| `R-MET-22` (041) | `dev/promtool.sh` (`queue.test.yaml`: a short burst of refusals raises no alert, refusals for 5 minutes a warning), `MetricsIT` (the rules test of `R-TST-5`) |
 | `R-DOC-45` … `R-DOC-50` | review, markdownlint, lychee, `CheckIds` |
 | `R-TRC-1` … `R-TRC-6` | `TracingIT` (a login's trace from Jaeger, through the controller) |
 | `R-MET-23` … `R-MET-26`, `R-TRC-7`, `R-TRC-8` | see the verification of [018](../specs/018-queue-spill/plan.md) and [019](../specs/019-queue-complexity/plan.md); for `R-TRC-8`'s call to the controller, `RoleRoutesTest`, `HttpControllerTransportTest` and `TracingIT` |
@@ -272,3 +282,4 @@ Those that do are under their requirement.
   The fold of T-440 also restated `R-MET-22`, `R-MET-26` and `R-MET-27`, which the 031 spec left stale: the confirmed counter, and the alerts on a lost queue, a lost batch, a failed resync and a lost key.
   040 withdrew the items of a cluster behind its spill again; its fold also restated `R-MET-23` and `R-MET-25` for the spill's fault gauge that replaced the lost batches in T-424.
 - [040](../specs/040-final-endings/spec.md) added the extension's gauges and counters of the crossings (`R-MET-36`), withdrew the controller's counter of the items behind its spill (`R-MET-24`, `D-394`), and restated the received batches' outcomes (`R-MET-10`), the spill's dashboard (`R-MET-25`) and its alerts (`R-MET-26`).
+- [041](../specs/041-final-endings-follow-ups/spec.md) added the extension's counters of missing references (`R-MET-37`) and the gauge of the queue's admission (`R-MET-38`), and restated the alerts of a full queue as warnings (`R-MET-22`).

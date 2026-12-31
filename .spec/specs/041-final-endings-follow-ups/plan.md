@@ -1,6 +1,6 @@
 # 041 Follow-ups of final endings: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements the [accepted specification](spec.md) within the rules of the [constitution](../../constitution.md).
 The controller drops its list of failed batches and refuses by a watermark it shares with a check of its own; the extensions settle updates by later updates, retry missing references, and stop sending while the controller's queue is full.

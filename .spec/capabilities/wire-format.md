@@ -1,10 +1,10 @@
 # Wire format
 
-Status: living; moved from the specs 001 to 006 (`D-278`), with the changes of 031 and 040.
+Status: living; moved from the specs 001 to 006 (`D-278`), with the changes of 031, 040 and 041.
 
 This is the current contract of what travels between the Switchyard extension and the proxy, and between the proxy and the target clusters: the batch's envelope, its item types and their fields, the encryption of each item's body, and how readers treat fields and types they do not know.
 Its code home is `switchyard-common`, the module of records that both the extension and the proxy use.
-It collects the wire requirements (`R-WIRE-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [031](../specs/031-recoverable-recording-and-replication/spec.md) and [040](../specs/040-final-endings/spec.md), as they hold now, with the latest restatement of each.
+It collects the wire requirements (`R-WIRE-*`) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [031](../specs/031-recoverable-recording-and-replication/spec.md), [040](../specs/040-final-endings/spec.md) and [041](../specs/041-final-endings-follow-ups/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-WIRE-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -90,6 +90,14 @@ Out of scope:
   Why the apply answers `200` with a body for success instead of `204`: the list of `R-APL-42` needs a body, and the source needs it in every answer to a copy, which gets the list stored with its receipt (`D-389`).
   Rejected: a header with the list, which is bounded in size.
 
+### Missing references and admission
+
+- **R-WIRE-20** (041) THE SYSTEM SHALL carry the code `missing_reference` with the kind and name of the missing object and the item that names it, in the answer of an apply and in the outcome the controller reports, and raise the `schemaVersion`.
+  The records are `MissingReference` with the kind, such as `REALM_ROLE`, `CLIENT` or `USER`, and the name, in the `409` body `{"error":"missing_reference","item":...,"kind":...,"name":...}` (`MissingReference.Refusal`) and in `ObligationOutcomes.Failure.missing` (`R-APL-7`, `R-DLV-35`).
+- **R-WIRE-21** (041) THE controller SHALL say in each call of outcomes to a source (`R-APL-37`) whether its queue for the source's peer accepts batches (`R-DLV-36`), even in a call whose outcomes are all negative, and SHALL answer the check of `R-PRX-167` with the same flag and whether the peer is ready.
+  Why: it lets the node that receives the call check at once (`R-SPI-128`) when the controller accepts again; `schemaVersion` rises once for 041, with `R-WIRE-20`.
+  The flag is `ObligationOutcomes.accepting`, and the check answers `Admission` with `accepting` and `peerReady`; `SwitchyardBatch.SCHEMA_VERSION` rose from 5 to 6, without compatibility for version 5 (`D-70`).
+
 ### Readers
 
 - **R-WIRE-3** WHEN a reader deserializes an envelope or item that contains unknown fields, THE SYSTEM SHALL ignore those fields.
@@ -145,6 +153,7 @@ Those that do are under their requirement.
 | `R-WIRE-12` route | `CaptureSwitchTest` checks the stored route and the default for an older record. |
 | `R-WIRE-12`, `R-WIRE-16` … `R-WIRE-18` | `WireContractTest`, `ReceiptGateTest`, `WriterBoundaryIT`, `ApplyIT`, `IngestionTest`, `ApplyResourceTest`, `DirectRouteIT`, `SwitchRecoveryIT` |
 | `R-WIRE-19` | `WireContractTest`; `CrossingRefusalTest` and `SettleTest` for the `409` and `200` bodies; `GroupDispatchTest`, `DeliveryTest` and `OutcomeLedgerTest` for the outcome `returned` and the lists on both routes; `ReleaseTest` and `ReleaseRouteTest` for the release |
+| `R-WIRE-20`, `R-WIRE-21` | `WireContractTest` (the `409` body and the outcome with the missing object, the flag and `Admission`); `ApplyIT` (the `409` with kind and name); `OutcomeCallbacksTest` (the flag in each call of outcomes), `ManagementRoutesTest` (the check's answer) |
 | `R-WIRE-5` | The Enforcer rule, checked by `./mvnw verify` |
 | `R-WIRE-6` | `OperatingIT`: the status names both clusters' versions, `BLUE` reported on ingestion and `GREEN` on its apply responses |
 
@@ -159,4 +168,5 @@ Those that do are under their requirement.
 - [026](../specs/026-durable-replication/spec.md) added the direct route to the capture record (`D-304`); the capability now states the field and the default for older records.
 - [031](../specs/031-recoverable-recording-and-replication/spec.md) added the recording epoch and the obligation ID (`R-WIRE-17`, `R-WIRE-18`), restated `R-WIRE-1`, `R-WIRE-12` and `R-WIRE-16`, and withdrew `R-WIRE-8`, with version 4 of the contract; the fold also amended `D-97`, which still named the withdrawn `R-DLV-9`.
 - [040](../specs/040-final-endings/spec.md) added the refusals, lists of attempts and releases (`R-WIRE-19`) with version 5 of the contract and the apply's answer `200` with a body (`D-389`), and restated `R-WIRE-17` and `R-WIRE-16` without the controller's echoes and dropping; the fold also noted on `R-WIRE-2` that the extension records no `USER_LOGOUT` and no `GRANT_REVOKE` since 031, and amended `D-97`.
+- [041](../specs/041-final-endings-follow-ups/spec.md) added the missing references and the flag of the queue's admission (`R-WIRE-20`, `R-WIRE-21`) with version 6 of the contract.
 - A change to the wire format adds its requirements to its own spec as a delta against this file, and the feature's last task folds it in here.
